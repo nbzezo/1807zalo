@@ -279,7 +279,7 @@ impl ZaloGuiApp {
                     .stroke_inside(),
             )
             .show(root, |ui| {
-                if (self.page == Page::Notes && self.notes_ui.editor_open) || self.tasks_ui.editor.is_some() { ui.disable(); }
+                if (self.page == Page::Notes && self.notes_ui.data.editor.open) || self.tasks_ui.data.detail.editor.is_some() { ui.disable(); }
                 let nav_scrolls = ui.available_height() < if wide_nav { 400.0 } else { 500.0 };
                 let nav_scroll = egui::ScrollArea::vertical()
                     .id_salt("left_nav_scroll")
@@ -763,7 +763,7 @@ impl ZaloGuiApp {
         if self.page == Page::Tasks {
             self.render_personal_tasks(root, pal);
             self.render_image_viewer_modal(ctx, pal);
-            if self.tasks_ui.editor.is_some() {
+            if self.tasks_ui.data.detail.editor.is_some() {
                 self.render_toast_overlay(ctx, pal);
                 self.render_call_overlay(ctx, pal);
                 return true;
@@ -7403,7 +7403,7 @@ impl ZaloGuiApp {
                                     self.open_message_note(ctx, &thread_id, &m);
                                 }
                                 BubbleAction::QuoteToNote => {
-                                    self.quote_message_into_note(&thread_id, &m);
+                                    self.quote_message_into_note(ctx, &thread_id, &m);
                                 }
                                 BubbleAction::ScheduleReminder => {
                                     if self.acct.composer.input_message.trim().is_empty() {
@@ -11001,7 +11001,7 @@ impl ZaloGuiApp {
     /// Read Ctrl+K, Ctrl+/, Alt(+Shift)+↑/↓ and Esc for the chat workspace. Skipped while an
     /// IME composition is in flight so committing a Vietnamese/CJK word never jumps threads.
     pub(super) fn handle_navigation_shortcuts(&mut self, ctx: &egui::Context) {
-        if (self.page == Page::Notes || self.notes_ui.floating) && self.notes_ui.editor_open { return; }
+        if (self.page == Page::Notes || self.notes_ui.data.editor.floating) && self.notes_ui.data.editor.open { return; }
         let page = self.current_page();
         if self.quick_switch_open {
             self.quick_switch_keys = ctx.input_mut(|i| {

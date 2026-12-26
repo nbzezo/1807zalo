@@ -169,28 +169,33 @@ async fn dropping_async_wait_keeps_admission_until_blocking_work_finishes() -> R
 
 #[test]
 fn gui_invalidates_image_work_only_at_editor_identity_boundaries() {
-    let ui = include_str!("../src/gui/personal_notes.rs");
-    for boundary in [
-        "pub(super) fn close_notes_for_identity_change(&mut self) {",
-        "if self.notes_ui.account != self.user_uin {",
-        "if (close || !open || escape || source_to_open.is_some()) && self.flush_personal_note() {",
-    ] {
-        let after = ui.split(boundary).nth(1).unwrap_or_default().trim_start();
-        assert!(
-            after.starts_with("self.notes_ui.image_work.reset();"),
-            "missing reset at {boundary}"
-        );
+    use zalo_rust::app_core::model::notes::Notes;
+    use zalo_rust::personal_notes::PersonalNote;
+    let note = |account: &str| PersonalNote::new(account).unwrap();
+    type Crossing = fn(&mut Notes);
+    let boundaries: [(&str, Crossing); 5] = [
+        ("the session ends", Notes::leave_account),
+        ("another account is shown", |notes| notes.show_account("2002")),
+        ("the editor closes", |notes| notes.close_editor("1001")),
+        ("another note opens", |notes| notes.edit("1001", PersonalNote::new("1001").unwrap())),
+        ("a task takes its place", Notes::suspend_editor),
+    ];
+    for (boundary, cross) in boundaries {
+        let mut notes = Notes::default();
+        notes.show_account("1001");
+        notes.edit("1001", note("1001"));
+        let permit = notes.editor.image_work.permit();
+        notes.show_account("1001");
+        assert!(!permit.is_cancelled(), "the same account is no boundary");
+        cross(&mut notes);
+        assert!(permit.is_cancelled(), "{boundary}");
     }
-    let edit = ui
-        .split("fn edit_personal_note(")
-        .nth(1)
-        .unwrap_or_default();
-    assert!(edit.find("self.notes_ui.image_work.reset();") < edit.find("self.clear_note_image();"));
-    assert!(ui.contains("permit: self.notes_ui.image_work.permit()"));
+    let ui = include_str!("../src/gui/personal_notes.rs");
+    assert!(ui.contains("permit: self.notes_ui.data.editor.image_work.permit()"));
     let viewer_close = ui
         .split("if let Some((key, focus)) = self.notes_ui.image_view.clone()")
         .nth(1)
         .and_then(|s| s.split("self.handle_note_file_input(ctx)").next())
         .unwrap_or_default();
-    assert!(!viewer_close.contains("image_work.reset()"));
+    assert!(!viewer_close.is_empty() && !viewer_close.contains("stop_media()"));
 }

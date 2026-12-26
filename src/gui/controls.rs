@@ -4,8 +4,12 @@
 //! `TextRole`, corner radii from the ladder in `docs/DESIGN.md`.
 
 use super::*;
-use super::date_pick;
+use super::date_pick::{self, DateDraft};
 use crate::ui_core::control_metrics::*;
+use crate::ui_core::detail_pane::{
+    readable_margin,
+    DOCK_MIN_SCREEN, DOCK_WIDTH, PAD as PANE_PAD, ROUNDING as PANE_ROUNDING, SHEET_BELOW, SHEET_MARGIN, TITLE_HEIGHT as PANE_TITLE_HEIGHT,
+};
 
 const DAY_CELL: f32 = 36.0;
 
@@ -252,10 +256,6 @@ fn day_cell(
     }
     response
 }
-
-/// Width of the right-hand detail panes (task details, note editor).
-const DRAWER_WIDTH: f32 = 460.0;
-const DRAWER_MARGIN: f32 = 12.0;
 
 /// Search box: the standard input frame with a leading search icon.
 pub(super) fn search_field(
@@ -716,13 +716,6 @@ pub(super) fn progress_bar(ui: &mut egui::Ui, pal: &ThemePalette, done: usize, t
     }
 }
 
-/// Screen width from which a pinned detail window may dock as a right-hand column.
-const DOCK_MIN_SCREEN: f32 = 1100.0;
-/// Below this width the detail window becomes a sheet over a scrim.
-const SHEET_BELOW: f32 = 800.0;
-const PANE_PAD: f32 = 16.0;
-const PANE_TITLE_HEIGHT: f32 = 40.0;
-const PANE_ROUNDING: f32 = 12.0;
 
 /// How a detail pane was shown this frame.
 pub(super) struct Pane {
@@ -812,9 +805,10 @@ pub(super) fn pane_maximized(ctx: &egui::Context, kind: &str) -> bool {
 pub(super) fn pane_restore(ctx: &egui::Context, kind: &str) {
     let id = pane_state_id(kind);
     ctx.data_mut(|data| {
-        let mut state: PaneState = data.get_temp(id).unwrap_or_default();
-        state.minimized = false;
-        data.insert_temp(id, state);
+        // Without a state the window was not open yet, and it opens the way its kind prefers.
+        if let Some(state) = data.get_temp::<PaneState>(id) {
+            data.insert_temp(id, PaneState { minimized: false, ..state });
+        }
     });
 }
 
@@ -958,7 +952,7 @@ pub(super) fn detail_pane(
     let mut contents = Some(add_contents);
     let max_content = spec.max_content;
     let mut body = |ui: &mut egui::Ui| {
-        let side = responsive::readable_margin(ui.available_width(), PANE_PAD, max_content);
+        let side = readable_margin(ui.available_width(), PANE_PAD, max_content);
         egui::Frame::new().inner_margin(Margin::symmetric(0, PANE_PAD as i8)).show(ui, |ui| {
             // `Margin` stops at 127 points; the side margin of a wide window is larger.
             let rect = ui.available_rect_before_wrap().shrink2(Vec2::new(side, 0.0));
@@ -985,10 +979,10 @@ pub(super) fn detail_pane(
                 ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.scrim);
                 closed |= response.clicked();
             });
-        let size = (screen.size() - Vec2::splat(2.0 * DRAWER_MARGIN)).max(Vec2::splat(200.0));
+        let size = (screen.size() - Vec2::splat(2.0 * SHEET_MARGIN)).max(Vec2::splat(200.0));
         egui::Area::new(id)
             .order(egui::Order::Foreground)
-            .fixed_pos(screen.min + Vec2::splat(DRAWER_MARGIN))
+            .fixed_pos(screen.min + Vec2::splat(SHEET_MARGIN))
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(pal.bg_elevated)
@@ -1010,7 +1004,7 @@ pub(super) fn detail_pane(
             });
     } else if state.pinned && dock_ok {
         egui::Panel::right(Id::unique(("detail_pane_dock", spec.kind)))
-            .exact_size(DRAWER_WIDTH)
+            .exact_size(DOCK_WIDTH)
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).stroke_inside())
@@ -1031,14 +1025,13 @@ pub(super) fn detail_pane(
             .fixed_pos(screen.right_bottom() - Vec2::splat(PANE_PAD))
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(pal.bg_elevated)
+                    .fill(spec.tint.map_or(pal.bg_elevated, |tint| pal.bg_elevated.blend(tint)))
                     .stroke(Stroke::new(1.0_f32, pal.border))
                     .corner_radius(CornerRadius::from(PANE_ROUNDING))
                     .shadow(ui.visuals().popup_shadow)
                     .inner_margin(Margin::symmetric(10, 2))
                     .stroke_inside()
                     .show(ui, |ui| {
-                        paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_SIZE + 4.0), Sense::hover());
@@ -1235,11 +1228,19 @@ pub(super) fn tile_popover(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Popover {
     let popup_id = Id::unique(("property_popover", key));
+    let (galleys, width) = tile_layout(ui, pal, parts);
+    let caption_font = role_font_weighted(TextRole::Caption, Weight::SemiBold);
+    let caption_width = ui.painter().layout_no_wrap(caption.to_owned(), caption_font.clone(), pal.text_muted).size().x;
+    // A wrapping row does not know how wide a nested layout will be, and would squeeze the tile.
+    let starts_row = ui.cursor().left() <= ui.max_rect().left() + 1.0;
+    if !starts_row && ui.available_size_before_wrap().x < width.max(caption_width) {
+        ui.end_row();
+    }
     let anchor = ui
         .vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
-            ui.label(RichText::new(caption).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
-            tile(ui, pal, caption, parts)
+            ui.label(RichText::new(caption).font(caption_font).color(pal.text_muted));
+            tile(ui, pal, caption, parts, galleys, width)
         })
         .inner;
     popover_below(ui, popup_id, &anchor, 240.0, add_contents)
@@ -1257,7 +1258,10 @@ pub(super) fn one_line(ui: &egui::Ui, text: &str, font: egui::FontId, color: Col
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-fn tile(ui: &mut egui::Ui, pal: &ThemePalette, caption: &str, parts: &[TilePart]) -> egui::Response {
+type TileTexts = Vec<Option<std::sync::Arc<egui::Galley>>>;
+
+/// Texts of the parts of a tile, and how wide it is with them.
+fn tile_layout(ui: &egui::Ui, pal: &ThemePalette, parts: &[TilePart]) -> (TileTexts, f32) {
     let font = role_font(TextRole::Label);
     let galleys: Vec<_> = parts
         .iter()
@@ -1278,6 +1282,10 @@ fn tile(ui: &mut egui::Ui, pal: &ThemePalette, caption: &str, parts: &[TilePart]
             width += galley.size().x;
         }
     }
+    (galleys, width)
+}
+
+fn tile(ui: &mut egui::Ui, pal: &ThemePalette, caption: &str, parts: &[TilePart], galleys: TileTexts, width: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width.min(ui.available_width().max(60.0)), TILE_HEIGHT), Sense::click());
     let value: Vec<&str> = parts.iter().map(|part| part.avatar.as_deref().unwrap_or(part.text.as_str())).collect();
     let name = format!("{caption}: {}", value.join(", "));
@@ -1380,48 +1388,36 @@ pub(super) fn paint_avatar(painter: &egui::Painter, pal: &ThemePalette, center: 
 /// month grid and a "Giờ" box that also reads "mai 9h" or "20/12 17:00". Edits `text` (in
 /// `date_pick::FIELD_FORMAT`, empty once cleared) in place; returns true when it changed.
 pub(super) fn date_editor(ui: &mut egui::Ui, pal: &ThemePalette, key: &str, text: &mut String, clear: Option<&str>) -> bool {
-    #[derive(Clone)]
-    struct EditorState {
-        month: chrono::NaiveDate,
-        time: String,
-        source: String,
-    }
     let id = ui.make_persistent_id(("date_editor", key));
     let today = chrono::Local::now().date_naive();
-    let current = date_pick::parse_field(text);
-    let mut state = ui
-        .data(|data| data.get_temp::<EditorState>(id))
-        .filter(|state| state.source == *text)
-        .unwrap_or_else(|| EditorState {
-            month: date_pick::month_start(current.map_or(today, |moment| moment.date())),
-            time: current.map(|moment| moment.format("%H:%M").to_string()).unwrap_or_default(),
-            source: text.clone(),
-        });
-    let selected = current.map(|moment| moment.date());
-    let fallback = current.map_or_else(date_pick::default_time, |moment| moment.time());
+    let mut draft = ui
+        .data(|data| data.get_temp::<DateDraft>(id))
+        .filter(|draft| draft.source == *text)
+        .unwrap_or_else(|| DateDraft::of(text, today));
+    let selected = draft.day();
     let mut value = None;
     ui.set_width(7.0 * DAY_CELL);
     ui.spacing_mut().item_spacing = Vec2::new(4.0, 8.0);
     ui.horizontal_wrapped(|ui| {
         for (label, date) in date_pick::quick_picks(today) {
             if filter_chip(ui, pal, selected == Some(date), label, None).clicked() {
-                value = Some(date_pick::format_field(date.and_time(fallback)));
+                value = Some(draft.pick(Some(draft.at_kept_time(date))));
             }
         }
         if let Some(clear) = clear {
-            if current.is_some() && filter_chip(ui, pal, false, clear, None).clicked() {
-                value = Some(String::new());
+            if selected.is_some() && filter_chip(ui, pal, false, clear, None).clicked() {
+                value = Some(draft.pick(None));
             }
         }
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new(date_pick::month_title(state.month)).role(TextRole::Body).strong());
+        ui.label(RichText::new(date_pick::month_title(draft.month)).role(TextRole::Body).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if icon_button(ui, pal, lucide::CHEVRON_RIGHT, "Tháng sau", true).clicked() {
-                state.month = date_pick::shift_month(state.month, 1).unwrap_or(state.month);
+                draft.turn_month(true);
             }
             if icon_button(ui, pal, lucide::CHEVRON_LEFT, "Tháng trước", true).clicked() {
-                state.month = date_pick::shift_month(state.month, -1).unwrap_or(state.month);
+                draft.turn_month(false);
             }
         });
     });
@@ -1431,51 +1427,29 @@ pub(super) fn date_editor(ui: &mut egui::Ui, pal: &ThemePalette, key: &str, text
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, title, role_font(TextRole::Caption), pal.text_muted);
         }
         ui.end_row();
-        for week in date_pick::month_grid(state.month).chunks(7) {
+        for week in date_pick::month_grid(draft.month).chunks(7) {
             for day in week {
-                if day_cell(ui, pal, *day, state.month, selected == Some(*day), *day == today).clicked() {
-                    let time = date_pick::parse_time(&state.time).unwrap_or(fallback);
-                    value = Some(date_pick::format_field(day.and_time(time)));
+                if day_cell(ui, pal, *day, draft.month, selected == Some(*day), *day == today).clicked() {
+                    value = Some(draft.pick(Some(draft.at_typed_time(*day))));
                 }
             }
             ui.end_row();
         }
     });
-    let mut typed = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Giờ").role(TextRole::Label).color(pal.text_secondary));
-        typed = ui
-            .add(egui::TextEdit::singleline(&mut state.time).hint_text("17:00").desired_width(ui.available_width()))
-            .named("Giờ hoặc ngày giờ")
-            .changed();
-    });
-    let understood = if state.time.trim().is_empty() {
-        None
-    } else if let Some(time) = date_pick::parse_time(&state.time) {
-        Some(selected.unwrap_or(today).and_time(time))
-    } else {
-        let parsed = super::task_quick_add::parse(&state.time, today, &[]);
-        if parsed.title.is_empty() { parsed.due(today, fallback) } else { None }
-    };
-    if typed {
-        if let Some(moment) = understood {
-            value = Some(date_pick::format_field(moment));
+        let mut time = draft.time.clone();
+        let field = egui::TextEdit::singleline(&mut time).hint_text("17:00").desired_width(ui.available_width());
+        if ui.add(field).named("Giờ hoặc ngày giờ").changed() {
+            value = draft.type_time(time, today).or(value.take());
         }
-    }
-    let hint = if understood.is_none() && !state.time.trim().is_empty() { "Chưa hiểu. Gõ được: mai 9h, 20/12 17:00" } else { "Gõ được: mai 9h, 20/12 17:00" };
-    ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
+    });
+    ui.label(RichText::new(draft.time_hint(today)).role(TextRole::Caption).color(pal.text_muted));
     let changed = value.as_ref().is_some_and(|value| value != text);
     if let Some(value) = value {
-        if !typed {
-            state.time = date_pick::parse_field(&value).map(|moment| moment.format("%H:%M").to_string()).unwrap_or_default();
-        }
-        if let Some(moment) = date_pick::parse_field(&value) {
-            state.month = date_pick::month_start(moment.date());
-        }
         *text = value;
     }
-    state.source = text.clone();
-    ui.data_mut(|data| data.insert_temp(id, state));
+    ui.data_mut(|data| data.insert_temp(id, draft));
     changed
 }
 
@@ -1635,23 +1609,6 @@ pub(super) fn add_file_tile(ui: &mut egui::Ui, pal: &ThemePalette, width: f32, t
         response.on_hover_cursor(CursorIcon::PointingHand)
     })
     .inner
-}
-
-/// Short kind badge for a file name: "DOC", "XLS", "PDF", "ẢNH" or the extension itself.
-pub(super) fn file_kind(name: &str, is_image: bool) -> String {
-    if is_image {
-        return "ẢNH".into();
-    }
-    let extension = name.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
-    match extension.as_str() {
-        "doc" | "docx" | "odt" | "rtf" => "DOC".into(),
-        "xls" | "xlsx" | "ods" | "csv" => "XLS".into(),
-        "ppt" | "pptx" | "odp" => "PPT".into(),
-        "pdf" => "PDF".into(),
-        "zip" | "rar" | "7z" => "ZIP".into(),
-        "" => "TỆP".into(),
-        other => other.chars().take(4).collect::<String>().to_uppercase(),
-    }
 }
 
 /// Lay out equal-width tiles two to a row; `add` gets each slot's width.

@@ -44,18 +44,11 @@ fn note_viewer_is_local_guarded_and_does_not_close_editor_on_escape() {
         .split("fn clear_note_image")
         .next()
         .unwrap_or_default();
-    for guard in [
-        "!self.is_logged_in",
-        "self.account_switch_in_flight",
-        "self.user_uin != account",
-        "!self.notes_ui.editor_open",
-        "self.notes_ui.editor_nonce != nonce",
-        "self.notes_ui.image_loading.as_deref()",
-        "draft.note.deleted_at_ms.is_some()",
-        "relative_path == &relative",
-    ] {
-        assert!(accept.contains(guard), "missing {guard}");
-    }
+    // Owner, nonce and attachment are checked by the model: `tests/notes_model.rs`,
+    // `an_opened_image_is_shown_only_in_the_note_it_was_asked_for`.
+    assert!(accept.contains("let viewer = self.note_viewer();"));
+    assert!(accept.contains(".image_came(&viewer, &account, nonce, &relative, image.is_some())"));
+    assert!(ui.contains("ready: self.is_logged_in && !self.account_switch_in_flight, locked: self.lock.locked"));
     assert!(accept.contains("gallery: vec![GalleryPhoto"));
     assert!(accept.contains("full_url: String::new()"));
     assert!(!accept.contains("request_hd_texture"));

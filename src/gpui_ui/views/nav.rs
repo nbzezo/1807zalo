@@ -68,7 +68,7 @@ impl Workspace {
         };
         let scrolls = columns.height - 2.0 * pad_y < if wide { LIST_NEEDS } else { RAIL_NEEDS };
         let rows = if wide { self.nav_rows(window, cx) } else { self.nav_icons(columns, window, cx) };
-        div()
+        let nav = div()
             .id("nav")
             .flex()
             .flex_col()
@@ -84,7 +84,12 @@ impl Workspace {
             .pb(pt(foot))
             .when(!wide, |el| el.items_center())
             .when(scrolls, |el| el.overflow_y_scroll())
-            .children(rows)
+            .children(rows);
+        let shut = (self.page() == Page::Tasks && self.tasks.data.detail.editor.is_some())
+            || (self.page() == Page::Notes && (self.shows_note() || self.notes.data.import.is_some()));
+        div().relative().flex_none().h_full().child(nav.when(shut, |el| el.opacity(0.5))).when(shut, |el| {
+            el.child(div().absolute().inset_0().occlude())
+        })
     }
 
     fn entry(&self, page: Page, cx: &App) -> Entry {
@@ -122,12 +127,16 @@ impl Workspace {
         let mut pages = vec![Page::Messages, Page::Contacts, Page::Cloud];
         pages.extend(self.shows_feed(cx).then_some(Page::Feed));
         pages.extend([Page::Notes, Page::Tasks]);
+        let overdue = self.overdue_tasks();
         let mut rows = vec![self.account_picture(window, cx)];
         for page in pages {
             let mut entry = self.entry(page, cx);
             match page {
                 Page::Cloud => entry.hint = entry.label.into(),
-                Page::Tasks => entry.hint = "Công việc và lịch hẹn · 0 quá hạn".into(),
+                Page::Tasks => {
+                    let late = if overdue.is_empty() { "0" } else { &overdue };
+                    entry.hint = format!("Công việc và lịch hẹn · {late} quá hạn").into();
+                }
                 _ => {}
             }
             let selected = self.page() == page;
@@ -154,6 +163,9 @@ impl Workspace {
                 .child(entry.icon(19.0))
                 .when(unread > 0, |el| {
                     el.child(corner_pill(badge_count_label(unread, 99), 6.0, 7.0, pal.danger, pal.bg_app))
+                })
+                .when(page == Page::Tasks && !overdue.is_empty(), |el| {
+                    el.child(corner_pill(overdue.clone(), 6.0, 7.0, pal.danger, pal.bg_app))
                 });
             rows.push(button.into_any_element());
         }
@@ -342,6 +354,7 @@ impl Workspace {
         let selected = self.page() == page;
         let count = match (page, self.data.total_unread()) {
             (Page::Messages, unread) if unread > 0 => badge_count_label(unread, 999),
+            (Page::Tasks, _) => self.overdue_tasks(),
             _ => String::new(),
         };
         let row = Self::source_row(entry.id, entry.hint.clone(), Some(selected), self.go_to(page, cx), window, cx);

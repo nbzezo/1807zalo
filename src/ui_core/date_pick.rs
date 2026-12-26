@@ -174,3 +174,99 @@ pub fn span_pair(start: NaiveDateTime, end: NaiveDateTime, today: NaiveDate) -> 
     let length = span_text((end - start).num_minutes());
     format!("{} · {} → {end_text} · {length}", day_word(start.date(), today), start.format("%H:%M"))
 }
+
+/// What a date popover edits: the field it belongs to, the month on show and the time box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DateDraft {
+    /// The field as this draft last knew it.
+    pub source: String,
+    /// First day of the month on show.
+    pub month: NaiveDate,
+    /// The time box, which also takes "mai 9h".
+    pub time: String,
+}
+
+impl DateDraft {
+    /// The draft of a field with `text`.
+    pub fn of(text: &str, today: NaiveDate) -> Self {
+        let moment = parse_field(text);
+        Self {
+            source: text.to_owned(),
+            month: month_start(moment.map_or(today, |moment| moment.date())),
+            time: moment.map(|moment| moment.format("%H:%M").to_string()).unwrap_or_default(),
+        }
+    }
+
+    pub fn moment(&self) -> Option<NaiveDateTime> {
+        parse_field(&self.source)
+    }
+
+    pub fn day(&self) -> Option<NaiveDate> {
+        self.moment().map(|moment| moment.date())
+    }
+
+    fn kept_time(&self) -> NaiveTime {
+        self.moment().map_or_else(default_time, |moment| moment.time())
+    }
+
+    /// `date` at the time the field has.
+    pub fn at_kept_time(&self, date: NaiveDate) -> NaiveDateTime {
+        date.and_time(self.kept_time())
+    }
+
+    /// `date` at the time in the box, or at the time the field has when that is unreadable.
+    pub fn at_typed_time(&self, date: NaiveDate) -> NaiveDateTime {
+        date.and_time(parse_time(&self.time).unwrap_or_else(|| self.kept_time()))
+    }
+
+    /// Show the month after or before.
+    pub fn turn_month(&mut self, forward: bool) {
+        self.month = shift_month(self.month, if forward { 1 } else { -1 }).unwrap_or(self.month);
+    }
+
+    /// `moment` was picked; `None` empties the field. Gives back the new field.
+    pub fn pick(&mut self, moment: Option<NaiveDateTime>) -> String {
+        self.time = moment.map(|moment| moment.format("%H:%M").to_string()).unwrap_or_default();
+        self.keep(moment)
+    }
+
+    fn keep(&mut self, moment: Option<NaiveDateTime>) -> String {
+        if let Some(moment) = moment {
+            self.month = month_start(moment.date());
+        }
+        self.source = moment.map(format_field).unwrap_or_default();
+        self.source.clone()
+    }
+
+    /// The time box was changed to `text`. Gives back the new field when that means a moment.
+    pub fn type_time(&mut self, text: String, today: NaiveDate) -> Option<String> {
+        self.time = text;
+        let moment = self.typed(today)?;
+        Some(self.keep(Some(moment)))
+    }
+
+    /// The moment the time box means.
+    fn typed(&self, today: NaiveDate) -> Option<NaiveDateTime> {
+        if self.time.trim().is_empty() {
+            return None;
+        }
+        if let Some(time) = parse_time(&self.time) {
+            return Some(self.day().unwrap_or(today).and_time(time));
+        }
+        let parsed = super::task_quick_add::parse(&self.time, today, &[]);
+        if parsed.title.is_empty() {
+            parsed.due(today, self.kept_time())
+        } else {
+            None
+        }
+    }
+
+    /// The line under the time box.
+    pub fn time_hint(&self, today: NaiveDate) -> &'static str {
+        if self.typed(today).is_none() && !self.time.trim().is_empty() {
+            "Chưa hiểu. Gõ được: mai 9h, 20/12 17:00"
+        } else {
+            "Gõ được: mai 9h, 20/12 17:00"
+        }
+    }
+}

@@ -160,37 +160,37 @@ impl NoteBlock {
     }
 }
 
-/// The plain body the blocks stand for: every block but to-dos, one Markdown line each.
-pub fn to_body(blocks: &[NoteBlock]) -> String {
-    let numbers = numbering(blocks);
-    let mut lines: Vec<String> = Vec::new();
-    for (block, number) in blocks.iter().zip(numbers) {
-        let text = block.text.as_str();
-        match block.kind {
-            BlockKind::Todo => {}
-            BlockKind::Text => lines.push(text.to_owned()),
-            BlockKind::Heading1 => lines.push(format!("# {text}")),
-            BlockKind::Heading2 => lines.push(format!("## {text}")),
-            BlockKind::Heading3 => lines.push(format!("### {text}")),
-            BlockKind::Bullet => lines.push(format!("- {text}")),
-            BlockKind::Numbered => lines.push(format!("{}. {text}", number.unwrap_or(1))),
-            BlockKind::Quote => lines.extend(text.split('\n').map(|line| format!("> {line}"))),
-            BlockKind::Callout => lines.extend(text.split('\n').map(|line| format!("!> {line}"))),
-            BlockKind::Code => {
-                lines.push("```".to_owned());
-                lines.push(text.to_owned());
-                lines.push("```".to_owned());
+/// The lines of the plain body `block` stands for; none for a to-do. `number` is its place in a
+/// numbered list.
+fn body_lines(block: &NoteBlock, number: Option<usize>) -> Vec<String> {
+    let text = block.text.as_str();
+    let prefixed = |prefix: &str| text.split('\n').map(|line| format!("{prefix}{line}")).collect();
+    match block.kind {
+        BlockKind::Todo => Vec::new(),
+        BlockKind::Text => prefixed(""),
+        BlockKind::Heading1 => vec![format!("# {text}")],
+        BlockKind::Heading2 => vec![format!("## {text}")],
+        BlockKind::Heading3 => vec![format!("### {text}")],
+        BlockKind::Bullet => vec![format!("- {text}")],
+        BlockKind::Numbered => vec![format!("{}. {text}", number.unwrap_or(1))],
+        BlockKind::Quote => prefixed("> "),
+        BlockKind::Callout => prefixed("!> "),
+        BlockKind::Code => vec!["```".to_owned(), text.to_owned(), "```".to_owned()],
+        BlockKind::Divider => vec!["---".to_owned()],
+        BlockKind::Image => vec![if text.trim().is_empty() { "[Ảnh]".to_owned() } else { format!("[Ảnh] {text}") }],
+        BlockKind::Message => {
+            let mut lines: Vec<String> = prefixed("> ");
+            if let Some(name) = block.source.as_ref().map(|source| source.display_name.trim()).filter(|name| !name.is_empty()) {
+                lines.push(format!("> — {name}"));
             }
-            BlockKind::Divider => lines.push("---".to_owned()),
-            BlockKind::Image => lines.push(if text.trim().is_empty() { "[Ảnh]".to_owned() } else { format!("[Ảnh] {text}") }),
-            BlockKind::Message => {
-                lines.extend(text.split('\n').map(|line| format!("> {line}")));
-                if let Some(name) = block.source.as_ref().map(|source| source.display_name.trim()).filter(|name| !name.is_empty()) {
-                    lines.push(format!("> — {name}"));
-                }
-            }
+            lines
         }
     }
+}
+
+/// The plain body the blocks stand for: every block but to-dos, one Markdown line each.
+pub fn to_body(blocks: &[NoteBlock]) -> String {
+    let lines: Vec<String> = blocks.iter().zip(numbering(blocks)).flat_map(|(block, number)| body_lines(block, number)).collect();
     lines.join("\n")
 }
 
@@ -312,28 +312,56 @@ pub fn paste_blocks(text: &str) -> Vec<NoteBlock> {
 
 /// Blocks that agree with `body` and `checklist`. Kept as they are when they still produce
 /// both; when only the checklist changed item for item (ticked on a card or a sticky), its
-/// items are copied into the to-do blocks in order; otherwise rebuilt with [`from_legacy`].
+/// items are copied into the to-do blocks in order. When the body changed too, the blocks before
+/// and after the change stay; what is left is rebuilt with [`from_legacy`].
 pub fn reconcile(blocks: &[NoteBlock], body: &str, items: &[ChecklistItem]) -> Vec<NoteBlock> {
-    if blocks.is_empty() {
+    let derived = checklist(blocks);
+    if blocks.is_empty() || derived.len() != items.len() {
         return from_legacy(body, items);
     }
-    let derived = checklist(blocks);
-    if to_body(blocks) == body {
-        if derived == items {
-            return blocks.to_vec();
-        }
-        if derived.len() == items.len() {
-            let mut next = items.iter();
-            return blocks
-                .iter()
-                .map(|block| match (block.kind == BlockKind::Todo).then(|| next.next()).flatten() {
-                    Some(item) => NoteBlock { checked: item.checked, ..NoteBlock::new(BlockKind::Todo, item.text.clone()) },
-                    None => block.clone(),
-                })
-                .collect();
+    let mut blocks = blocks.to_vec();
+    if derived != items {
+        for (block, item) in blocks.iter_mut().filter(|block| block.kind == BlockKind::Todo).zip(items) {
+            block.checked = item.checked;
+            block.text.clone_from(&item.text);
         }
     }
-    from_legacy(body, items)
+    if to_body(&blocks) == body {
+        return blocks;
+    }
+    around_change(&blocks, body).unwrap_or_else(|| from_legacy(body, items))
+}
+
+/// `blocks` with the ones whose lines changed in `body` rebuilt; `None` when no other block but
+/// to-dos is left of them.
+fn around_change(blocks: &[NoteBlock], body: &str) -> Option<Vec<NoteBlock>> {
+    let lines: Vec<&str> = body.split('\n').collect();
+    let texts: Vec<Vec<String>> = blocks
+        .iter()
+        .zip(numbering(blocks))
+        .map(|(block, number)| body_lines(block, number).iter().flat_map(|line| line.split('\n')).map(str::to_owned).collect())
+        .collect();
+    let (mut head, mut start) = (0, 0);
+    while head < blocks.len() && lines[start..].len() >= texts[head].len() && lines[start..][..texts[head].len()] == texts[head][..] {
+        start += texts[head].len();
+        head += 1;
+    }
+    let (mut tail, mut end) = (blocks.len(), lines.len());
+    while tail > head && end - start >= texts[tail - 1].len() && lines[end - texts[tail - 1].len()..end] == texts[tail - 1][..] {
+        end -= texts[tail - 1].len();
+        tail -= 1;
+    }
+    let is_todo = |block: &&NoteBlock| block.kind == BlockKind::Todo;
+    if blocks[..head].iter().chain(&blocks[tail..]).all(|block| is_todo(&block)) {
+        return None;
+    }
+    let mut merged = blocks[..head].to_vec();
+    if start < end {
+        merged.extend(from_legacy(&lines[start..end].join("\n"), &[]));
+    }
+    merged.extend(blocks[head..tail].iter().filter(is_todo).cloned());
+    merged.extend_from_slice(&blocks[tail..]);
+    (to_body(&merged) == body).then_some(merged)
 }
 
 /// The number shown before each numbered block (counting restarts after any other block).

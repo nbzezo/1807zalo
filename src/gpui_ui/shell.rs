@@ -18,8 +18,9 @@ use super::files::FileAsk;
 use super::files::Files;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
-    CopySelection, Lock, NextThread, NextUnread, OpenPage, PasteFiles, PreviousThread, PreviousUnread, SearchChat,
-    ShowPrivacy, TakeScreenshot, ToggleQuickSwitch, ToggleShortcutSheet,
+    CopySelection, DuplicateTask, FindOnPage, Lock, NewOnPage, NextThread, NextUnread, OpenPage, PasteFiles,
+    PreviousThread, PreviousUnread, QuickNote, Quit, SaveOnPage, SearchChat, ShowPrivacy, TakeScreenshot,
+    ToggleQuickSwitch, ToggleShortcutSheet, ToggleTaskCapture,
 };
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
@@ -38,6 +39,8 @@ use super::views::login::{LoginEvent, LoginView};
 use super::views::logout;
 use super::views::message_ops::MessageAsk;
 use super::views::message_windows::{HistoryWindow, ReactorWindow, WindowClosed};
+use super::views::notes_files::files_too_late;
+use super::views::notes_page::{store_drafts, FILES_FIRST, MESSAGE_FIRST, OTHERS_UNSAVED};
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::photo_viewer::{PhotoViewer, ViewerClosed};
@@ -48,6 +51,7 @@ use super::views::saved_window::SavedWindow;
 use super::views::schedule_window::ScheduleWindow;
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
+use super::views::tasks_capture::{CaptureClosed, TaskCapture};
 use super::views::thread_removal::{RemovalAsk, RemovalWindow, ThreadAsk};
 use super::views::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
 use super::{fonts, main_window, pictures, shortcut_sheet};
@@ -66,6 +70,7 @@ use crate::app_core::model::downloads::Told;
 use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::imports;
 use crate::app_core::model::lock::{LockModel, LockTask};
+use crate::app_core::model::notes::Notes;
 use crate::app_core::model::other_accounts::OtherAccounts;
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
@@ -77,6 +82,7 @@ use crate::chat::PhoneLookupResult;
 use crate::event_budget::EVENT_BUDGET;
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
+use crate::task_editor::TaskRecovery;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::document_viewer::{Document, DocumentView};
 use crate::ui_core::map_viewer::is_large;
@@ -119,6 +125,10 @@ pub struct Shell {
     expired: Option<String>,
     /// Sticker packs of the last screen, for the next one.
     stickers: Option<Stickers>,
+    /// Unsaved tasks of the accounts shown before.
+    task_drafts: TaskRecovery,
+    /// The same with its notes, of which some may still be on their way to the store.
+    notes: Option<Notes>,
     /// Shown while nobody is signed in.
     login: Option<Entity<LoginView>>,
     lock: Entity<LockView>,
@@ -131,6 +141,7 @@ pub struct Shell {
     /// What Esc closes, and the order it is drawn in.
     overlays: OverlayStack,
     quick_switch: Option<Entity<QuickSwitch>>,
+    task_capture: Option<Entity<TaskCapture>>,
     hidden_pin: Option<Entity<HiddenPin>>,
     lock_setup: Option<Entity<PasscodeForm>>,
     settings_window: Option<Entity<SettingsWindow>>,
@@ -213,6 +224,8 @@ impl Shell {
             early_list: None,
             expired,
             stickers: None,
+            task_drafts: TaskRecovery::default(),
+            notes: None,
             login: None,
             lock,
             has_accounts,
@@ -220,6 +233,7 @@ impl Shell {
             held: Vec::new(),
             overlays: OverlayStack::default(),
             quick_switch: None,
+            task_capture: None,
             hidden_pin: None,
             lock_setup: None,
             settings_window: None,
@@ -313,10 +327,18 @@ impl Shell {
             WorkspaceEvent::SyncSettings => shell.open_settings_at(SettingsTab::Sync, window, cx),
             WorkspaceEvent::AccountMenu => shell.toggle_account_menu(window, cx),
             WorkspaceEvent::LookUp { ask } => shell.look_up_phone(*ask, window, cx),
+            WorkspaceEvent::CaptureTask => shell.toggle_task_capture(&ToggleTaskCapture, window, cx),
+            WorkspaceEvent::TaskMade { text, account, id, revision } => {
+                let undo = ToastAction::DeleteTask { account: account.clone(), id: *id, revision: *revision };
+                shell.toast_with(text.clone(), ToastKind::Info, Some(undo), cx);
+            }
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(text.clone(), ToastKind::Warning, cx),
             WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
+            WorkspaceEvent::Offered { text, kind, action } => {
+                shell.toast_with(text.clone(), *kind, Some(action.clone()), cx);
+            }
             WorkspaceEvent::ManageLabels { create } => shell.manage_labels(*create, window, cx),
             WorkspaceEvent::ManageFolders => shell.manage_folders(window, cx),
             WorkspaceEvent::AskFolder => shell.ask_folder(window, cx),
@@ -336,6 +358,13 @@ impl Shell {
         if let Some(stickers) = self.stickers.take() {
             workspace.update(cx, |workspace, _| workspace.keep_stickers(stickers));
         }
+        let drafts = std::mem::take(&mut self.task_drafts);
+        workspace.update(cx, |workspace, _| workspace.keep_task_recovery(drafts));
+        if let Some(notes) = self.notes.take() {
+            workspace.update(cx, |workspace, cx| workspace.keep_notes(notes, cx));
+        }
+        let locked = self.is_locked(cx);
+        workspace.update(cx, |workspace, _| workspace.set_notes_locked(locked));
         if let Some(tx) = WORKER_TX.get().filter(|_| !stored_only) {
             // Sends that a closed app left behind.
             let origin = AccountStamp::new(workspace.read(cx).account().uin.clone(), account_epoch());
@@ -368,6 +397,8 @@ impl Shell {
             view.free_previews(cx);
         });
         self.stickers = Some(workspace.update(cx, |view, _| view.take_stickers()));
+        self.task_drafts = workspace.update(cx, |view, cx| view.take_task_recovery(cx));
+        self.notes = Some(workspace.update(cx, |view, cx| view.take_notes(cx)));
         workspace.update(cx, |view, cx| Some((view.account().uin.clone(), view.put_drafts_aside(cx)?)))
     }
 
@@ -445,6 +476,13 @@ impl Shell {
                 let ask = FileAsk::Save { url, file_name };
                 self.files.update(cx, |files, cx| files.ask(ask, active_stamp(), cx));
             }
+            ToastAction::DeleteTask { account, id, revision } => {
+                self.on_workspace(cx, |view, cx| view.undo_task_create(&account, id, revision, cx));
+            }
+            ToastAction::UndoNote { before, after_revision } => {
+                self.on_workspace(cx, |view, cx| view.undo_note(*before, after_revision, cx));
+            }
+            ToastAction::SaveNote => self.on_workspace(cx, |view, cx| view.save_note_now(true, cx)),
         }
     }
 
@@ -507,9 +545,112 @@ impl Shell {
         while events.drain(EVENT_BUDGET, |event| self.on_event(event, window, cx)) {}
     }
 
+    /// Whether the open note is stored. Otherwise does `then` once it is, unless that fails, which
+    /// the user is told.
+    fn note_is_stored(
+        &self,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(workspace) = &self.workspace {
+            workspace.update(cx, |view, cx| view.take_marked_text(cx));
+        }
+        let Some(workspace) = self.workspace.as_ref().filter(|view| view.read(cx).note_waits()) else { return true };
+        let then = Self::later(then, window, cx);
+        workspace.update(cx, |view, cx| view.after_saving_note(Box::new(move |_, cx| then(cx)), cx));
+        false
+    }
+
+    /// `then` for when the main screen, which is being changed, is free again.
+    fn later(
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl FnOnce(&mut App) + 'static {
+        let (shell, window) = (cx.weak_entity(), window.window_handle());
+        move |cx| {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| then(shell, window, cx));
+                });
+            });
+        }
+    }
+
+    /// Whether nothing of the notes and tasks would be lost if the app ended now. Otherwise does `then` once
+    /// that is so.
+    pub(super) fn may_quit(
+        &mut self,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.tasks_let_quit(cx) {
+            return false;
+        }
+        let Some(workspace) = &self.workspace else { return self.kept_notes_may_go(then, window, cx) };
+        workspace.update(cx, |view, cx| view.take_marked_text(cx));
+        if !workspace.read(cx).notes_hold_app() {
+            return true;
+        }
+        let then = Self::later(then, window, cx);
+        workspace.update(cx, |view, cx| view.before_quitting(Box::new(move |_, cx| then(cx)), cx));
+        false
+    }
+
+    /// The same on the login screen, for what the accounts before left.
+    fn kept_notes_may_go(
+        &mut self,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(notes) = &mut self.notes else { return true };
+        notes.settle_saves();
+        let first = [(notes.import_recovery.has_pending(), MESSAGE_FIRST), (notes.editor.picking.is_some(), FILES_FIRST)];
+        if let Some((_, text)) = first.into_iter().find(|(holds, _)| *holds) {
+            self.toast(text, ToastKind::Info, cx);
+            return false;
+        }
+        let left = store_drafts(notes, None);
+        if left.is_empty() {
+            return true;
+        }
+        let then = Self::later(then, window, cx);
+        let left = cx.background_spawn(async move { left.into_iter().for_each(|answer| _ = answer.recv()) });
+        cx.spawn(async move |shell, cx| {
+            left.await;
+            let _ = shell.update(cx, |shell, cx| {
+                let Some(notes) = &mut shell.notes else { return };
+                notes.settle_saves();
+                if notes.unsaved_accounts().is_empty() {
+                    then(cx);
+                } else {
+                    shell.toast(OTHERS_UNSAVED, ToastKind::Error, cx);
+                }
+            });
+        })
+        .detach();
+        false
+    }
+
+    /// "Thoát" of the tray. Returns whether the app may end now.
+    pub(super) fn quits_now(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let quits = self.may_quit(|shell, window, cx| shell.on_quit(&Quit, window, cx), window, cx);
+        if !quits {
+            self.show_task_question(window, cx);
+        }
+        quits
+    }
+
     fn open_account(&mut self, uin: String, window: &mut Window, cx: &mut Context<Self>) {
+        let again = uin.clone();
+        if !self.note_is_stored(move |shell, window, cx| shell.open_account(again, window, cx), window, cx) {
+            return;
+        }
         self.take_waiting_events(window, cx);
-        if self.switching {
+        if self.switching || !self.may_leave_task(false, cx) {
             return;
         }
         if let Some(settings) = &self.settings_window {
@@ -595,8 +736,14 @@ impl Shell {
 
     /// Show the login screen for one more account. The current one stays signed in on this device.
     fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.note_is_stored(Self::add_account, window, cx) {
+            return;
+        }
         self.take_waiting_events(window, cx);
         let Some(uin) = self.account(cx).map(str::to_owned).filter(|_| !self.switching) else { return };
+        if !self.may_leave_task(false, cx) {
+            return self.close_overlays(window, cx);
+        }
         if let Err(error) = save_current_account_snapshot(&uin) {
             return self.toast(format!("⚠️ Không lưu được phiên hiện tại: {error}"), ToastKind::Error, cx);
         }
@@ -618,12 +765,18 @@ impl Shell {
 
     fn ask_to_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay(Overlay::Settings, window, cx);
+        if !self.may_leave_task(false, cx) {
+            return;
+        }
         self.overlays.open(Overlay::LogoutConfirm);
         cx.notify();
     }
 
     /// The worker answers with [`GuiEvent::LoggedOut`], which shows the login screen.
     fn log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.note_is_stored(Self::log_out, window, cx) {
+            return self.close_overlay(Overlay::LogoutConfirm, window, cx);
+        }
         self.take_waiting_events(window, cx);
         self.close_overlay(Overlay::LogoutConfirm, window, cx);
         if let Some(uin) = self.account(cx) {
@@ -646,7 +799,9 @@ impl Shell {
         }
         if let Some(workspace) = self.workspace.clone() {
             self.close_overlays(window, cx);
+            self.task_drafts = workspace.update(cx, |workspace, cx| workspace.take_task_recovery(cx));
             let list = workspace.update(cx, |workspace, cx| workspace.take_list(cx));
+            self.notes = Some(workspace.update(cx, |workspace, cx| workspace.take_notes(cx)));
             self.settings.update(cx, |settings, _| {
                 settings.save_account_preferences(&list.account.uin);
                 settings.save();
@@ -762,6 +917,13 @@ impl Shell {
             | GuiEvent::ComposerStickerSuggestions { .. }) => {
                 self.on_loaded(cx, |view, cx| view.stickers_came(event, cx));
             }
+            event @ (GuiEvent::PersonalTask { .. }
+            | GuiEvent::NotePreviewsLoaded { task: true, .. }
+            | GuiEvent::NoteImageLoaded { task: true, .. }
+            | GuiEvent::NoteFileResolved { task: true, .. }
+            | GuiEvent::NoteAttachmentsPicked { task: true, .. }) => {
+                self.on_loaded(cx, |view, cx| view.tasks_came(event, cx));
+            }
             event @ (GuiEvent::SocialProfileLoaded(..)
             | GuiEvent::SocialAvatarsLoaded(..)
             | GuiEvent::SocialTimelineLoaded(..)) => self.on_loaded(cx, |view, cx| view.feed_came(event, cx)),
@@ -876,6 +1038,11 @@ impl Shell {
             #[cfg(windows)]
             GuiEvent::SettingsSaveFailed => self.show_error("Không thể lưu cài đặt.", cx),
             event => {
+                let event = match self.notes.as_mut().filter(|_| self.workspace.is_none()) {
+                    Some(notes) => files_too_late(notes, event),
+                    None => Some(event),
+                };
+                let Some(event) = event else { return };
                 if let (GuiEvent::FriendStatusChecked { origin, user_id, status, is_oa: false, .. }, Some(phone)) =
                     (&event, &self.phone)
                 {
@@ -920,6 +1087,31 @@ impl Shell {
         close_to_tray
     }
 
+    /// The close button of the window.
+    fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closes_now(window, cx) {
+            let close_to_tray = self.lock_before_hiding(window, cx);
+            main_window::close(close_to_tray, window, cx);
+        }
+    }
+
+    /// Whether the window can close or hide now. Closing it for good waits for the notes.
+    pub(super) fn closes_now(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        main_window::hides_to_tray(self.settings.read(cx).close_to_tray, cx)
+            || self.may_quit(Self::close_window, window, cx)
+            || {
+                self.show_task_question(window, cx);
+                false
+            }
+    }
+
+    /// What is open above the page would hide its question.
+    fn show_task_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).asks_about_tasks()) {
+            self.close_overlays(window, cx);
+        }
+    }
+
     fn on_lock(&mut self, _: &Lock, window: &mut Window, cx: &mut Context<Self>) {
         self.close_lock(window, cx);
     }
@@ -946,6 +1138,9 @@ impl Shell {
     fn unlocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.show_held_toasts(cx);
+        if let Some(workspace) = &self.workspace {
+            workspace.update(cx, |workspace, _| workspace.set_notes_locked(false));
+        }
         cx.notify();
     }
 
@@ -979,7 +1174,7 @@ impl Shell {
     }
 
     /// A dialog waits for a PIN, a passcode or an answer.
-    fn is_asking(&self) -> bool {
+    fn is_asking(&self, cx: &App) -> bool {
         let questions = [
             Overlay::LogoutConfirm,
             Overlay::WipeConfirm,
@@ -987,7 +1182,8 @@ impl Shell {
             Overlay::LeaveGroupConfirm,
             Overlay::GroupInvite,
         ];
-        self.hidden_pin.is_some()
+        self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).asks_about_tasks())
+            || self.hidden_pin.is_some()
             || self.lock_setup.is_some()
             || self.folder.is_some()
             || self.label_window.is_some()
@@ -1031,8 +1227,27 @@ impl Shell {
                 cx.notify();
             }
             AccountMenuEvent::LogOut => self.ask_to_log_out(window, cx),
-            AccountMenuEvent::Quit => main_window::quit(cx),
+            AccountMenuEvent::Quit => self.on_quit(&Quit, window, cx),
         }
+    }
+
+    /// Whether the open task can be left, or the user is asked about it.
+    fn may_leave_task(&self, exiting: bool, cx: &mut Context<Self>) -> bool {
+        let workspace = self.workspace.clone();
+        workspace.is_none_or(|view| view.update(cx, |view, cx| view.may_leave_task(exiting, cx)))
+    }
+
+    /// Whether no unsaved task keeps the app open. Otherwise the user is told or asked.
+    fn tasks_let_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.may_leave_task(true, cx) {
+            return false;
+        }
+        let pending = self.task_drafts.has_pending();
+        if pending {
+            let told = "Còn bản nháp công việc. Đăng nhập đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.";
+            self.toast(told, ToastKind::Info, cx);
+        }
+        !pending
     }
 
     pub fn other_accounts(&self) -> &Entity<OtherAccounts> {
@@ -1090,6 +1305,8 @@ impl Shell {
         };
         self.close_overlays(window, cx);
         self.stickers = Some(old.update(cx, |view, _| view.take_stickers()));
+        self.task_drafts = old.update(cx, |view, cx| view.take_task_recovery(cx));
+        self.notes = Some(old.update(cx, |view, cx| view.take_notes(cx)));
         let (list, split) = old.update(cx, |view, _| view.emptied());
         self.show_workspace(list.account.clone(), window, cx);
         self.load_list(Box::new(list), window, cx);
@@ -1339,7 +1556,7 @@ impl Shell {
         if let Some(found) = dialog.read(cx).model().found.clone() {
             self.on_loaded(cx, |view, cx| view.phone_found(&found, cx));
         }
-        if !self.is_locked(cx) && !self.is_asking() {
+        if !self.is_locked(cx) && !self.is_asking(cx) {
             self.overlays.open(Overlay::PhoneLookup);
             self.show_looking_up(true, cx);
         }
@@ -1355,7 +1572,7 @@ impl Shell {
         if self.quick_switch.is_some() {
             return self.close_overlay(Overlay::QuickSwitch, window, cx);
         }
-        if self.is_asking() {
+        if self.is_asking(cx) {
             return;
         }
         self.overlays.close(Overlay::ShortcutSheet);
@@ -1370,6 +1587,30 @@ impl Shell {
         self.quick_switch = Some(switch);
         self.overlays.open(Overlay::QuickSwitch);
         cx.notify();
+    }
+
+    /// Open or close the box that adds a task from anywhere.
+    fn toggle_task_capture(&mut self, _: &ToggleTaskCapture, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        if self.task_capture.is_some() {
+            return self.close_overlay(Overlay::TaskCapture, window, cx);
+        }
+        if self.is_asking(cx) || !workspace.update(cx, |view, cx| view.start_capture(cx)) {
+            return;
+        }
+        let capture = cx.new(|cx| TaskCapture::new(workspace, window, cx));
+        cx.subscribe_in(&capture, window, |shell, _, _: &CaptureClosed, window, cx| {
+            shell.close_overlay(Overlay::TaskCapture, window, cx);
+        })
+        .detach();
+        self.task_capture = Some(capture);
+        self.overlays.open(Overlay::TaskCapture);
+        cx.notify();
+    }
+
+    /// The box of Ctrl+J while it is open.
+    pub fn task_capture(&self) -> Option<&Entity<TaskCapture>> {
+        self.task_capture.as_ref()
     }
 
     fn ask_pin(&mut self, id: String, reason: PinFor, window: &mut Window, cx: &mut Context<Self>) {
@@ -1441,7 +1682,7 @@ impl Shell {
     }
 
     fn show_privacy(&mut self, _: &ShowPrivacy, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_asking() {
+        if self.is_asking(cx) {
             return;
         }
         self.overlays.close(Overlay::ShortcutSheet);
@@ -1652,6 +1893,10 @@ impl Shell {
         let mut before = None;
         let held_focus = match overlay {
             Overlay::QuickSwitch => self.quick_switch.take().is_some(),
+            Overlay::TaskCapture => {
+                self.on_loaded(cx, |view, cx| view.end_capture(cx));
+                self.task_capture.take().is_some()
+            }
             Overlay::HiddenPin => self.hidden_pin.take().is_some(),
             Overlay::LockSetup => self.lock_setup.take().is_some(),
             Overlay::ProfileMenu => self.account_menu.take().is_some(),
@@ -1751,15 +1996,33 @@ impl Shell {
         }
     }
 
+    /// A key of the Tasks page; any other page lets it through.
+    fn task_action(
+        &self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Workspace, &mut Context<Workspace>) -> bool,
+    ) {
+        let mut taken = false;
+        if self.overlays.is_empty() {
+            self.on_workspace(cx, |workspace, cx| taken = act(workspace, cx));
+        }
+        if !taken {
+            cx.propagate();
+        }
+    }
+
     fn search_chat(&mut self, _: &SearchChat, window: &mut Window, cx: &mut Context<Self>) {
-        if self.quick_switch.is_none() && !self.is_asking() && self.settings_window.is_none() {
+        if self.quick_switch.is_none() && !self.is_asking(cx) && self.settings_window.is_none() {
             self.on_workspace(cx, |workspace, cx| workspace.toggle_chat_search(window, cx));
         }
     }
 
     /// Whether nothing lies over the main screen.
     fn allows_pages(&self, cx: &App) -> bool {
-        let covered = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).info_covers_chat(cx));
+        let covered = self.workspace.as_ref().is_some_and(|workspace| {
+            let workspace = workspace.read(cx);
+            workspace.info_covers_chat(cx) || workspace.asks_about_tasks()
+        });
         self.overlays.allow_pages() && !covered
     }
 
@@ -1777,6 +2040,15 @@ impl Shell {
         let held = event.keystroke.modifiers;
         let escape = event.keystroke.key == "escape" && !held.control && !held.platform;
         if !escape {
+            if self.overlays.is_empty() && self.focus.is_focused(window) {
+                let mut taken = false;
+                let (key, control) = (event.keystroke.key.as_str(), held.secondary(cx));
+                let plain = !held.alt && !held.shift;
+                self.on_workspace(cx, |workspace, cx| taken = plain && workspace.task_key(key, control, cx));
+                if taken {
+                    cx.stop_propagation();
+                }
+            }
             return;
         }
         self.on_workspace(cx, |workspace, cx| workspace.deselect_text(cx));
@@ -1785,7 +2057,9 @@ impl Shell {
             self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
-                if workspace.escape_info(cx)
+                if workspace.escape_notes(cx)
+                    || workspace.escape_tasks(window, cx)
+                    || workspace.escape_info(cx)
                     || workspace.close_map(window, cx)
                     || workspace.escape_floats(cx)
                     || workspace.escape_picking(cx)
@@ -1839,6 +2113,7 @@ impl Shell {
             Overlay::ImageViewer => self.photo_viewer.clone().map(IntoElement::into_any_element),
             Overlay::DocViewer => self.document_viewer.clone().map(IntoElement::into_any_element),
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
+            Overlay::TaskCapture => self.task_capture.clone().map(IntoElement::into_any_element),
             Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),
             Overlay::LockSetup => self.lock_setup.clone().map(IntoElement::into_any_element),
@@ -1879,8 +2154,30 @@ impl Shell {
     }
 
     fn step(&self, direction: Direction, unread_only: bool, cx: &mut Context<Self>) {
-        if self.quick_switch.is_none() && !self.is_asking() && self.settings_window.is_none() {
+        let note = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).note_has_keys());
+        if self.quick_switch.is_none() && !self.is_asking(cx) && self.settings_window.is_none() && !note {
             self.on_workspace(cx, |workspace, cx| workspace.step(direction, unread_only, cx));
+        }
+    }
+
+    /// Hand keys to the page on screen, or on to whatever else wants them.
+    fn on_page_keys(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        keys: impl FnOnce(&mut Workspace, &Window, &mut Context<Workspace>) -> bool,
+    ) {
+        let mut taken = false;
+        self.on_page(cx, |workspace, cx| taken = keys(workspace, window, cx));
+        if !taken {
+            cx.propagate();
+        }
+    }
+
+    /// Quit, once the notes are stored.
+    fn on_quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quits_now(window, cx) {
+            main_window::quit(cx);
         }
     }
 
@@ -1939,7 +2236,11 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locked = self.is_locked(cx);
         let signed_in = self.login.is_none() && self.workspace.is_some();
-        self.toasts.update(cx, |toasts, _| toasts.signed_in = signed_in);
+        let from_below = self.workspace.as_ref().is_some_and(|view| view.read(cx).toasts_from_below());
+        self.toasts.update(cx, |toasts, _| {
+            toasts.signed_in = signed_in;
+            toasts.from_below = signed_in && from_below;
+        });
         let screen = match &self.login {
             _ if locked => self.lock.clone().into_any_element(),
             Some(login) => login.clone().into_any_element(),
@@ -1960,10 +2261,7 @@ impl Render for Shell {
                 let show: ClickHandler = Rc::new(cx.listener(|shell, _, window, cx| shell.show_history(window, cx)));
                 show
             }),
-            on_close: Rc::new(cx.listener(|shell, _, window, cx| {
-                let close_to_tray = shell.lock_before_hiding(window, cx);
-                main_window::close(close_to_tray, window, cx);
-            })),
+            on_close: Rc::new(cx.listener(|shell, _, window, cx| shell.close_window(window, cx))),
         };
         let overlays = self.overlays.order().iter().filter_map(|overlay| self.overlay(*overlay, window, cx));
         div()
@@ -1972,6 +2270,8 @@ impl Render for Shell {
             .on_action(cx.listener(Self::show_privacy))
             .on_action(cx.listener(Self::toggle_quick_switch))
             .on_action(cx.listener(Self::on_lock))
+            .on_action(cx.listener(Self::toggle_task_capture))
+            .on_action(cx.listener(|shell, _: &DuplicateTask, _, cx| shell.task_action(cx, Workspace::copy_task_key)))
             .on_action(cx.listener(|shell, _: &PreviousThread, _, cx| shell.step(Direction::Prev, false, cx)))
             .on_action(cx.listener(|shell, _: &NextThread, _, cx| shell.step(Direction::Next, false, cx)))
             .on_action(cx.listener(|shell, _: &PreviousUnread, _, cx| shell.step(Direction::Prev, true, cx)))
@@ -1979,8 +2279,23 @@ impl Render for Shell {
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::search_chat))
             .on_action(cx.listener(|shell, _: &PasteFiles, _, cx| {
-                shell.on_page(cx, |page, cx| page.paste_files(PastedBy::Page, cx))
+                shell.on_page(cx, |page, cx| {
+                    if !page.paste_into_note(cx) && !page.paste_into_task(cx) {
+                        page.paste_files(PastedBy::Page, cx);
+                    }
+                })
             }))
+            .on_action(cx.listener(|shell, _: &NewOnPage, window, cx| {
+                shell.on_page_keys(window, cx, |page, window, cx| page.new_on_page(window, cx) || page.new_task_key(cx));
+            }))
+            .on_action(cx.listener(|shell, _: &FindOnPage, window, cx| {
+                shell.on_page_keys(window, cx, |page, _, cx| page.find_on_page(cx));
+            }))
+            .on_action(cx.listener(|shell, _: &SaveOnPage, window, cx| {
+                shell.on_page_keys(window, cx, |page, _, cx| page.save_on_page(cx) || page.save_task_key(cx));
+            }))
+            .on_action(cx.listener(|shell, _: &QuickNote, _, cx| shell.on_page(cx, Workspace::quick_note)))
+            .on_action(cx.listener(Self::on_quit))
             .on_action(cx.listener(|shell, _: &TakeScreenshot, _, cx| shell.on_page(cx, Workspace::take_screenshot)))
             .on_action(cx.listener(Self::open_page))
             .capture_key_down(cx.listener(|shell, _, _, cx| shell.lock.update(cx, |lock, cx| lock.note_activity(cx))))

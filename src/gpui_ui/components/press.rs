@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ClickEvent, Div, ElementId, InteractiveElement, MouseButton, ParentElement, Pixels, Point, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window,
+    div, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::tooltip;
@@ -25,6 +25,12 @@ pub(in crate::gpui_ui) fn is_drag(moved: Point<Pixels>, window: &Window) -> bool
 
 /// Strength of a control inside a disabled block.
 const DISABLED_OPACITY: f32 = 0.5;
+
+/// `part` of a page, faded and out of reach of the pointer unless `enabled`.
+pub(in crate::gpui_ui) fn usable(part: impl IntoElement, enabled: bool) -> Div {
+    let cover = (!enabled).then(|| div().absolute().inset_0().occlude());
+    div().relative().h_full().when(!enabled, |el| el.opacity(DISABLED_OPACITY)).child(part).children(cover)
+}
 
 pub(in crate::gpui_ui) struct Press {
     id: ElementId,

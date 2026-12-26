@@ -336,3 +336,14 @@ fn saved_column_widths_come_back_within_limits() {
     wild.restore_widths(&[u16::MAX; TaskColumn::COUNT]);
     assert_eq!(wild.column_width(TaskColumn::State), TaskColumns::MAX_WIDTH);
 }
+
+#[test]
+fn the_timeline_names_each_day_or_only_the_first_of_a_week_or_month() {
+    use zalo_rust::ui_core::task_board::TimelineScale;
+    let day = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap_or_default();
+    assert_eq!(TimelineScale::Day.label(day(27)).as_deref(), Some("27\nCN"));
+    assert_eq!(TimelineScale::Week.label(day(28)).as_deref(), Some("28/12"), "a Monday");
+    assert_eq!(TimelineScale::Week.label(day(29)), None);
+    assert_eq!(TimelineScale::Month.label(day(1)).as_deref(), Some("Th12"));
+    assert_eq!(TimelineScale::Month.label(day(2)), None);
+}

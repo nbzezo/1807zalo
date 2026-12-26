@@ -152,7 +152,7 @@ fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
 fn tasks_page_uses_the_redesigned_layout() {
     let tasks = include_str!("../src/gui/personal_tasks.rs").replace("\r\n", "\n");
     for call in [
-        "controls::segmented(ui, pal, &mut self.tasks_ui.page_view, &[(PageView::List, \"Danh sách\"), (PageView::Board, \"Bảng\"), (PageView::Calendar, \"Lịch\"), (PageView::Timeline, \"Dòng thời gian\")])",
+        "controls::segmented(ui, pal, &mut self.tasks_ui.data.view.page_view, &PageView::ALL)",
         "controls::chip_menu(ui, pal, &format!(\"Nhóm: {group_name}\")",
         "controls::chip_menu(ui, pal, &format!(\"Sắp xếp: {sort_name}\")",
         "response.context_menu(|ui| row_menu(",
@@ -165,7 +165,7 @@ fn tasks_page_uses_the_redesigned_layout() {
         "filter_heading(ui, pal, \"Ưu tiên\")",
         "filter_heading(ui, pal, \"Nhãn\")",
         "filter_heading(ui, pal, \"Hội thoại\")",
-        "controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.error",
+        "controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.data.error",
         "controls::round_check(",
         "fn calendar_grid(",
         "fn agenda(",
@@ -193,7 +193,7 @@ fn tasks_page_uses_the_redesigned_layout() {
     let pane = page.find("self.render_task_editor(root, pal);");
     let central = page.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
-    assert!(page.contains("self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx)"));
+    assert!(page.contains("self.tasks_ui.data.detail.editor.is_none() || !controls::pane_modal(ctx)"));
     assert!(page.contains("!self.guard_task_editor(false)"));
 }
 
@@ -209,11 +209,11 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
         "controls::segmented(ui, pal, &mut view",
         "controls::search_field(",
         "controls::split_button(ui, pal, \"Ghi chú mới\"",
-        "controls::filter_chip(ui, pal, labels.is_empty(), \"Mọi nhãn\"",
+        "controls::filter_chip(ui, pal, narrow.labels.is_empty(), \"Mọi nhãn\"",
         "quick_capture(ui, pal)",
         "NoteCard {",
         ".step_by(columns)",
-        "controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.error",
+        "controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.data.board.error",
     ] {
         assert!(board.contains(call), "{call}");
     }
@@ -221,7 +221,7 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
     let pane = board.find("self.render_note_editor(root, pal);");
     let central = board.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
-    assert!(board.contains("!self.notes_ui.editor_open || !controls::pane_modal(ctx)"));
+    assert!(board.contains("!self.notes_ui.data.editor.open || !controls::pane_modal(ctx)"));
     // New notes open in the detail window instead of an inline capture box.
     assert!(!notes.contains("fn note_capture("));
     assert!(board.contains("if self.edit_personal_note(ctx, note) {"));
@@ -250,7 +250,7 @@ fn notices_stay_one_row_high_and_the_draft_notice_waits_for_the_editor_to_close(
     let notes = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
     let before = notes.split("\"Bạn có một bản nháp chưa lưu.\"").next().unwrap_or_default();
     let condition = before.rsplit("if ").next().unwrap_or_default();
-    assert!(condition.starts_with("!self.notes_ui.editor_open"));
+    assert!(condition.starts_with("!self.notes_ui.data.editor.open"));
 }
 
 /// Content wider than a right-hand panel is cut inside it. It must not move the panel's left
@@ -276,4 +276,25 @@ fn wide_content_does_not_shrink_a_right_panel() {
         output.textures_delta.clear();
     }
     assert_eq!(central.right(), 660.0);
+}
+
+#[test]
+fn a_date_draft_keeps_the_time_and_reads_what_is_typed() {
+    use chrono::{Datelike, NaiveDate};
+    use zalo_rust::ui_core::date_pick::{format_field, DateDraft};
+    let day = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+    let today = day(26);
+    let text = |date: NaiveDate, hour, minute| format_field(date.and_hms_opt(hour, minute, 0).unwrap());
+    let mut draft = DateDraft::of(&text(day(20), 9, 30), today);
+    assert_eq!((draft.day(), draft.time.as_str()), (Some(day(20)), "09:30"));
+    let picked = draft.at_kept_time(day(22));
+    assert_eq!(draft.pick(Some(picked)), text(day(22), 9, 30), "another day keeps the time");
+    assert_eq!(draft.type_time("14:15".into(), today), Some(text(day(22), 14, 15)));
+    assert_eq!(draft.type_time("mai 8h".into(), today), Some(text(day(27), 8, 0)));
+    assert_eq!(draft.type_time("mai họp".into(), today), None, "words that are no time");
+    assert_eq!(draft.day(), Some(day(27)), "the value stays while the box is unreadable");
+    draft.turn_month(true);
+    assert_eq!((draft.month.year(), draft.month.month()), (2027, 1));
+    assert_eq!(draft.pick(None), "");
+    assert!(draft.time.is_empty() && draft.day().is_none());
 }

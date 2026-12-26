@@ -145,6 +145,7 @@ impl Workspace {
                         }
                     }
                 }
+                self.task_labels_changed(cx);
                 self.refresh(cx);
             }
             Err(error) => {

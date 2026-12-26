@@ -31,6 +31,7 @@ pub struct Chip {
     selected: bool,
     dot: Option<Hsla>,
     trailing: Option<&'static str>,
+    hint: Option<SharedString>,
     open: bool,
     on_click: Option<ClickHandler>,
 }
@@ -43,6 +44,7 @@ impl Chip {
             selected,
             dot: None,
             trailing: None,
+            hint: None,
             open: false,
             on_click: None,
         }
@@ -57,6 +59,12 @@ impl Chip {
     /// End with a small icon: an arrow for a dropdown, ✕ for a filter that a click removes.
     pub fn trailing(mut self, glyph: &'static str) -> Self {
         self.trailing = Some(glyph);
+        self
+    }
+
+    /// What a click does, told by a tooltip and to screen readers.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -80,8 +88,10 @@ impl Selectable for Chip {
 impl RenderOnce for Chip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        Press::new(self.id, spoken(&self.label).to_owned())
+        let name = self.hint.clone().unwrap_or_else(|| spoken(&self.label).to_owned().into());
+        Press::new(self.id, name)
             .toggle(Role::Button, self.selected)
+            .tooltip(self.hint)
             .radius(CHIP_RADIUS)
             .on_click(self.on_click)
             .render(window, cx)

@@ -1,5 +1,4 @@
-#[path = "../src/ui_core/note_board.rs"]
-mod note_board;
+use zalo_rust::ui_core::note_board;
 
 #[test]
 fn pages_cover_large_board_once_and_recover_after_filtering() {
@@ -34,8 +33,8 @@ fn previews_bound_long_unicode_without_changing_original() {
 #[test]
 fn board_switch_guard_and_close_control_follow_scroll_content() {
     let source = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    assert!(source.contains("let board_enabled = !self.notes_ui.editor_open || !controls::pane_modal(ctx);"));
-    assert!(source.contains("board_enabled && self.notes_ui.message_import.is_none() && !self.account_switch_in_flight"));
+    assert!(source.contains("let board_enabled = !self.notes_ui.data.editor.open || !controls::pane_modal(ctx);"));
+    assert!(source.contains("board_enabled && self.notes_ui.data.import.is_none() && !self.account_switch_in_flight"));
     let editor = source
         .split("fn render_note_editor(")
         .nth(1)
@@ -49,7 +48,7 @@ fn board_switch_guard_and_close_control_follow_scroll_content() {
 }
 
 #[test]
-fn reopened_previews_use_worker_and_check_owner_nonce_and_live_attachment() {
+fn reopened_previews_use_worker_and_the_model_decides_which_to_keep() {
     let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
     let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
     let accept = ui
@@ -59,16 +58,11 @@ fn reopened_previews_use_worker_and_check_owner_nonce_and_live_attachment() {
         .split("pub(super) fn accept_note_attachments(")
         .next()
         .unwrap_or_default();
-    for guard in [
-        "!self.is_logged_in",
-        "self.account_switch_in_flight",
-        "self.user_uin != account",
-        "!self.notes_ui.editor_open",
-        "self.notes_ui.editor_nonce != nonce",
-        "relative_path == &relative",
-    ] {
-        assert!(accept.contains(guard), "missing preview guard: {guard}");
-    }
+    // Owner, nonce and attachment are checked by the model: `tests/notes_model.rs`,
+    // `previews_are_asked_once_and_kept_only_for_attached_images`.
+    assert!(accept.contains("let viewer = self.note_viewer();"));
+    assert!(accept.contains(".previews_came(&viewer, &account, nonce, images, failed)"));
+    assert!(accept.contains("self.keep_note_previews(ctx, kept);"));
     let editor = ui
         .split("fn render_note_editor(")
         .nth(1)
@@ -141,10 +135,12 @@ fn bitmap_paste_decodes_on_worker_and_only_cleans_generated_temporary() {
 #[test]
 fn preview_requests_and_retained_textures_are_bounded() {
     let ui = include_str!("../src/gui/personal_notes.rs");
-    assert!(ui.contains("!self.notes_ui.previews_requested && !self.notes_ui.previews_loading"));
-    assert!(ui.contains("\"Tải lại ảnh xem trước\", !self.notes_ui.previews_loading)"));
-    assert!(ui.contains("MAX_PREVIEWS.saturating_sub(self.notes_ui.previews.len())"));
-    assert!(ui.contains("self.notes_ui.previews.len() < crate::note_image::MAX_PREVIEWS"));
+    // The requests are bounded by the model: `tests/notes_model.rs`,
+    // `previews_are_asked_once_and_kept_only_for_attached_images`.
+    assert!(ui.contains("if let Some(paths) = editor.previews_to_load(&draft) {"));
+    assert!(ui.contains("editor.can_retry_previews(&draft.note)"));
+    assert!(ui.contains("\"Tải lại ảnh xem trước\", !self.notes_ui.data.editor.previews_loading)"));
+    assert!(ui.contains("self.notes_ui.previews.retain(|path, _| kept.contains(path));"));
     let worker = include_str!("../src/app_core/worker.rs");
     assert!(worker.contains("permit.previews(paths,"));
     assert!(include_str!("../src/note_image_work.rs").contains("paths.into_iter().take(crate::note_image::MAX_PREVIEWS)"));
@@ -156,9 +152,6 @@ fn preview_retry_errors_do_not_replace_attachment_errors() {
     let accept = ui.split("pub(super) fn accept_note_previews(").nth(1)
         .and_then(|s| s.split("pub(super) fn accept_note_attachments(").next())
         .unwrap_or_default();
-    assert!(accept.contains("self.notes_ui.preview_error = if failed"));
-    assert!(accept.contains("String::new()"));
     assert!(!accept.contains("file_error"));
-    assert!(ui.contains("controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.preview_error, None)"));
-    assert!(ui.contains("self.notes_ui.preview_error.clear()"));
+    assert!(ui.contains("controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.data.editor.preview_error, None)"));
 }

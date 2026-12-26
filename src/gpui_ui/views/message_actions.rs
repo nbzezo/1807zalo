@@ -224,6 +224,7 @@ impl Workspace {
         let thread_id = &self.data.selected()?.id;
         let facts = MenuFacts {
             now_ms: crate::login::unix_now() * 1000,
+            note_open: self.note_is_open(),
             translating: self.translations.is_waiting(thread_id, &msg.id),
             ..MenuFacts::default()
         };
@@ -318,8 +319,11 @@ impl Workspace {
                 let (url, file_name, msg_id) = (url.clone(), file_name.clone(), msg.id.clone());
                 self.file_asked(FileAsk::Play { url, file_name, msg_id }, cx);
             }
+            MenuChoice::CreateTask(kind) => self.make_task_of(msg, *kind, cx),
             MenuChoice::Remind => self.ask_reminder(msg, cx),
             MenuChoice::ScheduleReminder => self.schedule_about(msg, cx),
+            MenuChoice::AddToNote => self.add_message_to_note(msg, cx),
+            MenuChoice::QuoteToNote => self.quote_message(msg, cx),
             _ => cx.emit(WorkspaceEvent::Missing),
         }
     }

@@ -20,7 +20,13 @@ actions!(
         SearchChat,
         PasteFiles,
         TakeScreenshot,
-        ShowPrivacy
+        ShowPrivacy,
+        ToggleTaskCapture,
+        DuplicateTask,
+        NewOnPage,
+        FindOnPage,
+        SaveOnPage,
+        QuickNote
     ]
 );
 
@@ -28,6 +34,16 @@ actions!(
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = app, no_json)]
 pub struct OpenPage(pub Page);
+
+/// Put this Markdown mark around the selected text of a note, or take it off.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = note, no_json)]
+pub struct MarkText(pub &'static str);
+
+/// Move the block of a note with the text cursor this many places.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = note, no_json)]
+pub struct MoveBlock(pub isize);
 
 /// Keys as GPUI spells them, with Cmd for Ctrl on macOS where egui does so.
 pub const QUIT_KEYS: &str = "ctrl-q";
@@ -37,6 +53,10 @@ pub const SHORTCUT_SHEET_KEYS: &str = if cfg!(target_os = "macos") { "cmd-/" } e
 pub const QUICK_SWITCH_KEYS: &str = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
 pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
 pub const SEARCH_CHAT_KEYS: &str = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
+/// Keys of the box that adds a task from anywhere.
+pub const TASK_CAPTURE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-j" } else { "ctrl-j" };
+/// Key that copies the open task.
+pub const DUPLICATE_TASK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-d" } else { "ctrl-d" };
 /// Keys of a screenshot; the first one is told to the user.
 const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
     ["alt-a", "cmd-shift-a", "cmd-shift-x"]
@@ -46,10 +66,24 @@ const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
 const PASTE_KEYS: [&str; 2] = [if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" }, "shift-insert"];
 /// Keys of the privacy page of the settings.
 pub const PRIVACY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-p" } else { "ctrl-shift-p" };
+/// Keys that the page on screen answers: something new on it, a search in all of it, and storing
+/// what is open.
+pub const NEW_KEYS: &str = if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" };
+pub const FIND_KEYS: &str = if cfg!(target_os = "macos") { "cmd-p" } else { "ctrl-p" };
+pub const SAVE_KEYS: &str = "ctrl-s";
+/// Keys of a new note over any page.
+pub const QUICK_NOTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-n" } else { "ctrl-shift-n" };
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
 pub const NEXT_UNREAD_KEYS: &str = "alt-shift-down";
+
+/// Keys for the marks of note text.
+const MARK_KEYS: [(&str, &str); 4] = if cfg!(target_os = "macos") {
+    [("cmd-b", "**"), ("cmd-i", "*"), ("cmd-e", "`"), ("cmd-shift-x", "~~")]
+} else {
+    [("ctrl-b", "**"), ("ctrl-i", "*"), ("ctrl-e", "`"), ("ctrl-shift-x", "~~")]
+};
 
 /// Keys of the pages, from the first to the last.
 pub const PAGE_KEYS: [&str; 6] = if cfg!(target_os = "macos") {
@@ -74,9 +108,20 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-f", SearchChat, None),
         KeyBinding::new(PRIVACY_KEYS, ShowPrivacy, None),
         KeyBinding::new("ctrl-shift-p", ShowPrivacy, None),
+        KeyBinding::new(TASK_CAPTURE_KEYS, ToggleTaskCapture, None),
+        KeyBinding::new(DUPLICATE_TASK_KEYS, DuplicateTask, None),
+        KeyBinding::new(NEW_KEYS, NewOnPage, None),
+        KeyBinding::new(FIND_KEYS, FindOnPage, None),
+        KeyBinding::new(SAVE_KEYS, SaveOnPage, None),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-s", SaveOnPage, None),
+        KeyBinding::new(QUICK_NOTE_KEYS, QuickNote, None),
     ]);
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));
+    let in_note = Some("NoteBlocks > Input");
+    cx.bind_keys(MARK_KEYS.map(|(keys, mark)| KeyBinding::new(keys, MarkText(mark), in_note)));
+    cx.bind_keys([("alt-shift-up", -1), ("alt-shift-down", 1)].map(|(k, by)| KeyBinding::new(k, MoveBlock(by), in_note)));
     let pages = PAGE_KEYS.into_iter().zip(1..).filter_map(|(keys, digit)| Some((keys, page_for_digit(digit, true)?)));
     cx.bind_keys(pages.map(|(keys, page)| KeyBinding::new(keys, OpenPage(page), None)));
 }

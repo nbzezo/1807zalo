@@ -65,7 +65,7 @@ use crate::ui_core::photo_viewer::{self, GalleryPhoto, Placing};
 use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::{
     a11y, appearance, bubble, chat_header, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
-    settings_search, task_board, task_quick_add, thread_row, title_bar, toast, tokens, type_scale, workspace_layout,
+    settings_search, task_board, thread_row, title_bar, toast, tokens, type_scale, workspace_layout,
 };
 use crate::chat::{ChatMessage, Thread};
 use crate::unread::unread_counts_from_read_points;
