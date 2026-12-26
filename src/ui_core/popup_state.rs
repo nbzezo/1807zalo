@@ -153,6 +153,38 @@ impl IncomingPopupState {
     }
 }
 
+/// The app is being locked or goes to the tray: empty `slot`, and keep an unfinished reply of it.
+/// One kept before stays when there is none.
+pub fn put_away(slot: &mut Option<IncomingPopupState>, kept: &mut Option<IncomingPopupState>) {
+    if let Some(reply) = unfinished(slot.take()) {
+        *kept = Some(reply);
+    }
+}
+
+/// The unfinished replies of `closed`, without the news around them.
+fn unfinished(closed: Option<IncomingPopupState>) -> Option<IncomingPopupState> {
+    let mut closed = closed?;
+    let waiting = closed.waiting.take().filter(|next| next.has_draft());
+    if !closed.has_draft() {
+        return waiting.map(|next| *next);
+    }
+    closed.waiting = waiting;
+    closed.expanded = false;
+    closed.reply_focused = false;
+    Some(closed)
+}
+
+/// The user is back: show the reply that was `kept`. What came meanwhile waits behind it,
+/// unless another unfinished reply does.
+pub fn return_kept(slot: &mut Option<IncomingPopupState>, kept: &mut Option<IncomingPopupState>) {
+    let Some(mut reply) = kept.take() else { return };
+    reply.created_at = Instant::now();
+    if reply.waiting.is_none() {
+        reply.waiting = slot.take().map(Box::new);
+    }
+    *slot = Some(reply);
+}
+
 /// Show `next` now, or queue it behind a popup the user is busy with.
 pub fn deliver(slot: &mut Option<IncomingPopupState>, mut next: IncomingPopupState) {
     let Some(current) = slot.as_mut() else {

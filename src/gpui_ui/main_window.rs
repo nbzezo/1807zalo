@@ -412,6 +412,7 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
         if single_instance::take_show_request() {
             set_visible(id, true);
             cx.update(|cx| cx.global_mut::<Desktop>().hidden = false);
+            let _ = shell.update(cx, |shell, cx| shell.came_back(cx));
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
     }
@@ -450,6 +451,7 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
                 tray.restore_window();
                 cx.update(|cx| cx.global_mut::<Desktop>().parked = None);
             }
+            let _ = shell.update(cx, |shell, cx| shell.came_back(cx));
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
         if icon_lost {
@@ -469,6 +471,7 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
             Err(e) => {
                 crate::logger::log_error("gpui::main_window", &format!("cannot create the tray icon: {e}"));
                 complain("Không thể tạo biểu tượng khay hệ thống.", cx);
+                let _ = shell.update(cx, |shell, cx| shell.came_back(cx));
             }
         }
     }

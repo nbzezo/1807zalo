@@ -67,6 +67,8 @@ pub struct ThreadDataState {
     pub reaction_banner_mark: (String, crate::reactions::BannerMark),
     /// Rich corner notification popup for incoming messages
     pub incoming_popup: Option<IncomingPopupState>,
+    /// An unfinished reply of the popup while the app is locked or in the tray.
+    pub kept_reply: Option<IncomingPopupState>,
     pub history_reached_start: HashSet<String>,
     /// 1-1 threads whose every stored message is loaded. Older ones exist only on the phone or
     /// in a Zalo PC backup, so asking the server again cannot bring them.

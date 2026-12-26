@@ -686,8 +686,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026. Số chưa đọc chỉ mất khi thực sự thấy tin. Chưa thử trên Windows.
 - [x] **Hội thoại được ẩn lại lúc popup góc đang hiện vẫn lộ tên và nội dung** (ghi 26/12/2026, S9.2)
   - Trạng thái: **đã sửa** 26/12/2026. Chưa thử trên Windows.
-- [ ] **Gõ trong popup góc không tính là đang dùng ứng dụng, nên có thể bị tự khoá và mất phần đang gõ** (ghi 26/12/2026, S9.2)
-  - Trạng thái: chưa sửa, có ở cả hai giao diện. Lý do: tìm ra khi rà soát S9.2, ngoài phạm vi phiên đó. Dự kiến sửa trước β5.
+- [x] **Gõ trong popup góc không tính là đang dùng ứng dụng, nên có thể bị tự khoá và mất phần đang gõ** (ghi 26/12/2026, S9.2)
+  - Trạng thái: **đã sửa** 26/12/2026 ở cả hai giao diện. Khoá hoặc thu xuống khay thì phần đang gõ được giữ, mở lại thì hiện ra. Có test mô hình và test bên GPUI; chưa thử trên Windows.
 - [x] **Đóng cửa sổ in khi đang in hoặc đang lưu thì không báo kết quả** (ghi 26/12/2026, S9.3)
   - Trạng thái: **đã sửa** 26/12/2026. Có test mô hình.
 - [x] **Ảnh in tải lỗi thì ô máy in để trống** (ghi 26/12/2026, S9.3)

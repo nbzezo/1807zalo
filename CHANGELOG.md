@@ -21,6 +21,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Gọi lại ngay sau khi cúp máy**: Cửa sổ cuộc gọi mới không còn tự biến mất.
 - **Đăng xuất khi đang gọi**: Kết thúc cuộc gọi trước khi đăng xuất.
 - **Trả lời nhanh từ popup góc**: Không còn có thể tạo tin trùng hoặc để lại số chưa đọc.
+- **Trả lời dở trong popup góc không còn mất**: Gõ trong popup được tính là đang dùng ứng dụng. Khi khoá hoặc thu xuống khay, phần đang gõ được giữ lại và hiện ra khi bạn quay lại.
 - **Mở trò chuyện từ popup góc**: Chuyển về trang Tin nhắn khi đang ở trang khác.
 - **Trò chuyện vừa bị ẩn**: Popup góc không còn lộ tên và nội dung.
 - **Cửa sổ in ảnh**: Đóng khi đang in vẫn báo kết quả; "Thử lại" giữ góc xoay; Enter trên một nút không còn in cùng lúc; dùng cửa sổ in không bị tự khoá.

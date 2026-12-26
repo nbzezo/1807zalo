@@ -2830,12 +2830,18 @@ impl ZaloGuiApp {
         self.acct.composer.end_scheduled_edit();
     }
 
+    /// Close the corner popup, but keep an unfinished reply until the user is back.
+    fn put_popup_away(&mut self) {
+        let data = &mut self.acct.thread_data;
+        popup_state::put_away(&mut data.incoming_popup, &mut data.kept_reply);
+    }
+
     /// Activate the application lock screen and close transient modals, popovers, and viewers.
     pub(super) fn lock_now(&mut self, ctx: &egui::Context) {
         self.lock.close();
         self.flush_group_note_pending();
         self.acct.dialogs.videos.stop_all();
-        self.acct.thread_data.incoming_popup = None;
+        self.put_popup_away();
         self.clear_toast();
         self.settings_modal_open = false;
         self.clear_feed_state();
@@ -5812,13 +5818,7 @@ impl ZaloGuiApp {
             self.theme_dirty = false;
         }
 
-        let (now_ui, has_user_input) = ctx.input(|i| {
-            let active = !i.events.is_empty()
-                || i.pointer.any_pressed()
-                || i.pointer.any_released()
-                || i.pointer.delta() != Vec2::ZERO;
-            (i.time, active)
-        });
+        let (now_ui, has_user_input) = ctx.input(|i| (i.time, has_user_input(i)));
         if has_user_input {
             self.lock.note_activity(now_ui);
         }
@@ -6082,6 +6082,14 @@ impl ZaloGuiApp {
     }
 }
 
+
+/// Whether somebody used the window since its last frame.
+fn has_user_input(input: &egui::InputState) -> bool {
+    !input.events.is_empty()
+        || input.pointer.any_pressed()
+        || input.pointer.any_released()
+        || input.pointer.delta() != Vec2::ZERO
+}
 
 impl ZaloGuiApp {
     fn resize_cursor_for(dir: egui::ResizeDirection) -> CursorIcon {
@@ -8343,8 +8351,8 @@ impl ZaloGuiApp {
                     match windows_tray::Tray::new(ctx.into(), hwnd) {
                         Ok(tray) => {
                             self.windows_tray = Some(tray);
-                            self.acct.thread_data.incoming_popup = None;
                             self.try_trigger_lock(ctx);
+                            self.put_popup_away();
                             self.flush_pending_settings();
                         }
                         Err(err) => {

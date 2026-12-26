@@ -1239,12 +1239,12 @@ impl Shell {
         let in_call = self.calls.read(cx).active().is_some();
         let close_to_tray = self.settings.read(cx).close_to_tray;
         if !main_window::is_quitting(cx) && main_window::hides_to_tray(close_to_tray, cx) {
-            if !in_call {
-                self.corner.update(cx, |corner, cx| corner.clear(cx));
-            }
             self.close_lock(window, cx);
-            if cfg!(windows) && !in_call {
-                self.close_print(cx);
+            if !in_call {
+                self.corner.update(cx, |corner, cx| corner.put_away(cx));
+                if cfg!(windows) {
+                    self.close_print(cx);
+                }
             }
         }
         Closing { to_tray: close_to_tray, in_call }
@@ -1291,7 +1291,7 @@ impl Shell {
         self.close_overlays(window, cx);
         self.close_print(cx);
         self.toasts.update(cx, |toasts, cx| toasts.clear(cx));
-        self.corner.update(cx, |corner, cx| corner.clear(cx));
+        self.corner.update(cx, |corner, cx| corner.put_away(cx));
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, cx| workspace.lock(cx));
         }
@@ -1300,10 +1300,16 @@ impl Shell {
         cx.notify();
     }
 
+    /// The window is shown again or the app was unlocked.
+    pub(super) fn came_back(&mut self, cx: &mut Context<Self>) {
+        self.corner.update(cx, |corner, cx| corner.bring_back(cx));
+    }
+
     /// The passcode field had the focus.
     fn unlocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.show_held_toasts(cx);
+        self.came_back(cx);
         self.calls.update(cx, |calls, cx| calls.set_locked(false, cx));
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, _| workspace.set_notes_locked(false));

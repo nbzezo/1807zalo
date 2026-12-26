@@ -112,6 +112,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S9.2: số chưa đọc trên biểu tượng cửa sổ và thanh tác vụ của GPUI, Windows và X11 (`app_core/app_icon.rs`).
 - [ ] Ở β5: thử số chưa đọc trên thanh tác vụ và Alt+Tab của Windows, cả sau khi thu xuống khay rồi mở lại. Lý do: phần gắn biểu tượng trên Windows mới chỉ biên dịch.
 - [ ] Trước β5: gõ trong popup góc phải tính là đang dùng ứng dụng, ở cả hai giao diện. Lý do: tìm ra khi rà soát S9.2; xem `docs/log_bug.md`.
+- [ ] Ở β5: thử trên Windows việc giữ phần đang gõ trong popup góc, cả hai giao diện: khoá bằng Ctrl+L; thu xuống khay; thu xuống khay khi có bật khoá; gõ liên tục quá thời gian tự khoá. Lý do: máy tự kiểm chạy Linux, bước thu xuống khay chỉ được giả lập.
 - [ ] Ở β5: thử popup góc trên Windows với hai màn hình khác tỉ lệ, Alt+F4, gõ tiếng Việt, thu xuống khay. Lý do: máy tự kiểm chạy Linux.
 - [x] S7.2: menu tài khoản, nút Đồng bộ, danh bạ, tra số điện thoại, xoá dữ liệu tin nhắn cục bộ trên GPUI.
 - [x] S7.3: trang Nhật ký trên GPUI.

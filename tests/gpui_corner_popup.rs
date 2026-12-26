@@ -220,6 +220,10 @@ impl Screen<'_> {
         std::fs::remove_file("session.json").unwrap();
     }
 
+    fn is_locked(&self) -> bool {
+        self.cx.read(|cx| self.shell.read(cx).lock().read(cx).model().locked)
+    }
+
     fn typed(&mut self, text: &str) {
         self.card().simulate_input(text);
         self.settle();
@@ -411,6 +415,57 @@ fn a_locked_app_tells_nothing_and_offers_nothing(cx: &mut TestAppContext) {
     screen.click(CLOSE_HINT);
     assert!(screen.window().is_none());
     assert!(sent(&mut commands).is_empty());
+}
+
+#[gpui::test]
+fn typing_in_the_popup_keeps_the_app_from_locking_by_itself(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let lock = AppLockConfig { idle_timeout_secs: 60, ..pin_lock(true) };
+    let mut screen = open(true, AppSettings::default(), lock, cx);
+    std::fs::write("session.json", "{}").unwrap();
+    screen.writes("102", "1021", "Bình", "Đi ăn không?");
+    screen.click(REPLY_NAME);
+    for _ in 0..4 {
+        screen.typed("a");
+        screen.pass(30_000);
+    }
+    assert!(!screen.is_locked(), "two minutes of typing are no idle time");
+    screen.pass(70_000);
+    assert!(screen.is_locked() && screen.popup().is_none() && screen.window().is_none());
+    screen.writes("103", "1031", "Chi", "Bí mật");
+    assert!(!format!("{:?}", screen.popup()).contains("aaaa"), "nor is the reply shown while locked");
+    screen.cx.simulate_input("2580");
+    screen.settle();
+    assert!(!screen.is_locked());
+    let popup = screen.popup().unwrap();
+    assert_eq!((popup.title.as_str(), popup.reply_draft.as_str()), ("Bình", "aaaa"));
+    assert!(screen.shows("Gửi") && screen.shows("Có tin nhắn mới. Xem"));
+    screen.lock();
+    screen.event(GuiEvent::LoggedOut);
+    screen.cx.simulate_input("2580");
+    screen.settle();
+    assert!(screen.popup().is_none(), "it goes with its account");
+}
+
+#[gpui::test]
+fn an_answer_waits_until_the_window_is_back_and_unlocked(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let mut screen = open(true, AppSettings::default(), pin_lock(true), cx);
+    let corner = screen.shell.read_with(screen.cx, |shell, _| shell.corner_popup().clone());
+    screen.writes("102", "1021", "Bình", "Đi ăn không?");
+    screen.click(REPLY_NAME);
+    screen.typed("Đợi chút");
+    corner.update(screen.cx, |corner, cx| corner.put_away(cx));
+    screen.settle();
+    assert!(screen.popup().is_none() && screen.window().is_none(), "gone with the window");
+    screen.lock();
+    corner.update(screen.cx, |corner, cx| corner.bring_back(cx));
+    screen.settle();
+    assert!(screen.popup().is_none(), "the window is back, but still locked");
+    screen.cx.simulate_input("2580");
+    screen.settle();
+    assert_eq!(screen.popup().unwrap().reply_draft, "Đợi chút");
+    assert!(screen.shows("Gửi"));
 }
 
 #[gpui::test]

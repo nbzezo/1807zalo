@@ -18,7 +18,7 @@ use crate::app_core::settings::{format_simple_tray_notification, AppSettings, Tr
 use crate::app_lock::popup_allows_interaction;
 use crate::gpui_ui::main_window;
 use crate::ui_core::corner_popup::{lasts_ms, CardAction, WINDOW_TITLE};
-use crate::ui_core::popup_state::{next_after_close, IncomingPopupState};
+use crate::ui_core::popup_state::{next_after_close, put_away, return_kept, IncomingPopupState};
 
 /// What the main window has to do for the popup.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +46,8 @@ pub struct CornerPopup {
     /// The window whose screen the popup goes to.
     main: AnyWindowHandle,
     shown: Option<IncomingPopupState>,
+    /// An unfinished reply while the app is locked or in the tray.
+    kept: Option<IncomingPopupState>,
     /// When what is shown came, and since when nobody touches it.
     untouched: Option<(Instant, Instant)>,
     /// The pointer rests on the window.
@@ -68,6 +70,7 @@ impl CornerPopup {
             workspace: None,
             main,
             shown: None,
+            kept: None,
             untouched: None,
             hovered: false,
             window: None,
@@ -84,6 +87,7 @@ impl CornerPopup {
     /// The account on screen is another one now, or none: what was told about the last one goes.
     pub fn follow_account(&mut self, workspace: Option<WeakEntity<Workspace>>, cx: &mut Context<Self>) {
         self.workspace = workspace;
+        self.kept = None;
         self.clear(cx);
     }
 
@@ -123,6 +127,26 @@ impl CornerPopup {
         if self.shown.is_some() {
             self.show(None, cx);
         }
+    }
+
+    /// The app is being locked or goes to the tray: nothing stays on screen, but an unfinished reply
+    /// comes back later.
+    pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        put_away(&mut self.shown, &mut self.kept);
+        self.follow(cx);
+    }
+
+    /// The app was unlocked or its window came back. Does nothing while the other is still to come.
+    pub fn bring_back(&mut self, cx: &mut Context<Self>) {
+        if self.kept.is_some() && self.is_interactive(cx) && !main_window::is_parked(cx) {
+            return_kept(&mut self.shown, &mut self.kept);
+            self.follow(cx);
+        }
+    }
+
+    /// Somebody types or clicks in the popup, so the app is not idle.
+    pub(super) fn note_activity(&self, cx: &mut App) {
+        self.lock.update(cx, |lock, cx| lock.note_activity(cx));
     }
 
     fn may_show(&self, cx: &App) -> bool {
