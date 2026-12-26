@@ -2,8 +2,10 @@
 //! run them outside GPUI updates.
 
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FlashWindowEx, IsIconic, ShowWindow, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, SW_RESTORE,
+    FlashWindowEx, IsIconic, SetWindowPos, ShowWindow, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, SWP_NOACTIVATE,
+    SWP_NOOWNERZORDER, SWP_NOZORDER, SW_RESTORE,
 };
 
 /// Bring a maximized or minimized window back to what it was before.
@@ -11,6 +13,29 @@ pub(super) fn restore(window: usize) {
     // SAFETY: A handle that is no longer a window makes the call fail without effect.
     unsafe {
         ShowWindow(window as HWND, SW_RESTORE);
+    }
+}
+
+/// Move and resize a window without activating it. `area`: left, top, width and height in pixels.
+pub(super) fn place(window: usize, [x, y, width, height]: [i32; 4]) {
+    // SAFETY: A handle that is no longer a window makes the call fail without effect.
+    unsafe {
+        let how = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
+        SetWindowPos(window as HWND, std::ptr::null_mut(), x, y, width.max(1), height.max(1), how);
+    }
+}
+
+/// Round the corners of a window on Windows 11. Windows 10 leaves them square.
+pub(super) fn round_corners(window: usize) {
+    let how = DWMWCP_ROUND;
+    // SAFETY: The value lives through the call and has the size that is given; a stale handle fails.
+    unsafe {
+        DwmSetWindowAttribute(
+            window as HWND,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const how).cast(),
+            size_of_val(&how) as u32,
+        );
     }
 }
 

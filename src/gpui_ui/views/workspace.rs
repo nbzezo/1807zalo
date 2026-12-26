@@ -44,6 +44,7 @@ use crate::gpui_ui::components::context_menu::MenuState;
 use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::files::Files;
+use crate::gpui_ui::main_window;
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
 use crate::gpui_ui::toasts::ToastAction;
@@ -67,6 +68,7 @@ use super::chat_search::ChatSearch;
 use super::cloud_library::LibraryPage;
 use super::composer::ComposeBox;
 use super::contacts::ContactsPage;
+use super::corner_popup::CornerPopup;
 use super::feed::FeedPage;
 use super::group_workspace::GroupWork;
 use super::inbox::ListContent;
@@ -193,6 +195,7 @@ pub(super) struct Columns {
 pub struct Workspace {
     pub(super) settings: Entity<AppSettings>,
     pub(super) files: Entity<Files>,
+    pub(super) corner: Entity<CornerPopup>,
     pub(super) account: Account,
     pub(super) data: ThreadDataState,
     pub(super) labels: Option<LabelSet>,
@@ -289,7 +292,7 @@ pub struct Workspace {
     pub(super) script_work: ScriptWork,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -300,6 +303,7 @@ impl Workspace {
         account: Account,
         settings: Entity<AppSettings>,
         files: Entity<Files>,
+        corner: Entity<CornerPopup>,
         stored_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -329,10 +333,13 @@ impl Workspace {
         let saved = cx.observe(&files, |_, _, cx| cx.notify());
         let message_menu = cx.new(|cx| MenuState::new(window, cx));
         let menu = cx.observe(&message_menu, |_, _, cx| cx.notify());
+        let popup_turned = cx.observe(&corner, |view, _, cx| view.follow_reminder(cx));
         window.set_window_title(&window_title(0));
+        main_window::show_unread(0, cx);
         Self {
             settings,
             files,
+            corner,
             account,
             data: ThreadDataState::default(),
             labels: None,
@@ -394,7 +401,7 @@ impl Workspace {
             group_work: GroupWork::default(),
             script_work: ScriptWork::default(),
             message_menu,
-            _subscriptions: [typed, entered, searched, changed, menu, saved],
+            _subscriptions: [typed, entered, searched, changed, menu, saved, popup_turned],
         }
     }
 
@@ -422,7 +429,7 @@ impl Workspace {
             publish_known_threads(&turn, &self.data.threads);
         }
         watch_vanishing(&turn, &self.data.threads);
-        self.show_unread(window);
+        self.show_unread(window, cx);
         self.refresh(cx);
         self.loaded = true;
         self.read_planned(cx);
@@ -431,9 +438,10 @@ impl Workspace {
         }
     }
 
-    /// Tell in the window title how much is unread.
-    pub(super) fn show_unread(&self, window: &mut Window) {
+    /// Tell in the window title and at the tray icon how much is unread.
+    pub(super) fn show_unread(&self, window: &mut Window, cx: &mut App) {
         window.set_window_title(&window_title(self.data.total_unread()));
+        main_window::show_unread(self.data.total_unread(), cx);
     }
 
     pub fn settings(&self) -> &Entity<AppSettings> {

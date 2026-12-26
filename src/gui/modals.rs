@@ -1,4 +1,6 @@
-use super::corner_popup::{self, CardAction};
+use super::corner_popup;
+use crate::app_core::model::corner_popup::QuickReply;
+use crate::ui_core::corner_popup::{self as popup_rules, CardAction};
 use crate::app_core::model::friendship;
 use crate::app_core::model::planned;
 use crate::ui_core::schedule;
@@ -1328,10 +1330,7 @@ impl ZaloGuiApp {
                 let top_pt = work.top as f32 / scale;
                 let right_pt = work.right as f32 / scale;
                 let bottom_pt = work.bottom as f32 / scale;
-                return Pos2::new(
-                    (right_pt - popup_w - 14.0).max(left_pt + 14.0),
-                    (bottom_pt - popup_h - 14.0).max(top_pt + 14.0),
-                );
+                return popup_rules::corner((left_pt, top_pt, right_pt, bottom_pt), (popup_w, popup_h)).into();
             }
             if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
                 if mon.x > popup_w && mon.y > popup_h {
@@ -1347,19 +1346,22 @@ impl ZaloGuiApp {
 
         // 1. Native desktop corner mini popup (`show_viewport_immediate`, zero PowerShell latency)
         let mut jump_to_tid: Option<String> = None;
-        let mut quick_reply_send: Option<(String, bool, String)> = None;
+        let mut quick_reply_send: Option<QuickReply> = None;
         let mut close_popup = false;
         let mut dismissed = false;
         let send_open = crate::account_bind::send_allowed(self.account_switch_in_flight);
         let mut quick_reply_blocked = false;
 
+        if let Some(mut popup) = self.acct.thread_data.incoming_popup.take() {
+            popup.conceal_if(|tid| {
+                let marked = self.acct.thread_data.threads.iter().any(|t| t.id == tid && t.presentation.hidden);
+                self.is_thread_hidden_locked(tid, marked)
+            });
+            self.acct.thread_data.incoming_popup = Some(popup);
+        }
         if let Some(ref mut popup) = self.acct.thread_data.incoming_popup {
             let bubble_mode = self.settings.tray_bubble_mode;
-            let popup_duration_ms: u64 = if bubble_mode == super::TrayBubbleMode::Simple {
-                5000
-            } else {
-                6500
-            };
+            let popup_duration_ms = popup_rules::lasts_ms(bubble_mode == super::TrayBubbleMode::Simple);
             let elapsed_ms = popup.created_at.elapsed().as_millis() as u64;
             // Linux/macOS already get an OS banner (os_notify); the extra window lags on Wayland.
             let timed_out = elapsed_ms >= popup_duration_ms
@@ -1371,10 +1373,9 @@ impl ZaloGuiApp {
                 close_popup = true;
                 dismissed = popup_off;
             } else if bubble_mode == super::TrayBubbleMode::Simple {
-                const POPUP_TITLE: &str = "1807zalo — Tin nhắn mới";
+                const POPUP_TITLE: &str = popup_rules::WINDOW_TITLE;
                 ctx.request_repaint_after(Duration::from_millis(40));
-                let popup_w = 244.0_f32;
-                let popup_h = 44.0_f32;
+                let (popup_w, popup_h) = popup_rules::SIMPLE_SIZE;
                 let corner_pos = get_desktop_bottom_right_pos(ctx, popup_w, popup_h);
                 let vp_id = egui::ViewportId::from_hash_of("zalo_corner_notification_popup");
                 let builder = egui::ViewportBuilder::default()
@@ -1482,10 +1483,10 @@ impl ZaloGuiApp {
                     popup.created_at = std::time::Instant::now();
                 }
             } else {
-                const POPUP_TITLE: &str = "1807zalo — Tin nhắn mới";
+                const POPUP_TITLE: &str = popup_rules::WINDOW_TITLE;
                 ctx.request_repaint_after(Duration::from_millis(40));
                 let layout = corner_popup::layout_card(ctx, pal, popup, allow_interact);
-                let popup_size = Vec2::new(corner_popup::CARD_W, layout.height);
+                let popup_size = Vec2::new(popup_rules::CARD_W, layout.places.height);
                 let corner_pos = get_desktop_bottom_right_pos(ctx, popup_size.x, popup_size.y);
                 let vp_id = egui::ViewportId::from_hash_of("zalo_corner_notification_popup");
                 let builder = egui::ViewportBuilder::default()
@@ -1565,11 +1566,7 @@ impl ZaloGuiApp {
                     }
                     Some(CardAction::Send) if !send_open => quick_reply_blocked = true,
                     Some(CardAction::Send) => {
-                        quick_reply_send = Some((
-                            popup.thread_id.clone(),
-                            popup.is_group,
-                            popup.reply_draft.trim().to_string(),
-                        ));
+                        quick_reply_send = Some(QuickReply::of(popup));
                         close_popup = true;
                     }
                     Some(CardAction::ToggleExpanded) => popup.expanded = !popup.expanded,
@@ -1592,40 +1589,17 @@ impl ZaloGuiApp {
             if quick_reply_blocked {
                 self.show_toast("Đang chuyển tài khoản…");
             }
-            if let Some((tid, is_group, text)) = quick_reply_send {
-                let now_ts = crate::login::unix_now();
-                let now_time = crate::ui::clock();
-                if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {
-                    t.preview = format!("Bạn: {text}");
-                    t.time = now_time.clone();
-                    t.messages.push(ChatMessage {
-                        id: format!("local_{now_ts}"),
-                        sender: "Bạn".into(),
-                        text: text.clone(),
-                        time: now_time,
-                        is_outgoing: true,
-                        ts: now_ts,
-                        ..Default::default()
-                    });
-                }
-                self.acct.thread_data.unread_counts.remove(&tid);
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::SendMessage {
-                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                        client_id: None,
-                        to_id: tid,
-                        text,
-                        is_group,
-                        mentions: Vec::new(),
-                    });
-                }
-                self.show_toast(format!("{} Đã gửi trả lời nhanh", lucide::CHECK));
+            if let Some(reply) = quick_reply_send {
+                let origin = self.stamp();
+                self.acct.thread_data.send_quick_reply(reply.message(), origin);
+                let title = thread_row::window_title(self.acct.thread_data.total_unread());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+                self.show_toast(format!("{} {}", lucide::CHECK, popup_rules::REPLY_SENT));
             }
             if let Some(tid) = jump_to_tid {
-                if self.acct.thread_data.threads.iter().any(|t| t.id == tid) {
+                if self.acct.thread_data.threads.iter().any(|t| t.id == tid) && self.enter_page(Page::Messages) {
                     let old_tid = self.selected_thread_id();
                     self.switch_to_thread_id(&old_tid, &tid);
-                    self.acct.thread_data.unread_counts.remove(&tid);
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

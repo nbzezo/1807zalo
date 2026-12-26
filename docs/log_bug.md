@@ -676,7 +676,15 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026. Người dùng tự kết thúc thì giao diện đã biết, nên không báo lại lần nữa.
 - [x] **Đăng xuất khi đang gọi thì đầu bên kia không được báo, và cửa sổ cuộc gọi còn lại** (ghi 26/12/2026, S9.1)
   - Trạng thái: **đã sửa** 26/12/2026. Kết thúc cuộc gọi trước rồi mới bỏ phiên đăng nhập. Chưa thử với cuộc gọi thật.
-- [ ] **Dò micro và camera nhiều lần có thể làm sập ứng dụng trên Windows** (ghi 26/12/2026, S9.1)
+- [x] **Dò micro và camera nhiều lần có thể làm sập ứng dụng trên Windows** (ghi 26/12/2026, S9.1)
   - Phát hiện: bộ test cửa sổ cuộc gọi sập trên máy kiểm tra Windows. Chưa gặp trong ứng dụng thật, vì cửa sổ chính thường giữ sẵn COM.
   - Nguyên nhân (theo mã, chưa tái hiện riêng): thư viện âm thanh giữ một đối tượng COM sau khi luồng tạo ra nó đã kết thúc và COM bị gỡ.
-  - Trạng thái: **đã viết phần sửa** cho cả hai giao diện, chờ CI trên Windows xác nhận.
+  - Trạng thái: **đã sửa** 26/12/2026 cho cả hai giao diện. Bộ test từng sập đã đạt trên CI Windows.
+- [x] **Trả lời nhanh từ popup góc có thể tạo tin trùng, và mở lại ứng dụng thì hội thoại lại tính là chưa đọc** (ghi 26/12/2026, S9.2)
+  - Trạng thái: **đã sửa** 26/12/2026. Trả lời nhanh đi đường gửi chung với ô soạn tin. Tìm ra khi đọc mã, chưa thử trên Windows.
+- [x] **Mở hội thoại từ popup góc khi đang ở Ghi chú, Công việc hoặc Danh bạ thì không chuyển trang** (ghi 26/12/2026, S9.2)
+  - Trạng thái: **đã sửa** 26/12/2026. Số chưa đọc chỉ mất khi thực sự thấy tin. Chưa thử trên Windows.
+- [x] **Hội thoại được ẩn lại lúc popup góc đang hiện vẫn lộ tên và nội dung** (ghi 26/12/2026, S9.2)
+  - Trạng thái: **đã sửa** 26/12/2026. Chưa thử trên Windows.
+- [ ] **Gõ trong popup góc không tính là đang dùng ứng dụng, nên có thể bị tự khoá và mất phần đang gõ** (ghi 26/12/2026, S9.2)
+  - Trạng thái: chưa sửa, có ở cả hai giao diện. Lý do: tìm ra khi rà soát S9.2, ngoài phạm vi phiên đó. Dự kiến sửa trước β5.

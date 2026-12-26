@@ -2,42 +2,20 @@
 //! by [`layout_card`] before the window opens, so the window height always matches the content.
 
 use super::popup_state::{age_label, badge_label, collapsed_preview, IncomingPopupState};
+use crate::ui_core::corner_popup::{
+    avatar_letter, button_label, reply_hint, toggle_label, CardAction, CardPlaces, AVATAR, BUTTON_W, CLOSE_HINT,
+    CLOSE_SIDE, CLOSE_X, CLOSE_Y, COUNTDOWN_FROM_BOTTOM, COUNTDOWN_H, FOOTER_H, INNER_W, PAD_TOP, PAD_X, PREVIEW_ROWS,
+    REPLY_NAME, SEND_HINT, STRIP_H, TEXT_TOP, TEXT_W, TEXT_X, TITLE_H, TOGGLE_H,
+};
 use super::theme::{role_font_weighted, Weight};
 use super::*;
 use std::sync::Arc;
 
-pub(super) const CARD_W: f32 = 376.0;
-const PAD_X: f32 = 14.0;
-const PAD_TOP: f32 = 12.0;
-const PAD_BOTTOM: f32 = 14.0;
-const AVATAR: f32 = 42.0;
-const TEXT_X: f32 = PAD_X + AVATAR + 12.0;
-const TEXT_W: f32 = CARD_W - TEXT_X - PAD_X;
-const TITLE_H: f32 = 20.0;
-const TEXT_TOP: f32 = PAD_TOP + TITLE_H + 2.0;
-const TOGGLE_H: f32 = 24.0;
-const STRIP_H: f32 = 28.0;
-const FOOTER_H: f32 = 32.0;
-const BUTTON_W: f32 = 76.0;
-const MAX_TEXT_H: f32 = 204.0;
-
-/// What the user asked for in this frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CardAction {
-    Dismiss,
-    Open,
-    Send,
-    ToggleExpanded,
-    ShowWaiting,
-}
-
 /// Measured message text and the card height it needs.
 pub(super) struct CardLayout {
     text: Arc<egui::Galley>,
-    text_h: f32,
-    expandable: bool,
     waiting: Option<(String, &'static str)>,
-    pub(super) height: f32,
+    pub(super) places: CardPlaces,
 }
 
 /// Everything the card shows besides the popup state itself.
@@ -83,22 +61,13 @@ pub(super) fn layout_card(
     );
     job.wrap.max_width = TEXT_W;
     if !expanded {
-        job.wrap.max_rows = 2;
+        job.wrap.max_rows = PREVIEW_ROWS;
     }
     let text = ctx.fonts_mut(|f| f.layout_job(job));
-    let text_h = text.size().y.min(MAX_TEXT_H).ceil();
     let expandable = interactive && !popup.private && (expanded || cut || text.elided);
     let waiting = popup.waiting_line().filter(|_| interactive);
-
-    let toggle_h = if expandable { TOGGLE_H } else { 0.0 };
-    let mut height = (TEXT_TOP + text_h + toggle_h).max(PAD_TOP + AVATAR);
-    if waiting.is_some() {
-        height += 8.0 + STRIP_H;
-    }
-    if interactive {
-        height += 10.0 + FOOTER_H;
-    }
-    CardLayout { text, text_h, expandable, waiting, height: height + PAD_BOTTOM }
+    let places = CardPlaces::new(text.size().y, expandable, waiting.is_some(), interactive);
+    CardLayout { text, waiting, places }
 }
 
 /// Draw the card into the whole popup window; edits the reply draft and focus flag in place.
@@ -126,7 +95,7 @@ pub(super) fn show_card(
 
     paint_avatar(ui, popup, view, at(PAD_X, PAD_TOP, AVATAR, AVATAR));
 
-    let close_rect = at(CARD_W - PAD_X - 19.0, PAD_TOP - 2.0, 24.0, 24.0);
+    let close_rect = at(CLOSE_X, CLOSE_Y, CLOSE_SIDE, CLOSE_SIDE);
     let close = egui::Button::new(
         RichText::new(lucide::X).icon_size(12.5).color(pal.text_muted),
     )
@@ -134,7 +103,7 @@ pub(super) fn show_card(
     if ui
         .put(close_rect, close)
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text_named("Đóng thông báo (Esc)")
+        .on_hover_text_named(CLOSE_HINT)
         .clicked()
     {
         action = Some(CardAction::Dismiss);
@@ -159,14 +128,14 @@ pub(super) fn show_card(
         ui.add(egui::Label::new(title).truncate().selectable(false));
     });
 
-    let mut y = TEXT_TOP;
-    let text_rect = at(TEXT_X, y, TEXT_W, layout.text_h);
+    let places = &layout.places;
+    let text_rect = at(TEXT_X, TEXT_TOP, TEXT_W, places.text_h);
     let reading = popup.expanded && view.interactive;
     if reading {
         let mut area = ui.new_child(egui::UiBuilder::new().max_rect(text_rect));
         egui::ScrollArea::vertical()
             .id_salt("popup_full_text")
-            .max_height(layout.text_h)
+            .max_height(places.text_h)
             .auto_shrink([false, false])
             .show(&mut area, |ui| ui.add(egui::Label::new(layout.text.clone()).selectable(true)));
     } else {
@@ -174,14 +143,10 @@ pub(super) fn show_card(
             ui.add(egui::Label::new(layout.text.clone()).selectable(false));
         });
     }
-    y += layout.text_h;
 
-    if layout.expandable {
-        let label = if reading {
-            format!("Thu gọn {}", lucide::CHEVRON_UP)
-        } else {
-            format!("Xem thêm {}", lucide::CHEVRON_DOWN)
-        };
+    if let Some(y) = places.toggle {
+        let chevron = if reading { lucide::CHEVRON_UP } else { lucide::CHEVRON_DOWN };
+        let label = format!("{} {chevron}", toggle_label(reading));
         let toggle = egui::Button::new(
             RichText::new(label)
                 .font(role_font_weighted(TextRole::Label, Weight::SemiBold))
@@ -194,22 +159,17 @@ pub(super) fn show_card(
                 action = Some(CardAction::ToggleExpanded);
             }
         });
-        y += TOGGLE_H;
     }
-    y = y.max(PAD_TOP + AVATAR);
 
-    if let Some((line, button)) = &layout.waiting {
-        y += 8.0;
-        let strip = at(PAD_X, y, CARD_W - 2.0 * PAD_X, STRIP_H);
+    if let (Some((line, button)), Some(y)) = (&layout.waiting, places.waiting) {
+        let strip = at(PAD_X, y, INNER_W, STRIP_H);
         if waiting_strip(ui, pal, strip, line, button) {
             action = Some(CardAction::ShowWaiting);
         }
-        y += STRIP_H;
     }
 
-    if view.interactive {
-        y += 10.0;
-        let footer = at(PAD_X, y, CARD_W - 2.0 * PAD_X, FOOTER_H);
+    if let Some(y) = places.footer {
+        let footer = at(PAD_X, y, INNER_W, FOOTER_H);
         if let Some(asked) = footer_row(ui, pal, popup, footer) {
             action = Some(asked);
         }
@@ -217,8 +177,8 @@ pub(super) fn show_card(
 
     if let Some(share) = view.remaining {
         let bar = Rect::from_min_size(
-            Pos2::new(card.left() + PAD_X, card.bottom() - 6.0),
-            Vec2::new((CARD_W - 2.0 * PAD_X) * share, 2.0),
+            Pos2::new(card.left() + PAD_X, card.bottom() - COUNTDOWN_FROM_BOTTOM),
+            Vec2::new(INNER_W * share, COUNTDOWN_H),
         );
         ui.painter().rect_filled(bar, CornerRadius::same(1), pal.text_muted.gamma_multiply(0.55));
     }
@@ -274,13 +234,7 @@ fn footer_row(
     if popup.can_reply() {
         button_rect.set_left(rect.right() - BUTTON_W);
         let input = Rect::from_min_max(rect.min, Pos2::new(button_rect.left() - 8.0, rect.bottom()));
-        let hint = if popup.private {
-            "Trả lời nhanh…".to_string()
-        } else if popup.is_group {
-            "Trả lời nhóm…".to_string()
-        } else {
-            format!("Trả lời {}…", crate::text_norm::nfc(&popup.title))
-        };
+        let hint = reply_hint(popup);
         let active = popup.reply_focused || popup.has_draft();
         let border = if active { pal.primary } else { pal.border };
         ui.painter().rect(input, CornerRadius::same(8), pal.bg_input, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
@@ -294,7 +248,7 @@ fn footer_row(
                     .align(egui::Align2::LEFT_CENTER)
                     .font(role_font(TextRole::Label)),
             )
-            .named("Trả lời nhanh");
+            .named(REPLY_NAME);
         popup.reply_focused = edit.has_focus();
         if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && popup.has_draft() {
             action = Some(CardAction::Send);
@@ -302,15 +256,10 @@ fn footer_row(
     }
 
     let sending = popup.has_draft();
-    let (label, fill, fg) = if sending {
-        ("Gửi", pal.primary, pal.primary_fg)
-    } else if popup.can_reply() {
-        ("Mở chat", pal.soft_tint(pal.primary), pal.primary_text)
-    } else {
-        ("Mở 1807zalo", pal.soft_tint(pal.primary), pal.primary_text)
-    };
+    let (fill, fg) =
+        if sending { (pal.primary, pal.primary_fg) } else { (pal.soft_tint(pal.primary), pal.primary_text) };
     let button = egui::Button::new(
-        RichText::new(label)
+        RichText::new(button_label(popup))
             .font(role_font_weighted(TextRole::Label, Weight::SemiBold))
             .color(fg),
     )
@@ -319,7 +268,7 @@ fn footer_row(
     .corner_radius(CornerRadius::same(8));
     let mut resp = ui.put(button_rect, button).on_hover_cursor(CursorIcon::PointingHand);
     if sending {
-        resp = resp.on_hover_text("Gửi (Enter)");
+        resp = resp.on_hover_text(SEND_HINT);
     }
     if resp.clicked() {
         action = Some(if sending { CardAction::Send } else { CardAction::Open });
@@ -347,11 +296,10 @@ fn paint_avatar(ui: &egui::Ui, popup: &IncomingPopupState, view: &CardView<'_>, 
             .with_texture(tex.id(), full_uv));
     } else {
         painter.circle_filled(center, r, avatar_color_for(&popup.title, popup.is_group));
-        let initial = popup.title.chars().find(|c| c.is_alphanumeric()).unwrap_or('Z');
         painter.text(
             center,
             egui::Align2::CENTER_CENTER,
-            initial.to_uppercase().to_string(),
+            avatar_letter(popup),
             icon_font(16.0),
             Color32::WHITE,
         );

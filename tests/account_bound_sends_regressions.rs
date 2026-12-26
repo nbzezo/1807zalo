@@ -98,8 +98,18 @@ fn gui_and_background_producers_stamp_their_sends() {
     let stickers = src("src/app_core/model/stickers.rs");
     assert!(stickers.contains("WorkerCmd::SendSticker {\n        origin,"));
     // Scripts run by hand and by a message send at one place, which had three.
-    assert!(sites >= 12, "GUI send sites found: {sites}");
+    // The corner popup sends through `send_text`, checked below.
+    assert!(sites >= 11, "GUI send sites found: {sites}");
     let sending = src("src/app_core/model/sending.rs");
+    assert!(sending.contains("None => WorkerCmd::SendMessage { origin, client_id"));
+    assert!(sending.contains("let command = message.command(origin);"));
+    let popup = src("src/app_core/model/corner_popup.rs");
+    assert!(popup.contains("self.send_text(message, echo, origin);"));
+    for (view, stamp) in [("src/gui/modals.rs", "let origin = self.stamp();"), ("src/gpui_ui/views/corner_popup.rs", "let origin = self.stamp();")] {
+        let view = src(view);
+        let (before, _) = view.split_once(".send_quick_reply(").expect("the popup sends");
+        assert!(before.trim_end().ends_with(&format!("{stamp}\n        self.data")) || before.trim_end().ends_with(&format!("{stamp}\n                self.acct.thread_data")));
+    }
     assert!(sending.contains("Some(quoted) => WorkerCmd::SendQuote { origin, client_id"));
     let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("let _ = wtx.send(WorkerCmd::SendMessage {\n                                                        origin: origin.clone(),"));

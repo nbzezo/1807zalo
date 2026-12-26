@@ -30,6 +30,7 @@ use super::toasts::{ToastAction, Toasts};
 use super::views::account_menu::{AccountMenu, AccountMenuEvent};
 use super::views::calls::{Calls, CallsEvent};
 use super::views::composer::PastedBy;
+use super::views::corner_popup::{Asked, CornerPopup};
 use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
 use super::views::folder_manager::{FolderManager, FolderManagerClosed};
@@ -70,6 +71,7 @@ use crate::app_core::desktop::{
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
 use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, Turn};
 use crate::app_core::model::calls::{is_video_key, BUSY};
+use crate::app_core::model::corner_popup::announce_other_account;
 use crate::app_core::model::downloads::Told;
 use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::imports;
@@ -88,7 +90,9 @@ use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
 use crate::task_editor::TaskRecovery;
 use crate::thread_draft::LoadedDrafts;
+use crate::ui_core::corner_popup::{CardAction, REPLY_SENT};
 use crate::ui_core::document_viewer::{Document, DocumentView};
+use crate::ui_core::lucide;
 use crate::ui_core::map_viewer::is_large;
 use crate::ui_core::navigation::{Direction, Page, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
@@ -190,6 +194,8 @@ pub struct Shell {
     scrolling: Entity<Scrolling>,
     toasts: Entity<Toasts>,
     files: Entity<Files>,
+    /// The window for new messages in the corner of the screen.
+    corner: Entity<CornerPopup>,
     photo_viewer: Option<Entity<PhotoViewer>>,
     document_viewer: Option<Entity<DocumentViewer>>,
     /// The font choice in use.
@@ -197,7 +203,7 @@ pub struct Shell {
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
     _tasks: [Task<()>; 2],
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl Shell {
@@ -247,6 +253,10 @@ impl Shell {
         let clicked = cx.subscribe(&toasts, |shell, _, action, cx| shell.toast_clicked(action, cx));
         let files = cx.new(|_| Files::new(settings.clone()));
         let told = cx.subscribe(&files, |shell, _, told, cx| shell.told(told.clone(), cx));
+        let main = Window::window_handle(window);
+        let corner = cx.new(|_| CornerPopup::new(settings.clone(), lock.clone(), main));
+        let asked =
+            cx.subscribe_in(&corner, window, |shell, _, action, window, cx| shell.on_corner(*action, window, cx));
         let mut shell = Self {
             scrolling: Scrolling::new(settings.clone(), cx),
             settings,
@@ -281,12 +291,13 @@ impl Shell {
             importing: false,
             toasts,
             files,
+            corner,
             photo_viewer: None,
             document_viewer: None,
             font,
             focus,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
-            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, clicked, told, called],
+            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, clicked, told, called, asked],
         };
         match account {
             Some(account) => shell.show_workspace(account, window, cx),
@@ -355,7 +366,8 @@ impl Shell {
         let settings = self.settings.clone();
         let stored_only = self.expired.as_ref() == Some(&account.uin);
         let files = self.files.clone();
-        let workspace = cx.new(|cx| Workspace::new(account, settings, files, stored_only, window, cx));
+        let corner = self.corner.clone();
+        let workspace = cx.new(|cx| Workspace::new(account, settings, files, corner, stored_only, window, cx));
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
             WorkspaceEvent::Settings => shell.toggle_settings(window, cx),
@@ -408,6 +420,7 @@ impl Shell {
             let origin = AccountStamp::new(workspace.read(cx).account().uin.clone(), account_epoch());
             let _ = tx.send(WorkerCmd::ReconcileOutbox { origin });
         }
+        self.corner.update(cx, |corner, cx| corner.follow_account(Some(workspace.downgrade()), cx));
         self.calls.update(cx, |calls, _| calls.follow(&workspace));
         self.workspace = Some(workspace);
         self.files.update(cx, |files, _| files.leave_account());
@@ -800,6 +813,8 @@ impl Shell {
             self.leave_workspace(cx);
             self.keep_preferences("", cx);
             self.workspace = None;
+            self.corner.update(cx, |corner, cx| corner.follow_account(None, cx));
+            main_window::show_unread(0, cx);
             self.files.update(cx, |files, _| files.leave_account());
             self.phone = None;
             self.folder = None;
@@ -1174,6 +1189,9 @@ impl Shell {
         let in_call = self.calls.read(cx).active().is_some();
         let close_to_tray = self.settings.read(cx).close_to_tray;
         if !main_window::is_quitting(cx) && main_window::hides_to_tray(close_to_tray, cx) {
+            if !in_call {
+                self.corner.update(cx, |corner, cx| corner.clear(cx));
+            }
             self.close_lock(window, cx);
         }
         Closing { to_tray: close_to_tray, in_call }
@@ -1219,6 +1237,7 @@ impl Shell {
         }
         self.close_overlays(window, cx);
         self.toasts.update(cx, |toasts, cx| toasts.clear(cx));
+        self.corner.update(cx, |corner, cx| corner.clear(cx));
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, cx| workspace.lock(cx));
         }
@@ -1359,8 +1378,39 @@ impl Shell {
         });
         let Some((banners, total)) = news else { return };
         let own = self.workspace.as_ref().map_or(0, |view| view.read(cx).unread());
+        let came = activity.incoming;
+        let tell = |popup: &mut _, settings: &_| {
+            announce_other_account(popup, &banners, settings, came, own + total, masked);
+        };
+        self.corner.update(cx, |corner, cx| corner.tell(tell, cx));
         if let Some(alert) = Alert::of_other_account(self.settings.read(cx), banners, own + total, masked) {
             main_window::alert(&alert, window.is_window_active(), cx);
+        }
+    }
+
+    pub fn corner_popup(&self) -> &Entity<CornerPopup> {
+        &self.corner
+    }
+
+    /// Something was clicked in the window for new messages.
+    fn on_corner(&mut self, action: CardAction, window: &mut Window, cx: &mut Context<Self>) {
+        if action == CardAction::Send && self.switching {
+            return self.toast("Đang chuyển tài khoản…", ToastKind::Info, cx);
+        }
+        match self.corner.update(cx, |corner, cx| corner.act(action, cx)) {
+            Some(Asked::Reply(reply)) => {
+                self.on_loaded(cx, |view, cx| view.quick_reply(reply, window, cx));
+                self.toast(format!("{} {REPLY_SENT}", lucide::CHECK), ToastKind::Info, cx);
+            }
+            Some(Asked::Open(id)) => {
+                if let Some(id) = id {
+                    self.on_loaded(cx, |view, cx| {
+                        view.open_by_id(&id, cx);
+                    });
+                }
+                main_window::come_forward(cx);
+            }
+            None => {}
         }
     }
 

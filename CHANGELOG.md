@@ -8,6 +8,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Thêm mới
 
 - **Cuộc gọi trên giao diện mới** (`--gpui`): Gọi và nhận cuộc gọi thoại, video, nhóm; trả lời nhanh, mời thêm người, chọn micro và camera.
+- **Popup tin nhắn ở góc màn hình trên giao diện mới** (Windows): Trả lời nhanh, mở trò chuyện, và che nội dung khi khoá ứng dụng hoặc trò chuyện bị ẩn. Trên Linux, biểu tượng khay có chấm khi còn tin chưa đọc.
 
 ### Sửa lỗi
 
@@ -17,6 +18,9 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Cuộc gọi ở giao diện sáng**: Đọc được chữ trạng thái camera.
 - **Gọi lại ngay sau khi cúp máy**: Cửa sổ cuộc gọi mới không còn tự biến mất.
 - **Đăng xuất khi đang gọi**: Kết thúc cuộc gọi trước khi đăng xuất.
+- **Trả lời nhanh từ popup góc**: Không còn có thể tạo tin trùng hoặc để lại số chưa đọc.
+- **Mở trò chuyện từ popup góc**: Chuyển về trang Tin nhắn khi đang ở trang khác.
+- **Trò chuyện vừa bị ẩn**: Popup góc không còn lộ tên và nội dung.
 
 ## [0.29.0-beta.3] - 2026-12-26
 

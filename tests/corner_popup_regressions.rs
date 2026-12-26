@@ -1,6 +1,11 @@
 //! Corner popup for new messages: a reply being typed is never lost or sent to another chat, and
 //! the preview, badge and time texts. Pure functions only.
 
+use serde_json::json;
+use zalo_rust::app_core::model::corner_popup::{announce_other_account, announce_reactions, QuickReply};
+use zalo_rust::app_core::model::messages::ReactionNotice;
+use zalo_rust::app_core::settings::AppSettings;
+use zalo_rust::ui_core::corner_popup::{button_label, corner, reply_hint, CardPlaces, AVATAR, PAD_TOP};
 use zalo_rust::ui_core::popup_state::{
     age_label, badge_label, collapsed_preview, deliver, next_after_close, IncomingPopupState,
     MAX_FULL_CHARS,
@@ -152,4 +157,87 @@ fn badge_and_age_labels() {
     assert_eq!(age_label(59), "vừa xong");
     assert_eq!(age_label(60), "1 phút");
     assert_eq!(age_label(7300), "2 giờ");
+}
+
+#[test]
+fn the_card_is_as_high_as_its_parts() {
+    let short = CardPlaces::new(15.0, false, false, true);
+    assert_eq!((short.toggle, short.waiting), (None, None));
+    assert_eq!(short.footer, Some(PAD_TOP + AVATAR + 10.0), "never over the picture");
+    let full = CardPlaces::new(30.4, true, true, true);
+    assert_eq!((full.text_h, full.toggle), (31.0, Some(65.0)));
+    assert_eq!((full.waiting, full.footer), (Some(97.0), Some(135.0)));
+    assert_eq!(full.height, 181.0);
+    assert_eq!(CardPlaces::new(900.0, true, false, true).text_h, 204.0, "the rest is scrolled to");
+    assert_eq!(CardPlaces::new(15.0, false, false, false).footer, None);
+}
+
+#[test]
+fn the_popup_stays_in_the_corner_of_its_screen() {
+    assert_eq!(corner((0.0, 0.0, 1920.0, 1040.0), (376.0, 150.0)), (1530.0, 876.0));
+    assert_eq!(corner((-1280.0, 100.0, 0.0, 1000.0), (376.0, 150.0)), (-390.0, 836.0), "a screen on the left");
+    assert_eq!(corner((0.0, 0.0, 200.0, 100.0), (376.0, 150.0)), (14.0, 14.0));
+}
+
+#[test]
+fn the_button_and_the_box_say_what_they_do() {
+    let mut p = popup("a", "", "một");
+    assert_eq!((button_label(&p), reply_hint(&p).as_str()), ("Mở chat", "Trả lời Chat a…"));
+    p.reply_draft = " x ".into();
+    assert!(p.can_send());
+    assert_eq!(button_label(&p), "Gửi");
+    assert_eq!(QuickReply::of(&p), QuickReply { thread_id: "a".into(), is_group: false, text: "x".into() });
+    p.private = true;
+    assert_eq!(reply_hint(&p), "Trả lời nhanh…", "no name");
+    let other = popup("", "", "một");
+    assert_eq!(button_label(&other), "Mở 1807zalo");
+    assert!(!other.can_send());
+}
+
+#[test]
+fn a_conversation_hidden_afterwards_is_no_longer_named_but_keeps_its_answer() {
+    let mut p = popup("a", "Nga", "bí mật");
+    p.reply_draft = "nháp".into();
+    p.expanded = true;
+    p.waiting = Some(Box::new(popup("b", "Chi", "kín")));
+    p.conceal_if(|id| id == "a");
+    assert_eq!((p.title.as_str(), p.text.as_str(), p.sender.as_str()), ("1807zalo", "Bạn có 1 tin nhắn mới", ""));
+    assert!(p.private && !p.expanded && p.reply_draft == "nháp");
+    assert_eq!(p.waiting_line().unwrap().0, "Chi vừa nhắn trong Chat b");
+    p.conceal_if(|_| true);
+    assert_eq!(p.waiting_line().unwrap().0, "Có tin nhắn mới");
+    let mut other = popup("", "", "của tài khoản khác");
+    other.conceal_if(|_| true);
+    assert!(!other.private, "it belongs to no conversation here");
+}
+
+#[test]
+fn reactions_and_other_accounts_follow_the_settings() {
+    let set = |mode: &str| -> AppSettings { serde_json::from_value(json!({ "tray_bubble_mode": mode })).unwrap() };
+    let notice = |thread: &str| ReactionNotice {
+        thread_id: thread.into(),
+        title: "Bình".into(),
+        avatar: Some("https://example.invalid/a.jpg".into()),
+        is_group: false,
+        body: "đã thả tim".into(),
+        hidden: false,
+    };
+    let (notices, mut slot) = ([notice("a"), notice("b")], None);
+    announce_reactions(&mut slot, &notices, &set("off"), |_| false);
+    assert!(slot.is_none());
+    announce_reactions(&mut slot, &notices, &set("simple"), |_| false);
+    assert_eq!(shown(&slot).text, "Có 2 tin nhắn mới");
+    announce_reactions(&mut slot, &notices, &set("full"), |_| false);
+    assert!(shown(&slot).thread_id == "b" && shown(&slot).title == "Bình" && !shown(&slot).is_message);
+    announce_reactions(&mut slot, &notices, &set("full"), |n| n.thread_id == "b");
+    assert!(shown(&slot).private && shown(&slot).title == "1807zalo" && shown(&slot).avatar_url.is_none());
+
+    let banners = [("Dũng → Hai".to_string(), "Mai họp".to_string())];
+    let mut slot = None;
+    announce_other_account(&mut slot, &banners, &set("off"), 3, 9, false);
+    assert!(slot.is_none());
+    announce_other_account(&mut slot, &banners, &set("simple"), 3, 9, false);
+    assert_eq!(shown(&slot).text, "Có 9 tin nhắn mới");
+    announce_other_account(&mut slot, &banners, &set("full"), 3, 9, false);
+    assert!(shown(&slot).title == "Dũng → Hai" && shown(&slot).unread_total == 3 && !shown(&slot).can_reply());
 }

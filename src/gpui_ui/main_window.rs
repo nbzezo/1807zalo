@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyWindowHandle, App, AsyncApp, Global, WeakEntity, Window};
+use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, Global, Pixels, WeakEntity, Window};
 use raw_window_handle::RawWindowHandle;
 use tokio::sync::Notify;
 
@@ -126,6 +126,59 @@ pub(super) fn put_parked(parked: Option<ParkedAlerts>, cx: &mut App) {
         return;
     }
     let _ = (parked, cx);
+}
+
+/// Whether the window is away in the tray of Windows, whose icon tells what comes.
+pub(super) fn is_parked(cx: &App) -> bool {
+    #[cfg(windows)]
+    return cx.try_global::<Desktop>().is_some_and(|desktop| desktop.parked.is_some());
+    #[cfg(not(windows))]
+    {
+        let _ = cx;
+        false
+    }
+}
+
+/// Mark the tray icon while `count` messages are unread. The icon of Windows shows no such mark.
+pub(super) fn show_unread(count: usize, cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    if cx.has_global::<Desktop>() {
+        if let Some(tray) = &mut cx.global_mut::<Desktop>().tray {
+            tray.set_unread(count);
+        }
+    }
+    let _ = (count, cx);
+}
+
+/// Move and resize a small window on a screen of this `scale` without giving it the focus, which GPUI's own resizing does on
+/// Windows.
+pub(super) fn place(bounds: Bounds<Pixels>, scale: f32, window: &mut Window, cx: &mut App) {
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(id) = native_id(window) {
+        let area = bounds.to_device_pixels(scale);
+        let [x, y, width, height] = [area.origin.x, area.origin.y, area.size.width, area.size.height].map(|side| side.0);
+        cx.spawn(async move |_| {
+            #[cfg(windows)]
+            super::win32::place(id, [x, y, width, height]);
+            #[cfg(target_os = "linux")]
+            if let Err(e) = super::x11::place(id, [x, y, width, height]) {
+                crate::logger::log_error("gpui::main_window", &format!("cannot move the window: {e:#}"));
+            }
+        })
+        .detach();
+        return;
+    }
+    let _ = (scale, cx);
+    window.resize(bounds.size);
+}
+
+/// Give a window without a frame the round corners of the system.
+pub(super) fn round_corners(window: &Window, cx: &App) {
+    #[cfg(windows)]
+    if let Some(id) = native_id(window) {
+        cx.spawn(async move |_| super::win32::round_corners(id)).detach();
+    }
+    let _ = (window, cx);
 }
 
 /// Whether the window is minimized or hidden, so that nobody sees what it draws.

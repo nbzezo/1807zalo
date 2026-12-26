@@ -6,6 +6,7 @@ pub mod cards;
 pub mod cloud_library;
 pub mod composer;
 pub mod contacts;
+pub mod corner_popup;
 pub mod delivery;
 pub mod document_previews;
 pub mod downloads;

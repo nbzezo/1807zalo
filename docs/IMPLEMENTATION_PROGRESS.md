@@ -55,6 +55,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S8.3 | Trình soạn khối trên GPUI, dùng cho nội dung ghi chú và mô tả công việc | Xong 26/12/2026 |
 | S8.4 | Trang Công việc trên GPUI: danh sách, bảng, lịch, dòng thời gian; lọc, chế độ xem đã lưu; ngăn chi tiết ghim cột phải; thêm nhanh Ctrl+J; tạo từ tin nhắn; nhắc hẹn. Chưa thử trên Windows với tài khoản thật | Xong 26/12/2026 |
 | S9.1 | Cửa sổ cuộc gọi trên GPUI: gọi đi, gọi đến, trả lời nhanh, gọi nhóm, mời thêm người, chọn micro và camera, gọi lại; khung báo cuộc gọi trên màn hình khoá. Quy tắc dùng chung ở `app_core/model/calls.rs` và `ui_core/call_layout.rs`. Chưa thử cuộc gọi thật trên Windows | Xong 26/12/2026 |
+| S9.2 | Popup tin nhắn ở góc màn hình (Windows): trả lời nhanh, mở hội thoại, che nội dung khi khoá hoặc hội thoại ẩn; chấm chưa đọc trên khay Linux. Quy tắc dùng chung ở `app_core/model/corner_popup.rs` và `ui_core/corner_popup.rs`. Chưa chạy trên Windows thật | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -103,7 +104,10 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7: đăng nhập lại đúng tài khoản đang mở thì GPUI dựng lại màn hình. Đã rà lại ở S7.2: không xảy ra, vì trên GPUI chỉ màn hình đăng nhập mới bắt đầu đăng nhập, lúc đó màn hình chính đã đóng và bản nháp đã lưu.
 - [x] S7: chặn gửi trong lúc đang đổi tài khoản (S7.1b).
 - [x] S7: báo bằng âm và câu báo khi tin hẹn giờ tự gửi (S7.5c, có test).
-- [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
+- [x] S9.2: popup góc màn hình khi có tin mới và chấm chưa đọc trên khay Linux. Khay Windows không có số, như egui.
+- [ ] S9.2: số chưa đọc trên biểu tượng cửa sổ và thanh tác vụ của GPUI. Lý do: người dùng yêu cầu thêm sau khi phần popup đã xong, phiên S9.2 đang kiểm.
+- [ ] Trước β5: gõ trong popup góc phải tính là đang dùng ứng dụng, ở cả hai giao diện. Lý do: tìm ra khi rà soát S9.2; xem `docs/log_bug.md`.
+- [ ] Ở β5: thử popup góc trên Windows với hai màn hình khác tỉ lệ, Alt+F4, gõ tiếng Việt, thu xuống khay. Lý do: máy tự kiểm chạy Linux.
 - [x] S7.2: menu tài khoản, nút Đồng bộ, danh bạ, tra số điện thoại, xoá dữ liệu tin nhắn cục bộ trên GPUI.
 - [x] S7.3: trang Nhật ký trên GPUI.
 - [x] S7.4: trang Kho trên GPUI.
@@ -117,7 +121,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5d3: cửa sổ "Lịch sử sửa", "Quản lý thư mục" và "Đã lưu" trên GPUI kéo và đổi cỡ được như bản egui (`FloatingWindow::movable`, `ui_core/window_place.rs`).
 - [x] S7.5d3: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa.
 - [x] S7.5d3: chuyển tin đã lưu nhầm nhóm về đúng nhóm khi máy chủ gửi lại tin kèm mã nhóm, ở cả hai giao diện.
-- [x] S7: số tin chưa đọc và thông báo của tài khoản khác trên GPUI (S7.5d3). Trên Windows dùng bóng báo của khay; popup góc làm ở S9.
+- [x] S7: số tin chưa đọc và thông báo của tài khoản khác trên GPUI (S7.5d3). Trên Windows dùng bóng báo của khay; popup góc làm ở S9.2.
 - [ ] S10.1: cửa sổ "Danh sách nhắc hẹn" và xem trước tài liệu trên GPUI chưa đổi cỡ được như bản egui. Lý do: hai cửa sổ này neo giữa màn hình, cần cách đổi cỡ khác với ba cửa sổ đã làm.
 - [ ] S9.4: "Kiểm tra cập nhật" trong menu tài khoản mở trang Cập nhật của Cài đặt; trang đó làm ở S9.4.
 - [ ] S7: hỏi người dùng về các nút không có chức năng ở trang Danh bạ; xem `docs/log_bug.md`.
@@ -181,7 +185,6 @@ Ghi nhớ cho phiên sau:
 - S9.1 (người dùng yêu cầu 26/12/2026): phần nút dưới cửa sổ gọi tự cao theo nội dung ở cả hai giao diện. Đã kiểm bằng ảnh có dòng "Đang ghi âm cuộc gọi" ở 520×480, và bằng `tests/gpui_calls.rs`.
 - Lỗi có sẵn của bản egui: sửa được thì sửa ngay trong phiên, và ghi vào [log_bug.md](log_bug.md) kèm trạng thái đã sửa hay chưa. GPUI không lặp lại các lỗi đó.
 - S9.4: thanh tiêu đề GPUI còn thiếu nút cập nhật.
-- S5: số tin chưa đọc trên biểu tượng khay Linux và biểu tượng thanh tác vụ, thông báo từ khay Windows.
 - S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước. Đã làm, chưa thử trên Windows vì máy dựng chỉ có Linux.
 - S10.1: GPUI trên Linux thêm bóng đổ quanh cửa sổ; khi màn hình không có bộ ghép hình thì dùng thanh tiêu đề của hệ thống.
 - S10.2: nút cửa sổ kiểu macOS (và biến `CTDOZLITE_WINDOW_CONTROLS`).
