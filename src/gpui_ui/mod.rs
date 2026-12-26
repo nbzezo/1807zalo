@@ -3,6 +3,7 @@
 
 pub mod bridge;
 pub mod components;
+pub mod files;
 pub mod fonts;
 pub mod launch;
 mod main_window;

@@ -613,8 +613,7 @@ impl ZaloGuiApp {
                     title: item.title,
                     sender: item.sender,
                     time: item.time,
-                    zoom: 1.0,
-                    pan: Vec2::ZERO,
+                    placing: Placing::default(),
                     gallery: Vec::new(),
                     gallery_index: 0,
                 });

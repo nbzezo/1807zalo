@@ -1896,7 +1896,7 @@ impl ZaloGuiApp {
                 (ToastClick::Retry, Some(super::ToastAction::Retry(retry))) => self.run_retry_action(retry),
                 (ToastClick::Undo, Some(super::ToastAction::Undo(undo))) => self.run_undo_action(undo),
                 (ToastClick::Reveal, Some(super::ToastAction::Reveal(path))) => {
-                    super::reveal_in_file_manager(&path);
+                    reveal_in_file_manager(&path);
                 }
                 _ => {}
             }
@@ -5530,10 +5530,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     if !self.acct.dialogs.unlocked_hidden_threads.is_empty()
                         && settings_btn_secondary(ui, "Khoá lại ngay", pal).clicked()
                     {
-                        self.acct.dialogs.unlocked_hidden_threads.clear();
-                        self.acct.dialogs.share = None;
-                        self.acct.dialogs.reactions_dialog = None;
-                        self.acct.dialogs.edit_history_open = None;
+                        self.lock_hidden_threads();
                         let cur_hidden = self
                             .acct.thread_data.threads
                             .get(self.acct.thread_data.selected_thread_index)
@@ -6407,9 +6404,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         }
     }
 
+    /// Lock the hidden conversations again and close what may show their messages.
+    fn lock_hidden_threads(&mut self) {
+        let dialogs = &mut self.acct.dialogs;
+        dialogs.unlocked_hidden_threads.clear();
+        dialogs.share = None;
+        dialogs.reactions_dialog = None;
+        dialogs.edit_history_open = None;
+        dialogs.image_viewer = None;
+        dialogs.image_print_modal = None;
+    }
+
     /// Lock the hidden conversations again after `task` changed their PIN, store that and tell the user.
     fn finish_hidden_pin_task(&mut self, task: PinTask) {
-        self.acct.dialogs.unlocked_hidden_threads.clear();
+        self.lock_hidden_threads();
         self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
         self.acct.thread_data.thread_list_cache = None;
         let shown = if task == PinTask::Forget {
@@ -11276,13 +11284,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         }
         // Thumbnail strip: up to 11 photos centred on the current one.
         let strip: Vec<(usize, Option<egui::TextureHandle>)> = if gallery_len > 1 {
-            let half = 5usize;
-            let start = viewer
-                .gallery_index
-                .saturating_sub(half)
-                .min(gallery_len.saturating_sub(half * 2 + 1));
-            let end = (start + half * 2 + 1).min(gallery_len);
-            (start..end)
+            photo_viewer::strip(viewer.gallery_index, gallery_len)
                 .map(|i| {
                     let key = &viewer.gallery[i].tex_key;
                     let tex = self.sticker_textures.get(key).cloned();
@@ -11337,44 +11339,23 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             None
         };
 
-        let max_stage_w = (stage_area_rect.width() - 48.0).max(160.0);
-        let max_stage_h = (stage_area_rect.height() - 36.0).max(120.0);
-
-        let (base_w, base_h, natural_dims) = if let Some(ref tex) = active_tex {
-            let [tw, th] = tex.resolution();
-            let tw_f = (tw.max(1)) as f32;
-            let th_f = (th.max(1)) as f32;
-            let fit_scale = (max_stage_w / tw_f).min(max_stage_h / th_f).min(1.5);
-            (tw_f * fit_scale, th_f * fit_scale, Some((tw, th)))
-        } else {
-            (340.0_f32.min(max_stage_w), 220.0_f32.min(max_stage_h), None)
-        };
+        let natural_dims = active_tex.as_ref().map(|tex| tex.resolution());
+        let stage = (stage_area_rect.width(), stage_area_rect.height());
+        let base = photo_viewer::fitted_size(natural_dims, stage);
 
         // Mouse-wheel zoom (zooms smoothly around cursor without clamping disp_w/disp_h to max_stage)
         let scroll_y = ctx.input(|i| {
             i.smooth_scroll_delta().y
         });
-        if scroll_y.abs() > 0.1 {
-            let old_zoom = viewer.zoom;
-            let factor = if scroll_y > 0.0 { 1.15 } else { 1.0 / 1.15 };
-            let new_zoom = (old_zoom * factor).clamp(0.25, 8.0);
-            if let Some(ptr) = ctx.input(|i| i.pointer.hover_pos()) {
-                if stage_area_rect.contains(ptr) {
-                    let rel = ptr - (stage_area_rect.center() + viewer.pan);
-                    viewer.pan -= rel * (new_zoom / old_zoom - 1.0);
-                }
-            }
-            viewer.zoom = new_zoom;
+        if scroll_y != 0.0 {
+            let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|at| stage_area_rect.contains(*at));
+            viewer.placing.wheel(scroll_y, pointer.map(|at| (at - stage_area_rect.center()).into()));
         }
 
-        let disp_w = (base_w * viewer.zoom).max(48.0);
-        let disp_h = (base_h * viewer.zoom).max(48.0);
-
-        // Clamp pan so the image stays centered when <= stage size, and pans within bounds when enlarged
-        let max_pan_x = ((disp_w - stage_area_rect.width() + 40.0) * 0.5).max(0.0);
-        let max_pan_y = ((disp_h - stage_area_rect.height() + 40.0) * 0.5).max(0.0);
-        viewer.pan.x = viewer.pan.x.clamp(-max_pan_x, max_pan_x);
-        viewer.pan.y = viewer.pan.y.clamp(-max_pan_y, max_pan_y);
+        let (disp_w, disp_h) = viewer.placing.size(base);
+        // Keeps the image centered when it fits, and within bounds when enlarged
+        let reach = viewer.placing.reach(base, stage);
+        viewer.placing.hold(reach);
 
         // 1. Unified Clipped Stage Canvas (never uses a floating Area at img_pos so it NEVER shifts left!)
         egui::Area::new(Id::unique("image_viewer_backdrop"))
@@ -11392,7 +11373,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 };
                 painter.rect_filled(bg_rect, CornerRadius::ZERO, bg_col);
 
-                let img_center = bg_rect.center() + viewer.pan;
+                let img_center = bg_rect.center() + Vec2::from(viewer.placing.pan);
                 let img_rect = Rect::from_center_size(img_center, Vec2::new(disp_w, disp_h));
 
                 if let Some(ref tex) = active_tex {
@@ -11405,23 +11386,19 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     painter.rect_stroke(img_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
 
                     if bg_resp.dragged_by(egui::PointerButton::Primary) {
-                        viewer.pan += bg_resp.drag_delta();
-                        viewer.pan.x = viewer.pan.x.clamp(-max_pan_x, max_pan_x);
-                        viewer.pan.y = viewer.pan.y.clamp(-max_pan_y, max_pan_y);
+                        let moved = bg_resp.drag_delta();
+                        viewer.placing.pan.0 += moved.x;
+                        viewer.placing.pan.1 += moved.y;
+                        viewer.placing.hold(reach);
                         ctx.set_cursor_icon(CursorIcon::Grabbing);
                     } else if let Some(ptr) = bg_resp.hover_pos() {
-                        if img_rect.contains(ptr) && (max_pan_x > 1.0 || max_pan_y > 1.0) {
+                        if img_rect.contains(ptr) && (reach.0 > 1.0 || reach.1 > 1.0) {
                             ctx.set_cursor_icon(CursorIcon::Grab);
                         }
                     }
 
                     if bg_resp.double_clicked() {
-                        if (viewer.zoom - 1.0).abs() < 0.05 {
-                            viewer.zoom = 2.0;
-                        } else {
-                            viewer.zoom = 1.0;
-                            viewer.pan = Vec2::ZERO;
-                        }
+                        viewer.placing.toggle();
                     } else if bg_resp.clicked() {
                         let ptr = bg_resp
                             .interact_pointer_pos()
@@ -11640,23 +11617,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 }
             });
         // 3. Clean Unified Top Toolbar Bar (docked under custom title bar, matching Atom One Dark pal.bg_sidebar)
-        let clean_title = {
-            let mut t = viewer.title.trim().trim_start_matches(lucide::IMAGE).trim();
-            if let Some(paren_idx) = t.rfind(" (") {
-                if t[paren_idx..].contains('×')
-                    || t[paren_idx..].contains("KB")
-                    || t[paren_idx..].contains("MB")
-                {
-                    t = t[..paren_idx].trim();
-                }
-            }
-            if t.is_empty() {
-                "Hình ảnh đính kèm"
-            } else {
-                t
-            }
-        };
-
         egui::Area::new(Id::unique("image_viewer_top_bar"))
             .order(egui::Order::Tooltip)
             .fixed_pos(toolbar_rect.min)
@@ -11690,25 +11650,16 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             ui.add_space(4.0);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(
-                                    RichText::new(truncate_chars(clean_title, 44))
-                                        .role(TextRole::Body)
-                                        .color(pal.text_primary)
-                                        .strong(),
-                                );
-                                let dim_str = match natural_dims {
-                                    Some((tw, th)) => format!(" · {tw}×{th} px"),
-                                    None => String::new(),
-                                };
-                                let sub = if viewer.time.is_empty() {
-                                    format!("{}{dim_str}", viewer.sender)
-                                } else {
-                                    format!(
-                                        "Gửi bởi {} lúc {}{dim_str}",
-                                        viewer.sender, viewer.time
-                                    )
-                                };
-                                ui.label(RichText::new(sub).role(TextRole::Caption).color(pal.text_muted));
+                                let buttons = if viewer.full_url.is_empty() { 176.0 } else { 590.0 };
+                                ui.set_max_width((ui.available_width() - buttons).max(40.0));
+                                let title = RichText::new(truncate_chars(photo_viewer::clean_name(&viewer.title), 44))
+                                    .role(TextRole::Body)
+                                    .color(pal.text_primary)
+                                    .strong();
+                                ui.add(egui::Label::new(title).truncate());
+                                let sub = photo_viewer::details(&viewer.sender, &viewer.time, natural_dims);
+                                let sub = RichText::new(sub).role(TextRole::Caption).color(pal.text_muted);
+                                ui.add(egui::Label::new(sub).truncate());
                             });
 
                             // Right: Unified Zoom + Actions + Close
@@ -11864,10 +11815,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     .on_hover_text_named("Phóng to (+25%)")
                                     .clicked()
                                 {
-                                    viewer.zoom = (viewer.zoom + 0.25).min(8.0);
+                                    viewer.placing.larger();
                                 }
 
-                                let zoom_pct = format!("{:.0}%", viewer.zoom * 100.0);
+                                let zoom_pct = format!("{:.0}%", viewer.placing.zoom * 100.0);
                                 let zreset_btn = egui::Button::new(
                                     RichText::new(zoom_pct)
                                         .role(TextRole::Label)
@@ -11884,8 +11835,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     .on_hover_text_named("Đặt lại 100% (hoặc nhấp đúp vào ảnh)")
                                     .clicked()
                                 {
-                                    viewer.zoom = 1.0;
-                                    viewer.pan = Vec2::ZERO;
+                                    viewer.placing = Placing::default();
                                 }
 
                                 let zout_btn = egui::Button::new(
@@ -11903,10 +11853,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     .on_hover_text_named("Thu nhỏ (-25%)")
                                     .clicked()
                                 {
-                                    viewer.zoom = (viewer.zoom - 0.25).max(0.25);
-                                    if viewer.zoom <= 1.0 {
-                                        viewer.pan = Vec2::ZERO;
-                                    }
+                                    viewer.placing.smaller();
                                 }
                             });
                         });
@@ -12256,23 +12203,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         let Some(thread) = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index) else {
             return Vec::new();
         };
-        thread
-            .messages
-            .iter()
-            .filter(|m| m.text.trim() != crate::chat::VANISH_EXPIRED_TEXT)
-            .filter(|m| is_zalo_photo_message(m))
-            .filter_map(|m| {
-                let thumb = photo_primary_url(m)?;
-                Some(GalleryPhoto {
-                    tex_key: crate::gui::thumb_cache_key(thumb),
-                    thumb_url: thumb.to_string(),
-                    full_url: crate::ui_core::media::photo_open_target(m, thumb),
-                    title: m.link_title.clone().unwrap_or_else(|| "Hình ảnh".to_string()),
-                    sender: if m.is_outgoing { "Bạn".to_string() } else { m.sender.clone() },
-                    time: m.time.clone(),
-                })
-            })
-            .collect()
+        photo_viewer::photos_of(&thread.messages)
     }
 
     /// Switch the viewer to gallery entry `idx` (reset zoom, load HD, prefetch neighbours).
@@ -12286,8 +12217,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         viewer.title = photo.title;
         viewer.sender = photo.sender;
         viewer.time = photo.time;
-        viewer.zoom = 1.0;
-        viewer.pan = Vec2::ZERO;
+        viewer.placing = Placing::default();
         if !photo.thumb_url.is_empty() {
             self.request_sticker_image(photo.tex_key, photo.thumb_url);
         }
@@ -13927,8 +13857,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             title,
             sender,
             time: String::new(),
-            zoom: 1.0,
-            pan: Vec2::ZERO,
+            placing: Placing::default(),
             gallery: Vec::new(),
             gallery_index: 0,
         });

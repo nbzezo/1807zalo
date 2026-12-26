@@ -6,6 +6,7 @@ pub mod cloud_library;
 pub mod composer;
 pub mod contacts;
 pub mod delivery;
+pub mod downloads;
 pub mod feed;
 pub mod hidden_pin;
 pub mod imports;

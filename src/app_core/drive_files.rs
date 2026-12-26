@@ -500,8 +500,63 @@ pub(crate) fn in_background<F: std::future::Future<Output = ()>>(work: impl FnOn
     });
 }
 
+/// Note where the attachment at `url` was saved, so that it goes to Drive from there. `done` runs
+/// once that is stored.
+pub(crate) fn remember_saved(uin: &str, url: &str, path: &str, done: impl FnOnce() + Send + 'static) {
+    if !url.starts_with("http") || !crate::account_manager::is_safe_uin(uin) {
+        return;
+    }
+    let (db, url, path) = (crate::store::db_path_for_account(uin), url.to_owned(), PathBuf::from(path));
+    crate::store_jobs::shared().submit(db, "drive_files_source", move |store| {
+        drive_store::remember_source(&store.conn, &[&url], &path)?;
+        wake(false);
+        done();
+        Ok(())
+    });
+}
+
+/// Longest voice message that is played.
+pub(crate) const VOICE_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// Where the local copy of a voice message of the account `uin` is kept.
+pub(crate) fn voice_file(uin: &str, msg_id: &str, file_name: &str, url: &str) -> PathBuf {
+    let voices = crate::storage_manager::MediaCategory::Voices;
+    let name = crate::chat::voice_playback_file_name(msg_id, file_name, url);
+    crate::storage_manager::ensure_media_category_dir(uin, voices).join(name)
+}
+
+/// Whether a video or voice message was downloaded to `path`.
+pub(crate) fn is_fetched(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0)
+}
+
+/// Play a voice message in the default player.
+pub(crate) fn play_voice(path: &Path) {
+    drive_local::touch(path);
+    if let Err(e) = super::desktop::open_external_url(&path.display().to_string()) {
+        crate::logger::log_error("app_core::voice", &e);
+    }
+}
+
+/// The same once it is downloaded, unless another account than `uin` is on screen by then.
+pub(crate) fn play_voice_of(uin: &str, path: &Path) {
+    if crate::account_manager::active_stamp().uin == uin {
+        play_voice(path);
+    }
+}
+
+/// Bring a video or voice message to `target`: from Drive if it is there, else from Zalo.
+pub(crate) async fn fetch_to_play(ask: Ask, target: &Path, max: u64) -> Result<(), String> {
+    let url = ask.wanted.url.clone();
+    match ask.save(target.to_owned()).await {
+        Ok(Some(_)) => Ok(()),
+        Err(error) if error == crate::local_backup::CANCELLED => Err(error),
+        from_drive => download_playback(&url, target, max).await.map_err(|error| from_drive.err().unwrap_or(error)),
+    }
+}
+
 /// Download a video or voice message from Zalo to `target`.
-pub(crate) async fn download_playback(url: &str, target: &Path, max: u64) -> Result<(), String> {
+async fn download_playback(url: &str, target: &Path, max: u64) -> Result<(), String> {
     const FAILED: &str = "Không tải được tệp từ Zalo, hãy thử lại";
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("Tin nhắn chưa có liên kết tệp".into());

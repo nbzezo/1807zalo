@@ -91,6 +91,11 @@ impl App<'_> {
         self.cx.read(|cx| self.shell.read(cx).toasts().read(cx).texts().map(str::to_owned).collect())
     }
 
+    /// How many photos the viewer steps through and which one it shows.
+    fn viewed(&self) -> Option<(usize, usize)> {
+        self.cx.read(|cx| self.shell.read(cx).photo_viewer().map(|viewer| viewer.read(cx).place()))
+    }
+
     fn keys(&mut self, keys: &str) {
         let os = self.cx.read(|cx| cx.platform_info().os);
         for key in keys.split(' ') {
@@ -911,26 +916,35 @@ fn photos_and_files_answer_a_click(cx: &mut TestAppContext) {
         link_title: Some(name.into()),
         ..from_an(1, "[Tập tin]")
     };
-    let voice = ChatMessage { text: "[Tin nhắn thoại]".into(), ..file(MessageKind::File, "") };
+    // An address that is not on the web: nothing is fetched.
+    let voice = ChatMessage {
+        text: "[Tin nhắn thoại]".into(),
+        link_url: Some("backup-media:1".into()),
+        ..file(MessageKind::File, "")
+    };
+    let photo = Ok((1, 0));
     // Below the name of the sender, which answers clicks too.
     let cases = [
-        (vec![photo_of(1)], 660.0),
-        (vec![album(1, 0), album(2, 1)], 660.0),
-        (vec![album(1, 0), album(2, 1)], 880.0),
-        (vec![file(MessageKind::File, "Bảng.xlsx")], 750.0),
-        (vec![file(MessageKind::File, "ảnh.png")], 750.0),
-        (vec![file(MessageKind::Video, "Phim hè.mp4")], 675.0),
-        (vec![voice], 675.0),
+        (vec![photo_of(1)], 660.0, photo),
+        (vec![album(1, 0), album(2, 1)], 660.0, Ok((2, 0))),
+        (vec![album(1, 0), album(2, 1)], 880.0, Ok((2, 1))),
+        (vec![file(MessageKind::File, "Bảng.xlsx")], 670.0, Err("⏳ Đang tải tập tin \"Bảng.xlsx\"…")),
+        (vec![file(MessageKind::File, "ảnh.png")], 670.0, Err("⏳ Đang tải tập tin \"ảnh.png\"…")),
+        (vec![file(MessageKind::Video, "Phim hè.mp4")], 675.0, Err("Màn hình này chưa có trên giao diện mới")),
+        (vec![voice], 675.0, Err("⏳ Đang tải thoại")),
     ];
-    for (case, (messages, x)) in cases.into_iter().enumerate() {
+    for (case, (messages, x, answer)) in cases.into_iter().enumerate() {
         let mut app = open_group_with(messages, cx);
         assert_eq!(app.reading().1, 1, "case {case}: one row");
         for row in 0..50 {
-            if app.toasts().is_empty() {
+            if app.toasts().is_empty() && app.top().is_none() {
                 app.click(x, 215.0 + row as f32 * 5.0);
             }
         }
-        assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"], "case {case}");
+        match answer {
+            Ok((count, at)) => assert_eq!(app.viewed(), Some((count, at)), "case {case}"),
+            Err(text) => assert!(app.toasts().first().is_some_and(|told| told.starts_with(text)), "case {case}: {:?}", app.toasts()),
+        }
     }
 }
 

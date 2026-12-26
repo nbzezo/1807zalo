@@ -35,6 +35,7 @@ use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::paint::{spinner, SPINNER};
 use crate::gpui_ui::components::popup::{popover, Close};
 use crate::gpui_ui::components::press::Press;
+use crate::gpui_ui::files::FileAsk;
 use crate::gpui_ui::pictures::{fitted, Shown};
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
@@ -46,6 +47,7 @@ use crate::ui_core::cloud_library::{
     NARROW_WIDTH, ROW_HEIGHT, SELECTION_BAR, SIDE_WIDTH, THUMB,
 };
 use crate::ui_core::lucide;
+use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::tokens::fixed;
 use crate::ui_core::type_scale::TextRole;
 
@@ -359,7 +361,7 @@ impl Workspace {
     }
 
     fn open_item(&mut self, item: &ItemRef, cx: &mut Context<Self>) {
-        let Some(open) = self.library.data.find(item).map(|item| item.open.clone()) else { return };
+        let Some(CloudItem { open, title, sender, time, .. }) = self.library.data.find(item).cloned() else { return };
         match open {
             OpenTarget::Message => self.show_in_chat(item, cx),
             OpenTarget::Url(url) => {
@@ -367,9 +369,19 @@ impl Workspace {
                     cx.emit(WorkspaceEvent::Warned(why));
                 }
             }
-            OpenTarget::Photo { .. } | OpenTarget::Video { .. } | OpenTarget::File { .. } => {
-                cx.emit(WorkspaceEvent::Missing);
+            OpenTarget::Photo { thumb, full } => {
+                let photo = GalleryPhoto {
+                    tex_key: thumb_cache_key(&thumb),
+                    thumb_url: thumb,
+                    full_url: full,
+                    title,
+                    sender,
+                    time,
+                };
+                self.look_at(photo, cx);
             }
+            OpenTarget::File { url, name } => self.file_asked(FileAsk::Download { url, file_name: name }, cx),
+            OpenTarget::Video { .. } => cx.emit(WorkspaceEvent::Missing),
         }
     }
 

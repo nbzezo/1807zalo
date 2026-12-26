@@ -200,7 +200,7 @@ fn front_insert_sites_switch_by_id() {
                 continue;
             }
             seen += 1;
-            let tail = &src[at..(at + 2000).min(src.len())];
+            let tail: String = src[at..].chars().take(2000).collect();
             assert!(
                 !tail.contains("self.acct.thread_data.selected_thread_index = 0;"),
                 "{name}: front insert followed by raw index reset:\n{tail}"

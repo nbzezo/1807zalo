@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::chat::send;
+use super::message_media::MediaAsk;
 use super::message_ops::MessageAsk;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::desktop::open_external_url;
@@ -21,6 +22,7 @@ use crate::gpui_ui::components::context_menu::{menu_popup, Close, MenuLook, Menu
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::popup::menu_has_focus;
 use crate::gpui_ui::components::press::{is_drag, ClickHandler, Press};
+use crate::gpui_ui::files::FileAsk;
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{hover_bar_shadow, palette, pt, pt_px, reaction_picker_shadow};
@@ -29,9 +31,10 @@ use crate::outgoing::is_unconfirmed;
 use crate::ui_core::hover_bar::{has_hover_bar, Area, Bubble, HoverBar, BAR_BUTTON, BAR_GAP, BAR_PAD, PICKER_PAD};
 use crate::ui_core::lucide;
 use crate::ui_core::message_menu::{
-    answers_double_click, has_reactions, menu_entries, menu_width, MenuChoice, MenuEntry, MenuFacts, MenuRows,
-    MenuTone, AUTO_SOURCE, MORE_REACTIONS, REACTION_LIST, TRANSLATE_SOURCES,
+    answers_double_click, has_reactions, menu_entries, menu_width, photo_name, MenuChoice, MenuEntry, MenuFacts,
+    MenuRows, MenuTone, AUTO_SOURCE, MORE_REACTIONS, REACTION_LIST, TRANSLATE_SOURCES,
 };
+use crate::ui_core::photo_viewer::{photos_of, GalleryPhoto};
 use crate::ui_core::type_scale::TextRole;
 
 /// Tells a message apart from the other ones on screen.
@@ -254,9 +257,7 @@ impl Workspace {
         match choice {
             MenuChoice::CopyText => cx.write_to_clipboard(ClipboardItem::new_string(msg.text.clone())),
             MenuChoice::CopyImage { url, fallback_url } => {
-                cx.emit(WorkspaceEvent::Told("⏳ Đang sao chép ảnh…".to_owned()));
-                let (url, fallback_url) = (url.clone(), fallback_url.clone());
-                send(WorkerCmd::CopyImageToClipboard { url, fallback_url, backup_scope: backup_media_scope() });
+                self.copy_picture(url.clone(), fallback_url.clone(), cx);
             }
             MenuChoice::OpenGoogleMaps => {
                 if let Some(place) = msg.resolved_location() {
@@ -284,8 +285,57 @@ impl Workspace {
             }
             MenuChoice::Recall => self.recall(msg, cx),
             MenuChoice::DeleteForMe => self.delete_for_me(msg),
+            MenuChoice::ShowPhoto => {
+                if let Some(photo) = GalleryPhoto::of(msg) {
+                    self.look_at(GalleryPhoto { title: photo_name(msg), ..photo }, cx);
+                }
+            }
+            MenuChoice::SaveMedia { url, file_name } => {
+                self.file_asked(FileAsk::Save { url: url.clone(), file_name: file_name.clone() }, cx);
+            }
+            MenuChoice::SaveFileAs { url, file_name } => {
+                self.file_asked(FileAsk::SaveAs { url: url.clone(), file_name: file_name.clone() }, cx);
+            }
+            MenuChoice::RevealFile { url, file_name, is_media } => {
+                let (url, file_name) = (url.clone(), file_name.clone());
+                self.file_asked(FileAsk::Reveal { url, file_name, is_media: *is_media }, cx);
+            }
+            MenuChoice::PlayVoice { url, file_name } => {
+                let (url, file_name, msg_id) = (url.clone(), file_name.clone(), msg.id.clone());
+                self.file_asked(FileAsk::Play { url, file_name, msg_id }, cx);
+            }
             _ => cx.emit(WorkspaceEvent::Missing),
         }
+    }
+
+    /// Do what a click on a photo or file asks for.
+    pub(super) fn media_asked(&mut self, ask: MediaAsk, cx: &mut Context<Self>) {
+        match ask {
+            MediaAsk::Look(photo) => self.look_at(photo, cx),
+            MediaAsk::File(ask) => self.file_asked(ask, cx),
+        }
+    }
+
+    pub(super) fn file_asked(&mut self, ask: FileAsk, cx: &mut Context<Self>) {
+        let origin = self.stamp();
+        self.files.update(cx, |files, cx| files.ask(ask, origin, cx));
+    }
+
+    /// Show `photo` large, among the other photos of the open conversation if it is one of them.
+    pub(super) fn look_at(&mut self, photo: GalleryPhoto, cx: &mut Context<Self>) {
+        let photos = self.data.selected().map(|thread| photos_of(&thread.messages)).unwrap_or_default();
+        let at = photos.iter().position(|other| other.tex_key == photo.tex_key);
+        let photos = if at.is_some() { photos } else { vec![photo.clone()] };
+        let at = at.unwrap_or(0);
+        // The words are those of the place that was clicked.
+        let photos =
+            photos.into_iter().enumerate().map(|(place, other)| if place == at { photo.clone() } else { other });
+        cx.emit(WorkspaceEvent::ShowPhoto(photos.collect(), at));
+    }
+
+    pub(super) fn copy_picture(&mut self, url: String, fallback_url: Option<String>, cx: &mut Context<Self>) {
+        cx.emit(WorkspaceEvent::Told("⏳ Đang sao chép ảnh…".to_owned()));
+        send(WorkerCmd::CopyImageToClipboard { url, fallback_url, backup_scope: backup_media_scope() });
     }
 
     fn show_translation(&mut self, msg: &ChatMessage, text: Option<String>, cx: &mut Context<Self>) {

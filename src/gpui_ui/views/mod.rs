@@ -29,6 +29,7 @@ pub mod message_windows;
 mod nav;
 pub mod passcode_form;
 pub mod phone_lookup;
+pub mod photo_viewer;
 pub mod quick_switch;
 mod rich_text;
 mod selected_text;

@@ -95,18 +95,21 @@ impl RenderOnce for ToastCard {
             .text_color(accent)
             .child(icon(glyph, 13.5));
         let action = self.action.map(|action| {
+            let hint = (action.look == ToastButton::Plain).then(|| "Mở thư mục chứa tập tin vừa lưu".into());
+            let least = if hint.is_some() { 98.0 } else { 88.0 };
             let (fill, border, color) = match action.look {
                 ToastButton::Plain => (pal.bg_app, pal.border, pal.text_primary),
                 ToastButton::Accent => (pal.bg_elevated, pal.border, pal.primary_text),
                 ToastButton::Danger => (pal.danger, pal.border, pal.primary_fg),
             };
             Press::new((self.id.clone(), "action"), action.text.clone())
+                .tooltip(hint)
                 .on_click(Some(action.run))
                 .render(window, cx)
                 .self_start()
                 .mt(pt(5.0))
                 .min_h(pt(27.2))
-                .min_w(pt(88.0))
+                .min_w(pt(least))
                 .px(pt(9.0))
                 .gap(pt(3.0))
                 .bg(fill)

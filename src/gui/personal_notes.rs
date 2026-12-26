@@ -697,8 +697,7 @@ impl ZaloGuiApp {
             title: title.clone(),
             sender: place.clone(),
             time: String::new(),
-            zoom: 1.0,
-            pan: Vec2::ZERO,
+            placing: Placing::default(),
             gallery: vec![GalleryPhoto {
                 tex_key: key,
                 thumb_url: String::new(),

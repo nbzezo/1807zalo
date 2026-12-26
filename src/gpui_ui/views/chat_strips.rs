@@ -21,6 +21,8 @@ use crate::chat_motion::{
 };
 use crate::connection_state::{board, BannerView, Tone, TEXT_RETRY};
 use crate::gpui_ui::components::avatar::photo;
+use crate::gpui_ui::components::button::Button;
+use crate::gpui_ui::components::notice::{Notice, Tone as NoticeTone};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{bubble_shadow, palette, pt, soft_tint, white};
@@ -32,6 +34,9 @@ use crate::ui_core::type_scale::{self, TextRole};
 
 /// Narrower than this the buttons of the friend strip go below its text.
 const ONE_LINE: f32 = 420.0;
+/// Height of the notice about one download, and the most all of them take.
+const DOWNLOAD_ROW: f32 = 44.0;
+const DOWNLOADS_HEIGHT: f32 = 132.0;
 /// The time left of vanishing messages is told in minutes.
 const VANISH_TICK: Duration = Duration::from_secs(30);
 
@@ -105,6 +110,21 @@ impl Workspace {
     /// What there is to say about the connection.
     pub(super) fn link_state(&self) -> BannerView {
         board().view(&self.account.uin, account_epoch(), live_link_generation())
+    }
+
+    /// The files on their way to this machine.
+    pub(super) fn download_strip(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let coming = self.files.read(cx).progress(&self.stamp());
+        let rows = coming.into_iter().map(|(id, text)| {
+            let files = self.files.clone();
+            let stop = Button::secondary(("download-stop", id), "Hủy")
+                .on_click(move |_, _, cx| files.update(cx, |files, _| files.stop(id)));
+            let notice = Notice::new(("download", id), NoticeTone::Info, text).action(stop);
+            div().flex_none().h(pt(DOWNLOAD_ROW)).px(pt(12.0)).py(pt(4.0)).overflow_hidden().child(notice)
+        });
+        let rows: Vec<_> = rows.collect();
+        let strip = div().id("downloads").flex().flex_col().flex_none().max_h(pt(DOWNLOADS_HEIGHT));
+        (!rows.is_empty()).then(|| strip.overflow_y_scroll().children(rows))
     }
 
     pub(super) fn link_strip(

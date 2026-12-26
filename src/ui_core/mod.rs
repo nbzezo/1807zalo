@@ -31,6 +31,7 @@ pub mod oa_card;
 pub mod overlay;
 pub mod palette;
 pub mod passcode;
+pub mod photo_viewer;
 pub mod poll_card;
 pub mod popup_state;
 pub mod reaction_pictures;

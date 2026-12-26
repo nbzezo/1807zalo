@@ -1,17 +1,19 @@
 //! One row of the message list: a date, a notice or a bubble.
 
+use std::rc::Rc;
+
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window,
+    div, img, AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::message_cards::{
     call_card, call_width, contact_card, contact_width, link_card, link_width, translation, unsent_actions, Quote,
     Reactions, STICKER,
 };
-use super::message_media::{album, album_width, Bleed, FileCard, Ink, Photo};
+use super::message_media::{album, album_width, Bleed, FileCard, Ink, MediaAsk, Photo};
 use super::message_oa::{oa_card, oa_width};
 use super::message_ops::GUTTER;
 use super::message_place::{location_card, mark_card};
@@ -41,6 +43,7 @@ use crate::ui_core::location_card::{inline_map_size, location_width, text_beside
 use crate::ui_core::lucide;
 use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
 use crate::ui_core::media::photo_caption;
+use crate::ui_core::message_kind::attachment_download_target;
 use crate::ui_core::message_text::{
     is_end_to_end, kept_after_recall, shown_text, vanish_badge_label, without_recall_mark, Content,
 };
@@ -294,7 +297,12 @@ impl Workspace {
         let mut note = note;
         let held = file.as_ref().filter(|file| file.holds_time()).and_then(|_| note.take());
         let held = held.map(|(note, color)| time_text(note, color, TextRole::Caption, msg, words).into_any_element());
-        let paint = Ink { pal: &pal, text: ink, missing: missing.clone(), actions: &self.chat.actions, words };
+        let view = cx.entity();
+        let ask = Rc::new(move |ask: MediaAsk, cx: &mut App| view.update(cx, |view, cx| view.media_asked(ask, cx)));
+        let saved = attachment_download_target(msg).and_then(|url| self.files.read(cx).path_for(url));
+        let saved = saved.map(ToOwned::to_owned);
+        let paint =
+            Ink { pal: &pal, text: ink, missing: missing.clone(), ask, saved, actions: &self.chat.actions, words };
         let body = match &content {
             Content::Gone(text) => div()
                 .w_full()

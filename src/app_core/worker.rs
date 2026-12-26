@@ -1384,6 +1384,11 @@ static BACKUP_RUNNING: std::sync::atomic::AtomicBool =
 pub static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
     std::sync::OnceLock::new();
 
+/// Hand `command` to the worker. Returns whether it could be reached.
+pub(crate) fn send_command(command: WorkerCmd) -> bool {
+    WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok())
+}
+
 /// The proxy applied to the live session (`Some(None)` = direct), asked from the worker.
 /// `None` when the worker does not answer in time: the caller must then not connect at all.
 /// Blocks; call it only from a background thread, never from the UI thread.

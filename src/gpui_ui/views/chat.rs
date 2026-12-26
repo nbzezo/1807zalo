@@ -21,7 +21,7 @@ use crate::app_core::model::inbox::is_hidden_locked;
 use crate::app_core::model::messages::wants_link_preview;
 use crate::app_core::model::threads::{JumpTarget, QuoteJump, SeenReport};
 use crate::app_core::textures::thumb_cache_key;
-use crate::app_core::worker::{WorkerCmd, WORKER_TX};
+use crate::app_core::worker::{send_command, WorkerCmd, WORKER_TX};
 use crate::chat::{ChatMessage, OaRichCard, Thread};
 use crate::chat_motion::{
     is_new, progress, Appear, AppearTracker, Follow, Motion, RowMotion, TypingTail, FOLLOW_SECS, JUMP_BUTTON_SECS,
@@ -526,7 +526,7 @@ impl Workspace {
         let link = self.link_state();
         self.wake_chat(&link, cx);
         let column = div().flex().flex_col().flex_1().min_w_0().h_full().bg(pal.bg_chat_canvas);
-        let column = column.children(self.link_strip(&link, window, cx));
+        let column = column.children(self.link_strip(&link, window, cx)).children(self.download_strip(cx));
         if self.data.selected().is_none() {
             let hint = div().role_text(TextRole::Title).text_color(pal.text_muted);
             let hint = hint.child("Chọn một hội thoại bên trái để bắt đầu trò chuyện");
@@ -666,7 +666,7 @@ impl Workspace {
     /// Ask for stored messages of the open conversation. Returns whether an answer will come.
     fn ask_stored(&mut self, request: LocalHistoryRequest) -> bool {
         let command = WorkerCmd::LoadLocalHistory(request.clone());
-        let asked = WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok());
+        let asked = send_command(command);
         if asked {
             self.data.local_history_asked(request);
         }
@@ -687,7 +687,7 @@ impl Workspace {
             have: thread.messages.len(),
             user_initiated: older,
         };
-        if WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+        if send_command(command) {
             self.data.hydrating_threads.insert(id);
         }
     }
@@ -728,7 +728,7 @@ impl Workspace {
         }
         let Some(SeenReport { is_group, targets, newest }) = self.data.seen_report(id) else { return };
         let command = WorkerCmd::SendSeen { origin: self.stamp(), thread_id: id.to_owned(), is_group, targets };
-        if WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+        if send_command(command) {
             self.data.seen_sent.insert(id.to_owned(), newest);
         }
     }
@@ -1336,7 +1336,5 @@ pub(super) fn is_shown(thumb: &str, cx: &mut App) -> bool {
 }
 
 pub(super) fn send(command: WorkerCmd) {
-    if let Some(tx) = WORKER_TX.get() {
-        let _ = tx.send(command);
-    }
+    send_command(command);
 }

@@ -1,17 +1,17 @@
 //! Short notices in the corner of the window, newest at the edge.
 
-use std::convert::Infallible;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    deferred, div, Context, HoverListenerMode, InteractiveElement, IntoElement, ParentElement, Render,
+    deferred, div, Context, EventEmitter, HoverListenerMode, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Task, Window,
 };
 
 use super::components::popup::TOAST_PRIORITY;
-use super::components::toast::ToastCard;
+use super::components::toast::{ToastButton, ToastCard};
 use super::theme::pt;
-use crate::ui_core::toast::{ToastEntry, ToastKind, ToastQueue};
+use crate::ui_core::lucide;
+use crate::ui_core::toast::{ToastEntry, ToastKind, ToastQueue, TOAST_RETRY_LABEL};
 
 /// How often the countdown line under a toast moves.
 const TICK: Duration = Duration::from_millis(60);
@@ -22,8 +22,23 @@ const TOP_SIGNED_IN: f32 = if cfg!(windows) { 112.0 } else { 80.0 };
 /// How far a new toast slides into place.
 const SLIDE: f32 = 10.0;
 
+/// What the button of a toast does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastAction {
+    /// Show the saved file at this path.
+    Reveal(String),
+    /// Save a photo or video again.
+    SaveAgain { url: String, file_name: String },
+}
+
+fn stays_longer(action: &ToastAction) -> bool {
+    matches!(action, ToastAction::Reveal(_))
+}
+
+impl EventEmitter<ToastAction> for Toasts {}
+
 pub struct Toasts {
-    queue: ToastQueue<Infallible>,
+    queue: ToastQueue<ToastAction>,
     epoch: Instant,
     hovered: Option<u64>,
     /// How long a toast takes to appear; `None` without animations.
@@ -33,8 +48,8 @@ pub struct Toasts {
     pub signed_in: bool,
 }
 
-fn lifetime(toast: &ToastEntry<Infallible>) -> Option<u64> {
-    toast.lifetime_ms(|_| false)
+fn lifetime(toast: &ToastEntry<ToastAction>) -> Option<u64> {
+    toast.lifetime_ms(stays_longer)
 }
 
 impl Toasts {
@@ -46,7 +61,18 @@ impl Toasts {
 
     /// See [`ToastQueue::push`]; errors stay until dismissed.
     pub fn push(&mut self, text: impl Into<String>, kind: ToastKind, cx: &mut Context<Self>) {
-        self.queue.push(text, kind, None, self.now(cx));
+        self.push_with(text, kind, None, cx);
+    }
+
+    /// The same with a button.
+    pub fn push_with(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        self.queue.push(text, kind, action, self.now(cx));
         if self.countdown.is_none() && self.counts_down() {
             self.countdown = Some(cx.spawn(async move |toasts, cx| loop {
                 cx.background_executor().timer(TICK).await;
@@ -84,7 +110,7 @@ impl Toasts {
         if let Some(id) = self.hovered {
             self.queue.hold(id, now);
         }
-        self.queue.expire(now, |_| false);
+        self.queue.expire(now, stays_longer);
         cx.notify();
         let more = self.counts_down();
         if !more {
@@ -99,11 +125,30 @@ impl Toasts {
         cx.notify();
     }
 
-    fn card(&self, toast: &ToastEntry<Infallible>, now: f64, cx: &Context<Self>) -> impl IntoElement {
+    fn card(&self, toast: &ToastEntry<ToastAction>, now: f64, cx: &Context<Self>) -> impl IntoElement {
         let id = toast.id;
         let left = lifetime(toast).map(|life| 1.0 - toast.elapsed_ms(now) as f32 / life.max(1) as f32);
         let dismiss = cx.listener(move |toasts, _, _, cx| toasts.dismiss(id, cx));
         let card = ToastCard::new(("toast", id), toast.text.clone(), toast.kind, left, dismiss);
+        let card = match &toast.action {
+            None => card,
+            Some(action) => {
+                let (look, glyph, text) = match action {
+                    ToastAction::Reveal(_) => (ToastButton::Plain, lucide::FOLDER_OPEN, "Mở thư mục"),
+                    ToastAction::SaveAgain { .. } => (ToastButton::Danger, lucide::REFRESH, TOAST_RETRY_LABEL),
+                };
+                let action = action.clone();
+                card.action(
+                    look,
+                    glyph,
+                    text,
+                    cx.listener(move |toasts, _, _, cx| {
+                        toasts.dismiss(id, cx);
+                        cx.emit(action.clone());
+                    }),
+                )
+            }
+        };
         let hover = cx.listener(move |toasts, over, _, _| {
             if *over {
                 toasts.hovered = Some(id);
@@ -122,7 +167,7 @@ impl Toasts {
     }
 
     /// How far the toast has slid into place, from 0 to 1. A repeated toast slides again.
-    fn arrived(&self, toast: &ToastEntry<Infallible>, now: f64) -> f32 {
+    fn arrived(&self, toast: &ToastEntry<ToastAction>, now: f64) -> f32 {
         self.slide.map_or(1.0, |time| ((now - toast.shown_at) / time.as_secs_f64()).min(1.0) as f32)
     }
 }

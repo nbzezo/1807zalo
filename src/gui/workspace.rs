@@ -1,6 +1,7 @@
 use super::mention_draft::step_mention_selection;
 use crate::ui_core::composer_bar::{self, compute_composer_layout, ReplyBanner};
 use super::*;
+use crate::app_core::drive_files as playback;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
 /// so the composer toolbar and optional sticker picker remain visible on compact windows (e.g. 480x360).
@@ -166,11 +167,7 @@ impl ZaloGuiApp {
     /// Start loading the full-resolution texture the image viewer shows. Message bubbles and
     /// the media grid keep a 480 px copy; the `hd_` key keeps this one (and its disk cache) apart.
     pub(super) fn request_hd_texture(&mut self, full_url: &str) -> Option<String> {
-        let lower_u = full_url.to_lowercase();
-        let is_direct_img = crate::chat::is_zalo_photo_cdn_url(full_url)
-            || crate::chat::is_safe_external_image_url(full_url)
-            || (!lower_u.starts_with("http://") && !lower_u.starts_with("https://"));
-        if full_url.is_empty() || !is_direct_img {
+        if !photo_viewer::is_picture(full_url) {
             return None;
         }
         let hk = super::hd_cache_key(full_url);
@@ -4915,8 +4912,7 @@ impl ZaloGuiApp {
                                                                     title: ptitle.clone(),
                                                                     sender: d_name.clone(),
                                                                     time: String::new(),
-                                                                    zoom: 1.0,
-                                                                    pan: Vec2::ZERO,
+                                                                    placing: Placing::default(),
                                                                     gallery: Vec::new(),
                                                                     gallery_index: 0,
                                                                 });
@@ -5833,8 +5829,7 @@ impl ZaloGuiApp {
         thumb_key: Option<String>,
     ) {
         let temp_path = self.video_file(&url);
-        let is_cached = temp_path.exists()
-            && std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false);
+        let is_cached = playback::is_fetched(&temp_path);
         let cached_path = if is_cached { Some(temp_path.clone()) } else { None };
 
         self.acct.dialogs.video_player = Some(VideoPlayerModal {
@@ -5872,45 +5867,26 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn fetch_video(&self, url: &str, target: std::path::PathBuf) {
-        self.fetch_playback(crate::app_core::drive_files::Ask::link(url), target, u64::MAX, |_| {});
+        self.fetch_playback(playback::Ask::link(url), target, u64::MAX, |_| {});
     }
 
     /// Play a voice message in the default player: from this machine, else once it is downloaded.
     fn play_voice_attachment(&mut self, url: String, file_name: &str, msg_id: &str) {
-        let target = crate::storage_manager::ensure_media_category_dir(
-            &self.user_uin,
-            crate::storage_manager::MediaCategory::Voices,
-        )
-        .join(crate::chat::voice_playback_file_name(msg_id, file_name, &url));
-        let play = |path: &std::path::Path| {
-            crate::drive_local::touch(path);
-            if let Err(e) = open_external_url(&path.display().to_string()) {
-                crate::logger::log_error("gui::voice", &e);
-            }
-        };
-        if std::fs::metadata(&target).is_ok_and(|m| m.len() > 0) {
-            play(&target);
-            return;
+        let target = playback::voice_file(&self.user_uin, msg_id, file_name, &url);
+        if playback::is_fetched(&target) {
+            return playback::play_voice(&target);
         }
-        self.show_toast(format!("⏳ Đang tải thoại \"{file_name}\"…"));
-        self.fetch_playback(crate::app_core::drive_files::Ask::message(&url, msg_id), target, 16 * 1024 * 1024, play);
+        self.tell_download(fetching_voice(file_name));
+        let (ask, most) = (playback::Ask::message(&url, msg_id), playback::VOICE_LIMIT);
+        let uin = self.user_uin.clone();
+        self.fetch_playback(ask, target, most, move |path| playback::play_voice_of(&uin, path));
     }
 
     /// Download a chat attachment into the download folder.
     pub(super) fn download_chat_file(&mut self, url: String, file_name: String) {
-        self.show_toast(format!(
-            "⏳ Đang tải tập tin \"{file_name}\"…"
-        ));
-        if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::DownloadFile {
-                origin: self.stamp(),
-                url,
-                file_name,
-                download_dir: self.settings.download_dir.clone(),
-                target: None,
-                backup_scope: backup_media_scope(),
-            });
-        }
+        let (command, told) = self.downloads.download_file(url, file_name, self.stamp(), &self.settings.download_dir);
+        self.tell_download(told);
+        worker::send_command(command);
     }
 
     /// Central chat area: header, message stream and composer.
@@ -5953,12 +5929,7 @@ impl ZaloGuiApp {
                 }
                 let mut cancel_download = None;
                 let shown_stamp = self.stamp();
-                let shown_downloads: Vec<(u64, String)> = self
-                    .active_downloads
-                    .iter()
-                    .filter(|(_, d)| d.origin == shown_stamp)
-                    .map(|(id, d)| (*id, crate::download::progress_text(&d.file_name, d.received, d.total)))
-                    .collect();
+                let shown_downloads = self.downloads.progress(&shown_stamp);
                 if !shown_downloads.is_empty() {
                     egui::ScrollArea::vertical()
                         .id_salt("download_notices")
@@ -7831,7 +7802,7 @@ impl ZaloGuiApp {
                                                             }),
                                                             pending_translate: self.translations.is_waiting(&thread_id, &msg.id),
                                                             saved_path: attachment_download_target(msg)
-                                                                .and_then(|url| self.downloaded_files.path_for(url)),
+                                                                .and_then(|url| self.downloads.path_for(url)),
                                                             preview: self.doc_previews.get_text(&msg.id).as_deref(),
                                                             preview_page: self.doc_preview_thumbs
                                                                 .get(&msg.id)
@@ -8300,8 +8271,7 @@ impl ZaloGuiApp {
                                         title,
                                         sender,
                                         time,
-                                        zoom: 1.0,
-                                        pan: Vec2::ZERO,
+                                        placing: Placing::default(),
                                         gallery: Vec::new(),
                                         gallery_index: 0,
                                     });

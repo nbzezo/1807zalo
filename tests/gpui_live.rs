@@ -15,6 +15,7 @@ use zalo_rust::account_manager::{account_epoch, active_uin, set_active_uin, Acco
 use zalo_rust::app_core::attachments::{PreparedAttachment, PreparedBatch};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::feed_lifecycle::FeedPermit;
+use zalo_rust::app_core::model::hidden_pin::PinTask;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
@@ -27,6 +28,7 @@ use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::account_menu::AccountMenuEvent;
+use zalo_rust::gpui_ui::views::hidden_pin::HiddenPinEvent;
 use zalo_rust::gpui_ui::views::login::LoginEvent;
 use zalo_rust::gpui_ui::views::message_ops::MessageAsk;
 use zalo_rust::gpui_ui::views::message_windows::{HistoryWindow, ReactorWindow};
@@ -1467,4 +1469,199 @@ fn picking_ends_with_its_conversation_and_after_what_floats_above(cx: &mut TestA
     assert_eq!((panel(cx), picking(cx)), (false, true));
     press(cx, "escape");
     assert!(!picking(cx));
+}
+
+/// Photo `number` sent by An.
+fn photo(number: u32) -> ChatMessage {
+    ChatMessage {
+        text: "[Hình ảnh]".into(),
+        link_thumb: Some(photo_url(number)),
+        link_title: Some(format!("Biển {number}")),
+        ..incoming(&format!("100{number}"))
+    }
+}
+
+fn photo_url(number: u32) -> String {
+    format!("https://photo-stal-1.zdn.vn/{number}.jpg")
+}
+
+/// The worker brings the picture kept as `key`.
+fn bring_picture(events: &GuiTx, key: String, size: (u32, u32), cx: &mut VisualTestContext) {
+    let image = image::RgbaImage::from_pixel(size.0, size.1, image::Rgba([90, 120, 150, 255]));
+    assert!(events.send(GuiEvent::StickerImageReady { key, image }).is_ok());
+    take_events(cx);
+}
+
+/// Click along the row `y` of the window until a command that `is_it` picks was sent.
+fn click_along<R>(
+    commands: &mut UnboundedReceiver<WorkerCmd>,
+    cx: &mut VisualTestContext,
+    (y, from, to): (f32, f32, f32),
+    is_it: impl Fn(WorkerCmd) -> Option<R> + Copy,
+) -> Option<R> {
+    let mut x = from;
+    while x < to {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+        if let Some(found) = sent(commands, is_it).pop() {
+            return Some(found);
+        }
+        x += 8.0;
+    }
+    None
+}
+
+/// Photos of the viewer, the one shown and its zoom.
+fn viewed(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<(usize, usize, f32)> {
+    shell.read_with(cx, |shell, cx| {
+        let viewer = shell.photo_viewer()?.read(cx);
+        Some((viewer.place().0, viewer.place().1, viewer.placing().zoom))
+    })
+}
+
+/// A conversation with three photos, the second one open in the viewer.
+fn open_photo(cx: &mut TestAppContext) -> (Entity<Shell>, GuiTx, &mut VisualTestContext) {
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    cx.simulate_resize(gpui::size(px(1100.0), px(746.0)));
+    let photos = zalo_rust::ui_core::photo_viewer::photos_of(&[photo(1), photo(2), photo(3)]);
+    let view = workspace(&shell, cx);
+    view.update(cx, |_, cx| cx.emit(WorkspaceEvent::ShowPhoto(photos.into(), 1)));
+    cx.run_until_parked();
+    (shell, events, cx)
+}
+
+fn toasts(shell: &Entity<Shell>, cx: &VisualTestContext) -> Vec<String> {
+    shell.read_with(cx, |shell, cx| shell.toasts().read(cx).texts().map(str::to_owned).collect())
+}
+
+#[gpui::test]
+fn the_viewer_steps_through_the_photos_and_gives_the_keys_back(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_photo(cx);
+    assert_eq!(viewed(&shell, cx), Some((3, 1, 1.0)));
+    press(cx, "left");
+    press(cx, "left");
+    assert_eq!(viewed(&shell, cx), Some((3, 0, 1.0)), "the first one is the end");
+    // The arrow at the right, then the last photo of the strip.
+    cx.simulate_click(point(px(1060.0), px(376.0)), Modifiers::none());
+    assert_eq!(viewed(&shell, cx), Some((3, 1, 1.0)));
+    cx.simulate_click(point(px(608.0), px(710.0)), Modifiers::none());
+    assert_eq!(viewed(&shell, cx), Some((3, 2, 1.0)));
+    press(cx, "right");
+    assert_eq!(viewed(&shell, cx), Some((3, 2, 1.0)));
+    press(cx, "escape");
+    assert_eq!(viewed(&shell, cx), None);
+    type_text(cx, "chào");
+    assert!(viewed(&shell, cx).is_none() && toasts(&shell, cx).is_empty());
+}
+
+#[gpui::test]
+fn a_photo_is_zoomed_moved_and_left_by_a_click_beside_it(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, events, cx) = open_photo(cx);
+    let key = zalo_rust::app_core::thumb_cache_key(&photo_url(2));
+    bring_picture(&events, key, (400, 300), cx);
+    let middle = point(px(550.0), px(412.0));
+    let button = |click_count| {
+        let down = MouseDownEvent { button: MouseButton::Left, position: middle, click_count, ..Default::default() };
+        (down, MouseUpEvent { button: MouseButton::Left, position: middle, click_count, ..Default::default() })
+    };
+    for count in [1, 2] {
+        let (down, up) = button(count);
+        cx.simulate_event(down);
+        cx.simulate_event(up);
+    }
+    assert_eq!(viewed(&shell, cx), Some((3, 1, 2.0)), "a double click doubles it");
+    let pan = |cx: &VisualTestContext| {
+        shell.read_with(cx, |shell, cx| shell.photo_viewer().map(|viewer| viewer.read(cx).placing().pan))
+    };
+    cx.simulate_mouse_down(middle, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(point(px(580.0), px(402.0)), Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(point(px(580.0), px(402.0)), MouseButton::Left, Modifiers::none());
+    let (across, down) = pan(cx).unwrap();
+    assert!(across > 20.0 && down < -5.0, "{across} {down}");
+    press(cx, "right");
+    press(cx, "left");
+    assert_eq!(pan(cx), Some((0.0, 0.0)), "each photo starts in the middle");
+    cx.simulate_click(point(px(60.0), px(200.0)), Modifiers::none());
+    assert_eq!(viewed(&shell, cx), None);
+}
+
+#[gpui::test]
+fn a_photo_is_saved_from_the_viewer_and_shown_where_it_went(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_photo(cx);
+    let _ = sent(&mut commands, Some);
+    let saves = |command| match command {
+        WorkerCmd::SaveMedia { url, file_name, .. } => Some((url, file_name)),
+        _ => None,
+    };
+    let asked = click_along(&mut commands, cx, (55.0, 500.0, 1040.0), saves);
+    assert_eq!(asked, Some((photo_url(2), "Biển 2".to_owned())));
+    assert_eq!(toasts(&shell, cx).last().map(String::as_str), Some("Đang lưu tập tin về máy…"));
+    let result = Err("hết chỗ".to_owned());
+    assert!(events.send(GuiEvent::MediaSaved { url: photo_url(2), result }).is_ok());
+    take_events(cx);
+    assert_eq!(toasts(&shell, cx).last().map(String::as_str), Some("Lỗi tải về: hết chỗ"));
+}
+
+#[gpui::test]
+fn a_download_is_listed_above_the_messages_until_it_is_stopped(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let other = AccountStamp::new("1000000000009", 0);
+    for (id, origin) in [(7, stamp()), (8, other)] {
+        let (file_name, url) = ("Bảng.xlsx".to_owned(), "https://files.zdn.vn/1".to_owned());
+        assert!(events.send(GuiEvent::DownloadStarted { id, origin, file_name, url }).is_ok());
+    }
+    take_events(cx);
+    let stops = |command| match command {
+        WorkerCmd::CancelDownload { id } => Some(id),
+        _ => None,
+    };
+    let stopped = click_along(&mut commands, cx, (54.0, 700.0, 1016.0), stops);
+    assert_eq!(stopped, Some(7));
+    assert!(events.send(GuiEvent::DownloadFinished { id: 7, origin: stamp(), result: None }).is_ok());
+    take_events(cx);
+    assert!(toasts(&shell, cx).is_empty());
+    assert_eq!(click_along(&mut commands, cx, (54.0, 700.0, 1016.0), stops), None);
+}
+
+#[gpui::test]
+fn the_keys_turn_the_photos_again_after_a_dialog_above_them(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_photo(cx);
+    let (count, at, _) = viewed(&shell, cx).expect("open");
+    press(cx, "ctrl-k");
+    assert!(shell.read_with(cx, |shell, _| shell.quick_switch().is_some()));
+    press(cx, "escape");
+    press(cx, "right");
+    assert_eq!(viewed(&shell, cx).map(|seen| (seen.0, seen.1)), Some((count, at + 1)));
+}
+
+#[gpui::test]
+fn locking_the_hidden_conversations_or_changing_their_pin_closes_the_photo(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_shell(AppSettings::default(), cx);
+    cx.simulate_click(point(px(24.0), px(680.0)), Modifiers::none());
+    cx.run_until_parked();
+    let settings = cx.read(|cx| shell.read(cx).settings_window().cloned()).expect("open");
+    let open = |cx: &mut VisualTestContext| {
+        let photos = zalo_rust::ui_core::photo_viewer::photos_of(&[photo(1)]);
+        workspace(&shell, cx).update(cx, |_, cx| cx.emit(WorkspaceEvent::ShowPhoto(photos.into(), 0)));
+        cx.run_until_parked();
+        assert!(viewed(&shell, cx).is_some());
+    };
+    open(cx);
+    settings.update(cx, |_, cx| cx.emit(SettingsEvent::LockHiddenChats));
+    cx.run_until_parked();
+    assert_eq!(viewed(&shell, cx), None);
+
+    open(cx);
+    settings.update(cx, |_, cx| cx.emit(SettingsEvent::ManagePin(PinTask::Change)));
+    cx.run_until_parked();
+    let pin = cx.read(|cx| shell.read(cx).hidden_pin().cloned()).expect("asked");
+    pin.update(cx, |_, cx| cx.emit(HiddenPinEvent::Managed(PinTask::Change)));
+    cx.run_until_parked();
+    assert_eq!(viewed(&shell, cx), None);
 }

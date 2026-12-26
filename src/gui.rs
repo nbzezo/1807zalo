@@ -42,6 +42,8 @@ use crate::app_core::{attachments, exit, worker, UiWaker};
 use crate::app_core::tray;
 #[cfg(windows)]
 use crate::app_core::windows_tray::{self, tray_notification_body, windows_close_action, WindowsCloseAction};
+use crate::app_core::desktop::reveal_in_file_manager;
+use crate::app_core::model::downloads::{fetching_voice, not_fetched, open_fetched, Downloads, Reveal, Told};
 use crate::ui_core::title_bar::{lock_hint, LOCK_NEEDS_LOGIN};
 use crate::ui_core::login::{
     quick_guide,
@@ -55,6 +57,7 @@ use crate::ui_core::message_kind::{
     attachment_download_target, classify_attachment, is_sticker_message, is_zalo_file_or_video_message,
     is_zalo_photo_message, photo_primary_url, strip_recall_prefix, AttachmentKind,
 };
+use crate::ui_core::photo_viewer::{self, GalleryPhoto, Placing};
 use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::{
     a11y, appearance, bubble, chat_header, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
@@ -888,8 +891,7 @@ struct ImageViewerModal {
     title: String,
     sender: String,
     time: String,
-    zoom: f32,
-    pan: Vec2,
+    placing: Placing,
     /// Every photo of the open conversation, oldest first, for prev/next browsing.
     /// Filled lazily by the viewer on its first frame (empty = not built yet).
     gallery: Vec<GalleryPhoto>,
@@ -916,17 +918,6 @@ struct ImagePrintModal {
     preview_source: Option<std::sync::Arc<image::RgbaImage>>,
     preview_key: Option<(u8, bool, bool, crate::image_print::PrintColorMode)>,
     preview_tex: Option<TextureHandle>,
-}
-
-/// One photo the image viewer can step to.
-#[derive(Debug, Clone)]
-struct GalleryPhoto {
-    tex_key: String,
-    thumb_url: String,
-    full_url: String,
-    title: String,
-    sender: String,
-    time: String,
 }
 
 #[derive(Debug, Clone)]
@@ -961,15 +952,6 @@ pub(crate) struct VideoPlayerModal {
     pub play_on_download: bool,
     pub cached_path: Option<std::path::PathBuf>,
 }
-/// An attachment download the GUI shows a progress notice for.
-pub(crate) struct ActiveDownload {
-    pub(crate) origin: crate::account_manager::AccountStamp,
-    pub(crate) file_name: String,
-    pub(crate) url: String,
-    pub(crate) received: u64,
-    pub(crate) total: Option<u64>,
-}
-
 impl From<&egui::Context> for UiWaker {
     fn from(ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
@@ -1340,14 +1322,8 @@ pub struct ZaloGuiApp {
     memory_compact_ticks: u32,
     doc_preview_blobs: crate::mem_compact::BoundedCache<String, Vec<Box<[u8]>>>,
     doc_preview_thumbs: crate::mem_compact::BoundedCache<String, (TextureHandle, usize)>,
-    /// Media URLs being saved to Downloads, so repeated clicks do not save duplicates.
-    saving_media: HashSet<String>,
-    /// Attachment downloads in flight, by worker id.
-    active_downloads: std::collections::BTreeMap<u64, ActiveDownload>,
-    /// Where received attachments were saved this session ("Mở thư mục").
-    pub(crate) downloaded_files: crate::downloaded_files::DownloadedFiles,
-    /// A "save as" dialog is showing, so another click does not open a second one.
-    save_dialog_open: bool,
+    /// Files being saved, and where those of this session went ("Mở thư mục").
+    downloads: Downloads,
     allow_quit: bool,
     /// Start the app again once this process ends, to finish a staged restore or an update.
     relaunch_on_exit: bool,
@@ -1693,10 +1669,7 @@ impl ZaloGuiApp {
             memory_compact_ticks: 0,
             doc_preview_blobs: crate::mem_compact::BoundedCache::new(4, 4 * 1024 * 1024),
             doc_preview_thumbs: crate::mem_compact::BoundedCache::new(6, 3 * 1024 * 1024),
-            saving_media: HashSet::new(),
-            active_downloads: std::collections::BTreeMap::new(),
-            downloaded_files: crate::downloaded_files::DownloadedFiles::default(),
-            save_dialog_open: false,
+            downloads: Downloads::default(),
             allow_quit: false,
             #[cfg(windows)]
             windows_tray: None,
@@ -2343,52 +2316,25 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Ask the worker to save a photo/video into the configured download directory, ignoring
-    /// repeat clicks while the same URL is still being saved.
+    /// Save a photo or video in the download folder, unless it is being saved already.
     pub(super) fn save_media(&mut self, url: String, file_name: String) {
         self.save_media_with_cache(url, file_name, None);
     }
 
-    /// Ask the worker to save a photo/video into the configured download directory, reusing
-    /// `cached_path` when available so playback caches are copied off the UI thread.
-    pub(super) fn save_media_with_cache(
-        &mut self,
-        url: String,
-        file_name: String,
-        cached_path: Option<std::path::PathBuf>,
-    ) {
-        let track_key = if url.is_empty() {
-            cached_path
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default()
-        } else {
-            url.clone()
-        };
-        if !track_key.is_empty() && self.saving_media.contains(&track_key) {
-            self.show_toast("Đang tải, vui lòng chờ…");
-            return;
-        }
-        let retry = (!url.is_empty() && cached_path.is_none()).then(|| RetryAction::SaveMedia {
-            url: url.clone(),
-            file_name: file_name.clone(),
-        });
-        if WORKER_TX.get().is_some_and(|tx| {
-            tx.send(WorkerCmd::SaveMedia {
-                url: track_key.clone(),
-                file_name,
-                download_dir: self.settings.download_dir.clone(),
-                cached_path,
-                backup_scope: backup_media_scope(),
-            })
-            .is_ok()
-        }) {
-            if !track_key.is_empty() {
-                self.saving_media.insert(track_key);
+    /// The same from the copy at `cached` when there is one.
+    pub(super) fn save_media_with_cache(&mut self, url: String, file_name: String, cached: Option<std::path::PathBuf>) {
+        let told = self.downloads.save_media(url, file_name, cached, &self.settings, worker::send_command);
+        self.tell_download(told);
+    }
+
+    pub(super) fn tell_download(&mut self, told: Told) {
+        match told {
+            Told::Info(text) => self.show_toast(text),
+            Told::Failed(text) => self.show_error_toast(text, None),
+            Told::NotSaved { text, url, file_name } => {
+                self.show_error_toast(text, Some(RetryAction::SaveMedia { url, file_name }));
             }
-            self.show_toast("Đang lưu tập tin về máy…");
-        } else {
-            self.show_error_toast("Không thể khởi động tác vụ lưu tập tin", retry);
+            Told::Saved { text, path } => self.show_toast_with_reveal(text, path),
         }
     }
 
@@ -3801,20 +3747,10 @@ impl ZaloGuiApp {
         crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch)
     }
 
-    /// Toast for a finished file download: the saved path, a plain note for a cancel, or the
-    /// error.
-    /// Remember where the attachment at `url` was saved; reveal it when the user asked for
-    /// "Mở thư mục" before it was downloaded.
-    fn note_saved_attachment(&mut self, url: &str, res: &Result<(String, String), String>) {
-        match res {
-            Ok((_, path)) => {
-                self.downloaded_files.record(url, path.as_str());
-                self.remember_saved_file(url, path);
-                if self.downloaded_files.take_reveal(url) {
-                    reveal_in_file_manager(path);
-                }
-            }
-            Err(_) => self.downloaded_files.cancel_reveal(url),
+    /// A saved attachment also goes to Drive from where it lies.
+    fn note_saved_attachment(&self, uin: &str, url: &str, told: &Told) {
+        if let Told::Saved { path, .. } = told {
+            self.remember_saved_file(uin, url, path);
         }
     }
 
@@ -3861,116 +3797,52 @@ impl ZaloGuiApp {
         if url.is_empty() {
             return;
         }
-        if self.save_dialog_open {
-            self.show_toast("Hộp thoại chọn nơi lưu đang mở");
-            return;
-        }
-        let name = crate::chat::resolve_attachment_file_name(Some(&file_name), &file_name, &url);
-        let last_dir = self.settings.last_save_dir.clone();
-        let download_dir = self.settings.download_dir.clone();
+        let dialog = match self.downloads.ask_where(&url, &file_name, &self.settings) {
+            Ok(dialog) => dialog,
+            Err(told) => return self.tell_download(told),
+        };
         let origin = self.stamp();
         let tx = GuiTx::new(self.event_tx.clone(), ctx.into());
         let spawned = std::thread::Builder::new().name("save-file-dialog".into()).spawn(move || {
-            let fallback = crate::storage_manager::ensure_user_download_dir(&download_dir)
-                .unwrap_or_else(|_| crate::account_manager::os_downloads_dir());
-            let start =
-                crate::downloaded_files::save_dialog_start_dir(&last_dir, &fallback, |p| p.is_dir());
-            let pick = attachments::pick_save_path(&start, &name);
-            let replace = matches!(&pick, FolderPick::Picked(path) if path.exists());
+            let (pick, replace) = dialog.pick();
             let _ = tx.send(GuiEvent::SaveTargetPicked { origin, url, pick, replace });
         });
-        match spawned {
-            Ok(_) => self.save_dialog_open = true,
-            Err(e) => {
-                crate::logger::log_error("gui::save_file_as", &format!("thread spawn failed: {e}"));
-                self.show_error_toast("Không mở được hộp thoại chọn nơi lưu", None);
-            }
+        if let Err(e) = spawned {
+            self.downloads.dialog_open = false;
+            crate::logger::log_error("gui::save_file_as", &format!("thread spawn failed: {e}"));
+            self.show_error_toast("Không mở được hộp thoại chọn nơi lưu", None);
         }
     }
 
     /// Start the download picked in the "save as" dialog; a cancel downloads nothing.
     fn apply_save_target(&mut self, url: String, pick: FolderPick, replace: bool) {
-        let path = match pick {
-            FolderPick::Picked(path) => path,
-            FolderPick::Cancelled => return,
-            FolderPick::LaunchFailed(e) => {
-                self.show_error_toast(e, None);
-                return;
-            }
-        };
-        let target = crate::downloaded_files::SaveTarget { path, replace };
-        let dir = target.dir().display().to_string();
-        if self.settings.last_save_dir != dir {
-            self.settings.last_save_dir = dir;
-            self.settings.save();
-        }
-        let file_name = target.file_name();
-        self.show_toast(format!("⏳ Đang tải tập tin \"{file_name}\"…"));
-        self.downloaded_files.reveal_when_done(&url);
-        if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::DownloadFile {
-                origin: self.stamp(),
-                url,
-                file_name,
-                download_dir: self.settings.download_dir.clone(),
-                target: Some(target),
-                backup_scope: backup_media_scope(),
-            });
+        let origin = self.stamp();
+        if let Some((command, told)) = self.downloads.picked_where(url, (pick, replace), origin, &mut self.settings) {
+            self.tell_download(told);
+            command.map(worker::send_command);
         }
     }
 
     /// "Mở thư mục" on an attachment: reveal its saved copy. Without one, a photo or video is
     /// downloaded and then revealed; any other file asks where to save it first.
-    pub(super) fn reveal_attachment(
-        &mut self,
-        ctx: &egui::Context,
-        url: String,
-        file_name: String,
-        is_media: bool,
-    ) {
-        let dir = crate::storage_manager::resolve_user_download_dir_path(&self.settings.download_dir);
-        let clean = crate::chat::resolve_attachment_file_name(Some(&file_name), &file_name, &url);
-        let found = crate::downloaded_files::locate_saved_file(
-            self.downloaded_files.path_for(&url),
-            &dir,
-            &clean,
-            |p| p.is_file(),
-        )
-        .or_else(|| {
-            let last = self.settings.last_save_dir.trim();
-            if is_media || last.is_empty() {
-                return None;
+    pub(super) fn reveal_attachment(&mut self, ctx: &egui::Context, url: String, file_name: String, is_media: bool) {
+        match self.downloads.reveal(&url, &file_name, is_media, &self.settings, worker::send_command) {
+            Reveal::At(path) => reveal_in_file_manager(&path.display().to_string()),
+            Reveal::AskWhere => self.save_file_as(ctx, url, file_name),
+            Reveal::Saving { waits, told } => {
+                self.show_toast(waits);
+                self.tell_download(told);
             }
-            crate::downloaded_files::locate_saved_file(None, last.as_ref(), &clean, |p| p.is_file())
-        });
-        if let Some(path) = found {
-            reveal_in_file_manager(&path.display().to_string());
-            return;
         }
-        self.downloaded_files.forget(&url);
-        if !is_media {
-            self.save_file_as(ctx, url, file_name);
-            return;
-        }
-        self.downloaded_files.reveal_when_done(&url);
-        self.show_toast(format!("⏳ Tập tin chưa có trên máy, đang tải \"{clean}\" rồi mở thư mục…"));
-        self.save_media(url, file_name);
     }
 
-    fn report_file_download(&mut self, res: Result<(String, String), String>) {
-        match res {
-            Ok((fname, path)) => {
-                // The toast's "Mở thư mục" button reveals the file on demand (#102)
-                // instead of popping the file manager up after every download.
-                self.show_toast_with_reveal(format!("✅ Đã lưu tập tin \"{fname}\" tại {path}"), path);
-            }
-            Err(e) if e == crate::download::DownloadError::Cancelled.to_string() => self.show_toast(e),
-            Err(e) => {
-                let msg = format!("⚠️ Lỗi lưu tập tin: {e}");
-                self.status_msg = msg.clone();
-                self.show_error_toast(msg, None);
-            }
+    /// Toast for a finished file download: the saved path, a plain note for a cancel, or the error.
+    fn report_file_download(&mut self, url: &str, told: Told) {
+        self.note_saved_attachment(&self.user_uin, url, &told);
+        if let Told::Failed(text) = &told {
+            self.status_msg.clone_from(text);
         }
+        self.tell_download(told);
     }
 
     /// Read a group's privacy flag on the store writer; the result arrives as `PrivacyFlagLoaded`.
@@ -6060,35 +5932,24 @@ impl ZaloGuiApp {
             },
             GuiEvent::DownloadStarted { id, origin, file_name, url } => {
                 if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
-                    self.active_downloads.insert(
-                        id,
-                        ActiveDownload { origin, file_name, url, received: 0, total: None },
-                    );
+                    self.downloads.started(id, origin, file_name, url);
                 }
             }
             GuiEvent::DownloadProgress { id, origin, received, total } => {
-                if let Some(entry) = self.active_downloads.get_mut(&id).filter(|d| d.origin == origin) {
-                    entry.received = received;
-                    entry.total = total;
-                }
+                self.downloads.progressed(id, &origin, received, total);
             }
             GuiEvent::DownloadFinished { id, origin, result } => {
-                let url = self.active_downloads.remove(&id).map(|d| d.url).unwrap_or_default();
-                if let Some(res) = result.filter(|_| {
-                    crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch)
-                }) {
-                    self.note_saved_attachment(&url, &res);
-                    self.report_file_download(res);
-                } else {
-                    self.downloaded_files.cancel_reveal(&url);
+                let ours = crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch);
+                if let Some((url, told)) = self.downloads.finished(id, result.filter(|_| ours)) {
+                    self.report_file_download(&url, told);
                 }
             }
             GuiEvent::FileDownloaded { url, result } => {
-                self.note_saved_attachment(&url, &result);
-                self.report_file_download(result);
+                let told = self.downloads.fetched(&url, result);
+                self.report_file_download(&url, told);
             }
             GuiEvent::SaveTargetPicked { origin, url, pick, replace } => {
-                self.save_dialog_open = false;
+                self.downloads.dialog_open = false;
                 if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
                     self.apply_save_target(url, pick, replace);
                 }
@@ -6098,15 +5959,10 @@ impl ZaloGuiApp {
                 Err(e) => self.show_error_toast(format!("Không sao chép được ảnh: {e}"), None),
             },
             GuiEvent::MediaSaved { url, result } => {
-                self.saving_media.remove(&url);
-                self.note_saved_attachment(&url, &result);
-                match result {
-                    Ok((fname, path)) => self.show_toast_with_reveal(
-                        format!("Đã lưu \"{fname}\" tại {path}"),
-                        path,
-                    ),
-                    Err(e) => self.show_error_toast(format!("Lỗi tải về: {e}"), None),
-                }
+                let uin = self.downloads.saved_for(&url);
+                let told = self.downloads.media_saved(&url, result);
+                self.note_saved_attachment(&uin, &url, &told);
+                self.tell_download(told);
             }
             GuiEvent::PrintImageReady {
                 request_id,
@@ -6579,77 +6435,6 @@ impl ZaloGuiApp {
         }
         self.status_msg = format!("Trực tuyến · Cập nhật {}", crate::ui::clock());
     }
-}
-
-/// Hiện file trong trình quản lý file của OS (Finder/Explorer/xdg-open cha).
-/// Fire-and-forget: lỗi mở bị bỏ qua, không bao giờ panic UI (#102).
-fn reveal_in_file_manager(path: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").args(["-R", path]).spawn();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        if let Some(raw_select) = crate::storage_manager::windows_explorer_select_arg(path) {
-            let _ = std::process::Command::new("explorer")
-                .raw_arg(raw_select)
-                .spawn();
-        } else if let Some(parent) = std::path::Path::new(path).parent() {
-            crate::storage_manager::open_in_file_manager(parent);
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        // Ask the file manager to open the folder with the file selected
-        // (`org.freedesktop.FileManager1`, Nautilus/Dolphin/Nemo); fall back to opening the
-        // parent folder. Runs on its own thread because `gdbus` is waited on.
-        let path = path.to_string();
-        let _ = std::thread::Builder::new()
-            .name("reveal-file".into())
-            .spawn(move || {
-                let uri = file_uri(&path);
-                let shown = std::process::Command::new("gdbus")
-                    .args([
-                        "call",
-                        "--session",
-                        "--dest",
-                        "org.freedesktop.FileManager1",
-                        "--object-path",
-                        "/org/freedesktop/FileManager1",
-                        "--method",
-                        "org.freedesktop.FileManager1.ShowItems",
-                        &format!("['{uri}']"),
-                        "",
-                    ])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
-                if !shown {
-                    let parent = std::path::Path::new(&path)
-                        .parent()
-                        .map(|p| p.as_os_str().to_owned())
-                        .unwrap_or_else(|| ".".into());
-                    let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-                }
-            });
-    }
-}
-
-/// `file://` URI for an absolute path, percent-encoding everything outside the RFC 3986
-/// unreserved set (and `'`, which would break the GVariant string literal).
-#[cfg_attr(any(target_os = "windows", target_os = "macos"), allow(dead_code))]
-fn file_uri(path: &str) -> String {
-    let mut out = String::from("file://");
-    for b in path.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 // Lightweight Background Session Worker (2-thread Tokio pool, off-UI disk I/O)

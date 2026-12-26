@@ -37,6 +37,7 @@ use crate::chat::{
 use crate::gpui_ui::components::context_menu::MenuState;
 use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::ClickHandler;
+use crate::gpui_ui::files::Files;
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
 use crate::history_jump::JumpState;
@@ -47,6 +48,7 @@ use crate::persist_queue::PersistLedger;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
+use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::thread_row::window_title;
 use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_breakpoints, WorkspaceBreakpoints};
 use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
@@ -103,6 +105,8 @@ pub enum WorkspaceEvent {
     AskFolder,
     /// A dialog about a message is wanted.
     AskMessage(MessageAsk),
+    /// Photos to look at, and the place of the one to start with.
+    ShowPhoto(Rc<[GalleryPhoto]>, usize),
 }
 
 /// Something opening or closing over time, such as the navigation.
@@ -152,6 +156,7 @@ pub(super) struct Columns {
 
 pub struct Workspace {
     pub(super) settings: Entity<AppSettings>,
+    pub(super) files: Entity<Files>,
     pub(super) account: Account,
     pub(super) data: ThreadDataState,
     pub(super) labels: Option<LabelSet>,
@@ -231,7 +236,7 @@ pub struct Workspace {
     pub(super) ops: MessageOps,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -241,6 +246,7 @@ impl Workspace {
     pub fn new(
         account: Account,
         settings: Entity<AppSettings>,
+        files: Entity<Files>,
         stored_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -266,11 +272,13 @@ impl Workspace {
         let chat_search = ChatSearch::new(window, cx);
         let searched = cx.observe(chat_search.field(), |view, _, cx| view.chat_search_typed(cx));
         let changed = cx.observe(&settings, |view, _, cx| view.refresh(cx));
+        let saved = cx.observe(&files, |_, _, cx| cx.notify());
         let message_menu = cx.new(|cx| MenuState::new(window, cx));
         let menu = cx.observe(&message_menu, |_, _, cx| cx.notify());
         window.set_window_title(&window_title(0));
         Self {
             settings,
+            files,
             account,
             data: ThreadDataState::default(),
             labels: None,
@@ -320,7 +328,7 @@ impl Workspace {
             translations: Translations::default(),
             ops: MessageOps::default(),
             message_menu,
-            _subscriptions: [typed, entered, searched, changed, menu],
+            _subscriptions: [typed, entered, searched, changed, menu, saved],
         }
     }
 

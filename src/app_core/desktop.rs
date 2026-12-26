@@ -444,3 +444,74 @@ pub(crate) fn read_clipboard_image_to_png(
         None
     }
 }
+
+/// Show a file in the file manager of the OS (Finder, Explorer, or the opened folder on Linux).
+/// Fire and forget: a failure to open is ignored (#102).
+pub(crate) fn reveal_in_file_manager(path: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").args(["-R", path]).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Some(raw_select) = crate::storage_manager::windows_explorer_select_arg(path) {
+            let _ = std::process::Command::new("explorer")
+                .raw_arg(raw_select)
+                .spawn();
+        } else if let Some(parent) = std::path::Path::new(path).parent() {
+            crate::storage_manager::open_in_file_manager(parent);
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        // Ask the file manager to open the folder with the file selected
+        // (`org.freedesktop.FileManager1`, Nautilus/Dolphin/Nemo); fall back to opening the
+        // parent folder. Runs on its own thread because `gdbus` is waited on.
+        let path = path.to_string();
+        let _ = std::thread::Builder::new()
+            .name("reveal-file".into())
+            .spawn(move || {
+                let uri = file_uri(&path);
+                let shown = std::process::Command::new("gdbus")
+                    .args([
+                        "call",
+                        "--session",
+                        "--dest",
+                        "org.freedesktop.FileManager1",
+                        "--object-path",
+                        "/org/freedesktop/FileManager1",
+                        "--method",
+                        "org.freedesktop.FileManager1.ShowItems",
+                        &format!("['{uri}']"),
+                        "",
+                    ])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if !shown {
+                    let parent = std::path::Path::new(&path)
+                        .parent()
+                        .map(|p| p.as_os_str().to_owned())
+                        .unwrap_or_else(|| ".".into());
+                    let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+                }
+            });
+    }
+}
+
+/// `file://` URI for an absolute path, percent-encoding everything outside the RFC 3986
+/// unreserved set (and `'`, which would break the GVariant string literal).
+#[cfg_attr(any(target_os = "windows", target_os = "macos"), allow(dead_code))]
+fn file_uri(path: &str) -> String {
+    let mut out = String::from("file://");
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}

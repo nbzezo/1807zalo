@@ -110,6 +110,18 @@ pub(super) fn fitted(key: String, url: &str, side: f32, window: &mut Window, cx:
     Shown::Ready(small)
 }
 
+/// The same for a picture that fills a square `side` points large, cut at its longer edge.
+pub(super) fn filling(key: String, url: &str, side: f32, window: &mut Window, cx: &mut App) -> Shown {
+    let longer = match picture(key.clone(), url, cx) {
+        Shown::Ready(image) => {
+            let [width, height] = pixels(&image).map(|edge| edge.max(1) as f32);
+            side * width.max(height) / width.min(height)
+        }
+        shown => return shown,
+    };
+    fitted(key, url, longer, window, cx)
+}
+
 /// `image` with its longer edge `side` pixels long, in the byte order of the graphics card.
 fn shrunk(image: &RenderImage, side: u32) -> Option<image::RgbaImage> {
     let [width, height] = pixels(image).map(|edge| edge as u32);
@@ -187,6 +199,21 @@ pub(super) fn ask_again(key: &str, cx: &mut App) {
         cx.drop_image(blank, None);
     }
     cx.refresh_windows();
+}
+
+/// Drop a picture that is not shown any more, with its smaller copies.
+pub(super) fn drop_picture(key: &str, cx: &mut App) {
+    let Pictures { kept, used, .. } = pictures(cx);
+    let names = kept.keys().filter(|name| name.split('@').next() == Some(key));
+    let names: Vec<_> = names.cloned().collect();
+    let mut dropped = Vec::new();
+    for name in names {
+        used.remove(&name);
+        if let Some(Picture::Ready(image)) = kept.remove(&name) {
+            dropped.push(image);
+        }
+    }
+    dropped.into_iter().for_each(|image| cx.drop_image(image, None));
 }
 
 /// Width and height of a picture in pixels.

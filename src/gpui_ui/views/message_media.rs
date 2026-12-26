@@ -1,5 +1,6 @@
 //! Photos, albums, videos, voice messages and files in a bubble.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use crate::chat::{resolve_attachment_file_name, ChatMessage};
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
+use crate::gpui_ui::files::FileAsk;
 use crate::gpui_ui::pictures::{self, has_content, pixels, Shown};
 use crate::gpui_ui::text::{icon, measure, text_width, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, white, Palette};
@@ -29,24 +31,53 @@ use crate::ui_core::media::{
     album_columns, album_order, album_rendered_width, album_tile, attachment_color, attachment_kind_label,
     attachment_meta, compute_video_thumb_size, image_file_preview_size, image_file_url, is_sharper, media_source_size,
     photo_display_size, photo_effective_url, photo_expired_width, photo_frame_size, photo_open_target,
-    photo_placeholder_size, photo_time_fits_inside, previewable_ext, save_button_size, sharper_photo_url,
+    photo_placeholder_size, photo_time_fits_inside, photo_title, previewable_ext, save_button_size, sharper_photo_url,
     video_thumb_key, video_thumb_url, video_title, voice_bars, voice_duration, voice_wave_width, ALBUM_GAP,
     PHOTO_LOADING, PHOTO_MIN_BUBBLE_WIDTH, PHOTO_MIN_FRAME_WIDTH,
 };
-use crate::ui_core::message_kind::{strip_recall_prefix, AttachmentKind};
+use crate::ui_core::message_kind::{attachment_download_target, strip_recall_prefix, AttachmentKind};
+use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::type_scale::{self, TextRole};
 
 /// Group of a photo or video and what shows over it under the pointer. It is only formed while the
 /// pointer is in the window, because GPUI keeps the last place of one that left.
 const MEDIA: &str = "media";
 
-/// Colors of the bubble, and the answer of what cannot be done yet.
+/// What a click on a photo or file asks for.
+#[derive(Clone)]
+pub(super) enum MediaAsk {
+    /// Look at a photo.
+    Look(GalleryPhoto),
+    File(FileAsk),
+}
+
+pub(super) type AskHandler = Rc<dyn Fn(MediaAsk, &mut App)>;
+
+/// Colors of the bubble, and what its photos and files answer a click with.
 pub(super) struct Ink<'a> {
     pub pal: &'a Palette,
     pub text: Hsla,
+    /// Said about what cannot be done yet.
     pub missing: ClickHandler,
+    pub ask: AskHandler,
+    /// Where the file of the message was saved.
+    pub saved: Option<PathBuf>,
     pub actions: &'a Actions,
     pub words: &'a MessageTexts,
+}
+
+impl Ink<'_> {
+    pub fn asks(&self, ask: MediaAsk) -> ClickHandler {
+        let act = self.ask.clone();
+        Rc::new(move |_, _, cx| act(ask.clone(), cx))
+    }
+
+    fn saves(&self, url: &str, file_name: &str) -> ClickHandler {
+        if url.is_empty() {
+            return Rc::new(|_, _, _| {});
+        }
+        self.asks(MediaAsk::File(FileAsk::Save { url: url.to_owned(), file_name: file_name.to_owned() }))
+    }
 }
 
 /// How a photo reaches over the padding of its bubble, to touch the bubble's sides. Such a bubble is
@@ -183,6 +214,19 @@ impl<'a> Photo<'a> {
         Some(Self { msg, url, key, look })
     }
 
+    /// The photo as the viewer shows it.
+    fn viewed(&self, title: &str) -> MediaAsk {
+        let msg = self.msg;
+        MediaAsk::Look(GalleryPhoto {
+            tex_key: self.key.clone(),
+            thumb_url: self.url.to_owned(),
+            full_url: photo_open_target(msg, self.url),
+            title: title.to_owned(),
+            sender: if msg.is_outgoing { "Bạn".to_owned() } else { msg.sender.clone() },
+            time: msg.time.clone(),
+        })
+    }
+
     /// Sizes of the box and of the photo in it, for a photo between two widths.
     fn sizes(&self, narrowest: f32, widest: f32) -> ([f32; 2], [f32; 2]) {
         let source = match &self.look {
@@ -233,10 +277,12 @@ impl<'a> Photo<'a> {
             Look::Failed if restored => "Lưu tệp ảnh đã khôi phục",
             Look::Failed => "Ảnh lỗi hoặc đã hết hạn trên Zalo · Nhấn để thử tải lại",
         };
+        let save = ink.saves(&photo_open_target(msg, self.url), photo_title(msg));
         let click = match self.look {
             Look::Retrying => asks_again(&self.key),
             Look::Failed if !restored => asks_again(&self.key),
-            _ => ink.missing.clone(),
+            Look::Failed => save.clone(),
+            _ => ink.asks(self.viewed(photo_title(msg))),
         };
         let inside: Vec<AnyElement> = match self.look {
             Look::Ready(thumb) => {
@@ -259,7 +305,7 @@ impl<'a> Photo<'a> {
                 let news = (loading && small).then(|| corner_label("Đang tải ảnh nét…").into_any_element());
                 let time =
                     (bleed.is_none() && time_inside).then(|| corner_time(msg)).flatten().map(Div::into_any_element);
-                let save = save_button(frame, ink.missing.clone());
+                let save = save_button(frame, save);
                 let back = (gap != [0.0; 2])
                     .then(|| rounded(div(), corners).absolute().inset_0().bg(palette(cx).bg_app).into_any_element());
                 let layers = [back, Some(picture.into_any_element()), Some(edge.into_any_element()), news, time];
@@ -445,7 +491,8 @@ fn album_photo(
     } else {
         "Bấm để xem ảnh phóng to trong ứng dụng"
     };
-    let click = if failed { asks_again(&photo.key) } else { ink.missing.clone() };
+    let click = if failed { asks_again(&photo.key) } else { ink.asks(photo.viewed("Hình ảnh")) };
+    let save = ink.saves(&photo_open_target(msg, photo.url), msg.link_title.as_deref().unwrap_or("Hình ảnh"));
     let tile = Press::new("photo", hint)
         .tooltip(Some(hint.into()))
         .on_click(Some(click))
@@ -473,7 +520,7 @@ fn album_photo(
     };
     let edge = rounded(div(), corners).absolute().inset(pt(-0.8)).border(pt(1.6)).border_color(ink.pal.primary);
     let edge = edge.invisible().group_hover(MEDIA, |style| style.visible());
-    Some(tile.child(edge).child(save_button([side; 2], ink.missing.clone())))
+    Some(tile.child(edge).child(save_button([side; 2], save)))
 }
 
 /// Picture of an image file or a video.
@@ -489,6 +536,8 @@ pub(super) struct FileCard<'a> {
     kind: AttachmentKind,
     name: String,
     preview: Option<Preview>,
+    /// Address of the picture of an image file.
+    picture_url: Option<String>,
     /// The picture that came with the file did not load.
     thumb_failed: bool,
 }
@@ -497,7 +546,7 @@ impl<'a> FileCard<'a> {
     pub fn of(msg: &'a ChatMessage, kind: AttachmentKind, cx: &mut App) -> Self {
         let url = msg.link_url.as_deref().unwrap_or_default();
         let name = resolve_attachment_file_name(msg.link_title.as_deref(), strip_recall_prefix(&msg.text), url);
-        let mut card = Self { msg, kind, name, preview: None, thumb_failed: false };
+        let mut card = Self { msg, kind, name, preview: None, picture_url: None, thumb_failed: false };
         match kind {
             AttachmentKind::Image => card.load_image(cx),
             AttachmentKind::Video if msg.backup_media_ref.is_none() => card.load_video(cx),
@@ -510,6 +559,7 @@ impl<'a> FileCard<'a> {
         let restored = self.msg.backup_media_ref.as_deref();
         let restored = restored.filter(|url| !pictures::gave_up(&thumb_cache_key(url), cx));
         let Some(url) = restored.or_else(|| image_file_url(self.msg)) else { return };
+        self.picture_url = Some(url.to_owned());
         let source = [4.0, 3.0];
         match pictures::picture(thumb_cache_key(url), url, cx) {
             Shown::Ready(image) if has_content(&image) || is_restored(url) => {
@@ -585,8 +635,12 @@ impl<'a> FileCard<'a> {
             },
             _ if self.msg.backup_media_ref.is_some() => {
                 let button = FormButton::plain("save-restored", format!("Lưu tệp đã khôi phục: {}", self.name));
-                let missing = ink.missing.clone();
-                div().flex().child(button.small().on_click(move |event, window, cx| missing(event, window, cx)))
+                let url = self.msg.backup_media_ref.clone().unwrap_or_default();
+                let save = match self.kind {
+                    AttachmentKind::Video => ink.saves(&url, &self.name),
+                    _ => ink.asks(MediaAsk::File(FileAsk::SaveAs { url, file_name: self.name.clone() })),
+                };
+                div().flex().child(button.small().on_click(move |event, window, cx| save(event, window, cx)))
             }
             AttachmentKind::Video => match self.preview_size(width) {
                 Some(size) => self.video(size, ink, window, cx),
@@ -613,18 +667,35 @@ impl<'a> FileCard<'a> {
 
     fn image(self, size: (f32, f32), ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
         const ZOOM: &str = "Phóng to ảnh";
+        let view = self.picture_url.as_ref().map_or_else(
+            || ink.missing.clone(),
+            |url| {
+                let msg = self.msg;
+                let full = [msg.backup_media_ref.as_deref(), msg.link_url.as_deref()].into_iter().flatten().next();
+                let full = full.filter(|full| !full.is_empty() && !full.to_ascii_lowercase().contains("/renewmedia"));
+                ink.asks(MediaAsk::Look(GalleryPhoto {
+                    tex_key: thumb_cache_key(url),
+                    thumb_url: url.clone(),
+                    full_url: full.unwrap_or(url).to_owned(),
+                    title: self.name.clone(),
+                    sender: msg.sender.clone(),
+                    time: msg.time.clone(),
+                }))
+            },
+        );
+        let save_act = ink.saves(attachment_download_target(self.msg).unwrap_or_default(), &self.name);
         let edge = div().absolute().inset_0().rounded(pt(8.0)).border(pt(1.0)).border_color(ink.pal.border);
         let picture = Press::new("image", ZOOM)
             .tooltip(Some(ZOOM.into()))
-            .on_click(Some(ink.missing.clone()))
+            .on_click(Some(view.clone()))
             .radius(8.0)
             .render(window, cx)
             .child(self.picture(size, ink).child(edge));
         let open =
             CardButton { id: "open", glyph: None, label: "Mở", hint: "Xem ảnh phóng to trong ứng dụng" };
         let save = CardButton { id: "save", glyph: None, label: "Lưu về máy", hint: "Tải ảnh về máy" };
-        let open = open.draw(true, ink.missing.clone(), ink.pal, window, cx).px_0().w(pt(54.0));
-        let save = save.draw(false, ink.missing.clone(), ink.pal, window, cx).px_0().w(pt(88.0));
+        let open = open.draw(true, view, ink.pal, window, cx).px_0().w(pt(54.0));
+        let save = save.draw(false, save_act, ink.pal, window, cx).px_0().w(pt(88.0));
         let name = file_name(&self.name, 42, ink.words).truncate().role_text(TextRole::Label).text_color(ink.text);
         let meta = attachment_meta(AttachmentKind::Image, &self.name);
         let meta = div()
@@ -644,6 +715,8 @@ impl<'a> FileCard<'a> {
 
     fn video(self, size: (f32, f32), ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
         const HINT: &str = "Bấm để xem video";
+        let url = self.msg.link_url.as_deref().unwrap_or_default();
+        let save = ink.saves(url, video_title(self.msg, &self.name));
         let disc = div().size(pt(46.0)).rounded(pt(23.0)).bg(shade(140)).child(play_triangle(20.0, 2.0, white()));
         let disc = div().absolute().inset_0().flex().items_center().justify_center().child(disc);
         let picture = Press::new("video", HINT)
@@ -653,7 +726,7 @@ impl<'a> FileCard<'a> {
             .render(window, cx)
             .when(window.is_window_hovered(), |el| el.group(MEDIA))
             .child(self.picture(size, ink).child(disc))
-            .child(save_button([size.0, size.1], ink.missing.clone()));
+            .child(save_button([size.0, size.1], save));
         let title = truncate_chars(video_title(self.msg, &self.name), 60).into_owned();
         let line = div().w_full().pt(pt(GAP + 4.0)).role_text(TextRole::Label).text_color(ink.text);
         let title = line.child(ink.words.written(title));
@@ -673,11 +746,15 @@ impl<'a> FileCard<'a> {
 
     fn voice(self, width: f32, ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
         const HINT: &str = "Bấm để nghe tin nhắn thoại";
+        let listen = self.msg.voice_playback_url().map(|url| {
+            let (file_name, msg_id) = (self.name.clone(), self.msg.id.clone());
+            ink.asks(MediaAsk::File(FileAsk::Play { url, file_name, msg_id }))
+        });
         let pal = ink.pal;
         let (glyph, kind) = attachment_kind_label(self.kind);
         let play = Press::new("play", HINT)
             .tooltip(Some(HINT.into()))
-            .on_click(Some(ink.missing.clone()))
+            .on_click(listen)
             .radius(17.0)
             .render(window, cx)
             .size(pt(34.0))
@@ -745,15 +822,45 @@ impl<'a> FileCard<'a> {
             .max_w_full()
             .role_text(TextRole::Body)
             .text_color(ink.text);
-        let kind = ink.words.written(attachment_meta(self.kind, &self.name));
+        let folder = ink.saved.as_deref().and_then(Path::parent);
+        let about = folder.map_or_else(
+            || attachment_meta(self.kind, &self.name),
+            |folder| format!("{} Đã lưu · {}", lucide::CHECK, folder.display()),
+        );
+        let kind = ink.words.written(about);
         let kind = kind.flex_1().truncate().role_text(TextRole::Caption).text_color(ink.text.opacity(0.7));
+        let place = ink.saved.as_ref().map(|path| SharedString::from(path.display().to_string()));
+        let kind = match place {
+            Some(place) => {
+                tooltip::attach(kind.id("saved-place"), "saved-place".into(), place, window, cx).into_any_element()
+            }
+            None => kind.into_any_element(),
+        };
         let line = div().flex().items_center().gap(pt(8.0)).role_text(TextRole::Body).child(kind).children(time);
         let words = div().flex_1().min_w_0().flex().flex_col().gap(pt(2.0)).child(name).child(line);
         let address = self.msg.link_url.as_deref().unwrap_or_default();
-        let direct = is_web(address) && !address.to_ascii_lowercase().contains("/renewmedia");
+        let renewed = address.to_ascii_lowercase().contains("/renewmedia");
+        let target = attachment_download_target(self.msg).unwrap_or_default().to_owned();
+        let file = |id: &str| {
+            let file_name = self.name.clone();
+            Some(match id {
+                "open" if address.is_empty() => return None,
+                "open" if renewed => FileAsk::Download { url: address.to_owned(), file_name },
+                _ if target.is_empty() => return None,
+                "save" => FileAsk::SaveAs { url: target.clone(), file_name },
+                _ => FileAsk::Reveal { url: target.clone(), file_name, is_media: false },
+            })
+        };
         let buttons = self.buttons().into_iter().map(|button| {
             let first = button.id == "open";
-            let act = if first && direct { opens(address) } else { ink.missing.clone() };
+            let act = match button.id {
+                "open" if !address.is_empty() && !renewed => opens(address),
+                "preview" => ink.missing.clone(),
+                id => file(id).map_or_else(
+                    || Rc::new(|_: &_, _: &mut _, _: &mut _| {}) as ClickHandler,
+                    |ask| ink.asks(MediaAsk::File(ask)),
+                ),
+            };
             button.draw(first, act, pal, window, cx)
         });
         let buttons: Vec<_> = buttons.collect();

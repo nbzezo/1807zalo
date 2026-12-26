@@ -296,6 +296,22 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: cửa sổ "Cảm xúc", "Lịch sử sửa" hoặc "Chia sẻ" đang mở không đóng theo.
   - Vị trí: `src/gui/modals.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Lăn chuột trong trình xem ảnh phóng quá mạnh, mỗi máy một khác** (ghi 26/12/2026, S7.5b)
+  - Hiện tượng: một nấc lăn phóng khoảng 2,3 lần trên màn hình 60 Hz và khoảng 5 lần trên màn hình 144 Hz. Nay luôn là 2 lần ở tốc độ lăn mặc định.
+  - Nguyên nhân: nhân 1,15 cho mỗi khung hình được vẽ thay vì theo quãng đã lăn.
+  - Vị trí: `src/gui/modals.rs`, nay tính ở `src/ui_core/photo_viewer.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Trình xem ảnh ở cửa sổ hẹp: dòng "Gửi bởi…" nằm dưới các nút** (ghi 26/12/2026, S7.5b)
+  - Vị trí: `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Khoá lại hội thoại ẩn mà ảnh đang xem vẫn còn** (ghi 26/12/2026, S7.5b)
+  - Hiện tượng: "Khoá lại ngay" không đóng trình xem ảnh và cửa sổ in; đổi mã PIN còn không đóng cả "Cảm xúc", "Lịch sử sửa", "Chia sẻ".
+  - Vị trí: `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Đổi tài khoản khi đang tải: kết quả tính cho tài khoản mới** (ghi 26/12/2026, S7.5b)
+  - Hiện tượng: lưu ảnh ở tài khoản A rồi chuyển sang B thì chỗ lưu bị ghi vào dữ liệu tệp trên Drive của B; tin thoại của A tải xong vẫn tự phát khi đang ở B.
+  - Vị trí: `src/app_core/model/downloads.rs`, `src/app_core/drive_files.rs`, `src/gui.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
 - [ ] **Kết bạn và xác nhận đồng bộ: một số kết quả không hiện ra** (ghi 26/12/2026, S7.5a)
   - Hiện tượng: ví dụ "Không thể gửi lời mời kết bạn…" chỉ ghi vào dòng trạng thái không ai thấy.
   - Vị trí: các chỗ gửi `SendProgress` trong `src/app_core/worker.rs`.

@@ -16,7 +16,6 @@ use super::*;
 use crate::app_core::drive_files::*;
 use crate::auto_backup::{AutoBackupView, Destination};
 use crate::drive_backup::RECONNECT;
-use crate::drive_fetch;
 use crate::drive_local;
 use crate::drive_store::{self, Choice, FileState, FileStore, Inbox, Keep, Large, RowState, Rule, Scope, ThreadFiles, Totals, When};
 use crate::drive_sync::Uploading;
@@ -421,20 +420,12 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn report_fetch_error(&mut self, error: String) {
-        if error == crate::local_backup::CANCELLED {
-            self.show_toast("Đã dừng tải tệp");
-        } else {
-            self.show_error_toast(error, None);
-        }
+        self.tell_download(not_fetched(error));
     }
 
     fn open_fetched(&mut self, path: &Path) {
-        let shown = path.display().to_string();
-        if drive_fetch::may_run(&shown) {
-            reveal_in_file_manager(&shown);
-            self.show_toast("Tệp này có thể chạy chương trình, nên ứng dụng chỉ mở thư mục chứa tệp");
-        } else if let Err(error) = open_external_url(&shown) {
-            self.show_error_toast(error, None);
+        if let Some(told) = open_fetched(path) {
+            self.tell_download(told);
         }
     }
 
@@ -471,12 +462,7 @@ impl ZaloGuiApp {
         let (uin, tx, ctx) = (self.user_uin.clone(), self.event_tx.clone(), self.repaint_ctx.clone());
         in_background(move || async move {
             let url = ask.wanted.url.clone();
-            let done = match ask.save(target.clone()).await {
-                Ok(Some(_)) => Ok(()),
-                Err(error) if error == crate::local_backup::CANCELLED => Err(error),
-                from_drive => download_playback(&url, &target, max).await.map_err(|error| from_drive.err().unwrap_or(error)),
-            };
-            match done {
+            match fetch_to_play(ask, &target, max).await {
                 Ok(()) => {
                     then(&target);
                     let _ = tx.send(GuiEvent::DriveFiles { uin, event: DriveFilesEvent::Local });
@@ -509,15 +495,12 @@ impl ZaloGuiApp {
     }
 
     /// Note where the attachment at `url` was saved, so that it goes to Drive from there.
-    pub(super) fn remember_saved_file(&self, url: &str, path: &str) {
-        if url.starts_with("http") {
-            let (url, path) = (url.to_owned(), PathBuf::from(path));
-            self.drive_store_job("gui::drive_files_source", move |conn| {
-                drive_store::remember_source(conn, &[&url], &path)?;
-                wake(false);
-                Ok(DriveFilesEvent::Local)
-            });
-        }
+    pub(super) fn remember_saved_file(&self, uin: &str, url: &str, path: &str) {
+        let (owner, tx, ctx) = (uin.to_owned(), self.event_tx.clone(), self.repaint_ctx.clone());
+        remember_saved(uin, url, path, move || {
+            let _ = tx.send(GuiEvent::DriveFiles { uin: owner, event: DriveFilesEvent::Local });
+            ctx.request_repaint();
+        });
     }
 
     /// Change the catalogue, then let the uploader look again.

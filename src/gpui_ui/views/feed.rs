@@ -25,7 +25,7 @@ use crate::crypto::md5_hex;
 use crate::feed::{FeedMedia, SocialUserProfile};
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::form_button::FormButton;
-use crate::gpui_ui::components::press::Press;
+use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tab_bar::TabBar;
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::pictures::{has_content, picture, pixels, Shown};
@@ -39,6 +39,7 @@ use crate::ui_core::feed::{
 };
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
+use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::type_scale::{self, TextRole};
 use crate::ui_core::workspace_layout::{list_pane_for_width, reading_column_width, ListPane};
 
@@ -135,9 +136,13 @@ fn card(radius: f32, pad: (f32, f32), cx: &App) -> Div {
     card.bg(pal.bg_elevated).border(pt(1.0)).border_color(pal.border)
 }
 
+fn feed_key(prefix: &str, url: &str) -> String {
+    format!("{prefix}_{}", md5_hex(url))
+}
+
 /// Picture of the feed at `url`, unless the server has none.
 fn feed_picture(prefix: &str, url: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
-    match picture(format!("{prefix}_{}", md5_hex(url)), url, cx) {
+    match picture(feed_key(prefix, url), url, cx) {
         Shown::Ready(image) => Some(image).filter(|image| has_content(image)),
         Shown::Waiting | Shown::Missing => None,
     }
@@ -538,8 +543,9 @@ impl Workspace {
         let Some(profile) = self.feed.feed.profile.clone() else { return div() };
         let (name, avatar) = self.feed_identity(&profile, cx);
         let banner = cover(&profile).and_then(|url| feed_picture("cov", url, cx)).map(|image| {
-            let name = format!("Ảnh bìa của {name}");
-            let press = Press::new("feed-cover", name).radius(10.0).on_click(Some(Self::missing(cx)));
+            let title = format!("Ảnh bìa của {name}");
+            let view = Self::shows_picture("cov", [cover(&profile).unwrap_or_default(); 2], &title, &name, cx);
+            let press = Press::new("feed-cover", title).radius(10.0).on_click(Some(view));
             let image = img(image).size_full().rounded(pt(10.0)).object_fit(ObjectFit::Cover);
             press.render(window, cx).w_full().h(pt(COVER_HEIGHT)).mb(pt(18.0)).child(image)
         });
@@ -559,6 +565,25 @@ impl Workspace {
             .child(text)
             .child(div().flex().items_center().child(everyone));
         card(14.0, (CARD_PAD, CARD_PAD), cx).children(banner).child(row)
+    }
+
+    /// Opens the picture whose small copy is kept as [`feed_picture`] does.
+    fn shows_picture(
+        prefix: &str,
+        [thumb, full]: [&str; 2],
+        title: &str,
+        sender: &str,
+        cx: &Context<Self>,
+    ) -> ClickHandler {
+        let photo = GalleryPhoto {
+            tex_key: feed_key(prefix, thumb),
+            thumb_url: thumb.to_owned(),
+            full_url: full.to_owned(),
+            title: title.to_owned(),
+            sender: sender.to_owned(),
+            time: String::new(),
+        };
+        Self::on_click(cx, move |view, _, cx| view.look_at(photo.clone(), cx))
     }
 
     fn feed_identity(&self, profile: &SocialUserProfile, cx: &App) -> (String, String) {
@@ -620,10 +645,11 @@ impl Workspace {
             words.written(item.content.clone()).mt(pt(18.0)).role_text(TextRole::Body).text_color(pal.text_primary)
         });
         let photos: Vec<_> = item.media_list.iter().take(MAX_PHOTOS).cloned().collect();
+        let about = (item.content.as_str(), row.name.as_str());
         let photos = match photos.as_slice() {
             [] => None,
-            [only] => Some(self.only_photo(row.index, only, inner, window, cx)),
-            several => Some(Self::photo_grid(row.index, several, inner, window, cx)),
+            [only] => Some(self.only_photo((row.index, only), about, inner, window, cx)),
+            several => Some(Self::photo_grid((row.index, several), about, inner, window, cx)),
         };
         let pill = |glyph: Div, text: String| {
             let text = words.written(text).role_text(TextRole::Label).text_color(pal.text_secondary);
@@ -678,8 +704,8 @@ impl Workspace {
 
     fn only_photo(
         &self,
-        post: usize,
-        media: &FeedMedia,
+        (post, media): (usize, &FeedMedia),
+        (title, sender): (&str, &str),
         width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -688,13 +714,20 @@ impl Workspace {
         let image = feed_picture("fmed", &media.thumbnail, cx);
         let loaded = image.as_ref().map(|image| pixels(image).map(|side| side as f32));
         let size = single_photo_size(loaded, [media.width, media.height], [width, PHOTO_HEIGHT]);
-        let tile = Self::feed_photo(format!("feed-photo-{post}"), image, size, 10.0, 24.0, window, cx);
+        let view = Self::shows_picture("fmed", [&media.thumbnail, &media.url], title, sender, cx);
+        let tile = Self::feed_photo((format!("feed-photo-{post}"), view), image, size, 10.0, 24.0, window, cx);
         let edge = div().absolute().inset_0().rounded(pt(10.0)).border(pt(1.0)).border_color(pal.border);
         let edge = edge.group_hover("feed-photo", |style| style.border(pt(1.5)).border_color(pal.primary));
         div().flex().justify_center().child(tile.when(loaded.is_some(), |tile| tile.child(edge)))
     }
 
-    fn photo_grid(post: usize, photos: &[FeedMedia], width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn photo_grid(
+        (post, photos): (usize, &[FeedMedia]),
+        (title, sender): (&str, &str),
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let pal = palette(cx);
         let size = photo_tile(photos.len(), width);
         let mut rows = div().flex().flex_col().gap(pt(PHOTO_GAP));
@@ -702,11 +735,12 @@ impl Workspace {
             let tiles = line.iter().enumerate().map(|(column, media)| {
                 let image = feed_picture("fmed", &media.thumbnail, cx);
                 let loaded = image.is_some();
+                let view = Self::shows_picture("fmed", [&media.thumbnail, &media.url], title, sender, cx);
                 let id = format!("feed-photo-{post}-{place}-{column}");
                 let edge = div().absolute().inset(pt(-0.75)).rounded(pt(8.75)).border(pt(1.5));
                 let edge = edge.border_color(pal.primary).invisible();
                 let edge = edge.group_hover("feed-photo", |style| style.visible());
-                Self::feed_photo(id, image, size, 8.0, 20.0, window, cx).when(loaded, |tile| tile.child(edge))
+                Self::feed_photo((id, view), image, size, 8.0, 20.0, window, cx).when(loaded, |tile| tile.child(edge))
             });
             let tiles: Vec<_> = tiles.collect();
             rows = rows.child(div().flex().gap(pt(PHOTO_GAP)).children(tiles));
@@ -716,7 +750,7 @@ impl Workspace {
 
     /// Photo that opens larger, or a box until it is loaded.
     fn feed_photo(
-        id: String,
+        (id, view): (String, ClickHandler),
         image: Option<Arc<RenderImage>>,
         [width, height]: [f32; 2],
         radius: f32,
@@ -725,7 +759,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let pal = palette(cx);
-        let press = Press::new(SharedString::from(id), "Phóng to ảnh").radius(radius).on_click(Some(Self::missing(cx)));
+        let press = Press::new(SharedString::from(id), "Phóng to ảnh").radius(radius).on_click(Some(view));
         let tile = press.render(window, cx).group("feed-photo").justify_center().w(pt(width)).h(pt(height));
         match image {
             Some(image) => tile.child(img(image).size_full().rounded(pt(radius)).object_fit(ObjectFit::Cover)),
@@ -750,7 +784,9 @@ impl Workspace {
             .then(|| words.written(PHOTOS_FAILED).mt(pt(16.0)).role_text(TextRole::Body).text_color(pal.danger_text));
         let tiles = feed.photos.iter().enumerate().map(|(place, media)| {
             let image = feed_picture("fava", &media.thumbnail, cx);
-            Self::feed_photo(format!("feed-own-{place}"), image, [TILE; 2], 8.0, 20.0, window, cx)
+            let title = format!("Ảnh Nhật ký ({})", media.photo_id);
+            let view = Self::shows_picture("fava", [&media.thumbnail, &media.url], &title, &self.account.name, cx);
+            Self::feed_photo((format!("feed-own-{place}"), view), image, [TILE; 2], 8.0, 20.0, window, cx)
         });
         let tiles: Vec<_> = tiles.collect();
         let grid = div().flex().flex_wrap().mt(pt(16.0)).gap_x(pt(8.0)).gap_y(pt(6.0)).children(tiles);

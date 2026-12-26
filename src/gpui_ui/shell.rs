@@ -13,6 +13,8 @@ use gpui::{
 use super::bridge::{self, EventSource};
 use super::components::floating_window::FloatingWindow;
 use super::components::press::ClickHandler;
+use super::files::FileAsk;
+use super::files::Files;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
     CopySelection, Lock, NextThread, NextUnread, OpenPage, PasteFiles, PreviousThread, PreviousUnread, SearchChat,
@@ -20,7 +22,7 @@ use super::shortcuts::{
 };
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
-use super::toasts::Toasts;
+use super::toasts::{ToastAction, Toasts};
 use super::views::account_menu::{AccountMenu, AccountMenuEvent};
 use super::views::composer::PastedBy;
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
@@ -33,6 +35,7 @@ use super::views::message_ops::MessageAsk;
 use super::views::message_windows::{HistoryWindow, ReactorWindow, WindowClosed};
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
+use super::views::photo_viewer::{PhotoViewer, ViewerClosed};
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
@@ -40,13 +43,16 @@ use super::views::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
 use super::{fonts, main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{
-    account_epoch, has_any_saved_credentials, save_current_account_snapshot, set_active_uin, AccountStamp,
+    account_epoch, active_stamp, has_any_saved_credentials, save_current_account_snapshot, set_active_uin, AccountStamp,
 };
 use crate::account_reset::WIPE_NEEDS_LOGIN;
 use crate::app_core::attachments::pick_single_file;
-use crate::app_core::desktop::{move_storage, pick_native_folder_dialog_result, FolderPick, PickPurpose, PICK_BUSY};
+use crate::app_core::desktop::{
+    move_storage, pick_native_folder_dialog_result, reveal_in_file_manager, FolderPick, PickPurpose, PICK_BUSY,
+};
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
 use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, Turn};
+use crate::app_core::model::downloads::Told;
 use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::imports;
 use crate::app_core::model::lock::{LockModel, LockTask};
@@ -62,6 +68,7 @@ use crate::login_attempt::ATTEMPTS;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::navigation::{Direction, Page, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
+use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::thread_row::window_title;
 use crate::ui_core::title_bar::LOCK_NEEDS_LOGIN;
@@ -106,7 +113,7 @@ pub struct Shell {
     /// A saved account is being opened.
     switching: bool,
     /// Notices that came while the app was locked.
-    held: Vec<(String, ToastKind)>,
+    held: Vec<(String, ToastKind, Option<ToastAction>)>,
     /// What Esc closes, and the order it is drawn in.
     overlays: OverlayStack,
     quick_switch: Option<Entity<QuickSwitch>>,
@@ -126,12 +133,14 @@ pub struct Shell {
     importing: bool,
     scrolling: Entity<Scrolling>,
     toasts: Entity<Toasts>,
+    files: Entity<Files>,
+    photo_viewer: Option<Entity<PhotoViewer>>,
     /// The font choice in use.
     font: String,
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
     _tasks: [Task<()>; 2],
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 7],
 }
 
 impl Shell {
@@ -173,6 +182,10 @@ impl Shell {
         let font = settings.font_family.clone();
         let settings = cx.new(|_| settings);
         let events = Rc::new(source);
+        let toasts = cx.new(|cx| Toasts::new(slide, cx));
+        let clicked = cx.subscribe(&toasts, |shell, _, action, cx| shell.toast_clicked(action, cx));
+        let files = cx.new(|_| Files::new(settings.clone()));
+        let told = cx.subscribe(&files, |shell, _, told, cx| shell.told(told.clone(), cx));
         let mut shell = Self {
             scrolling: Scrolling::new(settings.clone(), cx),
             settings,
@@ -197,11 +210,13 @@ impl Shell {
             picking: false,
             events: events.clone(),
             importing: false,
-            toasts: cx.new(|cx| Toasts::new(slide, cx)),
+            toasts,
+            files,
+            photo_viewer: None,
             font,
             focus,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
-            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits],
+            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits, clicked, told],
         };
         match account {
             Some(account) => shell.show_workspace(account, window, cx),
@@ -265,7 +280,8 @@ impl Shell {
         let early = self.early_list.take().filter(|list| list.account.uin == account.uin);
         let settings = self.settings.clone();
         let stored_only = self.expired.as_ref() == Some(&account.uin);
-        let workspace = cx.new(|cx| Workspace::new(account, settings, stored_only, window, cx));
+        let files = self.files.clone();
+        let workspace = cx.new(|cx| Workspace::new(account, settings, files, stored_only, window, cx));
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
             WorkspaceEvent::Settings => shell.toggle_settings(window, cx),
@@ -278,6 +294,7 @@ impl Shell {
             WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
             WorkspaceEvent::AskFolder => shell.ask_folder(window, cx),
             WorkspaceEvent::AskMessage(ask) => shell.ask_message(ask.clone(), window, cx),
+            WorkspaceEvent::ShowPhoto(photos, at) => shell.show_photo(photos.clone(), *at, window, cx),
             WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), PinFor::Opening, window, cx),
             WorkspaceEvent::AskPinToShow(id) => shell.ask_pin(id.clone(), PinFor::Showing, window, cx),
         })
@@ -297,6 +314,7 @@ impl Shell {
         self.phone = None;
         self.folder = None;
         self.about_message = None;
+        self.photo_viewer = None;
         if let Some(list) = early {
             self.stored_list(list, window, cx);
         }
@@ -348,16 +366,72 @@ impl Shell {
     }
 
     fn toast(&mut self, text: impl Into<String>, kind: ToastKind, cx: &mut Context<Self>) {
+        self.toast_with(text, kind, None, cx);
+    }
+
+    fn toast_with(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
         if self.is_locked(cx) {
-            self.held.push((text.into(), kind));
+            self.held.push((text.into(), kind, action));
         } else {
-            self.toasts.update(cx, |toasts, cx| toasts.push(text, kind, cx));
+            self.toasts.update(cx, |toasts, cx| toasts.push_with(text, kind, action, cx));
         }
     }
 
+    /// Say how it went with a file.
+    fn told(&mut self, told: Told, cx: &mut Context<Self>) {
+        match told {
+            Told::Info(text) => self.toast(text, ToastKind::Info, cx),
+            Told::Failed(text) => self.toast(text, ToastKind::Error, cx),
+            Told::NotSaved { text, url, file_name } => {
+                self.toast_with(text, ToastKind::Error, Some(ToastAction::SaveAgain { url, file_name }), cx);
+            }
+            Told::Saved { text, path } => {
+                self.toast_with(text, ToastKind::Info, Some(ToastAction::Reveal(path)), cx);
+            }
+        }
+    }
+
+    fn toast_clicked(&mut self, action: &ToastAction, cx: &mut Context<Self>) {
+        match action.clone() {
+            ToastAction::Reveal(path) => reveal_in_file_manager(&path),
+            ToastAction::SaveAgain { url, file_name } => {
+                let ask = FileAsk::Save { url, file_name };
+                self.files.update(cx, |files, cx| files.ask(ask, active_stamp(), cx));
+            }
+        }
+    }
+
+    /// Show the photo at `at` large, with the others beside it.
+    fn show_photo(&mut self, photos: Rc<[GalleryPhoto]>, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        self.close_overlay(Overlay::ImageViewer, window, cx);
+        let viewer = cx.new(|cx| PhotoViewer::new(photos, at, workspace, window, cx));
+        let close = |shell: &mut Self,
+                     _: &Entity<PhotoViewer>,
+                     _: &ViewerClosed,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| {
+            shell.close_overlay(Overlay::ImageViewer, window, cx);
+        };
+        cx.subscribe_in(&viewer, window, close).detach();
+        self.photo_viewer = Some(viewer);
+        self.overlays.open(Overlay::ImageViewer);
+        cx.notify();
+    }
+
+    pub fn photo_viewer(&self) -> Option<&Entity<PhotoViewer>> {
+        self.photo_viewer.as_ref()
+    }
+
     fn show_held_toasts(&mut self, cx: &mut Context<Self>) {
-        for (text, kind) in std::mem::take(&mut self.held) {
-            self.toast(text, kind, cx);
+        for (text, kind, action) in std::mem::take(&mut self.held) {
+            self.toast_with(text, kind, action, cx);
         }
     }
 
@@ -645,6 +719,17 @@ impl Shell {
             GuiEvent::ImageCopied(Ok(())) => self.toast("Đã sao chép ảnh vào bộ nhớ tạm", ToastKind::Info, cx),
             GuiEvent::ImageCopied(Err(why)) => {
                 self.toast(format!("Không sao chép được ảnh: {why}"), ToastKind::Error, cx);
+            }
+            event @ (GuiEvent::DownloadStarted { .. }
+            | GuiEvent::DownloadProgress { .. }
+            | GuiEvent::DownloadFinished { .. }
+            | GuiEvent::FileDownloaded { .. }
+            | GuiEvent::MediaSaved { .. }) => {
+                let shown = self.workspace.clone();
+                let is_ours = |origin: &AccountStamp, cx: &App| {
+                    shown.as_ref().is_some_and(|view| view.read(cx).is_current(origin))
+                };
+                self.files.update(cx, |files, cx| files.came(event, is_ours, cx));
             }
             GuiEvent::AroundMessageLoaded { request, outcome } => {
                 self.on_loaded(cx, |view, cx| view.around_loaded(&request, outcome, cx));
@@ -1059,7 +1144,7 @@ impl Shell {
                 HiddenPinEvent::Unlocked(id) => {
                     shell.on_workspace(cx, |workspace, cx| workspace.unlock_thread(id.clone(), cx));
                 }
-                HiddenPinEvent::Managed(task) => shell.pin_changed(*task, cx),
+                HiddenPinEvent::Managed(task) => shell.pin_changed(*task, window, cx),
                 HiddenPinEvent::Closed => {}
             }
         })
@@ -1069,9 +1154,18 @@ impl Shell {
         cx.notify();
     }
 
-    fn pin_changed(&mut self, task: PinTask, cx: &mut Context<Self>) {
+    /// Close what may show messages of a hidden conversation.
+    fn close_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((open, _)) = &self.about_message {
+            self.close_overlay(*open, window, cx);
+        }
+        self.close_overlay(Overlay::ImageViewer, window, cx);
+    }
+
+    fn pin_changed(&mut self, task: PinTask, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.update(cx, |settings, _| settings.save());
         self.on_workspace(cx, |workspace, cx| workspace.pin_changed(task, cx));
+        self.close_messages(window, cx);
         if let Some(view) = &self.settings_window {
             view.update(cx, |view, cx| view.pin_changed(cx));
         }
@@ -1175,9 +1269,7 @@ impl Shell {
             }
             SettingsEvent::LockHiddenChats => {
                 self.on_workspace(cx, |view, cx| view.lock_hidden(cx));
-                if let Some((open, _)) = &self.about_message {
-                    self.close_overlay(*open, window, cx);
-                }
+                self.close_messages(window, cx);
                 self.toast("Đã khoá lại các cuộc trò chuyện ẩn", ToastKind::Info, cx);
             }
             SettingsEvent::ManagePin(task) => self.ask_pin(String::new(), PinFor::Managing(*task), window, cx),
@@ -1327,6 +1419,10 @@ impl Shell {
                 self.folder.take().is_some()
             }
             Overlay::Forward | Overlay::Reactions | Overlay::EditHistory => self.about_message.take().is_some(),
+            Overlay::ImageViewer => self.photo_viewer.take().is_some_and(|viewer| {
+                viewer.update(cx, |viewer, cx| viewer.finish(cx));
+                true
+            }),
             Overlay::Settings => {
                 let view = self.settings_window.take();
                 if let Some(workspace) = &self.workspace {
@@ -1341,7 +1437,8 @@ impl Shell {
         };
         if held_focus {
             let settings = self.settings_window.as_ref().map(|view| view.read(cx).focus_handle());
-            settings.unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+            let photo = self.photo_viewer.as_ref().map(|view| view.read(cx).focus_handle());
+            settings.or(photo).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
         }
         self.overlays.close(overlay);
         cx.notify();
@@ -1437,6 +1534,7 @@ impl Shell {
             Overlay::Forward | Overlay::Reactions | Overlay::EditHistory => {
                 self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element())
             }
+            Overlay::ImageViewer => self.photo_viewer.clone().map(IntoElement::into_any_element),
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
             Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),
