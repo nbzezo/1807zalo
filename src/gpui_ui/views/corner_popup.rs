@@ -111,11 +111,7 @@ impl CornerPopup {
     }
 
     /// Tell something as the settings say, unless notices are off or the tray icon tells it.
-    pub fn tell(
-        &mut self,
-        tell: impl FnOnce(&mut Option<IncomingPopupState>, &AppSettings),
-        cx: &mut Context<Self>,
-    ) {
+    pub fn tell(&mut self, tell: impl FnOnce(&mut Option<IncomingPopupState>, &AppSettings), cx: &mut Context<Self>) {
         if !self.may_show(cx) {
             return self.clear(cx);
         }

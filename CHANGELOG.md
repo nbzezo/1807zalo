@@ -9,6 +9,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Cuộc gọi trên giao diện mới** (`--gpui`): Gọi và nhận cuộc gọi thoại, video, nhóm; trả lời nhanh, mời thêm người, chọn micro và camera.
 - **Popup tin nhắn ở góc màn hình trên giao diện mới** (Windows): Trả lời nhanh, mở trò chuyện, và che nội dung khi khoá ứng dụng hoặc trò chuyện bị ẩn. Trên Linux, biểu tượng khay có chấm khi còn tin chưa đọc.
+- **Số tin chưa đọc trên biểu tượng cửa sổ của giao diện mới** (Windows và Linux dùng X11).
 - **In ảnh trên giao diện mới**: Chọn máy in, khổ giấy, hướng, số bản, xoay, lật, màu, hoặc lưu trang in thành PNG.
 
 ### Sửa lỗi

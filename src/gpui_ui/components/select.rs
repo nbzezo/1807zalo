@@ -164,6 +164,7 @@ impl RenderOnce for Trigger {
             (false, Look::Filled) if !pal.is_dark => pal.bg_input_track,
             _ => pal.bg_hover,
         };
+        let hovered_edge = if self.look == Look::Sunken && !self.open { pal.border } else { pal.primary };
         let highlight = |fill, border| move |style: gpui::StyleRefinement| style.bg(fill).border_color(border);
         Press::new(self.id, format!("{}: {}", self.name, self.text))
             .role(Role::ComboBox)
@@ -178,7 +179,7 @@ impl RenderOnce for Trigger {
             .text_color(pal.text_primary)
             .bg(fill)
             .border_color(if self.open { pal.primary } else { pal.border })
-            .hover(highlight(pal.bg_hover, if self.look == Look::Sunken { pal.border } else { pal.primary }))
+            .hover(highlight(pal.bg_hover, hovered_edge))
             .children(self.place.map(measure))
             .child(div().flex_1().min_w_0().truncate().child(self.text))
             .child(div().px(pt(2.1)).child(drop_arrow(pal.text_primary)))

@@ -109,7 +109,8 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7: chặn gửi trong lúc đang đổi tài khoản (S7.1b).
 - [x] S7: báo bằng âm và câu báo khi tin hẹn giờ tự gửi (S7.5c, có test).
 - [x] S9.2: popup góc màn hình khi có tin mới và chấm chưa đọc trên khay Linux. Khay Windows không có số, như egui.
-- [ ] S9.2: số chưa đọc trên biểu tượng cửa sổ và thanh tác vụ của GPUI. Lý do: người dùng yêu cầu thêm sau khi phần popup đã xong, phiên S9.2 đang kiểm.
+- [x] S9.2: số chưa đọc trên biểu tượng cửa sổ và thanh tác vụ của GPUI, Windows và X11 (`app_core/app_icon.rs`).
+- [ ] Ở β5: thử số chưa đọc trên thanh tác vụ và Alt+Tab của Windows, cả sau khi thu xuống khay rồi mở lại. Lý do: phần gắn biểu tượng trên Windows mới chỉ biên dịch.
 - [ ] Trước β5: gõ trong popup góc phải tính là đang dùng ứng dụng, ở cả hai giao diện. Lý do: tìm ra khi rà soát S9.2; xem `docs/log_bug.md`.
 - [ ] Ở β5: thử popup góc trên Windows với hai màn hình khác tỉ lệ, Alt+F4, gõ tiếng Việt, thu xuống khay. Lý do: máy tự kiểm chạy Linux.
 - [x] S7.2: menu tài khoản, nút Đồng bộ, danh bạ, tra số điện thoại, xoá dữ liệu tin nhắn cục bộ trên GPUI.

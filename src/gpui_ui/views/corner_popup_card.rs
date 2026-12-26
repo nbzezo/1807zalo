@@ -130,11 +130,7 @@ impl SelectsText for CornerCard {
 }
 
 impl CornerCard {
-    pub fn new(
-        popup: Entity<CornerPopup>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(popup: Entity<CornerPopup>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reply = cx.new(|cx| InputState::new(window, cx));
         let changed = cx.observe_in(&popup, window, |view, _, window, cx| {
             view.follow_reply(window, cx);
@@ -289,7 +285,11 @@ impl CornerCard {
         let held = popup.is_held();
         let close = Press::new("popup-close", CLOSE_HINT).tooltip(Some(CLOSE_HINT.into()));
         let close = close.on_click(Some(self.asks(CardAction::Dismiss))).render(window, cx);
-        let close = close.justify_center().size_full().text_color(pal.text_muted).child(icon(lucide::X, 12.5).ml(pt(2.0)).mt(pt(2.0)));
+        let close = close
+            .justify_center()
+            .size_full()
+            .text_color(pal.text_muted)
+            .child(icon(lucide::X, 12.5).ml(pt(2.0)).mt(pt(2.0)));
         let age = age_label(popup.arrived_at.elapsed().as_secs());
         let title = at(TEXT_X, PAD_TOP, CLOSE_X - 4.0 - TEXT_X, TITLE_H)
             .flex()
@@ -358,7 +358,15 @@ impl CornerCard {
     }
 
     /// The line that tells what waits behind this popup.
-    fn waiting(&self, y: f32, line: &str, button: &'static str, pal: &Palette, window: &mut Window, cx: &mut App) -> Div {
+    fn waiting(
+        &self,
+        y: f32,
+        line: &str,
+        button: &'static str,
+        pal: &Palette,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
         let strip = Press::new("popup-waiting", format!("{line}. {button}")).radius(8.0);
         let strip = strip.on_click(Some(self.asks(CardAction::ShowWaiting))).render(window, cx);
         let strip = strip

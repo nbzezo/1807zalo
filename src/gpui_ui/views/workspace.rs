@@ -338,7 +338,7 @@ impl Workspace {
         let menu = cx.observe(&message_menu, |_, _, cx| cx.notify());
         let popup_turned = cx.observe(&corner, |view, _, cx| view.follow_reminder(cx));
         window.set_window_title(&window_title(0));
-        main_window::show_unread(0, cx);
+        main_window::show_unread(0, window, cx);
         Self {
             settings,
             files,
@@ -444,7 +444,7 @@ impl Workspace {
     /// Tell in the window title and at the tray icon how much is unread.
     pub(super) fn show_unread(&self, window: &mut Window, cx: &mut App) {
         window.set_window_title(&window_title(self.data.total_unread()));
-        main_window::show_unread(self.data.total_unread(), cx);
+        main_window::show_unread(self.data.total_unread(), window, cx);
     }
 
     pub fn settings(&self) -> &Entity<AppSettings> {

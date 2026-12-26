@@ -1346,7 +1346,6 @@ impl ZaloGuiApp {
         }
         let screen = ctx.content_rect();
 
-        // 1. Native desktop corner mini popup (`show_viewport_immediate`, zero PowerShell latency)
         let mut jump_to_tid: Option<String> = None;
         let mut quick_reply_send: Option<QuickReply> = None;
         let mut close_popup = false;
@@ -12661,7 +12660,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
     }
 
     fn render_feed_timeline_column(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, col_w: f32) {
-        // 1. Selected Friend Header Banner (if filtering by a specific friend)
         let post_count = self.with_feed(|feed, reader| feed.counts(reader).1);
         if let Some(prof) = self.feed.profile.clone() {
             let (prof_name, prof_ava) = self.with_feed(|feed, reader| feed.profile_identity(&prof, reader));

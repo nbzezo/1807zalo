@@ -3,13 +3,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, Global, Pixels, WeakEntity, Window};
+use gpui::{AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Global, Pixels, WeakEntity, Window};
 use raw_window_handle::RawWindowHandle;
 use tokio::sync::Notify;
 
 use super::shell::Shell;
 use super::shortcuts::Quit;
 use super::views::incoming::Alert;
+#[cfg(any(windows, target_os = "linux"))]
+use crate::app_core::app_icon::window_icon;
 use crate::app_core::model::delivery::ParkedAlerts;
 #[cfg(target_os = "linux")]
 use crate::app_core::tray;
@@ -29,6 +31,9 @@ const STORING: Duration = Duration::from_millis(500);
 struct Desktop {
     wake: Wake,
     quitting: bool,
+    /// Unread messages the icon of the window tells about.
+    #[cfg(any(windows, target_os = "linux"))]
+    on_icon: Option<usize>,
     /// The close button asked for the tray; [`serve`] does it once GPUI is out of the way.
     #[cfg(windows)]
     park: bool,
@@ -78,6 +83,8 @@ pub(super) fn init(wake: Wake, cx: &mut App) {
     cx.set_global(Desktop {
         wake,
         quitting: false,
+        #[cfg(any(windows, target_os = "linux"))]
+        on_icon: None,
         #[cfg(windows)]
         park: false,
         #[cfg(windows)]
@@ -98,6 +105,7 @@ pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App
     let wake = cx.global::<Desktop>().wake.clone();
     let handle = Window::window_handle(window);
     let id = native_id(window);
+    show_unread(0, window, cx);
     let closing = shell.clone();
     window.on_window_should_close(cx, move |window, cx| {
         if !is_quitting(cx) && !closing.update(cx, |shell, cx| shell.closes_now(window, cx)).unwrap_or(true) {
@@ -139,15 +147,40 @@ pub(super) fn is_parked(cx: &App) -> bool {
     }
 }
 
-/// Mark the tray icon while `count` messages are unread. The icon of Windows shows no such mark.
-pub(super) fn show_unread(count: usize, cx: &mut App) {
+/// Show that `count` messages are unread: as a number on the icon of the window and as a mark at
+/// the tray icon. The tray icon of Windows shows no such mark.
+pub(super) fn show_unread(count: usize, window: &Window, cx: &mut App) {
+    #[cfg(any(windows, target_os = "linux"))]
+    show_on_icon(count, window, cx);
     #[cfg(target_os = "linux")]
     if cx.has_global::<Desktop>() {
         if let Some(tray) = &mut cx.global_mut::<Desktop>().tray {
             tray.set_unread(count);
         }
     }
-    let _ = (count, cx);
+    let _ = (count, window, cx);
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn show_on_icon(count: usize, window: &Window, cx: &mut App) {
+    let Some(id) = native_id(window).filter(|_| cx.has_global::<Desktop>()) else { return };
+    if cx.global_mut::<Desktop>().on_icon.replace(count) == Some(count) {
+        return;
+    }
+    let picture = cx.background_spawn(async move { window_icon(count) });
+    cx.spawn(async move |cx| {
+        let picture = picture.await;
+        if cx.update(|cx| cx.global::<Desktop>().on_icon != Some(count)) {
+            return;
+        }
+        #[cfg(windows)]
+        super::win32::set_icon(id, picture.filter(|_| count > 0).as_ref());
+        #[cfg(target_os = "linux")]
+        if let Some(Err(e)) = picture.map(|picture| super::x11::set_icon(id, &picture)) {
+            crate::logger::log_error("gpui::main_window", &format!("cannot set the window icon: {e:#}"));
+        }
+    })
+    .detach();
 }
 
 /// Move and resize a small window on a screen of this `scale` without giving it the focus, which GPUI's own resizing does on
@@ -156,7 +189,8 @@ pub(super) fn place(bounds: Bounds<Pixels>, scale: f32, window: &mut Window, cx:
     #[cfg(any(windows, target_os = "linux"))]
     if let Some(id) = native_id(window) {
         let area = bounds.to_device_pixels(scale);
-        let [x, y, width, height] = [area.origin.x, area.origin.y, area.size.width, area.size.height].map(|side| side.0);
+        let [x, y, width, height] =
+            [area.origin.x, area.origin.y, area.size.width, area.size.height].map(|side| side.0);
         cx.spawn(async move |_| {
             #[cfg(windows)]
             super::win32::place(id, [x, y, width, height]);

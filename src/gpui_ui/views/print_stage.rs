@@ -112,9 +112,8 @@ fn page(view: Entity<PrintView>) -> impl IntoElement {
             origin: stage.origin + point(unit * area.x, unit * area.y),
             size: size(unit * area.width, unit * area.height),
         };
-        let outline = |area: Bounds<Pixels>, color: Hsla| {
-            quad(area, px(0.0), transparent(), unit, color, BorderStyle::Solid)
-        };
+        let outline =
+            |area: Bounds<Pixels>, color: Hsla| quad(area, px(0.0), transparent(), unit, color, BorderStyle::Solid);
         let view = view.read(cx);
         let (PrintView { work, picture, .. }, options) = (view, drawn_options(view));
         let page = words::page(work, &options, (stage.size.width / unit, stage.size.height / unit));

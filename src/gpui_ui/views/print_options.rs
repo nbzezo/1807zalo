@@ -5,7 +5,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, Context, Div, InteractiveElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, App, Context, Div, InteractiveElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Window,
 };
 
 use super::print_window::PrintView;
@@ -43,7 +44,14 @@ fn header(name: &'static str, hint: Option<String>, cx: &App) -> Div {
     let pal = palette(cx);
     let hint = hint.map(|hint| {
         let hint = div().min_w_0().truncate().child(written(hint));
-        div().flex().flex_1().min_w_0().justify_end().role_text(TextRole::Caption).text_color(pal.text_muted).child(hint)
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .justify_end()
+            .role_text(TextRole::Caption)
+            .text_color(pal.text_muted)
+            .child(hint)
     });
     let name = div().flex_none().role_text(TextRole::Label).text_color(pal.text_primary).child(name);
     div().flex().flex_none().items_center().h(pt(ROW)).pt(pt(1.0)).gap(pt(8.0)).child(name).children(hint)
@@ -96,7 +104,8 @@ fn sign_button(id: &'static str, hint: &'static str, enabled: bool, act: ClickHa
 
 /// The look of such a button, `height` points high.
 fn signed(button: Stateful<Div>, glyph: &'static str, height: f32, pal: &Palette) -> Stateful<Div> {
-    let button = button.justify_center().w(pt(33.0)).h(pt(height)).border(pt(1.0)).border_color(pal.border).bg(pal.bg_input);
+    let button =
+        button.justify_center().w(pt(33.0)).h(pt(height)).border(pt(1.0)).border_color(pal.border).bg(pal.bg_input);
     button.child(icon(glyph, 12.5).mt(pt(2.0)))
 }
 
@@ -160,12 +169,8 @@ impl PrintView {
             .child(self.scale(width, window, cx))
             .child(self.advanced(window, cx))
             .children(self.failure(window, cx));
-        let list = div()
-            .id("print-settings")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(settings);
+        let list =
+            div().id("print-settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(settings);
         let list = div().relative().size_full().child(list).child(scrolling::bar(&self.scroll, window, cx));
         div().flex_1().min_h_0().p(pt(16.0)).child(list)
     }
@@ -221,7 +226,8 @@ impl PrintView {
     fn copies(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
         let copies = self.work.options.clamped_copies();
-        let less = Self::on_work(cx, |work| work.options.copies = work.options.clamped_copies().saturating_sub(1).max(1));
+        let less =
+            Self::on_work(cx, |work| work.options.copies = work.options.clamped_copies().saturating_sub(1).max(1));
         let more = Self::on_work(cx, |work| work.options.copies = (work.options.clamped_copies() + 1).min(99));
         let mut step = |id, hint, enabled, glyph, act| {
             let ink = if enabled { pal.text_primary } else { pal.text_muted };
@@ -255,7 +261,15 @@ impl PrintView {
     fn fit(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mode = self.work.options.fit_mode;
         let modes = words::fit_modes();
-        let modes = segments("Khớp khung", None, (&modes, words::FIT_TEXT), mode, |options, value| options.fit_mode = value, window, cx);
+        let modes = segments(
+            "Khớp khung",
+            None,
+            (&modes, words::FIT_TEXT),
+            mode,
+            |options, value| options.fit_mode = value,
+            window,
+            cx,
+        );
         let about = div().role_text(TextRole::Caption).text_color(palette(cx).text_muted).child(mode.description());
         div().flex_none().child(modes).child(about.mt(pt(10.0)))
     }
@@ -329,8 +343,24 @@ impl PrintView {
                 .mt(pt(12.0))
                 .p(pt(9.0))
                 .gap(pt(16.0))
-                .child(segments("Vị trí trên trang", None, (&words::ALIGNMENTS, words::CHOICE_TEXT), options.alignment, place, window, cx))
-                .child(segments("Chất lượng in", None, (&words::QUALITIES, words::CHOICE_TEXT), options.quality, quality, window, cx))
+                .child(segments(
+                    "Vị trí trên trang",
+                    None,
+                    (&words::ALIGNMENTS, words::CHOICE_TEXT),
+                    options.alignment,
+                    place,
+                    window,
+                    cx,
+                ))
+                .child(segments(
+                    "Chất lượng in",
+                    None,
+                    (&words::QUALITIES, words::CHOICE_TEXT),
+                    options.quality,
+                    quality,
+                    window,
+                    cx,
+                ))
                 .child(cut.role_text(TextRole::Label).text_color(pal.text_primary))
         });
         div().flex_none().child(toggle).children(more)
