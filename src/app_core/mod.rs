@@ -9,6 +9,7 @@ pub(crate) mod drive_files;
 pub mod events;
 pub mod exit;
 pub mod feed_lifecycle;
+pub mod map_turns;
 pub mod model;
 pub mod settings;
 pub mod sticker_packs;

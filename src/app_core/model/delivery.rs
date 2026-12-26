@@ -408,7 +408,7 @@ impl ThreadDataState {
     /// for the Windows tray, and tells whether any was new.
     pub fn merge_batch(
         &mut self,
-        updates: Vec<Thread>,
+        mut updates: Vec<Thread>,
         how: Delivery,
         reader: &Reader,
         shown: &mut (String, usize),
@@ -421,7 +421,9 @@ impl ThreadDataState {
         live_ids.extend(self.threads.iter().filter(listed).map(|t| t.id.clone()));
         let now = crate::login::unix_now();
         let open = was_open.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-        let mut pass = Pass { how, reader, now, open, shown, record_parked, merged: Merged::default() };
+        let mut merged = Merged::default();
+        let brought = self.bring_home(&mut updates, &mut merged.touched);
+        let mut pass = Pass { how, reader, now, open, shown, record_parked, merged };
         let muted_threads = &reader.settings.muted_threads;
         for mut update in updates {
             let mute = Mute {
@@ -439,6 +441,7 @@ impl ThreadDataState {
             }
         }
         let Pass { open, mut merged, .. } = pass;
+        merged.unread_changed |= self.count_brought(brought, |id| id == open && reader.reading);
         merged.rewrite_all = crate::chat::deduplicate_touched(&mut self.threads, &merged.touched, Some(&live_ids));
         self.keep_open(was_open);
         if how.startup && open.is_empty() {

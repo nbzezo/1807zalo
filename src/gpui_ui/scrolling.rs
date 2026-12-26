@@ -145,7 +145,7 @@ fn dressed(bar: Scrollbar, window: &Window, cx: &App) -> Scrollbar {
         let thumb =
             |ink| move |thumb: ScrollbarThumbStyle| thumb.bg(ink).width(width).radius(width * 0.5).inset(px(0.0));
         styles
-            .track(|track| track.width(width))
+            .track(|track| track.width(width).bg(pal.bg_input))
             .thumb(thumb(pal.bg_elevated))
             .thumb_hover(thumb(pal.bg_hover))
             .thumb_active(thumb(pal.bg_selected))

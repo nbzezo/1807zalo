@@ -1948,6 +1948,7 @@ pub fn merge_thread_into(
             }
             existing_msg.is_pinned = existing_msg.is_pinned || msg.is_pinned;
             existing_msg.is_starred = existing_msg.is_starred || msg.is_starred;
+            existing_msg.edited = existing_msg.edited || msg.edited;
             identities.insert(existing_msg, idx);
         } else {
             let idx = target.messages.len();

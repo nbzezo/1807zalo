@@ -28,8 +28,6 @@ use crate::ui_core::lucide;
 use crate::ui_core::type_scale::{self, TextRole};
 
 const GAP: f32 = 6.0;
-/// Title row of the window with the room around its content.
-const FRAME: f32 = 48.0;
 
 pub struct FolderManagerClosed;
 
@@ -190,7 +188,8 @@ impl Render for FolderManager {
         let content = div()
             .flex()
             .flex_col()
-            .max_h(pt(size.1 - FRAME))
+            .flex_1()
+            .min_h_0()
             .gap(pt(GAP))
             .role_text(TextRole::Body)
             .child(div().role_text(TextRole::Label).text_color(pal.text_secondary).child(ABOUT))
@@ -198,6 +197,7 @@ impl Render for FolderManager {
             .child(div().flex_none().h(pt(1.0)).mt(pt(6.5)).mb(pt(2.5)).bg(pal.border))
             .child(list);
         let close = cx.listener(|_, _, _, cx| cx.emit(FolderManagerClosed));
-        FloatingWindow::new("folder-window", TITLE, content, close).in_corner(size.0).track_focus(&self.focus)
+        let card = FloatingWindow::new("folder-window", TITLE, content, close).in_corner(size.0).movable(size.1);
+        card.track_focus(&self.focus)
     }
 }

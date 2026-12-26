@@ -30,7 +30,7 @@ use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
 use super::views::folder_manager::{FolderManager, FolderManagerClosed};
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
-use super::views::incoming::Seat;
+use super::views::incoming::{Alert, Seat};
 use super::views::invite_dialog::InviteDialog;
 use super::views::label_manager::{LabelWindow, LabelWindowClosed};
 use super::views::lock::{LockEvent, LockView};
@@ -44,6 +44,7 @@ use super::views::photo_viewer::{PhotoViewer, ViewerClosed};
 use super::views::profile_sheet::ProfileWindow;
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::reminder_windows::{ReminderWindow, RemindersWindow};
+use super::views::saved_window::SavedWindow;
 use super::views::schedule_window::ScheduleWindow;
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
@@ -65,11 +66,13 @@ use crate::app_core::model::downloads::Told;
 use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::imports;
 use crate::app_core::model::lock::{LockModel, LockTask};
+use crate::app_core::model::other_accounts::OtherAccounts;
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
+use crate::background_accounts::BackgroundActivity;
 use crate::chat::PhoneLookupResult;
 use crate::event_budget::EVENT_BUDGET;
 use crate::login::unix_now;
@@ -132,6 +135,8 @@ pub struct Shell {
     lock_setup: Option<Entity<PasscodeForm>>,
     settings_window: Option<Entity<SettingsWindow>>,
     account_menu: Option<Entity<AccountMenu>>,
+    /// What came for the accounts that are not on screen.
+    others: Entity<OtherAccounts>,
     /// Finds accounts by phone number. Keeps its last answer while closed.
     phone: Option<Entity<PhoneDialog>>,
     folder: Option<Entity<FolderDialog>>,
@@ -219,6 +224,7 @@ impl Shell {
             lock_setup: None,
             settings_window: None,
             account_menu: None,
+            others: cx.new(|_| OtherAccounts::default()),
             phone: None,
             folder: None,
             label_window: None,
@@ -537,6 +543,7 @@ impl Shell {
         self.has_accounts = true;
         self.expired = None;
         self.login = None;
+        self.others.update(cx, |others, _| others.opened(&account.uin));
         self.keep_preferences(&account.uin, cx);
         self.show_workspace(account, window, cx);
         if !self.is_locked(cx) {
@@ -559,6 +566,7 @@ impl Shell {
     fn signed_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlays(window, cx);
         self.switching = false;
+        self.others.update(cx, |others, _| others.signed_out());
         self.put_workspace_away(window, cx);
         let login = self.show_login(window, cx);
         login.update(cx, |login, cx| login.restart(window, cx));
@@ -735,6 +743,7 @@ impl Shell {
                     self.phone_answered(&phone, result, cx);
                 }
             }
+            GuiEvent::BackgroundAccountActivity(activity) => self.other_account(&activity, window, cx),
             GuiEvent::LocalDataWiped => self.wiped(window, cx),
             GuiEvent::LocalDataWipeFailed(reason) => {
                 crate::logger::log_error("gpui::wipe_local_data", &reason);
@@ -767,6 +776,10 @@ impl Shell {
                 } else {
                     pictures::loaded(key, image, cx);
                 }
+            }
+            GuiEvent::MapImageSkipped { key } => {
+                pictures::drop_picture(&key, cx);
+                cx.refresh_windows();
             }
             GuiEvent::MapImageFailed { key, error } => {
                 pictures::failed(&key, true, cx);
@@ -985,7 +998,7 @@ impl Shell {
             return self.close_overlay(Overlay::ProfileMenu, window, cx);
         }
         let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
-        let menu = cx.new(|cx| AccountMenu::new(workspace, window, cx));
+        let menu = cx.new(|cx| AccountMenu::new(workspace, self.others.clone(), window, cx));
         cx.subscribe_in(&menu, window, |shell, _, event, window, cx| {
             shell.close_overlay(Overlay::ProfileMenu, window, cx);
             shell.on_account_menu(event, window, cx);
@@ -1016,6 +1029,26 @@ impl Shell {
             }
             AccountMenuEvent::LogOut => self.ask_to_log_out(window, cx),
             AccountMenuEvent::Quit => main_window::quit(cx),
+        }
+    }
+
+    pub fn other_accounts(&self) -> &Entity<OtherAccounts> {
+        &self.others
+    }
+
+    /// Tell about new messages of an account that is not on screen.
+    fn other_account(&mut self, activity: &BackgroundActivity, window: &Window, cx: &mut Context<Self>) {
+        let on_screen = self.account(cx).or(self.expired.as_deref()).unwrap_or_default().to_owned();
+        let masked = self.seat(window, cx).masked;
+        let settings = self.settings.clone();
+        let news = self.others.update(cx, |others, cx| {
+            cx.notify();
+            Some((others.receive(activity, &on_screen, masked, settings.read(cx))?, others.total()))
+        });
+        let Some((banners, total)) = news else { return };
+        let own = self.workspace.as_ref().map_or(0, |view| view.read(cx).unread());
+        if let Some(alert) = Alert::of_other_account(self.settings.read(cx), banners, own + total, masked) {
+            main_window::alert(&alert, window.is_window_active(), cx);
         }
     }
 
@@ -1212,6 +1245,10 @@ impl Shell {
                 (Overlay::ReminderPicker, AnyView::from(view))
             }
             MessageAsk::Reminders => return self.show_reminders(workspace, window, cx),
+            MessageAsk::Saved => {
+                let view = cx.new(|cx| SavedWindow::new(workspace, window, cx));
+                return self.show_window(Overlay::SavedMessages, view, window, cx);
+            }
             MessageAsk::Person(sheet) => {
                 let view = cx.new(|cx| ProfileWindow::new(*sheet, workspace, window, cx));
                 return self.show_window(Overlay::MentionProfile, view, window, cx);
@@ -1645,6 +1682,7 @@ impl Shell {
             Overlay::Forward
             | Overlay::Reactions
             | Overlay::EditHistory
+            | Overlay::SavedMessages
             | Overlay::MentionProfile
             | Overlay::DeleteThreadConfirm
             | Overlay::LeaveGroupConfirm => self.end_about(overlay),
@@ -1785,6 +1823,7 @@ impl Shell {
             Overlay::Forward
             | Overlay::Reactions
             | Overlay::EditHistory
+            | Overlay::SavedMessages
             | Overlay::MentionProfile
             | Overlay::Schedule
             | Overlay::ReminderPicker

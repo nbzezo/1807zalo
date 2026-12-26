@@ -933,7 +933,7 @@ impl ZaloGuiApp {
                                 role_font(TextRole::Label),
                                 pal.text_primary,
                             );
-                            let unread = self.background_unread.get(&acc.uin).copied().unwrap_or(0);
+                            let unread = self.background_unread.unread(&acc.uin);
                             if is_current {
                                 ui.painter().text(
                                     Pos2::new(row.right() - 10.0, row.center().y),
@@ -7315,15 +7315,16 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
     }
 
     pub(super) fn render_saved_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        use crate::app_core::model::saved;
         if !self.saved_modal_open {
             return;
         }
         let mut open = true;
         let mut jump_to: Option<(usize, String)> = None;
         let mut unsave: Option<String> = None;
-        let mut save_note: Option<(String, String, String, i64)> = None;
+        let mut save_note: Option<crate::store::SavedItem> = None;
         let screen = ctx.content_rect();
-        egui::Window::new("Đã lưu")
+        egui::Window::new(saved::TITLE)
             .open(&mut open)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(screen.center())
@@ -7335,20 +7336,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             ])
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("Tin đã lưu (mọi hội thoại). Star = lưu, đồng bộ 2 chiều.")
+                    egui::RichText::new(saved::ABOUT)
                         .role(TextRole::Label)
                         .color(pal.text_secondary),
                 );
                 ui.add_space(6.0);
-                if self.acct.saved.saved_items.is_empty() {
+                if self.acct.saved.messages.items.is_empty() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(30.0);
-                        ui.label(egui::RichText::new("Chưa có tin nào. Bấm … trên tin nhắn → Lưu tin nhắn.").role(TextRole::Body).color(pal.text_muted));
+                        ui.label(egui::RichText::new(saved::NONE_YET).role(TextRole::Body).color(pal.text_muted));
                     });
                     return;
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for item in self.acct.saved.saved_items.clone() {
+                    for item in self.acct.saved.messages.items.clone() {
                         egui::Frame::new()
                             .fill(pal.bg_input)
                             .stroke(egui::Stroke::new(1.0_f32, pal.border))
@@ -7357,19 +7358,18 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             .outer_margin(egui::Margin::symmetric(2, 4))
                             .stroke_inside()
                             .show(ui, |ui| {
-                                let title = if item.thread_name.is_empty() { item.thread_id.clone() } else { item.thread_name.clone() };
-                                let shown = crate::saved_view::view(&item);
+                                let shown = saved::card(&item, chrono::Local::now().timestamp());
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("{} {}", lucide::STAR, title)).role(TextRole::Label).strong().color(pal.text_primary));
+                                    ui.label(egui::RichText::new(format!("{} {}", lucide::STAR, shown.title)).role(TextRole::Label).strong().color(pal.text_primary));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("Bỏ lưu").widen_hit(ui).clicked() {
+                                        if ui.small_button(saved::UNSAVE).widen_hit(ui).clicked() {
                                             unsave = Some(item.msg_id.clone());
                                         }
-                                        if shown.can_jump && ui.small_button("Nhảy tới ➜").widen_hit(ui).clicked() {
+                                        if shown.can_jump && ui.small_button(saved::JUMP).widen_hit(ui).clicked() {
                                             if let Some(idx) = self.acct.thread_data.threads.iter().position(|t| t.id == item.thread_id) {
                                                 jump_to = Some((idx, item.msg_id.clone()));
                                             } else {
-                                                self.show_toast("Hội thoại chưa tải trong RAM");
+                                                self.show_toast(saved::THREAD_GONE);
                                             }
                                         }
                                     });
@@ -7379,33 +7379,28 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 } else {
                                     ui.label(egui::RichText::new(shown.body).role(TextRole::Label).color(pal.text_primary));
                                 }
-                                if !item.sender_name.is_empty() {
-                                    ui.label(egui::RichText::new(format!("— {}", crate::text_norm::nfc(&item.sender_name))).role(TextRole::Caption).color(pal.text_muted));
+                                if let Some(sender) = shown.sender {
+                                    ui.label(egui::RichText::new(sender).role(TextRole::Caption).color(pal.text_muted));
                                 }
-                                if !item.note.is_empty() {
-                                    ui.label(egui::RichText::new(format!("{} {}", lucide::STICKY_NOTE, item.note)).role(TextRole::Label).color(pal.text_secondary));
+                                if let Some(note) = shown.note {
+                                    ui.label(egui::RichText::new(format!("{} {note}", lucide::STICKY_NOTE)).role(TextRole::Label).color(pal.text_secondary));
                                 }
-                                if item.due_at > 0 {
-                                    let now = chrono::Local::now().timestamp();
-                                    let late = item.due_at <= now;
-                                    ui.label(egui::RichText::new(format!("{} {} {}", lucide::CLOCK, if late { "TỚI HẠN" } else { "Hạn" }, crate::scheduler::format_schedule_time(item.due_at))).role(TextRole::Label).color(if late { egui::Color32::RED } else { pal.primary_hover }));
+                                if let Some((due, late)) = shown.due {
+                                    ui.label(egui::RichText::new(format!("{} {due}", lucide::CLOCK)).role(TextRole::Label).color(if late { super::theme::rgb(tokens::fixed::OVERDUE) } else { pal.primary_hover }));
                                 }
                                 ui.horizontal(|ui| {
-                                    let mut draft = self.acct.saved.saved_note_drafts.get(&item.msg_id).cloned().unwrap_or_else(|| item.note.clone());
-                                    let te = ui.add(egui::TextEdit::singleline(&mut draft).hint_text("Ghi chú…").desired_width(200.0));
+                                    let mut note = self.acct.saved.messages.note_text(&item);
+                                    let te = ui.add(egui::TextEdit::singleline(&mut note).hint_text(saved::NOTE_HINT).desired_width(200.0));
                                     if te.changed() {
-                                        self.acct.saved.saved_note_drafts.insert(item.msg_id.clone(), draft.clone());
+                                        self.acct.saved.messages.type_note(&item.msg_id, note);
                                     }
-                                    let mut due_s = self.acct.saved.saved_due_drafts.get(&item.msg_id).cloned().unwrap_or_default();
-                                    let due_te = ui.add(egui::TextEdit::singleline(&mut due_s).hint_text("Hạn YYYY-MM-DD HH:MM").desired_width(150.0));
+                                    let mut due = self.acct.saved.messages.due_text(&item);
+                                    let due_te = ui.add(egui::TextEdit::singleline(&mut due).hint_text(saved::DUE_HINT).desired_width(150.0));
                                     if due_te.changed() {
-                                        self.acct.saved.saved_due_drafts.insert(item.msg_id.clone(), due_s.clone());
+                                        self.acct.saved.messages.type_due(&item.msg_id, due);
                                     }
-                                    if ui.small_button("Lưu").widen_hit(ui).clicked() {
-                                        let note = self.acct.saved.saved_note_drafts.get(&item.msg_id).cloned().unwrap_or_else(|| item.note.clone());
-                                        let due_raw = self.acct.saved.saved_due_drafts.get(&item.msg_id).cloned().unwrap_or_default();
-                                        let due_at = if due_raw.trim().is_empty() { item.due_at } else { crate::scheduler::parse_custom_schedule_input(&due_raw, chrono::Local::now().timestamp()).unwrap_or(item.due_at) };
-                                        save_note = Some((item.msg_id.clone(), item.thread_id.clone(), note, due_at));
+                                    if ui.small_button(saved::SAVE).widen_hit(ui).clicked() {
+                                        save_note = Some(item.clone());
                                     }
                                 });
                             });
@@ -7416,26 +7411,21 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             let db = crate::store::db_path_for_account(&self.user_uin);
             let job_mid = mid.clone();
             crate::store_jobs::shared().submit(db, "gui::unsave", move |st| st.unsave_message_item(&job_mid).map(drop));
-            // Đồng bộ star RAM: bỏ star tin tương ứng.
-            for t in self.acct.thread_data.threads.iter_mut() {
-                if let Some(m) = t.messages.iter_mut().find(|m| m.id == mid) {
-                    m.is_starred = false;
-                }
-            }
+            self.acct.thread_data.unstar(&mid);
             self.persist_threads_async();
             self.refresh_saved_items();
-            self.show_toast("Đã bỏ lưu tin nhắn");
+            self.show_toast(saved::UNSAVED);
         }
-        if let Some((mid, tid, note, due_at)) = save_note {
-            let db = crate::store::db_path_for_account(&self.user_uin);
-            let job_mid = mid.clone();
-            crate::store_jobs::shared().submit(db, "gui::saved_note", move |st| {
-                st.set_saved_note_due(&job_mid, &tid, &note, due_at)
-            });
-            self.acct.saved.saved_note_drafts.remove(&mid);
-            self.acct.saved.saved_due_drafts.remove(&mid);
-            self.refresh_saved_items();
-            self.show_toast("Đã lưu ghi chú");
+        if let Some(item) = save_note.filter(|_| !self.local_wipe_pending) {
+            match self.acct.saved.messages.typed(&item, chrono::Local::now().timestamp()) {
+                Ok(note) => {
+                    self.acct.saved.messages.noted(&note);
+                    saved::store_note(&self.user_uin, note);
+                    self.refresh_saved_items();
+                    self.show_toast(saved::NOTED);
+                }
+                Err(why) => self.show_toast_kind(format!("⚠️ {why}"), toast::ToastKind::Warning),
+            }
         }
         if let Some((idx, mid)) = jump_to {
             self.switch_thread_with_draft(idx);

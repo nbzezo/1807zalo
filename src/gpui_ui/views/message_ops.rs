@@ -11,6 +11,7 @@ use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::model::inbox::is_hidden;
 use crate::app_core::model::message_actions::{pin_failed, save_star, Me, PinSettled, Reactors, Share, ShareTarget};
 use crate::app_core::model::profile_sheet::ProfileSheet;
+use crate::app_core::model::saved::UNSAVED;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::ChatMessage;
 use crate::gpui_ui::components::form_button::FormButton;
@@ -19,6 +20,7 @@ use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt};
 use crate::message_selection::MessageSelection;
 use crate::pin_pending::{PinState, PinTracker, Settle};
+use crate::store::SavedItem;
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::TextRole;
 
@@ -41,6 +43,8 @@ pub enum MessageAsk {
     Remind { preview: String },
     /// Which reminders there are.
     Reminders,
+    /// Which messages are saved.
+    Saved,
     /// Who somebody named in the messages is.
     Person(Box<ProfileSheet>),
 }
@@ -108,9 +112,27 @@ impl Workspace {
             self.ops.unsaved_stars.push((thread_id.clone(), msg.id.clone(), starred));
             if !self.wiping {
                 self.save_stars();
+                self.read_saved(cx);
             }
             self.redraw(thread_id, cx);
         }
+    }
+
+    /// Save a message no longer.
+    pub fn unsave(&mut self, item: &SavedItem, cx: &mut Context<Self>) {
+        let thread_id = self.data.unstar(&item.msg_id);
+        self.ops.unsaved_stars.push((item.thread_id.clone(), item.msg_id.clone(), false));
+        self.saved.items.retain(|saved| saved.msg_id != item.msg_id);
+        self.saved.forget_typed(&item.msg_id);
+        if !self.wiping {
+            self.save_stars();
+            self.read_saved(cx);
+        }
+        match thread_id {
+            Some(thread_id) => self.redraw(thread_id, cx),
+            None => cx.notify(),
+        }
+        cx.emit(WorkspaceEvent::Told(UNSAVED.to_owned()));
     }
 
     pub(super) fn save_stars(&mut self) {

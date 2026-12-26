@@ -1,19 +1,22 @@
 //! Titled card floating in the middle of the window.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, point, px, AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, ElementId,
+    Empty, FocusHandle, Global, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render,
+    RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
-use super::paint::close_cross;
+use super::paint::{close_cross, line};
 use super::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, window_shadow};
+use crate::gpui_ui::theme::{palette, pt, pt_px, window_shadow};
 use crate::ui_core::type_scale::{self, TextRole};
+use crate::ui_core::window_place::{Area, Edge};
 
 const PAD: f32 = 13.0;
 /// The same around small windows and questions.
@@ -25,6 +28,151 @@ pub const ROOMY_PAD: f32 = 17.0;
 const HEADER: f32 = 49.0;
 const CLOSE: f32 = 21.0;
 const CLOSE_HINT: &str = "Đóng";
+/// How far from its edge a window is pulled at, and the least it is pulled to.
+const GRIP: f32 = 6.0;
+const LEAST: (f32, f32) = (260.0, 160.0);
+
+/// Where the user put the windows that can be moved, until the program ends.
+#[derive(Default)]
+struct Places(HashMap<ElementId, Place>);
+
+impl Global for Places {}
+
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// Where it was put, and whether its size was set too.
+    put: Option<(Area, bool)>,
+    /// The card and what it moves in, as drawn last.
+    card: Bounds<Pixels>,
+    room: Bounds<Pixels>,
+    /// Where the card is held.
+    held: Point<Pixels>,
+}
+
+/// A window being moved.
+struct Moving(ElementId);
+
+/// A window whose edge is being pulled.
+struct Pulling(ElementId, Edge);
+
+impl Render for Moving {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+impl Render for Pulling {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+impl Place {
+    /// `at` inside the room, in points.
+    fn inside(&self, at: Point<Pixels>, window: &Window) -> (f32, f32) {
+        let (unit, at) = (pt_px(1.0, window), at - self.room.origin);
+        (at.x / unit, at.y / unit)
+    }
+
+    fn room_size(&self, window: &Window) -> (f32, f32) {
+        let unit = pt_px(1.0, window);
+        (self.room.size.width / unit, self.room.size.height / unit)
+    }
+
+    fn area(&self, window: &Window) -> Area {
+        let ((x, y), unit) = (self.inside(self.card.origin, window), pt_px(1.0, window));
+        Area { x, y, width: self.card.size.width / unit, height: self.card.size.height / unit }
+    }
+
+    fn is_sized(&self) -> bool {
+        self.put.is_some_and(|(_, sized)| sized)
+    }
+}
+
+/// Where the window `id` that can be moved is, as drawn last.
+pub fn card_bounds(id: &'static str, cx: &App) -> Bounds<Pixels> {
+    place_of(&id.into(), cx).card
+}
+
+fn place_of(id: &ElementId, cx: &App) -> Place {
+    cx.try_global::<Places>().and_then(|places| places.0.get(id)).copied().unwrap_or_default()
+}
+
+fn change_place(id: &ElementId, cx: &mut App, change: impl FnOnce(&mut Place)) {
+    change(cx.default_global::<Places>().0.entry(id.clone()).or_default());
+}
+
+/// The parts of a window that change its size when they are dragged.
+fn grips(id: &ElementId) -> impl Iterator<Item = Stateful<Div>> + '_ {
+    Edge::ALL.into_iter().enumerate().map(|(at, edge)| {
+        let grip = div().id((id.clone(), format!("edge-{at}"))).absolute();
+        let grip = match edge.across {
+            0 => grip.left_0().right_0(),
+            1.. => grip.right_0().w(pt(GRIP)),
+            _ => grip.left_0().w(pt(GRIP)),
+        };
+        let grip = match edge.down {
+            0 => grip.top_0().bottom_0(),
+            1.. => grip.bottom_0().h(pt(GRIP)),
+            _ => grip.top_0().h(pt(GRIP)),
+        };
+        let grip = match (edge.across, edge.down) {
+            (0, _) => grip.cursor_ns_resize(),
+            (_, 0) => grip.cursor_ew_resize(),
+            (across, down) if across == down => grip.cursor_nwse_resize(),
+            _ => grip.cursor_nesw_resize(),
+        };
+        let pulled = Pulling(id.clone(), edge);
+        grip.occlude().on_drag(pulled, |pulled, _, _, cx| {
+            let Pulling(id, edge) = pulled;
+            cx.new(|_| Pulling(id.clone(), *edge))
+        })
+    })
+}
+
+/// Lines in the lower right corner of a window whose size can be changed.
+fn corner_mark(color: Hsla) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let (unit, end) = (pt_px(1.0, window), bounds.bottom_right());
+        for reach in [3.0, 7.0, 11.0] {
+            let [up, left] = [point(px(0.0), -unit * reach), point(-unit * reach, px(0.0))];
+            line(&[end + up, end + left], unit, color, window);
+        }
+    };
+    div().absolute().right(pt(3.0)).bottom(pt(3.0)).size(pt(11.0)).child(canvas(|_, _, _| (), paint).size_full())
+}
+
+/// What the card of a window that can be moved stands in.
+fn room(id: &ElementId) -> Div {
+    let (moved, pulled, drawn) = (id.clone(), id.clone(), id.clone());
+    div()
+        .on_drag_move(move |event: &DragMoveEvent<Moving>, window, cx| {
+            if event.drag(cx).0 != moved {
+                return;
+            }
+            let place = place_of(&moved, cx);
+            let at = place.inside(event.event.position - place.held, window);
+            let area = place.area(window).moved_to(at, place.room_size(window));
+            change_place(&moved, cx, |place| place.put = Some((area, place.is_sized())));
+            window.refresh();
+        })
+        .on_drag_move(move |event: &DragMoveEvent<Pulling>, window, cx| {
+            let Pulling(id, edge) = event.drag(cx);
+            if *id != pulled {
+                return;
+            }
+            let (edge, place) = (*edge, place_of(&pulled, cx));
+            let at = place.inside(event.event.position, window);
+            let area = place.area(window).pulled_to(edge, at, LEAST, place.room_size(window));
+            change_place(&pulled, cx, |place| place.put = Some((area, true)));
+            window.refresh();
+        })
+        .on_children_prepainted(move |children, _, cx| {
+            if let [card, room] = children[..] {
+                change_place(&drawn, cx, |place| (place.card, place.room) = (card, room));
+            }
+        })
+}
 
 /// Covers its parent without blocking what is around the card.
 #[derive(IntoElement)]
@@ -46,6 +194,8 @@ pub struct FloatingWindow {
     wide: Option<f32>,
     /// Focus of the card. Kept off its surroundings, which would take clicks from what is there.
     focus: Option<FocusHandle>,
+    /// The user can move it and change its size. Until then it is at most this high.
+    free: Option<f32>,
     /// Drawn without a cross, like a window whose content has a button to close it.
     plain: bool,
     /// `None`: only the buttons of the content close it.
@@ -85,6 +235,7 @@ impl FloatingWindow {
             framed: None,
             wide: None,
             focus: None,
+            free: None,
             plain: false,
             on_close: None,
         }
@@ -97,6 +248,13 @@ impl FloatingWindow {
 
     pub fn without_cross(mut self) -> Self {
         self.plain = true;
+        self
+    }
+
+    /// The user can move it by its title and change its size at its edges. Until then it is as high as
+    /// its content, but at most `height`. The content gets the height that is left, and may scroll.
+    pub fn movable(mut self, height: f32) -> Self {
+        self.free = Some(height);
         self
     }
 
@@ -163,7 +321,9 @@ impl RenderOnce for FloatingWindow {
         let glyph = self.glyph.map(|glyph| icon(glyph, type_scale::size(TextRole::Heading)));
         let title =
             div().flex().flex_1().min_w_0().items_center().justify_center().gap(pt(5.0)).children(glyph).child(title);
+        let place = self.free.map(|_| place_of(&self.id, cx));
         let header = div()
+            .id((self.id.clone(), "title"))
             .flex()
             .items_center()
             .flex_none()
@@ -175,10 +335,19 @@ impl RenderOnce for FloatingWindow {
             .border_b(pt(1.0))
             .border_color(line)
             .child(title)
-            .children(close);
+            .children(close)
+            .when(self.free.is_some(), |el| {
+                el.on_drag(Moving(self.id.clone()), |moving, held, window, cx| {
+                    let border = pt_px(1.0, window);
+                    change_place(&moving.0, cx, |place| place.held = held + point(border, border));
+                    cx.new(|_| Moving(moving.0.clone()))
+                })
+            });
         let content = div().p(pt(pad)).when(self.roomy, |el| el.py(pt(PAD)).flex_1().min_h_0()).child(self.content);
         let content = content.when(self.framed.is_some(), |el| el.pt(pt(17.0)).pb(pt(15.0)));
         let content = content.when(is_asking, |el| el.pt(pt(19.0)));
+        let content = content.when(self.free.is_some(), |el| el.flex().flex_col().flex_1().min_h_0());
+        let id = self.id.clone();
         let card = div()
             .id(self.id)
             .role(Role::Dialog)
@@ -198,10 +367,25 @@ impl RenderOnce for FloatingWindow {
             .when_some(self.framed.or(self.corner).or(self.wide), |el, width| el.w(pt(width)))
             .child(header)
             .child(content);
-        let place = div().absolute().inset_0().flex();
-        match self.corner {
-            Some(_) => place.items_start().p(pt(16.0)).child(card),
-            None => place.items_center().justify_center().child(card),
-        }
+        let (Some(height), Some(place)) = (self.free, place) else {
+            let place = div().absolute().inset_0().flex();
+            return match self.corner {
+                Some(_) => place.items_start().p(pt(16.0)).child(card),
+                None => place.items_center().justify_center().child(card),
+            };
+        };
+        let card = card.child(corner_mark(pal.border)).children(grips(&id));
+        let around = room(&id).absolute().inset_0().flex();
+        let card = match place.put.map(|(area, sized)| (area.inside(place.room_size(window)), sized)) {
+            Some((area, true)) => card.w(pt(area.width)).h(pt(area.height)).absolute().left(pt(area.x)).top(pt(area.y)),
+            Some((area, false)) => card.max_h(pt(height)).absolute().left(pt(area.x)).top(pt(area.y)),
+            None => card.max_h(pt(height)),
+        };
+        let around = match (place.put, self.corner) {
+            (Some(_), _) => around,
+            (None, Some(_)) => around.items_start().p(pt(16.0)),
+            (None, None) => around.items_center().justify_center(),
+        };
+        around.child(card).child(canvas(|_, _, _| (), |_, (), _, _| ()).absolute().inset_0())
     }
 }

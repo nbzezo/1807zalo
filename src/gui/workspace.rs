@@ -11150,6 +11150,7 @@ impl ZaloGuiApp {
             (d.share.is_some(), Overlay::Forward),
             (d.reactions_dialog.is_some(), Overlay::Reactions),
             (d.edit_history_open.is_some(), Overlay::EditHistory),
+            (self.saved_modal_open, Overlay::SavedMessages),
             (d.mention_profile_sheet.is_some(), Overlay::MentionProfile),
             (d.doc_viewer.is_some(), Overlay::DocViewer),
             (d.image_viewer.is_some(), Overlay::ImageViewer),
@@ -11214,6 +11215,7 @@ impl ZaloGuiApp {
             Overlay::Forward => self.acct.dialogs.share = None,
             Overlay::Reactions => self.acct.dialogs.reactions_dialog = None,
             Overlay::EditHistory => self.acct.dialogs.edit_history_open = None,
+            Overlay::SavedMessages => self.saved_modal_open = false,
             Overlay::MentionProfile => self.acct.dialogs.mention_profile_sheet = None,
             Overlay::DocViewer => {
                 self.acct.dialogs.doc_viewer = None;

@@ -42,7 +42,22 @@ const EMOJI: Option<&str> = if cfg!(target_os = "windows") {
     None
 };
 
-/// Text that people wrote, with its emoji in color.
+/// Parts of `text` that need a font of their own: emoji and the icons of the Lucide font. The text
+/// font has other signs in the place of some icons.
+fn own_fonts(text: &str) -> Vec<(Range<usize>, SharedString)> {
+    let emoji = EMOJI.map(|family| emoji_ranges(text).into_iter().map(move |range| (range, family.into())));
+    let icons = text.char_indices().filter(|(_, letter)| is_icon(*letter));
+    let icons = icons.map(|(at, letter)| (at..at + letter.len_utf8(), fonts::ICONS.into()));
+    let mut parts: Vec<_> = emoji.into_iter().flatten().chain(icons).collect();
+    parts.sort_by_key(|(range, _)| range.start);
+    parts
+}
+
+fn is_icon(letter: char) -> bool {
+    ('\u{e000}'..='\u{f8ff}').contains(&letter)
+}
+
+/// Text with its emoji in color and its icons.
 pub(super) fn written(text: impl Into<SharedString>) -> StyledText {
     written_with(text.into(), 0..0, Hsla::default(), Hsla::default())
 }
@@ -50,9 +65,9 @@ pub(super) fn written(text: impl Into<SharedString>) -> StyledText {
 /// The same with the bytes in `marked` in the color `ink` on `fill`. Highlights may not overlap, so
 /// the text is cut at every edge.
 pub(super) fn written_with(text: SharedString, marked: Range<usize>, ink: Hsla, fill: Hsla) -> StyledText {
-    let emoji = if EMOJI.is_some() { emoji_ranges(&text) } else { Vec::new() };
+    let own = own_fonts(&text);
     let mark = HighlightStyle { color: Some(ink), background_color: Some(fill), ..HighlightStyle::default() };
-    let mut edges: Vec<usize> = emoji.iter().flat_map(|range| [range.start, range.end]).collect();
+    let mut edges: Vec<usize> = own.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
     edges.extend([marked.start, marked.end]);
     edges.sort_unstable();
     edges.dedup();
@@ -63,49 +78,36 @@ pub(super) fn written_with(text: SharedString, marked: Range<usize>, ink: Hsla, 
     let parts: Vec<_> = parts.collect();
     let styled = StyledText::new(text);
     let styled = if parts.is_empty() { styled } else { styled.with_highlights(parts) };
-    match EMOJI {
-        Some(family) if !emoji.is_empty() => {
-            styled.with_font_family_overrides(emoji.into_iter().map(|range| (range, family.into())))
-        }
-        _ => styled,
+    if own.is_empty() {
+        styled
+    } else {
+        styled.with_font_family_overrides(own)
     }
-}
-
-/// The label of a control, which may start with an icon.
-pub(super) fn labelled(text: SharedString) -> StyledText {
-    let icon = text.len() - spoken(&text).len();
-    let styled = StyledText::new(text);
-    if icon == 0 {
-        return styled;
-    }
-    let styled = styled.with_highlights([(0..icon, HighlightStyle::default())]);
-    styled.with_font_family_overrides([(0..icon, fonts::ICONS.into())])
 }
 
 /// `label` without the icon it may start with.
 pub(super) fn spoken(label: &str) -> &str {
-    label.trim_start_matches(|letter: char| ('\u{e000}'..='\u{f8ff}').contains(&letter)).trim_start()
+    label.trim_start_matches(is_icon).trim_start()
 }
 
-/// `runs` of `text` with its emoji in color.
+/// `runs` of `text` with its emoji in color and its icons.
 pub(super) fn color_emoji(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
-    let Some(family) = EMOJI else { return runs };
-    let emoji = emoji_ranges(text);
-    if emoji.is_empty() {
+    let own = own_fonts(text);
+    if own.is_empty() {
         return runs;
     }
-    let mut parts = Vec::with_capacity(runs.len() + 2 * emoji.len());
+    let mut parts = Vec::with_capacity(runs.len() + 2 * own.len());
     let mut start = 0;
     for run in runs {
         let end = start + run.len;
         let begin = start;
-        for range in emoji.iter().filter(|range| range.end > begin && range.start < end) {
+        for (range, family) in own.iter().filter(|(range, _)| range.end > begin && range.start < end) {
             let (from, to) = (range.start.max(start), range.end.min(end));
             if from > start {
                 parts.push(TextRun { len: from - start, ..run.clone() });
             }
             let mut picture = TextRun { len: to - from, ..run.clone() };
-            picture.font.family = family.into();
+            picture.font.family = family.clone();
             parts.push(picture);
             start = to;
         }

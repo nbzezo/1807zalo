@@ -25,7 +25,7 @@ use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::files::FileAsk;
 use crate::gpui_ui::pictures::{self, has_content, pixels, Shown};
-use crate::gpui_ui::text::{icon, measure, text_width, TextRoleExt};
+use crate::gpui_ui::text::{icon, measure, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, white, Palette};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::bubble::{with_edited_mark, Receipt};
@@ -216,7 +216,7 @@ fn video_face(size: (f32, f32), video: VideoState) -> Div {
     let words = words.map(|words| {
         let words = if video == VideoState::Here { format!("{} {words}", lucide::CHECK) } else { words };
         let pill = div().flex().items_center().h(pt(24.0)).px(pt(10.0)).rounded(pt(12.0)).bg(shade(180));
-        let pill = pill.role_text(TextRole::Label).text_color(white()).whitespace_nowrap().child(words);
+        let pill = pill.role_text(TextRole::Label).text_color(white()).whitespace_nowrap().child(written(words));
         row().top(pt(middle + VIDEO_WORDS_DROP - 12.0)).child(pill)
     });
     div().absolute().inset_0().child(row().top(pt(middle - VIDEO_DISC * 0.5)).child(disc)).children(words)

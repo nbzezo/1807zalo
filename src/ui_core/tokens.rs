@@ -202,6 +202,8 @@ pub mod fixed {
     pub const WINDOW_ZOOM_MAC: Rgb = [0x28, 0xC8, 0x40];
     pub const WINDOW_CLOSE_HOVER_WIN: Rgb = [0xE8, 0x11, 0x23];
 
+    /// A deadline of a saved message that has passed.
+    pub const OVERDUE: Rgb = [0xFF, 0x00, 0x00];
     pub const REACTION_PINK: Rgb = [0xEC, 0x48, 0x99];
 
     /// Group picture made of members' photos: the disc behind them and the count of the others.

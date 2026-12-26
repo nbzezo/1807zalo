@@ -78,6 +78,7 @@ use super::stickers::StickerBox;
 use super::sync_work::SyncWork;
 use super::thread_removal::{Removals, ThreadAsk};
 use super::thread_scripts::ScriptWork;
+use crate::app_core::model::saved::SavedBox;
 
 /// Which conversations are in "Khác", handed from one main screen to the next.
 pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState);
@@ -267,6 +268,7 @@ pub struct Workspace {
     pub(super) previews: DocumentPreviews<Arc<RenderImage>>,
     pub(super) ops: MessageOps,
     pub(super) planned: PlannedWork,
+    pub(super) saved: SavedBox,
     /// Notes about groups and the words watched for in them.
     pub(super) group_work: GroupWork,
     pub(super) script_work: ScriptWork,
@@ -371,6 +373,7 @@ impl Workspace {
             previews: DocumentPreviews::default(),
             ops: MessageOps::default(),
             planned: PlannedWork::default(),
+            saved: SavedBox::default(),
             group_work: GroupWork::default(),
             script_work: ScriptWork::default(),
             message_menu,

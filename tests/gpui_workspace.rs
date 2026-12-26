@@ -2562,3 +2562,20 @@ fn a_history_that_no_worker_deletes_stays(cx: &mut TestAppContext) {
     assert_eq!(app.reading().1, 10);
     assert_eq!(app.toasts(), ["Không xoá được lịch sử trò chuyện trên máy: chưa sẵn sàng lưu dữ liệu"]);
 }
+
+#[gpui::test]
+fn the_filter_of_the_contacts_keeps_the_caret_when_it_is_scrolled_away(cx: &mut TestAppContext) {
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.threads = (0..60).map(|at| thread(&format!("1{at:02}"), &format!("An {at:02}"), at)).collect();
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.click(70.0, 228.0);
+    app.click(620.0, 174.0);
+    app.type_text("an");
+    let listed = |app: &App| app.read(|view, _| view.listed_contacts().len());
+    assert_eq!(listed(&app), 60);
+    app.scroll_messages(-2000.0);
+    app.cx.simulate_input(" 5");
+    app.cx.run_until_parked();
+    assert_eq!(listed(&app), 15, "it still takes what is typed: every name with a 5");
+}

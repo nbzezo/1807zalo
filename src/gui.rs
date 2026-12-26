@@ -1148,7 +1148,7 @@ pub struct ZaloGuiApp {
     /// login screen hiện nút quay lại, Hủy → SwitchAccount về uin này.
     pub(crate) pending_add_account_uin: Option<String>,
     /// New incoming messages per inactive account, shown as badges in the account menu.
-    pub(crate) background_unread: HashMap<String, usize>,
+    pub(crate) background_unread: crate::app_core::model::other_accounts::OtherAccounts,
     /// Draft recoveries of unsent texts: waiting for the store writer, or done in this run.
     outbox_recovery: crate::outbox::RecoveryBook,
     /// Saved accounts listed in the account menu; refreshed when the menu opens so the
@@ -1522,7 +1522,7 @@ impl ZaloGuiApp {
             account_switch_in_flight: false,
             user_avatar,
             pending_add_account_uin: None,
-            background_unread: HashMap::new(),
+            background_unread: Default::default(),
             outbox_recovery: crate::outbox::RecoveryBook::default(),
             account_menu_accounts: Vec::new(),
             has_saved_credentials_cached: has_creds,
@@ -2464,10 +2464,10 @@ impl ZaloGuiApp {
                     self.show_toast(crate::app_core::model::planned::SENT_BY_ITSELF);
                 }
             }
-            (_, Ok(StoreRead::Saved(rows))) => self.acct.saved.saved_items = rows,
+            (_, Ok(StoreRead::Saved(rows))) => self.acct.saved.messages.items = rows,
             (_, Ok(StoreRead::DueSaved(due))) => {
                 for s in due {
-                    self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body.chars().take(60).collect::<String>()));
+                    self.show_toast(crate::app_core::model::saved::due_told(&s));
                 }
             }
             (_, Ok(StoreRead::LabelUsage(usage))) => {
@@ -2534,7 +2534,7 @@ impl ZaloGuiApp {
                 self.acct.thread_data.edit_history_cache.insert(msg_id, Vec::new());
             }
             (StoreReadKind::Scheduled { .. }, Err(_)) => self.acct.saved.planned.scheduled_items.clear(),
-            (StoreReadKind::Saved, Err(_)) => self.acct.saved.saved_items.clear(),
+            (StoreReadKind::Saved, Err(_)) => self.acct.saved.messages.items.clear(),
             (StoreReadKind::DueSaved { .. } | StoreReadKind::LabelUsage | StoreReadKind::ReplyMessage { .. }, Err(_)) => {}
         }
     }
@@ -3251,23 +3251,6 @@ impl ZaloGuiApp {
         self.lock.masks_notifications()
     }
 
-    /// Return `(title, body, avatar_url)` masked according to `self.should_mask_notifications()`.
-    fn mask_notification_payload(
-        &self,
-        title: &str,
-        body: &str,
-        avt_url: Option<String>,
-        unread_count: usize,
-    ) -> (String, String, Option<String>) {
-        mask_notification(
-            self.should_mask_notifications(),
-            title,
-            body,
-            avt_url,
-            unread_count,
-        )
-    }
-
     /// Mask a transient toast message when lock-screen notification hiding is active.
     fn mask_toast_if_locked(&self, fallback: &str, text: String) -> String {
         crate::app_lock::mask_toast_text(
@@ -3386,7 +3369,7 @@ impl ZaloGuiApp {
         crate::socket::revoke_active_owner();
         self.active_account_epoch = crate::account_manager::account_epoch();
         self.settings.save();
-        self.background_unread.clear();
+        self.background_unread.signed_out();
         if let Ok(mut watch) = VANISH_THREADS.lock() {
             *watch = (String::new(), 0, Vec::new());
         }
@@ -4045,7 +4028,7 @@ impl ZaloGuiApp {
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::ReconcileOutbox { origin: self.stamp() });
                 }
-                self.background_unread.remove(&self.user_uin);
+                self.background_unread.opened(&self.user_uin);
                 if !is_refresh {
                     self.settings.switch_account_preferences(
                         Some(&prev_uin),
@@ -4133,6 +4116,16 @@ impl ZaloGuiApp {
                     }
                 }
                 self.merge_thread_batch(ctx, updates, delivery);
+            }
+            GuiEvent::MessagesRehomed { origin, moved } => {
+                if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
+                    let changed = self.acct.thread_data.take_rehomed(moved);
+                    if !changed.is_empty() {
+                        self.persist_changed_threads(&changed);
+                    }
+                    self.refresh_saved_items();
+                    self.refresh_draft_reminder_cache();
+                }
             }
             GuiEvent::SessionExpired { origin, .. }
                 if !crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) => {}
@@ -4269,7 +4262,7 @@ impl ZaloGuiApp {
                 }
                 self.settings.save();
                 self.acct.thread_data.thread_list_cache = None;
-                self.background_unread.remove(&self.user_uin);
+                self.background_unread.opened(&self.user_uin);
                 self.acct.thread_data.unread_counts = unread_counts_from_read_points(&threads);
                 self.user_name = name.clone();
                 self.user_avatar = avatar;
@@ -4567,6 +4560,9 @@ impl ZaloGuiApp {
                 }
                 let tex = ctx.load_texture(&key, egui_image(&image), TextureOptions::LINEAR);
                 self.map_textures.insert(key, tex);
+            }
+            GuiEvent::MapImageSkipped { key } => {
+                self.loading_maps.remove(&key);
             }
             GuiEvent::MapImageFailed { key, error } => {
                 self.loading_maps.remove(&key);
@@ -8097,30 +8093,8 @@ impl ZaloGuiApp {
         &mut self,
         activity: crate::background_accounts::BackgroundActivity,
     ) {
-        // The listener of an account that just became active may still flush one event.
-        if activity.uin == self.user_uin {
-            return;
-        }
-        // Mute state is evaluated by the listener from that account's own thread list;
-        // `settings.muted_threads` describes the active account and must not apply here.
-        let unread = activity.incoming.max(1);
-        let banners: Vec<(String, String)> = activity
-            .banners
-            .iter()
-            .map(|b| {
-                let raw_title = format!("{} → {}", b.title, activity.account_name);
-                let (title, body, _) =
-                    self.mask_notification_payload(&raw_title, &b.body, None, unread);
-                (title, body)
-            })
-            .collect();
-        if banners.is_empty() {
-            return;
-        }
-        *self
-            .background_unread
-            .entry(activity.uin.clone())
-            .or_insert(0) += unread;
+        let masked = self.should_mask_notifications();
+        let Some(banners) = self.background_unread.receive(&activity, &self.user_uin, masked, &self.settings) else { return };
         if self.settings.enable_notifications {
             if self.settings.play_notification_sound {
                 crate::media::play_notification_chime();
@@ -8129,7 +8103,7 @@ impl ZaloGuiApp {
                 TrayBubbleMode::Off => {}
                 TrayBubbleMode::Simple => {
                     let total_unread = self.acct.thread_data.unread_counts.values().sum::<usize>()
-                        + self.background_unread.values().sum::<usize>();
+                        + self.background_unread.total();
                     let simple_body = format_simple_tray_notification(total_unread);
                     #[cfg(target_os = "windows")]
                     if self.is_parked_in_windows_tray() {

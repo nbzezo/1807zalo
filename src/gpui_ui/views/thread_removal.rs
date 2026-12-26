@@ -143,6 +143,7 @@ impl Workspace {
                 self.script_work.model.forget_thread(&thread_id);
                 self.info.model.forget_thread(&thread_id);
                 self.read_planned(cx);
+                self.read_saved(cx);
                 if let Some(labels) = &mut self.labels {
                     labels.threads.remove(&thread_id);
                 }

@@ -42,6 +42,7 @@ pub mod profile_sheet;
 pub mod quick_switch;
 pub mod reminder_windows;
 mod rich_text;
+pub mod saved_window;
 pub mod schedule_window;
 mod selected_text;
 pub mod settings;

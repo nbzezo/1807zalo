@@ -164,7 +164,7 @@ impl Workspace {
                 .role_text(TextRole::Caption)
                 .text_color(tone.ink(&pal))
                 .whitespace_nowrap()
-                .child(tag)
+                .child(written(tag))
         });
         let members = self.data.group_members_map.get(&thread.id).map(Vec::len);
         let members = members.or(thread.presentation.member_count.map(|count| count as usize)).unwrap_or(0);

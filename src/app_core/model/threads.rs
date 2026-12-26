@@ -94,6 +94,9 @@ pub struct ThreadDataState {
     /// Earlier versions of edited messages, by message id, for their dialog.
     pub edit_history_cache: HashMap<String, Vec<crate::store::MessageEditRecord>>,
     pub message_search: crate::message_search::MessageSearch,
+    /// Messages that went to their own group in this session, and that group. A stored page read
+    /// before may still bring one back to the old group.
+    pub moved_home: HashMap<String, String>,
 }
 
 /// A read receipt to send.

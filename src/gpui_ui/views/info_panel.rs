@@ -455,7 +455,7 @@ impl Workspace {
         };
         let marked = marked.on_click(cx.listener(move |view, _, _, cx| view.only_starred(!starred, cx)));
         let saved = pill("info-pill-saved", "Đã lưu", "Xem danh sách tin đã lưu").letter(lucide::STAR);
-        let saved = saved.on_click(cx.listener(|_, _, _, cx| cx.emit(WorkspaceEvent::Missing)));
+        let saved = saved.on_click(cx.listener(|view, _, _, cx| view.open_saved(cx)));
         let pills = div().flex().gap(pt(6.0)).mt(pt(16.0)).mr(pt(11.0)).child(sync).child(marked).child(saved);
 
         div()

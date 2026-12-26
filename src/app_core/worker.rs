@@ -3162,12 +3162,16 @@ struct WorkerCtx {
     session: std::sync::Arc<tokio::sync::Mutex<Session>>,
 }
 
+/// Only the large map asked for last is loaded.
+static LARGE_MAPS: std::sync::LazyLock<crate::app_core::map_turns::MapTurns> = std::sync::LazyLock::new(Default::default);
+
 pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, false);
 }
 
-/// The worker for a frontend that shows messages but not reminders, scripts, backups, updates, calls
-/// or other accounts. It leaves those alone, because taking a due reminder nobody sees loses it.
+/// The worker for a frontend that has no calls, backups by themselves, search for updates, files on
+/// Drive or note reminders. It leaves those alone, because taking something due that nobody sees
+/// loses it. That frontend also follows the clock for its lock by itself.
 #[cfg(feature = "ui-gpui")]
 pub(crate) fn spawn_message_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
@@ -3888,7 +3892,7 @@ async fn start_background_work(
                         }
                     });
                 }
-                if !messages_only {
+                {
                     // Script per-thread trigger on_interval: nhịp 60s, chỉ DB acc đang dùng.
                     // RẺ: mở DB 1 lần/tick, chỉ chạy script tới hạn; outbox drain qua SendMessage.
                     let gui_tx_script = gui_tx.clone();
@@ -4616,7 +4620,7 @@ async fn start_background_work(
                 }
 
                 // Inactive accounts keep a passive socket so they still notify (multi-account).
-                if !messages_only {
+                {
                     let gui_tx_bg = gui_tx.clone();
                     let sink: crate::background_accounts::ActivitySink =
                         std::sync::Arc::new(move |activity| {
@@ -4720,6 +4724,7 @@ async fn run_worker(
                                     let tickets = batch.tickets;
                                     if persist_batch_is_active(&batch) {
                                         let generation = wipe_gen_persist.load(std::sync::atomic::Ordering::SeqCst);
+                                        let origin = crate::account_manager::AccountStamp::new(batch.uin.clone(), batch.epoch);
                                         let mut slot = Some(retry.merge(batch, generation));
                                         match crate::persist_queue::write_from(&mut slot, summaries) {
                                             Ok(_) => retry.written(),
@@ -4727,6 +4732,10 @@ async fn run_worker(
                                         }
                                         if let Some(failed) = slot {
                                             retry.keep(failed, generation);
+                                        }
+                                        let moved = summaries.take_rehomed();
+                                        if !moved.is_empty() {
+                                            let _ = gui_tx_persist.send(GuiEvent::MessagesRehomed { origin, moved });
                                         }
                                     }
                                     crate::persist_queue::note_settled(tickets);
@@ -7877,6 +7886,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             let client_opt = map_http_client.clone();
             let sem = map_tile_sem.clone();
             let gui_tx_clone = gui_tx.clone();
+            let turn = crate::ui_core::map_viewer::is_large(&key).then(|| LARGE_MAPS.next());
             tokio::spawn(async move {
                 let Some(client) = client_opt else {
                     let _ = gui_tx_clone.send(GuiEvent::MapImageFailed {
@@ -7885,29 +7895,34 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     });
                     return;
                 };
-                let Ok(_permit) = sem.acquire_owned().await else {
-                    let _ = gui_tx_clone.send(GuiEvent::MapImageFailed {
-                        key,
-                        error: "Hàng đợi tải bản đồ đã đóng".to_string(),
-                    });
-                    return;
-                };
                 let cache_dir =
                     crate::storage_manager::cache_root().join("map_tiles");
-                match crate::location::fetch_and_stitch_map_preview(
-                    &client,
-                    crate::endpoints::OSM_TILE_BASE,
-                    crate::location::MapPreviewRequest {
-                        lat,
-                        lon,
-                        zoom,
-                        width,
-                        height,
-                    },
-                    Some(cache_dir.as_path()),
-                )
-                .await
-                {
+                let load = async {
+                    let _permit = sem.acquire_owned().await.map_err(|_| None)?;
+                    crate::location::fetch_and_stitch_map_preview(
+                        &client,
+                        crate::endpoints::OSM_TILE_BASE,
+                        crate::location::MapPreviewRequest {
+                            lat,
+                            lon,
+                            zoom,
+                            width,
+                            height,
+                        },
+                        Some(cache_dir.as_path()),
+                    )
+                    .await
+                    .map_err(Some)
+                };
+                let loaded = match turn {
+                    Some(turn) => turn.during(load).await,
+                    None => Some(load.await),
+                };
+                let Some(loaded) = loaded else {
+                    let _ = gui_tx_clone.send(GuiEvent::MapImageSkipped { key });
+                    return;
+                };
+                match loaded {
                     Ok(rgba) => {
                         let _ = gui_tx_clone.send(GuiEvent::MapImageReady {
                             key,
@@ -7916,13 +7931,14 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     }
                     Err(err) => {
                         let msg = match err {
-                            crate::media_resources::MediaError::Timeout => {
+                            None => "Hàng đợi tải bản đồ đã đóng",
+                            Some(crate::media_resources::MediaError::Timeout) => {
                                 "Hết thời gian tải bản đồ"
                             }
-                            crate::media_resources::MediaError::Http(429) => {
+                            Some(crate::media_resources::MediaError::Http(429)) => {
                                 "Máy chủ bản đồ tạm giới hạn truy cập"
                             }
-                            crate::media_resources::MediaError::Decoder => {
+                            Some(crate::media_resources::MediaError::Decoder) => {
                                 "Dữ liệu ảnh bản đồ không hợp lệ"
                             }
                             _ => "Không thể tải bản đồ (ngoại tuyến)",
@@ -10928,6 +10944,7 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                     let mut persist_err: Option<String> = None;
                     let mut walked_oldest: Option<crate::store::HistoryCursor> =
                         None;
+                    let mut rehomed = Vec::new();
                     if needs_persist {
                         let want_walked_oldest = ran_older_walk
                             && older_walk_changed
@@ -10946,7 +10963,7 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                                 .load(std::sync::atomic::Ordering::SeqCst)
                                 != admission_wipe_gen
                             {
-                                return Ok::<_, String>(None);
+                                return Ok::<_, String>((None, Vec::new()));
                             }
                             let mut store =
                                 crate::store::MessageStore::open(
@@ -10958,6 +10975,7 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                                 std::slice::from_ref(&snapshot),
                             )
                             .map_err(|e| e.to_string())?;
+                            let moved = store.take_rehomed();
                             let oldest = if want_walked_oldest {
                                 store
                                     .oldest_history_cursor(&snapshot.id)
@@ -10966,11 +10984,14 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                             } else {
                                 None
                             };
-                            Ok::<_, String>(oldest)
+                            Ok::<_, String>((oldest, moved))
                         })
                         .await
                         {
-                            Ok(Ok(oldest)) => walked_oldest = oldest,
+                            Ok(Ok((oldest, moved))) => {
+                                walked_oldest = oldest;
+                                rehomed = moved;
+                            }
                             Ok(Err(e)) => persist_err = Some(e),
                             Err(e) => persist_err = Some(e.to_string()),
                         }
@@ -11098,6 +11119,16 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                                         window_edge_ts,
                                     },
                                 );
+                                if !rehomed.is_empty() {
+                                    let origin = crate::account_manager::AccountStamp::new(
+                                        uin.clone(),
+                                        poll_epoch,
+                                    );
+                                    let _ = gui_tx_clone.send(GuiEvent::MessagesRehomed {
+                                        origin,
+                                        moved: rehomed,
+                                    });
+                                }
                             }
                             let effective_raw_rows = if db_read_ok {
                                 raw_db_rows

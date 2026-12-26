@@ -27,9 +27,7 @@ pub(super) type Removals = crate::app_core::model::removal::Removals<egui::Textu
 /// Saved messages, scheduled messages and reminders.
 #[derive(Default)]
 pub(crate) struct SavedScheduledState {
-    pub(crate) saved_items: Vec<crate::store::SavedItem>,
-    pub(crate) saved_note_drafts: std::collections::HashMap<String, String>,
-    pub(crate) saved_due_drafts: std::collections::HashMap<String, String>,
+    pub(super) messages: crate::app_core::model::saved::SavedBox,
     pub(super) planned: crate::app_core::model::planned::Planned,
 }
 

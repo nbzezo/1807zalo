@@ -48,7 +48,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S7.5c | Hẹn giờ gửi (cửa sổ, dải chờ gửi, sửa, gửi ngay, huỷ) và nhắc hẹn từ tin nhắn; quản lý phân loại và thư mục; xoá hội thoại, rời nhóm, hộp mời thành viên. Trạng thái và câu chữ dùng chung ở `app_core/model/{planned,labels,folders,removal,group_invite}.rs`, `ui_core/schedule.rs`; GPUI vẽ ở `views/{planned,schedule_window,reminder_windows,label_manager,folder_manager,thread_removal,invite_dialog}.rs`. Sửa cửa sổ gọi egui bị cắt phần dưới. | Xong 26/12/2026 |
 | S7.5d1 | Khung thông tin hội thoại trên GPUI, nằm cạnh khung chat hoặc trượt đè lên khi cửa sổ hẹp: đổi tên gợi nhớ, tắt thông báo, ghim, đồng bộ lại, thành viên, bảng tin, ảnh, tệp, link, ẩn trò chuyện, xoá lịch sử, rời nhóm; bảng chọn tin nhắn tự xoá; lọc tin đánh dấu sao; ghi chú, thống kê và từ khoá theo dõi của nhóm; script của hội thoại. Trạng thái và câu chữ dùng chung ở `app_core/model/{thread_info,group_workspace,thread_scripts}.rs` | Xong 26/12/2026 |
 | S7.5d2 | Hồ sơ mở từ tên người gửi và thẻ nhắc tên, kết quả kết bạn, dòng "Đang tìm tin nhắn gốc trên máy…", trích dẫn trong bản nháp. Quy tắc dùng chung ở `app_core/model/{profile_sheet,friendship}.rs` | Xong 26/12/2026 |
-| S7.5d3 | Cửa sổ "Đã lưu" và các việc còn lại của S7.5 trong danh sách bắt buộc | Chưa làm: phần kế tiếp |
+| S7.5d3 | Cửa sổ "Đã lưu" trên GPUI; cửa sổ "Đã lưu", "Lịch sử sửa", "Quản lý thư mục" kéo và đổi cỡ được; bỏ tải các mức bản đồ đã lướt qua; tin lưu nhầm nhóm về đúng nhóm; bật script theo giờ, thông báo và số tin chưa đọc của tài khoản khác trên GPUI. Quy tắc dùng chung ở `app_core/model/{saved,rehoming,other_accounts}.rs`, `app_core/map_turns.rs`, `ui_core/window_place.rs`, `message_home.rs` | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -67,31 +67,33 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S4.3: nhập PIN để mở hội thoại ẩn.
 - [x] S4.3: nút "Xem lịch sử đã lưu".
 - [x] S4.3: tốc độ và độ mượt khi cuộn theo Cài đặt.
-- [ ] S5: khung chat, nhận tin mới, đánh dấu đã đọc, số chưa đọc ở khay và thanh tác vụ.
+- [x] S5: khung chat, nhận tin mới, đánh dấu đã đọc, số chưa đọc ở khay và thanh tác vụ. Đã xong ở S5–S6; số trên khay còn ở mục S9 bên dưới.
 - [x] S5: tab "Khác" và hội thoại lưu trữ (S5.10, S5.12).
 - [x] S5: các mục menu chuột phải của hội thoại không cần hộp thoại: ghim, Ưu tiên/Khác, đã đọc/chưa đọc, tắt thông báo, ẩn (S5.11, S5.12).
-- [ ] S7: các mục menu hội thoại cần hộp thoại: phân loại, hẹn giờ, xoá, rời nhóm. "Báo xấu": hỏi người dùng làm thật hay bỏ.
+- [x] S7: các mục menu hội thoại cần hộp thoại: phân loại, hẹn giờ, xoá, rời nhóm (S7.5c).
+- [ ] Trước β3: mục "Báo xấu": hỏi người dùng làm thật hay bỏ. Lý do: mục này chưa gửi gì cho Zalo ở cả hai giao diện.
 - [x] S6: trả lời, sửa, gửi lại và bỏ tin lỗi, chuyển động của tin vừa gửi (`Appear::Sent`), cùng ô soạn tin (S6.2).
 - [x] S6.3: bảng nhãn dán và emoji, dải gợi ý nhãn dán khi gõ.
-- [ ] S7: hẹn giờ gửi: nút đồng hồ, bấm chuột phải vào nút Gửi, dải "Hẹn giờ gửi … Tiếp theo lúc …" trên ô soạn. Hiện báo chưa có.
+- [x] S7: hẹn giờ gửi: nút đồng hồ, bấm chuột phải vào nút Gửi, dải chờ gửi trên ô soạn (S7.5c).
 - [x] S7.5a: menu tin nhắn: thả cảm xúc, chia sẻ, ghim, đánh dấu sao, chọn nhiều, lịch sử sửa, thu hồi, xoá; danh sách người thả cảm xúc. Dải "Tin ghim" trên khung chat không cần làm: mã vẽ có trong bản egui nhưng không bao giờ được bật; tin ghim xem ở khung thông tin (S7.5d).
 - [x] S7.5b1: xem ảnh phóng to, lưu ảnh và tệp, mở thư mục, dòng "✓ Đã lưu" dưới tệp, báo đang tải, phát tin thoại.
 - [x] S7.5b2: phát video, bản đồ lớn và xem trước tài liệu trên GPUI.
-- [ ] S7.5d3: lăn nhanh qua nhiều mức trên bản đồ lớn thì các mức đã bỏ qua vẫn tải hết rồi mới tới mức đang xem (cả hai giao diện). Lý do: phải cho phần tải mảnh bản đồ trong worker biết dừng, và chỉ đo được khi có mạng thật.
+- [x] S7.5d3: lăn nhanh qua nhiều mức trên bản đồ lớn thì bỏ tải các mức đã lướt qua, ở cả hai giao diện (`app_core/map_turns.rs`). Chưa đo với mạng thật.
 - [x] S7.5d2: mở hồ sơ từ tên người gửi và thẻ nhắc tên; dòng "Đang tìm tin nhắn gốc trên máy…".
 - [x] S7.5c: hẹn giờ gửi, nhắc hẹn từ tin nhắn; xoá hội thoại, rời nhóm.
 - [x] S7.5d1: mở hộp "Thêm thành viên" và mục "Xoá lịch sử trò chuyện" từ khung thông tin GPUI.
-- [ ] S7.5d3: cửa sổ "Đã lưu" (ghi chú, hạn, nhảy tới tin) trên GPUI; nút "Đã lưu" ở khung thông tin mới báo chưa có. Lý do: quy tắc của cửa sổ này còn nằm trong mã vẽ egui, phải tách ra trước, và ở egui trước S7.5d1 nó không mở được nên bị bỏ sót khi lập kế hoạch.
+- [x] S7.5d3: cửa sổ "Đã lưu" (ghi chú, hạn, nhảy tới tin) trên GPUI; quy tắc dùng chung ở `app_core/model/saved.rs`.
 - [ ] S8: tạo ghi chú và công việc từ tin nhắn. Lý do: hai trang đó chưa chuyển sang.
 - [ ] S9: gọi lại từ tin cuộc gọi; in ảnh từ trình xem ảnh. Lý do: cửa sổ cuộc gọi và cửa sổ in là cửa sổ riêng, làm chung ở S9.
-- [ ] S7: bật lại trong worker của GPUI (`messages_only` trong `src/app_core/worker.rs`) các việc nền đang tắt vì chưa có màn hình: nhắc hẹn và nhắc ghi chú, script theo giờ, thông báo của tài khoản khác. Từ giờ tới đó, nhắc hẹn chỉ hiện ở bản egui.
+- [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
+- [ ] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó. Lý do: trang Ghi chú và cửa sổ nhắc nằm ở phiên S8.2.
 - [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
 - [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
-- [ ] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp (`show_reply`), sửa cho cả hai giao diện; xem `docs/log_bug.md`.
+- [x] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp, ở cả hai giao diện (S7.5d2).
 - [ ] S7: tệp chờ gửi và bản ghi âm khi đổi hội thoại: hỏi người dùng giữ ở hội thoại cũ hay đi theo; xem `docs/log_bug.md`.
 - [x] S7: đăng nhập lại đúng tài khoản đang mở thì GPUI dựng lại màn hình. Đã rà lại ở S7.2: không xảy ra, vì trên GPUI chỉ màn hình đăng nhập mới bắt đầu đăng nhập, lúc đó màn hình chính đã đóng và bản nháp đã lưu.
 - [x] S7: chặn gửi trong lúc đang đổi tài khoản (S7.1b).
-- [ ] S7: báo khi tin hẹn giờ tự gửi (`ScheduledListUpdated`), cùng hộp thoại hẹn giờ. GPUI đã gửi và hiện tin hẹn giờ, nhưng chưa có âm và câu báo.
+- [x] S7: báo bằng âm và câu báo khi tin hẹn giờ tự gửi (S7.5c, có test).
 - [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
 - [x] S7.2: menu tài khoản, nút Đồng bộ, danh bạ, tra số điện thoại, xoá dữ liệu tin nhắn cục bộ trên GPUI.
 - [x] S7.3: trang Nhật ký trên GPUI.
@@ -103,10 +105,11 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5d1: mở Nhật ký một người từ khung thông tin và danh sách thành viên.
 - [x] S7.5c: quản lý thư mục và phân loại trên GPUI, gồm nút "Quản lý phân loại" ở danh sách và hộp Chia sẻ.
 - [x] S7.5d2: hiện kết quả kết bạn và xác nhận đồng bộ ở cả hai giao diện; xem `docs/log_bug.md`.
-- [ ] S7.5d3: cửa sổ "Lịch sử sửa" trên GPUI kéo và đổi cỡ được như bản egui; hiện đứng yên ở góc trên bên trái. Lý do: khung cửa sổ nổi dùng chung trên GPUI chưa hỗ trợ kéo và đổi cỡ.
-- [ ] S7.5d3: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa; xem `docs/log_bug.md`.
-- [ ] S7.5d3: chuyển tin đã lưu nhầm nhóm về đúng nhóm khi máy chủ gửi lại tin kèm mã nhóm; xem `docs/log_bug.md`.
-- [ ] S7: số tin chưa đọc của tài khoản khác trong menu tài khoản, cùng việc bật lại thông báo của tài khoản khác.
+- [x] S7.5d3: cửa sổ "Lịch sử sửa", "Quản lý thư mục" và "Đã lưu" trên GPUI kéo và đổi cỡ được như bản egui (`FloatingWindow::movable`, `ui_core/window_place.rs`).
+- [x] S7.5d3: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa.
+- [x] S7.5d3: chuyển tin đã lưu nhầm nhóm về đúng nhóm khi máy chủ gửi lại tin kèm mã nhóm, ở cả hai giao diện.
+- [x] S7: số tin chưa đọc và thông báo của tài khoản khác trên GPUI (S7.5d3). Trên Windows dùng bóng báo của khay; popup góc làm ở S9.
+- [ ] S10.1: cửa sổ "Danh sách nhắc hẹn" và xem trước tài liệu trên GPUI chưa đổi cỡ được như bản egui. Lý do: hai cửa sổ này neo giữa màn hình, cần cách đổi cỡ khác với ba cửa sổ đã làm.
 - [ ] S9.4: "Kiểm tra cập nhật" trong menu tài khoản mở trang Cập nhật của Cài đặt; trang đó làm ở S9.4.
 - [ ] S7: hỏi người dùng về các nút không có chức năng ở trang Danh bạ; xem `docs/log_bug.md`.
 - [x] S7.1b: phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; nút Đăng xuất.

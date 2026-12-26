@@ -167,6 +167,7 @@ pub fn changes_message_data(event: &GuiEvent) -> bool {
                 | GuiEvent::SendFailed { .. }
                 | GuiEvent::MessageDeleted { .. }
                 | GuiEvent::MessageRecalled { .. }
+                | GuiEvent::MessagesRehomed { .. }
                 | GuiEvent::MessageEdited { .. }
                 | GuiEvent::EditFailed { stage: crate::message_edit::EditFailStage::ResendFailed, .. }
                 | GuiEvent::MessageTranslated { .. }
