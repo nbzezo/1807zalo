@@ -1,9 +1,7 @@
 use zalo_rust::endpoints;
-use zalo_rust::gui::{
-    call_bottom_panel_height, compute_call_incoming_columns, compute_call_top_bar_layout,
-};
 use zalo_rust::qr::{format_qr_transport_error, qr_auth_candidates};
 use zalo_rust::session::Domains;
+use zalo_rust::ui_core::call_layout::{controls_height, dock_columns, top_bar};
 
 #[test]
 fn call_incoming_columns_never_overlap_across_widths() {
@@ -11,7 +9,7 @@ fn call_incoming_columns_never_overlap_across_widths() {
         let max_w = vp_w - 40.0;
         let center_x = vp_w * 0.5;
         for n in [2_usize, 3, 4, 5] {
-            let cols = compute_call_incoming_columns(n, center_x, max_w);
+            let cols = dock_columns(n, center_x, max_w);
             assert_eq!(cols.len(), n);
             assert!(cols[0].0 >= center_x - max_w * 0.5 - 0.5);
             let last = cols[n - 1];
@@ -34,7 +32,7 @@ fn call_incoming_columns_never_overlap_across_widths() {
 #[test]
 fn call_top_bar_layout_fits_narrow_and_wide_viewports() {
     for vp_w in [520.0_f32, 560.0_f32, 860.0_f32] {
-        let (bar_w, combo_w) = compute_call_top_bar_layout(vp_w, 132.0);
+        let (bar_w, combo_w) = top_bar(vp_w, 132.0);
         assert!(bar_w <= vp_w - 32.0 + 0.01);
         assert!(combo_w >= 80.0);
         assert!(combo_w <= 196.0);
@@ -43,9 +41,9 @@ fn call_top_bar_layout_fits_narrow_and_wide_viewports() {
 
 #[test]
 fn call_bottom_panel_heights_leave_margin_for_controls() {
-    assert!(call_bottom_panel_height(false, false) >= 166.0);
-    assert!(call_bottom_panel_height(false, true) >= 148.0);
-    assert!(call_bottom_panel_height(true, false) >= 148.0);
+    assert!(controls_height(false, false) >= 166.0);
+    assert!(controls_height(false, true) >= 148.0);
+    assert!(controls_height(true, false) >= 148.0);
 }
 
 /// The recording note is a row more: a fixed height cut the status pill and the volume strip.

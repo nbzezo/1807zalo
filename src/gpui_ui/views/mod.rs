@@ -1,6 +1,9 @@
 //! Screens of the main window, one module each.
 
 pub mod account_menu;
+mod call_controls;
+mod call_window;
+pub mod calls;
 mod chat;
 mod chat_header;
 mod chat_search;

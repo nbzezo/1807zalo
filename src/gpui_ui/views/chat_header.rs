@@ -7,7 +7,8 @@ use gpui::{
 };
 use gpui_component::Selectable;
 
-use super::workspace::{Workspace, WorkspaceEvent};
+use super::workspace::Workspace;
+use crate::app_core::model::calls::dialing_label;
 use crate::chat_motion::{DOTS, DOTS_AFTER_WORDS};
 use crate::gpui_ui::components::avatar::{dot_at, photo};
 use crate::gpui_ui::components::menu::MenuItem;
@@ -235,6 +236,10 @@ impl Workspace {
             on,
             on_click: Self::missing(cx),
         };
+        let calls_with = |id, hint, glyph, is_video, cx: &Context<Self>| {
+            let click = Self::calls(is_video, dialing_label, cx);
+            Tool { on_click: click, ..tool(id, hint, glyph, 17.5, false, cx) }
+        };
         let mut buttons = div().flex().flex_none().items_center().gap(pt(gap));
         if let Some(views) = views {
             let [messages, library] = views;
@@ -273,7 +278,7 @@ impl Workspace {
         }
         if calls {
             let hint = if group { "Gọi thoại nhóm" } else { "Gọi thoại" };
-            buttons = buttons.child(tool("chat-call", hint, lucide::PHONE, 17.5, false, cx).render(window, cx));
+            buttons = buttons.child(calls_with("chat-call", hint, lucide::PHONE, false, cx).render(window, cx));
         }
         if shows(HeaderAction::Video) {
             let hint = if group { "Video Call nhóm" } else { "Gọi Video" };
@@ -281,7 +286,7 @@ impl Workspace {
                 Press::new("chat-video", hint)
                     .radius(8.0)
                     .tooltip(Some(hint.into()))
-                    .on_click(Some(Self::missing(cx)))
+                    .on_click(Some(Self::calls(true, dialing_label, cx)))
                     .render(window, cx)
                     .map(|el| {
                         if wide_video {
@@ -302,7 +307,7 @@ impl Workspace {
                     .text_color(pal.primary_hover)
                     .hover(|style| style.bg(pal.primary.opacity(0.22)))
             } else {
-                tool("chat-video", hint, lucide::VIDEO, 17.5, false, cx).render(window, cx)
+                calls_with("chat-video", hint, lucide::VIDEO, true, cx).render(window, cx)
             };
             buttons = buttons.child(video);
         }
@@ -355,7 +360,7 @@ impl Workspace {
                     view.update(cx, |view, cx| match action {
                         HeaderAction::Search => view.toggle_chat_search(window, cx),
                         HeaderAction::Vanish => view.toggle_vanish(cx),
-                        _ => cx.emit(WorkspaceEvent::Missing),
+                        _ => view.call_open_chat(true, dialing_label, cx),
                     });
                 });
                 Some(row.into_any_element())

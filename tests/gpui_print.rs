@@ -331,6 +331,8 @@ fn the_page_is_saved_and_a_failure_is_said(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut commands, loaded).map(|(url, _)| url).as_deref(), Some(PHOTO));
     assert!(app.work(|work| work.loading && work.error.is_none()));
     app.photo_comes();
+    press(&mut window, "Thu phóng");
+    assert!(matches!(app.options().scale_percent, 110 | 115), "the middle of the slider");
 
     press(&mut window, "Lưu PNG");
     let saves = |command| match command {

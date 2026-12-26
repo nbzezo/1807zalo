@@ -5,6 +5,19 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Cuộc gọi trên giao diện mới** (`--gpui`): Gọi và nhận cuộc gọi thoại, video, nhóm; trả lời nhanh, mời thêm người, chọn micro và camera.
+
+### Sửa lỗi
+
+- **Bấm Enter trên nút của cuộc gọi đến**: Chỉ chạy nút đang chọn, không nghe máy cùng lúc.
+- **Gọi nhóm trên cửa sổ rất rộng**: Không còn bỏ sót người.
+- **Màn hình khoá khi có cuộc gọi**: Khung báo cuộc gọi không còn đẩy nút "Quên mã khoá? Đăng xuất" khỏi màn hình.
+- **Cuộc gọi ở giao diện sáng**: Đọc được chữ trạng thái camera.
+- **Gọi lại ngay sau khi cúp máy**: Cửa sổ cuộc gọi mới không còn tự biến mất.
+- **Đăng xuất khi đang gọi**: Kết thúc cuộc gọi trước khi đăng xuất.
+
 ## [0.29.0-beta.3] - 2026-12-26
 
 Bản thử nghiệm thứ ba của đợt thay nền giao diện. Mở như bình thường thì vẫn là giao diện cũ. Các bản sửa lỗi dưới đây có ở cả hai giao diện.

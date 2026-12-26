@@ -25,6 +25,7 @@ use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::sticker_packs::export_custom_stickers_template;
 use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
+use crate::app_core::model::calls::{self, ActiveCall, Callee, CameraReadiness, Me};
 use crate::app_core::model::arrivals::{self, Admitted, Turn};
 use crate::app_core::model::composer::{self, DraftWrite, Drafts, FailedEdit, MentionCandidate, Submit, Switched};
 use crate::app_core::model::contacts::ContactsTab;
@@ -124,10 +125,7 @@ use crate::ui_core::poll_card::{poll_places, PollCardAction, PollCardState, Poll
 use popup_state::IncomingPopupState;
 use toast::{prepare_toast_payload, ToastKind};
 pub use launch::run;
-pub use modals::{
-    call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
-    compute_call_top_bar_layout, image_viewer_fetch_exhausted, toast_has_leading_icon,
-};
+pub use modals::{clamp_progress_fraction, image_viewer_fetch_exhausted, toast_has_leading_icon};
 pub use theme::clickable_row_with_bg;
 use worker::*;
 
@@ -805,61 +803,6 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
 }
 
 #[derive(Debug, Clone)]
-struct ActiveCallOverlay {
-    partner_id: String,
-    partner_name: String,
-    is_video: bool,
-    is_group: bool,
-    state_label: String,
-    started_at: std::time::Instant,
-    mic_muted: bool,
-    cam_enabled: bool,
-    is_incoming_ringing: bool,
-    error_code: Option<i64>,
-    error_reason: Option<String>,
-    speaker_view: bool,
-    pinned_tile_idx: usize,
-    call_page: usize,
-    members_popover_open: bool,
-    invite_search_query: String,
-    quick_reply_popover_open: bool,
-}
-
-impl ActiveCallOverlay {
-    /// Creates an active call overlay state with consistent defaults across call entry points.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        partner_id: String,
-        partner_name: String,
-        is_video: bool,
-        is_group: bool,
-        state_label: String,
-        cam_enabled: bool,
-        is_incoming_ringing: bool,
-    ) -> Self {
-        Self {
-            partner_id,
-            partner_name,
-            is_video,
-            is_group,
-            state_label,
-            started_at: std::time::Instant::now(),
-            mic_muted: false,
-            cam_enabled,
-            is_incoming_ringing,
-            error_code: None,
-            error_reason: None,
-            speaker_view: false,
-            pinned_tile_idx: 0,
-            call_page: 0,
-            members_popover_open: false,
-            invite_search_query: String::new(),
-            quick_reply_popover_open: false,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
 struct ImageViewerModal {
     tex_key: String,
     hd_tex_key: Option<String>,
@@ -1014,11 +957,6 @@ pub(crate) enum RetryAction {
     NoteDraft,
 }
 
-/// Return true only when an active call overlay represents a live call (not a closed error dialog).
-fn is_live_active_call(call: Option<&ActiveCallOverlay>) -> bool {
-    call.is_some_and(|c| c.error_reason.is_none())
-}
-
 /// Build OS reaction notification `(title, body)` payloads, collapsing into one masked banner
 /// when lock-screen notification hiding is active.
 #[cfg(not(target_os = "windows"))]
@@ -1161,7 +1099,7 @@ pub struct ZaloGuiApp {
 
     filter_starred_only: bool,
     pub(crate) send_hd_original: bool,
-    active_call: Option<ActiveCallOverlay>,
+    active_call: Option<ActiveCall>,
     map_viewer: Option<MapView>,
 
     /// The panel with the details of the open conversation.
@@ -1903,15 +1841,6 @@ fn drain_frame_touched_textures() -> HashSet<String> {
     })
 }
 
-pub(super) const CALL_REMOTE_VIDEO_KEYS: [&str; 6] = [
-    "call_remote_video",
-    "call_remote_video_1",
-    "call_remote_video_2",
-    "call_remote_video_3",
-    "call_remote_video_4",
-    "call_remote_video_5",
-];
-
 /// Inserts or replaces a texture in both `textures` and `texture_lru`, protected until its first
 /// paint (see [`crate::media_resources::ResourceLru::insert_until_painted`]); active call video
 /// frames are also marked used so `render_call_overlay` keeps them across frames.
@@ -1953,71 +1882,11 @@ pub(super) fn clear_call_video_textures<T>(
     last_frame_textures: &mut HashSet<String>,
     include_local: bool,
 ) {
-    for key in CALL_REMOTE_VIDEO_KEYS {
+    for key in calls::REMOTE_VIDEOS {
         remove_cached_texture(textures, texture_lru, last_frame_textures, key);
     }
     if include_local {
-        remove_cached_texture(textures, texture_lru, last_frame_textures, "call_local_video");
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CameraReadiness {
-    Ready,
-    MissingFfmpeg,
-    NoCameraDevice,
-}
-
-/// Evaluates whether local camera capture is ready given FFmpeg availability and camera list.
-pub(super) fn evaluate_camera_readiness(ffmpeg_ok: bool, cams: &[String]) -> CameraReadiness {
-    if !ffmpeg_ok {
-        CameraReadiness::MissingFfmpeg
-    } else if cams.is_empty() {
-        CameraReadiness::NoCameraDevice
-    } else {
-        CameraReadiness::Ready
-    }
-}
-
-/// Computes the next `cam_enabled` state on camera toggle and returns the failure reason when
-/// enabling is blocked locally so callers skip redundant `SetCallMediaState(false)` signaling.
-pub(super) fn next_camera_toggle_state(
-    current_enabled: bool,
-    readiness: CameraReadiness,
-) -> (bool, Option<CameraReadiness>) {
-    if current_enabled {
-        (false, None)
-    } else if readiness == CameraReadiness::Ready {
-        (true, None)
-    } else {
-        (false, Some(readiness))
-    }
-}
-
-/// Computes initial `cam_enabled` for an incoming call without blocking the UI event loop.
-pub(super) fn incoming_initial_cam_enabled(
-    is_video: bool,
-    ffmpeg_ok: bool,
-    cams: &[String],
-    scanning: bool,
-) -> bool {
-    is_video && ffmpeg_ok && (scanning || !cams.is_empty())
-}
-
-/// Formats the call toolbar camera label without masking an empty camera list as an active default.
-pub(super) fn format_call_camera_label<'a>(
-    selected_camera: &'a str,
-    cams: &'a [String],
-    scanning: bool,
-) -> &'a str {
-    if !selected_camera.is_empty() {
-        selected_camera
-    } else if let Some(first) = cams.first() {
-        first.as_str()
-    } else if scanning {
-        "Đang quét…"
-    } else {
-        "Không có camera"
+        remove_cached_texture(textures, texture_lru, last_frame_textures, calls::LOCAL_VIDEO);
     }
 }
 
@@ -2107,66 +1976,38 @@ impl ZaloGuiApp {
     /// Checks FFmpeg availability and discovered camera devices, displaying a distinct toast
     /// when FFmpeg is absent versus when no local camera device is detected.
     pub(super) fn probe_local_camera_readiness(&mut self, call_start: bool) -> CameraReadiness {
-        let ff_ok = crate::media::is_ffmpeg_available();
-        if !ff_ok {
-            let msg = if call_start {
-                "⚠️ Không tìm thấy ffmpeg để bật Camera (cài bằng: winget install Gyan.FFmpeg hoặc đặt FFMPEG_PATH)"
-            } else {
-                "⚠️ Cần cài đặt ffmpeg để bật Camera (winget install Gyan.FFmpeg hoặc đặt FFMPEG_PATH)"
-            };
-            self.show_toast(msg);
-            return CameraReadiness::MissingFfmpeg;
-        }
-        let (_, cams) = crate::media::list_media_devices(false);
-        let readiness = evaluate_camera_readiness(true, &cams);
+        let has_ffmpeg = crate::media::is_ffmpeg_available();
+        let cameras = if has_ffmpeg { crate::media::list_media_devices(false).1 } else { Vec::new() };
+        let readiness = CameraReadiness::of(has_ffmpeg, &cameras);
         if readiness == CameraReadiness::NoCameraDevice {
             let _ = crate::media::list_media_devices_nonblocking(true);
-            let msg = if call_start {
-                "⚠️ Không phát hiện thiết bị Camera trên máy — đang gọi không hình"
-            } else {
-                "⚠️ Không tìm thấy thiết bị Camera nào trên máy (kiểm tra kết nối hoặc bấm Quét lại)"
-            };
-            self.show_toast(msg);
+        }
+        if let Some(problem) = readiness.problem(call_start) {
+            self.show_toast(problem);
         }
         readiness
     }
 
     /// Initializes the call overlay and dispatches `WorkerCmd::StartCall` with consistent
     /// camera readiness checks across header buttons and call-again bubble actions.
-    pub(super) fn start_outgoing_call(
-        &mut self,
-        partner_id: String,
-        partner_name: String,
-        is_video: bool,
-        is_group: bool,
-        state_label: String,
-    ) {
+    pub(super) fn start_outgoing_call(&mut self, callee: Callee, state_label: &str) {
         if self.send_gate_closed() {
             return;
         }
-        let can_cam = if is_video {
-            self.probe_local_camera_readiness(true) == CameraReadiness::Ready
-        } else {
-            false
-        };
-        self.active_call = Some(ActiveCallOverlay::new(
-            partner_id.clone(),
-            partner_name.clone(),
-            is_video,
-            is_group,
-            state_label,
-            can_cam,
-            false,
-        ));
+        let can_cam = callee.is_video && self.probe_local_camera_readiness(true) == CameraReadiness::Ready;
+        let call = ActiveCall::dialing(callee, state_label, can_cam, std::time::Instant::now());
+        self.tell_call_engine(call.dial(self.call_origin()));
+        self.active_call = Some(call);
+    }
+
+    /// The account a call belongs to that is started or answered now.
+    pub(super) fn call_origin(&self) -> crate::account_manager::AccountStamp {
+        crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch)
+    }
+
+    pub(super) fn tell_call_engine(&self, command: WorkerCmd) {
         if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::StartCall {
-                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                partner_id,
-                partner_name,
-                partner_avatar: None,
-                is_video,
-                is_group,
-            });
+            let _ = tx.send(command);
         }
     }
 
@@ -3816,6 +3657,7 @@ impl ZaloGuiApp {
     /// drain like the old `break`; `Exit` leaves `handle_events` before its frame counters, like
     /// the old early `return`.
     fn handle_gui_event(&mut self, ctx: &egui::Context, event: GuiEvent, delivery: Delivery) -> EventFlow {
+        let now = std::time::Instant::now();
         match event {
             GuiEvent::NotificationAuthorization { request_id, result } => {
                 self.notification_authorization.finish(request_id, result);
@@ -4130,6 +3972,7 @@ impl ZaloGuiApp {
                 self.handle_background_account_activity(activity);
             }
             GuiEvent::LoggedOut => {
+                self.active_call = None;
                 self.reset_session_ui_after_logout();
                 self.refresh_saved_credentials_cache();
             }
@@ -4479,7 +4322,7 @@ impl ZaloGuiApp {
             }
             GuiEvent::TypingEventsReceived { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::TypingEventsReceived { origin: _, events: evs } => {
-                self.acct.thread_data.take_typing(evs, &self.user_uin, std::time::Instant::now());
+                self.acct.thread_data.take_typing(evs, &self.user_uin, now);
                 ctx.request_repaint();
             }
             GuiEvent::SeenEventsReceived { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
@@ -4525,7 +4368,7 @@ impl ZaloGuiApp {
                     &mut self.loading_stickers,
                     &mut self.failed_stickers,
                     &key,
-                    std::time::Instant::now(),
+                    now,
                     permanent,
                 );
                 if remove_tex {
@@ -4550,7 +4393,6 @@ impl ZaloGuiApp {
                 if !self.loading_stickers.contains(&key) {
                     return EventFlow::Next;
                 }
-                let now = std::time::Instant::now();
                 match result {
                     Ok((image, permit)) => {
                         self.failed_stickers.remove(&key);
@@ -4756,35 +4598,9 @@ impl ZaloGuiApp {
                     if !has_error {
                         self.active_call = None;
                     }
-                } else if let Some(ref mut call) = self.active_call {
-                    let was_connected =
-                        call.state_label == "Đang trong cuộc gọi (Pure-Rust VoIP)";
-                    if state == "incall" || state == "connected" {
-                        call.is_incoming_ringing = false;
-                    }
-                    if call.error_reason.is_none() {
-                        call.state_label = match state.as_str() {
-                            "calling" | "ringing" => "Đang đổ chuông…".into(),
-                            "incoming_ringing" => "Cuộc gọi đến đang đổ chuông…".into(),
-                            "connecting" => "Đang kết nối luồng âm thanh/video…".into(),
-                            "incall" | "connected" => {
-                                "Đang trong cuộc gọi (Pure-Rust VoIP)".into()
-                            }
-                            _ => format!("Đang kết nối ({state})…"),
-                        };
-                    }
-                    if (state == "incall" || state == "connected")
-                        && !was_connected
-                        && call.is_video
-                        && !call.cam_enabled
-                    {
-                        if let Some(tx) = WORKER_TX.get() {
-                            let _ = tx.send(WorkerCmd::SetCallMediaState {
-                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                is_on_mic: !call.mic_muted,
-                                is_on_cam: false,
-                            });
-                        }
+                } else if self.active_call.as_mut().is_some_and(|call| call.follow(&state)) {
+                    if let Some(call) = &self.active_call {
+                        self.tell_call_engine(call.media_state(self.call_origin()));
                     }
                 }
             }
@@ -4829,19 +4645,12 @@ impl ZaloGuiApp {
                 let cam_enabled = if is_video && crate::media::is_ffmpeg_available() {
                     let (_, cams, scanning) =
                         crate::media::list_media_devices_nonblocking(false);
-                    incoming_initial_cam_enabled(true, true, &cams, scanning)
+                    calls::camera_at_ring(true, true, &cams, scanning)
                 } else {
                     false
                 };
-                self.active_call = Some(ActiveCallOverlay::new(
-                    caller_id,
-                    resolved_name,
-                    is_video,
-                    is_group,
-                    "Cuộc gọi đến đang đổ chuông…".into(),
-                    cam_enabled,
-                    true,
-                ));
+                let caller = Callee { id: caller_id, name: resolved_name, is_video, is_group };
+                self.active_call = Some(ActiveCall::ringing(caller, cam_enabled, now));
                 self.ringing_call_id = Some(call_id);
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                     egui::UserAttentionType::Critical,
@@ -4850,9 +4659,7 @@ impl ZaloGuiApp {
             GuiEvent::CallRejected { code, reason } => {
                 self.status_msg = format!("⚠️ Từ chối cuộc gọi (mã {code}): {reason}");
                 if let Some(ref mut call) = self.active_call {
-                    call.state_label = "Không thể thực hiện cuộc gọi".into();
-                    call.error_code = Some(code);
-                    call.error_reason = Some(reason);
+                    call.refused(code, reason);
                 }
             }
             GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
@@ -5566,7 +5373,7 @@ impl ZaloGuiApp {
             }
             GuiEvent::LockWatchdogTick => {
                 let now_ui = ctx.input(|i| i.time);
-                if self.lock.idle_expired(now_ui, is_live_active_call(self.active_call.as_ref())) {
+                if self.lock.idle_expired(now_ui, self.active_call.as_ref().is_some_and(ActiveCall::is_live)) {
                     self.try_trigger_lock(ctx);
                 }
             }
@@ -6039,7 +5846,7 @@ impl ZaloGuiApp {
         }
 
         let now_wall = crate::login::unix_now();
-        if self.lock.tick(now_ui, now_wall, is_live_active_call(self.active_call.as_ref())) {
+        if self.lock.tick(now_ui, now_wall, self.active_call.as_ref().is_some_and(ActiveCall::is_live)) {
             self.try_trigger_lock(ctx);
         }
 
@@ -8113,9 +7920,9 @@ impl ZaloGuiApp {
     /// True (with a hint) while a call is ringing, connecting or active: the call engine runs on
     /// the current account, so switching or adding an account must wait until it ends.
     fn call_blocks_switch(&mut self) -> bool {
-        let in_call = self.active_call.as_ref().is_some_and(|c| c.error_reason.is_none());
+        let in_call = self.active_call.as_ref().is_some_and(ActiveCall::is_live);
         if in_call {
-            self.show_toast("Đang có cuộc gọi, kết thúc cuộc gọi trước khi chuyển tài khoản.");
+            self.show_toast(calls::BUSY);
         } else {
             self.active_call = None;
         }
