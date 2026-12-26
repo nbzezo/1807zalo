@@ -106,6 +106,7 @@ impl Workspace {
         if let Some(batch) = batch_mut(&mut event) {
             self.delete_marks.load(&self.account.uin, account_epoch());
             self.delete_marks.drop_deleted(batch, &self.data.threads);
+            self.removals.hold(batch);
         }
         let Some(changed) = self.apply(event, delivery, seat, cx) else { return };
         self.save(changed);
@@ -115,6 +116,7 @@ impl Workspace {
 
     /// Another account is being opened: hold back conversations that come until that worked or failed.
     pub fn begin_switch(&mut self, cx: &mut Context<Self>) {
+        self.flush_group_notes(cx);
         self.switching = true;
         self.clear_feed(cx);
     }
@@ -180,6 +182,7 @@ impl Workspace {
                 Changed::one(thread_id, changed)
             }
             GuiEvent::MessageSent { origin, client_message_id, thread_id, text, msg_id, mentions } if ours(&origin) => {
+                self.held_draft_sent(&thread_id, &text);
                 let mut sent = sent_message(&client_message_id, &msg_id, text, None);
                 outgoing_mentions::record(&mut sent, &mentions);
                 self.sent(&thread_id, sent)
@@ -258,6 +261,7 @@ impl Workspace {
                 }
                 self.delete_marks.load(&uin, epoch);
                 self.delete_marks.drop_deleted(&mut threads, &self.data.threads);
+                self.removals.hold(&mut threads);
                 let changed = if threads.is_empty() { Changed::Nothing } else { Changed::All };
                 self.data.merge_synced(threads, &self.settings.read(cx).pinned_threads);
                 let report = PhoneSyncReport {
@@ -297,6 +301,27 @@ impl Workspace {
             GuiEvent::VanishSettingChanged { origin, thread_id, duration_sec, started_at_sec } if ours(&origin) => {
                 self.data.set_vanish(&thread_id, duration_sec, started_at_sec);
                 watch_vanishing(&Turn::new(&uin, epoch, self.switching, true), &self.data.threads);
+                Changed::Nothing
+            }
+            GuiEvent::ScheduledListUpdated { origin } if ours(&origin) => {
+                self.read_scheduled(true, cx);
+                Changed::Nothing
+            }
+            GuiEvent::ReminderDue { origin, items } if ours(&origin) => {
+                self.reminders_due(origin, items, seat, cx);
+                Changed::Nothing
+            }
+            GuiEvent::ReminderListUpdated => {
+                self.read_reminders(cx);
+                Changed::Nothing
+            }
+            GuiEvent::ScriptToast { message, .. } => {
+                let told = if seat.masked { "🔔 Bạn có thông báo mới".to_owned() } else { message };
+                cx.emit(WorkspaceEvent::Told(told));
+                Changed::Nothing
+            }
+            GuiEvent::ScriptLogsUpdated { thread_id } => {
+                self.script_logged(&thread_id, cx);
                 Changed::Nothing
             }
             GuiEvent::TypingEventsReceived { origin, events } if ours(&origin) => {
@@ -395,7 +420,7 @@ impl Workspace {
                 }
                 Changed::Nothing
             }
-            _ => return None,
+            event => return self.thread_answered(event, cx),
         })
     }
 
@@ -436,6 +461,7 @@ impl Workspace {
                 cx.emit(WorkspaceEvent::Told(toast));
             }
         }
+        self.run_message_scripts(merged.script_messages, cx);
         let settings = self.settings.read(cx);
         if merged.alert && settings.enable_notifications {
             let unread = self.data.unread_counts.values().sum();

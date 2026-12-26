@@ -19,7 +19,7 @@ use crate::ui_core::type_scale::TextRole;
 pub(super) const SCREEN_MARGIN: f32 = 4.0;
 /// Drawing order above the page: menus, then toasts, then tooltips.
 /// `gpui-component` draws its popovers at 100, and either can open inside one.
-pub(super) const MENU_PRIORITY: usize = 110;
+pub(in crate::gpui_ui) const MENU_PRIORITY: usize = 110;
 pub(in crate::gpui_ui) const TOAST_PRIORITY: usize = 115;
 pub(super) const TOOLTIP_PRIORITY: usize = 120;
 pub(super) const BORDER: f32 = 1.0;

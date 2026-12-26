@@ -16,6 +16,9 @@ use crate::gpui_ui::theme::{palette, pt, window_shadow};
 use crate::ui_core::type_scale::{self, TextRole};
 
 const PAD: f32 = 13.0;
+/// The same around small windows and questions.
+const SMALL_PAD: f32 = 5.0;
+const ASKING_PAD: f32 = 17.0;
 /// The same at the sides of a window that shows a document.
 pub const ROOMY_PAD: f32 = 17.0;
 /// Title row with the line under it.
@@ -39,9 +42,14 @@ pub struct FloatingWindow {
     corner: Option<f32>,
     /// Width of a card framed in the accent color.
     framed: Option<f32>,
+    /// Width of a card in the middle, as high as its content.
+    wide: Option<f32>,
     /// Focus of the card. Kept off its surroundings, which would take clicks from what is there.
     focus: Option<FocusHandle>,
-    on_close: ClickHandler,
+    /// Drawn without a cross, like a window whose content has a button to close it.
+    plain: bool,
+    /// `None`: only the buttons of the content close it.
+    on_close: Option<ClickHandler>,
 }
 
 impl FloatingWindow {
@@ -51,6 +59,21 @@ impl FloatingWindow {
         content: impl IntoElement,
         on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
+        let on_close: ClickHandler = Rc::new(on_close);
+        Self { on_close: Some(on_close), ..Self::bare(id, title, content) }
+    }
+
+    /// Card this wide for a question that its content answers, with much room around it and no shadow.
+    pub fn asking(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        content: impl IntoElement,
+        width: f32,
+    ) -> Self {
+        Self { wide: Some(width), ..Self::bare(id, title, content) }
+    }
+
+    fn bare(id: impl Into<ElementId>, title: impl Into<SharedString>, content: impl IntoElement) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
@@ -60,13 +83,20 @@ impl FloatingWindow {
             roomy: false,
             corner: None,
             framed: None,
+            wide: None,
             focus: None,
-            on_close: Rc::new(on_close),
+            plain: false,
+            on_close: None,
         }
     }
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn without_cross(mut self) -> Self {
+        self.plain = true;
         self
     }
 
@@ -94,6 +124,12 @@ impl FloatingWindow {
         self
     }
 
+    /// Card around content this wide, as high as it, with less room around it.
+    pub fn as_wide_as(mut self, width: f32) -> Self {
+        self.wide = Some(width + 2.0 * (SMALL_PAD + 1.0));
+        self
+    }
+
     /// Window for a document, as large as given. Its content is narrower by twice [`ROOMY_PAD`].
     pub fn holding(mut self, width: f32, height: f32) -> Self {
         self.roomy = true;
@@ -107,18 +143,22 @@ impl RenderOnce for FloatingWindow {
         let pal = palette(cx);
         let (pad, header) = match self.framed {
             _ if self.roomy => (ROOMY_PAD, HEADER),
-            _ if self.size.is_some() || self.corner.is_some() => (5.0, 36.0),
+            _ if self.on_close.is_none() => (ASKING_PAD, 56.0),
+            _ if self.size.is_some() || self.corner.or(self.wide).is_some() => (SMALL_PAD, 36.0),
             Some(_) => (19.0, 52.0),
             None => (PAD, HEADER),
         };
         let (line, radius) = if self.framed.is_some() { (pal.primary, 14.0) } else { (pal.border, 12.0) };
-        let close = Press::new((self.id.clone(), "close"), CLOSE_HINT)
-            .on_click(Some(self.on_close))
-            .render(window, cx)
-            .justify_center()
-            .size(pt(CLOSE))
-            .text_color(pal.text_primary)
-            .child(close_cross());
+        let is_asking = self.on_close.is_none();
+        let close = self.on_close.filter(|_| !self.plain).map(|on_close| {
+            Press::new((self.id.clone(), "close"), CLOSE_HINT)
+                .on_click(Some(on_close))
+                .render(window, cx)
+                .justify_center()
+                .size(pt(CLOSE))
+                .text_color(pal.text_primary)
+                .child(close_cross())
+        });
         let title = div().min_w_0().truncate().role_text(TextRole::Heading).child(self.title.clone());
         let glyph = self.glyph.map(|glyph| icon(glyph, type_scale::size(TextRole::Heading)));
         let title =
@@ -135,9 +175,10 @@ impl RenderOnce for FloatingWindow {
             .border_b(pt(1.0))
             .border_color(line)
             .child(title)
-            .child(close);
+            .children(close);
         let content = div().p(pt(pad)).when(self.roomy, |el| el.py(pt(PAD)).flex_1().min_h_0()).child(self.content);
         let content = content.when(self.framed.is_some(), |el| el.pt(pt(17.0)).pb(pt(15.0)));
+        let content = content.when(is_asking, |el| el.pt(pt(19.0)));
         let card = div()
             .id(self.id)
             .role(Role::Dialog)
@@ -149,12 +190,12 @@ impl RenderOnce for FloatingWindow {
             .border(pt(1.0))
             .border_color(line)
             .rounded(pt(radius))
-            .shadow(window_shadow(&pal, window))
+            .when(!is_asking, |el| el.shadow(window_shadow(&pal, window)))
             .text_color(pal.text_primary)
             .occlude()
             .when_some(self.focus, |el, focus| el.track_focus(&focus))
             .when_some(self.size, |el, (width, height)| el.w(pt(width)).h(pt(height)))
-            .when_some(self.framed.or(self.corner), |el, width| el.w(pt(width)))
+            .when_some(self.framed.or(self.corner).or(self.wide), |el, width| el.w(pt(width)))
             .child(header)
             .child(content);
         let place = div().absolute().inset_0().flex();

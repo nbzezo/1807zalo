@@ -4,6 +4,7 @@
 pub mod avatar;
 pub mod bubble;
 pub mod button;
+pub(super) mod check_box;
 pub mod chip;
 pub mod color_button;
 pub mod context_menu;

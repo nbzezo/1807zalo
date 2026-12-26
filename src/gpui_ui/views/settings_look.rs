@@ -13,6 +13,7 @@ use crate::app_core::model::settings_page::{
 };
 use crate::app_core::sticker_packs::export_custom_stickers_template;
 use crate::gpui_ui::components::color_button::ColorButton;
+use crate::gpui_ui::components::paint::check_box;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::select::Select;
 use crate::gpui_ui::text::{icon, TextRoleExt};
@@ -60,16 +61,6 @@ impl SettingsWindow {
                 cx.emit(SettingsEvent::FeedOff);
             }
         });
-        let mark = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(pt(14.0))
-            .rounded(pt(4.0))
-            .bg(pal.bg_input)
-            .border(pt(1.0))
-            .border_color(pal.border)
-            .when(on, |el| el.child(icon(lucide::CHECK, 11.0)));
         let row = Press::new("feed", FEED)
             .toggle(gpui::accesskit::Role::CheckBox, on)
             .radius(6.0)
@@ -79,7 +70,7 @@ impl SettingsWindow {
             .gap(pt(5.0))
             .min_h(pt(LINE))
             .child(self.anchor(FEED))
-            .child(mark)
+            .child(check_box(on, &pal))
             .child(div().role_text(TextRole::Body).child(FEED));
         let about = caption("Chỉ tải khi mở Nhật ký. Áp dụng cho tài khoản này.", cx).text_color(pal.text_secondary);
         card(cx).gap(pt(ROW_GAP)).child(row).child(about)

@@ -34,6 +34,68 @@ pub struct ScriptLog {
     pub ts: i64,
 }
 
+/// One change to the scripts of the conversation `thread_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptWrite {
+    pub thread_id: String,
+    pub change: ScriptChange,
+}
+
+/// Name, code and trigger of a script, as typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptText {
+    pub name: String,
+    pub code: String,
+    pub trigger: String,
+    pub trigger_arg: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptChange {
+    /// `template` is the name of the one it was made from.
+    Add { text: ScriptText, template: Option<&'static str> },
+    Update { id: i64, text: ScriptText },
+    Enable { id: i64, on: bool },
+    /// `editor`: it was open there.
+    Delete { id: i64, editor: bool },
+    ClearLog,
+}
+
+impl ScriptWrite {
+    /// Write the change. One to a script of another conversation is refused.
+    ///
+    /// # Errors
+    /// Returns the SQLite error, or that there is no such script here.
+    pub fn run(&self, store: &mut crate::store::MessageStore) -> anyhow::Result<()> {
+        let tid = &self.thread_id;
+        let known = |store: &crate::store::MessageStore, id: i64| {
+            let mut scripts = store.list_thread_scripts(tid).into_iter();
+            scripts.find(|script| script.id == id).ok_or_else(|| anyhow::anyhow!("script {id} is not in this thread"))
+        };
+        match &self.change {
+            ScriptChange::Add { text, .. } => {
+                let id = store.save_thread_script(
+                    tid, &text.name, &text.code, &text.trigger, &text.trigger_arg, true,
+                )?;
+                anyhow::ensure!(id > 0, "script not stored");
+            }
+            ScriptChange::Update { id, text } => {
+                let enabled = known(store, *id)?.enabled;
+                let trigger = (text.trigger.as_str(), text.trigger_arg.as_str());
+                let stored = store.update_thread_script(*id, tid, &text.name, &text.code, trigger, enabled)?;
+                anyhow::ensure!(stored, "script not stored");
+            }
+            ScriptChange::Enable { id, on } => {
+                known(store, *id)?;
+                store.set_thread_script_enabled(*id, *on)?;
+            }
+            ScriptChange::Delete { id, .. } => store.delete_thread_script(*id, tid)?,
+            ScriptChange::ClearLog => store.clear_script_logs(tid)?,
+        }
+        Ok(())
+    }
+}
+
 /// Sự kiện kích hoạt 1 lần chạy.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptEvent {

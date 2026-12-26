@@ -276,12 +276,12 @@ fn every_send_entry_point_is_gated_while_switching() {
     assert!(ws.contains("let switch_blocked = (send_clicked || enter_pressed) && self.send_gate_closed();"));
     assert!(ws.contains("if !switching && quick_send {"));
     assert!(ws.contains("} else if let (false, Some(tx)) = (switching, WORKER_TX.get()) {"), "no PrepareAttachments while switching");
-    assert!(ws.contains("let run_req = if run_req.is_some() && self.send_gate_closed() { None } else { run_req };"));
+    assert!(ws.contains("if let Some(id) = run_req.filter(|_| !self.send_gate_closed()) {"));
     assert!(ws.contains("if test_req && !self.send_gate_closed() {"));
-    assert_eq!(ws.matches("GuiEvent::ThreadScriptRunResult {\n                    origin,").count(), 2);
+    assert_eq!(ws.matches("self.run_thread_script(ui.ctx(), script);").count(), 2);
     assert!(gui.contains("let origin = crate::account_manager::AccountStamp::new(uin.clone(), epoch);"));
     assert!(gui.contains("&& !self.account_switch_in_flight\n                {"));
-    assert!(gui.contains("if !background_send_allowed(origin) {"));
+    assert!(src("src/app_core/model/thread_scripts.rs").contains("if !may_send(origin) {"));
     assert!(between(&ws, "pub(super) fn finish_voice_recording(", "self.acct.composer.voice_recorder.take()").contains("send_gate_closed"));
     assert_eq!(stickers.matches("self.send_gate_closed()").count(), 2);
     assert!(modals.contains("if submit_share && !self.send_gate_closed() {"));

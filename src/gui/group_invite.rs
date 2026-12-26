@@ -1,23 +1,10 @@
 //! "Thêm thành viên" dialog: pick friends and add them to the group whose info panel is open.
 
 use super::*;
-use crate::group_invite::{candidates, Candidate};
+use crate::app_core::model::group_invite::{self as model, invite_answered, GroupInvite, Host, InviteTold};
+use crate::group_invite::{Candidate, InviteOutcome};
 
 const ROW_HEIGHT: f32 = 40.0;
-
-/// Inputs the candidate list was built from: query, thread, friend and member counts.
-type ListKey = (String, usize, usize, usize);
-
-pub(crate) struct GroupInviteUi {
-    group_id: String,
-    group_name: String,
-    query: String,
-    selected: Vec<(String, String)>,
-    sending: bool,
-    error: String,
-    rows: Vec<Candidate>,
-    rows_key: Option<ListKey>,
-}
 
 impl ZaloGuiApp {
     fn request_group_members(&mut self, group_id: &str) {
@@ -30,33 +17,13 @@ impl ZaloGuiApp {
 
     pub(super) fn open_group_invite(&mut self, group_id: &str, group_name: &str) {
         self.request_group_members(group_id);
-        self.acct.dialogs.group_invite = Some(GroupInviteUi {
-            group_id: group_id.to_string(),
-            group_name: group_name.to_string(),
-            query: String::new(),
-            selected: Vec::new(),
-            sending: false,
-            error: String::new(),
-            rows: Vec::new(),
-            rows_key: None,
-        });
+        self.acct.dialogs.group_invite = Some(GroupInvite::new(group_id, group_name));
     }
 
-    fn refresh_group_invite_rows(&self, dialog: &mut GroupInviteUi) {
-        let data = &self.acct.thread_data;
+    fn refresh_group_invite_rows(&self, dialog: &mut GroupInvite) {
         let profile = &self.acct.profile;
-        let members = data.group_members_map.get(&dialog.group_id).map(Vec::as_slice).unwrap_or_default();
-        let key = (dialog.query.clone(), data.threads.len(), profile.friend_ids.len(), members.len());
-        if dialog.rows_key.as_ref() == Some(&key) {
-            return;
-        }
-        dialog.rows = candidates(&data.threads, &profile.friend_ids, members, &self.user_uin, &profile.send2me_id, &dialog.query);
-        dialog.rows.retain(|row| {
-            let hidden = data.threads.iter().find(|t| t.id == row.id).is_some_and(|t| t.presentation.hidden);
-            !self.is_thread_hidden(&row.id, hidden) || self.acct.dialogs.unlocked_hidden_threads.contains(&row.id)
-        });
-        dialog.selected.retain(|(id, _)| !members.iter().any(|member| member.id == *id));
-        dialog.rows_key = Some(key);
+        let host = Host { uin: &self.user_uin, send2me_id: &profile.send2me_id, friend_ids: &profile.friend_ids };
+        dialog.refresh(&self.acct.thread_data, host, |t| self.is_thread_hidden_locked(&t.id, t.presentation.hidden));
     }
 
     pub(super) fn render_group_invite(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
@@ -70,7 +37,7 @@ impl ZaloGuiApp {
         let mut open = true;
         let mut cancel = false;
         let mut send = false;
-        egui::Window::new("Thêm thành viên")
+        egui::Window::new(model::TITLE)
             .id(Id::unique("group_invite_dialog"))
             .open(&mut open)
             .collapsible(false)
@@ -80,12 +47,12 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.label(
-                    RichText::new(format!("Nhóm: {}", truncate_chars(&dialog.group_name, 40)))
+                    RichText::new(dialog.group_line())
                         .role(TextRole::Label)
                         .color(pal.text_secondary),
                 );
                 ui.add_enabled_ui(!dialog.sending, |ui| {
-                    controls::search_field(ui, pal, &mut dialog.query, "Tìm bạn bè theo tên", "Tìm bạn bè để thêm", width);
+                    controls::search_field(ui, pal, &mut dialog.query, model::SEARCH_HINT, model::SEARCH_NAME, width);
                     if !dialog.selected.is_empty() {
                         let mut removed = None;
                         egui::ScrollArea::vertical().id_salt("group_invite_selected").max_height(64.0).show(ui, |ui| {
@@ -99,6 +66,7 @@ impl ZaloGuiApp {
                         });
                         dialog.selected.retain(|(id, _)| Some(id) != removed.as_ref());
                     }
+                    let mut toggled = None;
                     egui::ScrollArea::vertical()
                         .id_salt("group_invite_friends")
                         .max_height(list_height)
@@ -106,43 +74,31 @@ impl ZaloGuiApp {
                         .auto_shrink([false, false])
                         .show_rows(ui, ROW_HEIGHT, dialog.rows.len(), |ui, range| {
                             if dialog.rows.is_empty() {
-                                controls::empty_state(ui, pal, lucide::USERS, "Không có bạn bè phù hợp", "Chỉ hiện bạn bè chưa ở trong nhóm.");
+                                controls::empty_state(ui, pal, lucide::USERS, model::NOBODY.0, model::NOBODY.1);
                             }
                             for row in dialog.rows.get(range).unwrap_or_default() {
-                                let mut checked = dialog.selected.iter().any(|(id, _)| *id == row.id);
+                                let mut checked = dialog.picked(&row.id);
                                 if self.group_invite_row(ui, pal, row, &mut checked) {
-                                    if checked {
-                                        dialog.selected.push((row.id.clone(), row.name.clone()));
-                                    } else {
-                                        dialog.selected.retain(|(id, _)| *id != row.id);
-                                    }
+                                    toggled = Some((row.id.clone(), row.name.clone()));
                                 }
                             }
                         });
+                    if let Some((id, name)) = toggled {
+                        dialog.toggle(&id, &name);
+                    }
                 });
                 if !dialog.error.is_empty() {
                     controls::notice(ui, pal, controls::Tone::Danger, &dialog.error, None);
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    cancel = controls::secondary_button(ui, pal, "Đóng", true).clicked();
-                    let count = dialog.selected.len();
-                    let text = if dialog.sending { "Đang thêm…".to_string() } else { format!("Thêm ({count})") };
-                    send = controls::primary_button(ui, pal, &text, count > 0 && !dialog.sending).clicked();
+                    cancel = controls::secondary_button(ui, pal, model::CLOSE, true).clicked();
+                    send = controls::primary_button(ui, pal, &dialog.button(), dialog.is_ready()).clicked();
                 });
             });
         if send {
-            let sent = WORKER_TX.get().is_some_and(|tx| {
-                tx.send(WorkerCmd::InviteToGroup {
-                    uin: self.user_uin.clone(),
-                    activation_gen: crate::account_manager::account_epoch(),
-                    group_id: dialog.group_id.clone(),
-                    user_ids: dialog.selected.iter().map(|(id, _)| id.clone()).collect(),
-                })
-                .is_ok()
-            });
-            dialog.sending = sent;
-            dialog.error = if sent { String::new() } else { "Không gửi được yêu cầu. Hãy thử lại.".into() };
+            let command = dialog.command(&self.user_uin, crate::account_manager::account_epoch());
+            dialog.asked(WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()));
         }
         if open && !cancel {
             self.acct.dialogs.group_invite = Some(dialog);
@@ -174,34 +130,18 @@ impl ZaloGuiApp {
         changed
     }
 
-    pub(super) fn accept_group_invite(&mut self, group_id: &str, result: Result<crate::group_invite::InviteOutcome, String>) {
-        let open = self.acct.dialogs.group_invite.as_ref().is_some_and(|dialog| dialog.sending && dialog.group_id == group_id);
-        match result {
-            Ok(outcome) => {
-                if open {
-                    self.acct.dialogs.group_invite = None;
-                }
-                let text = outcome.summary(|id| {
-                    let friend = self.acct.thread_data.threads.iter().find(|t| !t.is_group && t.id == id);
-                    friend.map_or_else(|| "Người dùng Zalo".to_string(), |t| t.name.clone())
-                });
-                if outcome.rejected.is_empty() {
-                    self.show_toast(text);
-                } else {
+    pub(super) fn accept_group_invite(&mut self, group_id: &str, result: Result<InviteOutcome, String>) {
+        let acct = &mut self.acct;
+        match invite_answered(&mut acct.dialogs.group_invite, group_id, result, &acct.thread_data.threads) {
+            InviteTold::Done(text) => self.show_toast(text),
+            InviteTold::Refused(text) => self.show_error_toast(text, None),
+            InviteTold::Failed(text) => {
+                if let Some(text) = text {
                     self.show_error_toast(text, None);
                 }
-                self.request_group_members(group_id);
-            }
-            Err(error) => {
-                let text = format!("Không thêm được thành viên: {error}");
-                match self.acct.dialogs.group_invite.as_mut().filter(|_| open) {
-                    Some(dialog) => {
-                        dialog.sending = false;
-                        dialog.error = text;
-                    }
-                    None => self.show_error_toast(text, None),
-                }
+                return;
             }
         }
+        self.request_group_members(group_id);
     }
 }

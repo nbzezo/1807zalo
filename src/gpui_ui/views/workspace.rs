@@ -21,11 +21,12 @@ use crate::app_core::model::arrivals::{
 };
 use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::feed::is_on;
+use crate::app_core::model::group_invite::GroupInvite;
 use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
-use crate::app_core::model::phone_lookup::{new_conversation, stored_vanish};
+use crate::app_core::model::phone_lookup::{chat_opened, new_chat, new_conversation, stored_vanish};
 use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::model::translations::Translations;
@@ -33,8 +34,8 @@ use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::PhoneLookupResult;
 use crate::chat::{
-    cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState, SplitPriorityOptimisticState,
-    Thread,
+    cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState, SidebarMember,
+    SplitPriorityOptimisticState, Thread, VanishSetting,
 };
 use crate::gpui_ui::components::context_menu::MenuState;
 use crate::gpui_ui::components::notice::empty_state;
@@ -62,13 +63,19 @@ use super::cloud_library::LibraryPage;
 use super::composer::ComposeBox;
 use super::contacts::ContactsPage;
 use super::feed::FeedPage;
+use super::group_workspace::GroupWork;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Changed, Seat};
+use super::info_panel::{InfoPanel, Placed};
+use super::label_manager::LabelWork;
 use super::map_pane::PlaceMap;
 use super::message_ops::{MessageAsk, MessageOps};
+use super::planned::PlannedWork;
 use super::selected_text::SelectsText;
 use super::stickers::StickerBox;
 use super::sync_work::SyncWork;
+use super::thread_removal::{Removals, ThreadAsk};
+use super::thread_scripts::ScriptWork;
 
 /// Which conversations are in "Khác", handed from one main screen to the next.
 pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState);
@@ -106,10 +113,16 @@ pub enum WorkspaceEvent {
     AskPin(String),
     /// The same before it is no longer hidden.
     AskPinToShow(String),
+    /// Manage the labels, starting with a new one if `create`.
+    ManageLabels { create: bool },
+    /// Manage the folders of the list.
+    ManageFolders,
     /// A folder of "Kho" needs a name, or its deletion a confirmation.
     AskFolder,
     /// A dialog about a message is wanted.
     AskMessage(MessageAsk),
+    /// A dialog about a conversation is wanted.
+    AskThread(ThreadAsk),
     /// Photos to look at, and the place of the one to start with.
     ShowPhoto(Rc<[GalleryPhoto]>, usize),
     /// A document to look at, and how it was looked at last.
@@ -167,6 +180,7 @@ pub struct Workspace {
     pub(super) account: Account,
     pub(super) data: ThreadDataState,
     pub(super) labels: Option<LabelSet>,
+    pub(super) label_work: LabelWork,
     /// Labels the list is narrowed to.
     pub(super) picked_labels: Vec<i64>,
     /// The message box, and the drafts of the other conversations.
@@ -186,6 +200,12 @@ pub struct Workspace {
     pub(super) delete_marks: DeleteMarks,
     /// What of the conversations was already written.
     pub(super) ledger: PersistLedger,
+    /// Conversations whose data is being deleted.
+    pub(super) removals: Removals,
+    /// The open "Thêm thành viên" dialog.
+    pub(super) invite: Option<GroupInvite>,
+    /// The panel with the details of the open conversation.
+    pub(super) info: InfoPanel,
     /// Account turn that is shown. A login under way starts the next one before this screen closes.
     turn: u64,
     /// The stored list is shown.
@@ -244,6 +264,10 @@ pub struct Workspace {
     pub(super) translations: Translations,
     pub(super) previews: DocumentPreviews<Arc<RenderImage>>,
     pub(super) ops: MessageOps,
+    pub(super) planned: PlannedWork,
+    /// Notes about groups and the words watched for in them.
+    pub(super) group_work: GroupWork,
+    pub(super) script_work: ScriptWork,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
     _subscriptions: [Subscription; 6],
@@ -280,6 +304,7 @@ impl Workspace {
             }
         });
         let chat_search = ChatSearch::new(window, cx);
+        let info = InfoPanel::new(settings.read(cx).info_drawer_open, window, cx);
         let searched = cx.observe(chat_search.field(), |view, _, cx| view.chat_search_typed(cx));
         let changed = cx.observe(&settings, |view, _, cx| view.refresh(cx));
         let saved = cx.observe(&files, |_, _, cx| cx.notify());
@@ -292,6 +317,7 @@ impl Workspace {
             account,
             data: ThreadDataState::default(),
             labels: None,
+            label_work: LabelWork::default(),
             picked_labels: Vec::new(),
             compose: ComposeBox::new(window, cx),
             stickers: StickerBox::new(window, cx),
@@ -303,6 +329,9 @@ impl Workspace {
             switching: false,
             delete_marks: DeleteMarks::default(),
             ledger: PersistLedger::default(),
+            removals: Removals::default(),
+            invite: None,
+            info,
             turn: account_epoch(),
             loaded: false,
             stored_only,
@@ -339,6 +368,9 @@ impl Workspace {
             translations: Translations::default(),
             previews: DocumentPreviews::default(),
             ops: MessageOps::default(),
+            planned: PlannedWork::default(),
+            group_work: GroupWork::default(),
+            script_work: ScriptWork::default(),
             message_menu,
             _subscriptions: [typed, entered, searched, changed, menu, saved],
         }
@@ -371,6 +403,7 @@ impl Workspace {
         self.show_unread(window);
         self.refresh(cx);
         self.loaded = true;
+        self.read_planned(cx);
         for (event, seat) in std::mem::take(&mut self.early) {
             self.receive(event, seat, window, cx);
         }
@@ -557,13 +590,15 @@ impl Workspace {
         self.refresh(cx);
     }
 
-    /// Open a conversation by id from anywhere and scroll to it.
-    pub fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Open a conversation by id from anywhere and scroll to it. Whether it is open now: a hidden one
+    /// asks for its PIN first.
+    pub fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if let Some(index) = self.data.threads.iter().position(|thread| thread.id == id) {
             self.page = Page::Messages;
             self.open_thread(index, cx);
             self.reveal_selected();
         }
+        self.data.selected().is_some_and(|open| open.id == id)
     }
 
     pub fn nav_width(&self) -> f32 {
@@ -583,6 +618,7 @@ impl Workspace {
         }
         if !wiping {
             self.save_stars();
+            self.group_work.flags.drop_pending_reads();
         }
     }
 
@@ -621,38 +657,57 @@ impl Workspace {
 
     /// Open the conversation with the account found by its phone number.
     pub fn write_to(&mut self, found: PhoneLookupResult, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.wiping {
+            self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        }
+        let (id, name) = (found.user_id.clone(), found.display_name.clone());
+        self.open_chat_of(id, &name, move |vanish| new_conversation(found, vanish), cx);
+    }
+
+    /// Open the conversation with `member` alone, a new one if there is none.
+    pub fn chat_with(&mut self, member: &SidebarMember, cx: &mut Context<Self>) {
+        let person = member.clone();
+        self.open_chat_of(member.id.clone(), &member.name, move |vanish| new_chat(&person, vanish), cx);
+    }
+
+    /// Open the conversation with the account `id`, called `name`. `create` makes one that is not
+    /// listed, once it is known when its messages delete themselves.
+    fn open_chat_of(
+        &mut self,
+        id: String,
+        name: &str,
+        create: impl FnOnce(Option<VanishSetting>) -> Thread + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.wiping {
             return cx.emit(WorkspaceEvent::Told(BEING_WIPED.to_owned()));
         }
-        self.search.update(cx, |search, cx| search.set_value("", window, cx));
-        let told = WorkspaceEvent::Told(format!("Đã mở cuộc trò chuyện với {}", found.display_name));
-        let id = found.user_id.clone();
+        let told = WorkspaceEvent::Told(chat_opened(name));
         if self.data.threads.iter().any(|thread| thread.id == id) {
-            self.open_by_id(&id, cx);
-            if self.data.selected().is_some_and(|open| open.id == id) {
+            if self.open_by_id(&id, cx) {
                 cx.emit(told);
             }
             return;
         }
         let origin = self.stamp();
-        let vanish = cx.background_spawn(async move { stored_vanish(&origin.uin, &id) });
-        let origin = self.stamp();
+        let (uin, user_id) = (origin.uin.clone(), id.clone());
+        let vanish = cx.background_spawn(async move { stored_vanish(&uin, &user_id) });
         cx.spawn(async move |view, cx| {
             let vanish = vanish.await;
             let _ = view.update(cx, |view, cx| {
                 if view.stamp() != origin || view.wiping {
                     return;
                 }
-                let id = found.user_id.clone();
                 if !view.data.threads.iter().any(|thread| thread.id == id) {
-                    let opened = new_conversation(found, vanish);
+                    let opened = create(vanish);
                     watch_new_conversation(&origin, &opened);
                     view.data.add_first(opened);
                     view.save(Changed::One(id.clone()));
                     view.refresh(cx);
                 }
-                view.open_by_id(&id, cx);
-                cx.emit(told);
+                if view.open_by_id(&id, cx) {
+                    cx.emit(told);
+                }
             });
         })
         .detach();
@@ -804,6 +859,7 @@ impl Workspace {
     /// The app is being locked: hidden conversations need their PIN again.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.flush_group_notes(cx);
         self.cover_media(cx);
         self.ops.stop_picking();
         self.pin_checked = Default::default();
@@ -811,6 +867,7 @@ impl Workspace {
         self.compose.paste_menu.update(cx, |menu, cx| menu.forget(cx));
         self.deselect_text(cx);
         self.end_chat_search(cx);
+        self.info.picks_vanish = false;
         self.clear_feed(cx);
         self.leave_library(cx);
         if self.page == Page::Contacts {
@@ -910,6 +967,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         pictures::start_frame(cx);
         self.chat.texts.clear_drawn();
+        self.group_work.frame += 1;
         let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {
             let _ = view.update(cx, |view, cx| view.settle_texts(window, cx));
@@ -923,8 +981,10 @@ impl Render for Workspace {
             "Mở lại 1807zalo không kèm --gpui để dùng giao diện hiện tại.",
             cx,
         );
+        let info = with_list.then(|| self.place_info(columns, window, cx)).flatten();
         let page = if with_list {
-            let width = view_size(window).0 - columns.nav_width - columns.list_width;
+            let taken = info.map_or(0.0, Placed::taken);
+            let width = view_size(window).0 - columns.nav_width - columns.list_width - taken;
             self.render_chat(width, window, cx).into_any_element()
         } else if self.page == Page::Contacts {
             self.render_contacts(columns, window, cx)
@@ -942,7 +1002,9 @@ impl Render for Workspace {
             .child(self.render_nav(columns, window, cx))
             .when(with_list, |el| el.child(self.render_list(columns, window, cx)))
             .child(page)
+            .children(info.map(|placed| self.render_info(placed, window, cx)).unwrap_or_default())
             .when(with_list && !columns.breakpoints.sidebar_is_rail, |el| el.child(self.list_edge(columns, cx)))
             .children(drop_places)
+            .children(self.due_notice(cx))
     }
 }

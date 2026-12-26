@@ -478,13 +478,9 @@ fn production_paths_use_the_conversation_policy() {
     assert!(del_at < rm_at && clean[del_at..rm_at].contains("?;"), "files removed only after the commit succeeded");
 
     let gui = src("src/gui.rs");
-    let ok = between(&gui, "crate::thread_delete::AfterLocal::DeleteOnServer(cancelled) => {", "crate::thread_delete::AfterLocal::RestoreAndReport(");
-    for call in [
-        "self.forget_deleted_thread_data(&pending.thread.id);",
-        "crate::thread_delete::success_toast(&pending.name, cancelled)",
-    ] {
-        assert!(ok.contains(call), "{call}");
-    }
+    let removal = src("src/gui/removal.rs");
+    let ok = between(&removal, "Some(DeleteEnd::Done { thread_id, command, told }) => {", "Some(DeleteEnd::Failed {");
+    assert!(ok.contains("self.forget_deleted_thread_data(&thread_id);") && ok.contains("self.show_toast(told);"));
     let forget = between(&gui, "fn forget_deleted_thread_data(", "\n    }\n");
     for call in [
         "self.refresh_scheduled_items();",
@@ -494,41 +490,30 @@ fn production_paths_use_the_conversation_policy() {
         "self.acct.drafts.draft_reply_map.remove(thread_id);",
         "self.acct.profile.shared_labels.threads.remove(thread_id);",
         "self.acct.thread_data.thread_list_cache = None;",
-        "self.acct.workspace.script_list_cache.remove(thread_id);",
-        "self.acct.workspace.script_logs_cache.remove(thread_id);",
+        "self.acct.workspace.scripts.forget_thread(thread_id);",
+        "self.acct.workspace.groups.forget_thread(thread_id);",
     ] {
         assert!(forget.contains(call), "{call}");
     }
-    let editor = between(forget, "if self.acct.workspace.script_editor_thread == thread_id {", "\n        }");
-    for call in ["self.acct.workspace.script_tab = 0;", "self.acct.workspace.script_editing_id = None;", "self.acct.workspace.script_code_draft.clear();", "self.acct.workspace.script_output.clear();"] {
-        assert!(editor.contains(call), "only the deleted conversation's editor is closed: {call}");
-    }
-    let outside = forget.replace(editor, "");
-    assert!(!outside.contains("script_code_draft"), "another conversation's unsaved script is kept");
     let picker = between(forget, "if self.acct.dialogs.remind_pick_msg.as_ref().is_some_and(|(tid, _, _)| tid == thread_id) {", "\n        }");
     assert!(picker.contains("self.acct.dialogs.remind_pick_msg = None;") && picker.contains("self.acct.dialogs.remind_custom_input.clear();"));
-    for call in ["self.acct.workspace.group_note_drafts.remove(thread_id);", "self.acct.workspace.group_note_edited_at.remove(thread_id);", "self.acct.workspace.group_watch_cache.remove(thread_id);"] {
-        assert!(forget.contains(call), "an unsaved group note cannot be flushed back: {call}");
-    }
     let ws_src = src("src/gui/workspace.rs");
-    let panel = between(&ws_src, "fn render_script_tab(", "let list_btn");
+    let panel = between(&ws_src, "fn render_script_tab(", "ui.horizontal(");
     assert!(
-        panel.contains("self.bind_script_panel(&tid);") && gui.contains("let next = self.acct.workspace.script_panels.switch(&from, shown, thread_id);"),
+        panel.contains("self.acct.workspace.scripts.show(thread_id);"),
         "another conversation's editor is never shown or run in this panel"
     );
-    assert_eq!(ws_src.matches("self.acct.workspace.script_editor_thread = tid.clone();").count(), 2, "both ways of opening the editor record its conversation");
     assert!(gui.contains("self.show_toast(format!(\"⏰ Đã lưu tới hạn ({}): {}\", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body"));
 
     let bridge = src("src/tg_bridge.rs");
     let inner = between(&bridge, "async fn run_bridge_loop_inner(", "let token = std::env::var");
     assert!(inner.contains("let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);"), "cache paths registered under the canonical data dir");
     let ws = src("src/gui/workspace.rs");
-    assert!(ws.contains("crate::thread_delete::confirm_text(del_scheduled)"));
+    assert!(ws.contains("RichText::new(asked.about())"));
     // P4d: the count is read on the store writer (`DeleteThreadConfirm`), still per conversation kind.
     let reads = src("src/store_reads.rs");
     assert!(reads.contains("crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)"));
     assert!(between(&ws, "ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {", "ThreadCtxAction::LeaveGroup").contains("StoreReadKind::DeleteThreadConfirm"));
-    assert!(ws.contains("is_group: del_is_group,"));
     let modals = src("src/gui/modals.rs");
     assert!(modals.contains("let shown = crate::saved_view::view(&item);"));
     assert!(modals.contains("if shown.can_jump"));

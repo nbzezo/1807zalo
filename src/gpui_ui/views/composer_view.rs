@@ -16,7 +16,7 @@ use gpui_component::{Selectable, Sizable};
 
 use super::composer::PastedBy;
 use super::stickers::StripKey;
-use super::workspace::{Workspace, WorkspaceEvent};
+use super::workspace::Workspace;
 use crate::app_core::attachments::{is_image_path, is_video_path, PickMode, MAX_PENDING_ATTACHMENTS};
 use crate::chat::LinkMetadata;
 use crate::gpui_ui::components::avatar::photo;
@@ -187,7 +187,8 @@ impl Workspace {
         let names = self.name_list(width, window, cx);
         let panel = self.sticker_panel(window, cx);
         let strip = self.sticker_strip(width, window, cx);
-        let covered = names.is_some() || strip.is_some() || self.stickers.model.open;
+        let (names, strip) = if self.planned.scheduling { (None, None) } else { (names, strip) };
+        let covered = self.planned.scheduling || names.is_some() || strip.is_some() || self.stickers.model.open;
         let link = self.composed_link().filter(|_| !covered);
         let link = link.map(|link| self.link_card(&link, width, window, cx));
         let float = |card: Div| deferred(card.absolute().bottom_full()).with_priority(FLOAT_PRIORITY);
@@ -201,6 +202,7 @@ impl Workspace {
             .children(self.reply_banner(window, cx))
             .children(self.edit_banner(window, cx))
             .children(self.voice_banner(window, cx))
+            .children(self.schedule_strip(cx))
             .child(
                 self.compose_frame(width, window, cx)
                     .relative()
@@ -569,7 +571,7 @@ impl Workspace {
         });
         let schedule = bar.tools.visible.contains(&ComposerTool::Schedule).then(|| {
             let tool = Tool::new("composer-schedule", "Hẹn giờ gửi tin nhắn & Nhắc hẹn", clock_icon(17.0));
-            tool.on_click(Self::missing(cx))
+            tool.on_click(Self::on_click(cx, |view, _, cx| view.toggle_schedule(cx)))
         });
         div()
             .flex()
@@ -605,7 +607,7 @@ impl Workspace {
             .gap(pt(SEND_GAP))
             .role_text(TextRole::Body)
             .strong()
-            .on_mouse_down(MouseButton::Right, cx.listener(|_, _, _, cx| cx.emit(WorkspaceEvent::Missing)))
+            .on_mouse_down(MouseButton::Right, cx.listener(|view, _, _, cx| view.open_schedule(cx)))
             .children(labelled.then(|| div().whitespace_nowrap().child(label)))
             .child(icon(lucide::SEND, SEND_ICON));
         if ready {
@@ -684,7 +686,8 @@ impl Workspace {
                     vec![("more-voice", name, lucide::MIC, Self::on_click(cx, |view, _, cx| view.voice_clicked(cx)))]
                 }
                 ComposerTool::Schedule => {
-                    vec![("more-schedule", "Hẹn giờ gửi tin nhắn", lucide::CLOCK, Self::missing(cx))]
+                    let open = Self::on_click(cx, |view, _, cx| view.open_schedule(cx));
+                    vec![("more-schedule", "Hẹn giờ gửi tin nhắn", lucide::CLOCK, open)]
                 }
             })
             .collect();

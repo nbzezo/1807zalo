@@ -33,6 +33,8 @@ const HITS_HEIGHT: f32 = 180.0;
 pub(super) struct ChatSearch {
     field: Entity<InputState>,
     open: bool,
+    /// Only messages with a star are shown.
+    starred: bool,
     /// Text the messages were last narrowed to.
     typed: SharedString,
     stored: InChatDbSearch,
@@ -50,6 +52,7 @@ impl ChatSearch {
         Self {
             field: cx.new(|cx| InputState::new(window, cx).placeholder(HINT)),
             open: false,
+            starred: false,
             typed: SharedString::default(),
             stored: InChatDbSearch::default(),
             hits_scroll: ScrollHandle::new(),
@@ -65,6 +68,15 @@ impl ChatSearch {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    pub fn starred_only(&self) -> bool {
+        self.starred
+    }
+
+    /// Changes whenever the loaded messages do.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Text the messages are narrowed to.
@@ -168,7 +180,8 @@ impl Workspace {
     /// Look into the stored messages once typing pauses.
     pub(super) fn search_stored(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.data.selected() else { return };
-        let key = SearchKey::filtering(&self.account.uin, &thread.id, &self.chat_search.query(cx), false);
+        let key =
+            SearchKey::filtering(&self.account.uin, &thread.id, &self.chat_search.query(cx), self.chat_search.starred);
         let search = &mut self.chat_search;
         let searching = key.is_some();
         let now = cx.background_executor().now().duration_since(search.epoch).as_secs_f64();
@@ -200,6 +213,28 @@ impl Workspace {
             });
         });
         show.detach();
+    }
+
+    /// Show only the messages with a star, or all again.
+    pub fn only_starred(&mut self, starred: bool, cx: &mut Context<Self>) {
+        self.chat_search.starred = starred;
+        self.chat.changed();
+        cx.notify();
+    }
+
+    /// Strip that says that only messages with a star are shown.
+    pub(super) fn starred_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let pal = palette(cx);
+        self.chat_search.starred.then(|| {
+            let all = FormButton::raised("starred-all", "Xem tất cả ✕").small().radius(8.0);
+            let all = all.on_click(cx.listener(|view, _, _, cx| view.only_starred(false, cx)));
+            let words = div().flex().items_center().gap(pt(4.0)).role_text(TextRole::Label).text_color(pal.warning);
+            let words = words.child(icon(lucide::STAR, type_scale::size(TextRole::Label)));
+            let words = words.child("Đang lọc tin nhắn đã đánh dấu sao");
+            let strip = div().flex().flex_none().items_center().justify_between().w_full().px(pt(13.0)).py(pt(7.5));
+            let strip = strip.mt(pt(STRIP_GAP)).bg(soft_tint(&pal, pal.warning)).border(pt(1.0));
+            strip.border_color(soft_stroke(&pal, pal.warning)).child(words).child(all)
+        })
     }
 
     /// Bar with the text to look for and the number of messages that match.

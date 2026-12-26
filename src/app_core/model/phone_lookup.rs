@@ -109,3 +109,21 @@ pub fn new_conversation(found: PhoneLookupResult, vanish: Option<VanishSetting>)
         ..Thread::default()
     }
 }
+
+/// Empty conversation with `person`. `vanish`: see [`stored_vanish`].
+pub fn new_chat(person: &crate::chat::SidebarMember, vanish: Option<VanishSetting>) -> Thread {
+    Thread {
+        id: person.id.clone(),
+        name: person.name.clone(),
+        preview: "Bắt đầu cuộc trò chuyện".to_owned(),
+        time: crate::ui::clock(),
+        avatar: person.avatar.clone(),
+        vanish,
+        ..Thread::default()
+    }
+}
+
+/// Told once the conversation with `name` is open.
+pub fn chat_opened(name: &str) -> String {
+    format!("Đã mở cuộc trò chuyện với {name}")
+}

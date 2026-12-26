@@ -353,7 +353,7 @@ fn gui_wires_the_filter_into_every_batch_and_absorbs_results() {
     let place = |text: &str| drain.find(text).unwrap_or_else(|| panic!("missing {text}"));
     assert!(place("arrivals::admit(event,") < place("                self.admit_batch(batch);"));
     assert!(place("                self.admit_batch(batch);") < place("self.handle_gui_event(ctx, event, delivery)"));
-    assert!(gui.contains("let mut threads = threads;\n                self.drop_deleted(&mut threads);"), "phone sync results are filtered");
+    assert!(gui.contains("let mut threads = threads;\n                self.admit_batch(&mut threads);"), "phone sync results are filtered");
     assert!(gui.contains("GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {\n                self.absorb_tombstone(&tombstone);"));
     assert!(gui.contains("GuiEvent::LocalThreadDeleted { origin, op_id, result, tombstone } => {\n                self.absorb_tombstone(&tombstone);"));
     assert!(gui.contains("self.delete_marks.forget();"), "a backup restore reloads the marks");

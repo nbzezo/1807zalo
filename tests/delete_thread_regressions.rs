@@ -325,86 +325,47 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
             && delete.contains("write_thread_list(uin, &list)\n        })?;"),
         "the list is rewritten before the delete commits"
     );
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("crate::thread_delete::order_with_pending(&ids, &pending)"), "a new delete records the order including pending ones");
+    let model = src("src/app_core/model/removal.rs");
+    assert!(model.contains("let order_before = self.order(&screen.data.threads);"), "a new delete records the order including pending ones");
+    assert!(model.contains("recorder.cancel();"), "a recording for the deleted conversation is dropped");
     assert!(!body.contains("let _ =") && !rows.contains("let _ =") && !then.contains("let _ ="), "no ignored delete step");
     for table in ["messages", "threads", "group_notes", "group_watch"] {
         assert!(rows.contains(&format!("DELETE FROM {table} WHERE thread_id = ?1")), "scope kept: {table}");
     }
 }
 
+/// What the taking out and putting back do is tested in `tests/removal.rs`.
 #[test]
 fn gui_deletes_locally_first_and_never_by_stale_index() {
     let ws = src("src/gui/workspace.rs");
-    let confirm = between(&ws, "egui::Window::new(\"Xác nhận xoá hội thoại\")", "if close_confirm");
-    assert!(confirm.contains("crate::thread_delete::confirm_text(del_scheduled)"), "the confirmation starts with CONFIRM_TEXT");
-    assert!(!confirm.contains("tin nhắn cục bộ"), "old wording gone");
-    let confirmed = between(confirm, "if confirmed_delete {", "\n            }\n");
-    assert!(!confirmed.contains("del_idx"), "no fallback to a stale index");
-    assert!(confirmed.contains("self.take_thread_for_delete(\n                    &del_tid,"));
-    assert!(confirmed.contains("WorkerCmd::DeleteThreadLocal("));
-    assert!(!confirmed.contains("WorkerCmd::DeleteThread {"), "the server is asked only after the local delete");
-    assert!(!confirmed.contains("std::thread::spawn"), "the delete goes through the persistence queue");
-    assert!(!confirmed.contains("show_toast("), "no success toast before the result");
+    let confirm = between(&ws, "egui::Window::new(removal::DELETE_TITLE)", "if close_confirm");
+    assert!(confirm.contains("asked.about()"), "the confirmation counts the scheduled messages");
+    assert!(confirm.contains("if confirmed_delete {\n                self.delete_thread(&asked);\n            }"));
 
-    let gui = src("src/gui.rs");
-    let take = between(&gui, "fn take_thread_for_delete(", "\n    }\n");
-    assert!(take.contains("crate::thread_delete::plan_removal("), "removal by id only");
+    let removal = src("src/gui/removal.rs");
+    let delete = between(&removal, "pub(super) fn delete_thread(", "\n    }\n");
+    assert!(delete.contains("WorkerCmd::DeleteThreadLocal("));
+    assert!(!delete.contains("WorkerCmd::DeleteThread {"), "the server is asked only after the local delete");
+    assert!(!delete.contains("std::thread::spawn"), "the delete goes through the persistence queue");
+    assert!(!delete.contains("show_toast("), "no success toast before the result");
+    let restore = between(&removal, "fn restore_deleted_thread(", "\n    }\n");
+    assert!(restore.contains("self.persist_threads_async();"), "the thread-list file is corrected after a rollback");
+    let ended = between(&removal, "pub(super) fn finish_delete(", "\n    }\n");
+    let failure = between(ended, "DeleteEnd::Failed { held, why }", "\n            }");
+    assert!(failure.contains("self.restore_deleted_thread(*held);") && failure.contains("self.show_error_toast(why, None);"));
+    let done = between(ended, "DeleteEnd::Done {", "DeleteEnd::Failed");
     assert!(
-        take.contains(".filter_map(|&i| self.acct.thread_data.threads.get(i).map(|t| t.id.clone()))") && take.contains("&visible,"),
-        "the neighbour comes from the visible sidebar order"
+        done.contains("tx.send(*command).is_ok()") && done.contains("show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT"),
+        "a request that was never sent is not reported as success"
     );
-    for moved in [
-        ".editing_message\n                .take()",
-        "std::mem::take(&mut self.acct.composer.input_message)",
-        "self.acct.composer.replying_to.take()",
-        "std::mem::take(&mut self.acct.composer.pending_attachments)",
-        "self.acct.drafts.draft_map.remove(thread_id)",
-        "recorder.cancel();",
-    ] {
-        assert!(take.contains(moved), "deleting the open conversation moves out {moved}");
-    }
-    let restore = between(&gui, "fn restore_deleted_thread(", "\n    }\n");
-    assert!(restore.contains("crate::thread_delete::restore_position(&ids, &before, &tid, pos)"));
-    assert!(restore.contains("let open = self.selected_thread_id();"), "restoring keeps the open conversation by id");
-    assert!(
-        restore.contains("if let Some(existing) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {\n            crate::thread_delete::fold_incoming(existing, thread);"),
-        "no duplicate on restore"
-    );
-    assert!(restore.contains("self.acct.drafts.draft_map.insert(tid.clone(), text)"), "unsent text comes back");
-    assert!(restore.contains("self.acct.composer.pending_attachments = attachments"), "files come back when reopened");
+
     // P8: only the account reset drops pending deletes, by resetting the dialogs group.
-    assert_eq!(gui.matches("pending_thread_deletes.clear()").count(), 0, "nothing else drops pending deletes");
+    let gui = src("src/gui.rs");
     let reset = between(&gui, "pub(super) fn reset_account_scoped_state(", "\n    }\n");
     assert!(reset.contains("self.acct.dialogs = account_state::OpenDialogsState::default();"));
-    let state = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/account_state.rs")).expect("account_state.rs");
-    let dialogs = between(&state, "pub(crate) struct OpenDialogsState {", "\n}");
-    assert!(dialogs.contains(" pending_thread_deletes:"));
-    let lock = between(&gui, "fn lock_now(", "\n    }\n");
-    assert!(!lock.contains("pending_thread_deletes"), "locking the app keeps in-flight deletes");
-    assert!(restore.contains("if user_stayed && composer_untouched {"), "files come back only to an untouched composer");
-    assert!(
-        restore.contains("let as_opened = self.acct.composer.input_message == replacement_composer.0")
-            && restore.contains("let composer_untouched = (as_opened || emptied)"),
-        "a draft the replacement opened with is not mistaken for a user edit"
-    );
-    assert!(
-        restore.contains("let user_stayed = open.is_empty() || replacement.as_deref() == Some(open.as_str());"),
-        "a list emptied by overlapping deletes reopens the restored conversation with its composer"
-    );
-    assert!(restore.contains("self.persist_threads_async();"), "the thread-list file is corrected after a rollback");
-    let handler = between(&gui, "GuiEvent::LocalThreadDeleted {", "GuiEvent::ThreadServerDeleteFailed");
-    assert!(handler.contains("crate::thread_delete::after_local("));
-    let server = handler.find("WorkerCmd::DeleteThread {").expect("server delete after local success");
-    let ok_arm = handler.find("AfterLocal::DeleteOnServer").expect("success arm");
-    assert!(ok_arm < server);
-    let failure = between(handler, "AfterLocal::RestoreAndReport(text) => {", "\n                        }");
-    assert!(failure.contains("self.restore_deleted_thread(pending);"), "a failed local delete puts the conversation back");
-    assert!(failure.contains("self.show_error_toast(text, None);"), "and shows the local error");
-    assert!(!failure.contains("WorkerCmd::DeleteThread"), "and never asks the server");
-    let ok_branch = between(handler, "AfterLocal::DeleteOnServer", "AfterLocal::RestoreAndReport(");
-    assert!(ok_branch.contains("if sent {") && ok_branch.contains("show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT"), "a request that was never sent is not reported as success");
-    assert!(ok_branch.contains("op_id,"), "the server phase keeps the operation id");
+    let dialogs = src("src/gui/account_state.rs");
+    assert!(between(&dialogs, "pub(crate) struct OpenDialogsState {", "\n}").contains(" removals: Removals,"));
+    assert!(!between(&gui, "fn lock_now(", "\n    }\n").contains("removals"), "locking the app keeps in-flight deletes");
     let server_failed = between(&gui, "GuiEvent::ThreadServerDeleteFailed { .. } => {", "\n            }");
     assert!(server_failed.contains("show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT"), "the server-failure event shows the warning");
     for event in ["LocalThreadDeleted", "ThreadServerDeleteFailed"] {
@@ -414,7 +375,7 @@ fn gui_deletes_locally_first_and_never_by_stale_index() {
         );
     }
     let hold = between(&gui, "fn admit_batch(", "\n    }\n");
-    assert!(hold.contains("arrivals::hold_deleting(batch,"), "incoming copies of a deleting conversation are held");
+    assert!(hold.contains("self.acct.dialogs.removals.hold(batch);"), "incoming copies of a deleting conversation are held");
 }
 
 #[test]

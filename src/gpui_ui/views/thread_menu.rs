@@ -7,6 +7,7 @@ use super::incoming::Changed;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
 use crate::app_core::model::inbox::{is_hidden, is_hidden_locked, is_pinned};
+use crate::app_core::model::labels::TITLE;
 use crate::app_core::model::thread_actions::{hide_thread, mute_thread, open_after_hiding, pin_thread};
 use crate::app_core::worker::WorkerCmd;
 use crate::gpui_ui::components::context_menu::{context_menu, MenuRow, SubMenu};
@@ -51,9 +52,6 @@ impl Workspace {
         let now = unix_now();
         let hidden = is_hidden(settings, id, thread.presentation.hidden);
         let unread = self.data.unread_counts.get(id).is_some_and(|count| *count > 0);
-        // The rest comes with its dialogs.
-        let missing = |item: MenuItem| pick(item, Box::new(|_, _, cx| cx.emit(WorkspaceEvent::Missing)));
-        let action = |key: &'static str, glyph, text: &'static str| missing(MenuItem::context(key, text).icon(glyph));
         let line = || MenuRow::from(menu_divider(cx));
 
         let pinned = is_pinned(thread, &settings.pinned_threads);
@@ -73,21 +71,28 @@ impl Workspace {
 
         let own = self.labels_of(id);
         let catalog = self.labels.as_ref().map_or(&[][..], |labels| labels.catalog.as_slice());
+        let set_label = |picked: Option<i64>| -> Run {
+            let of = id.to_owned();
+            Box::new(move |view, _, cx| view.set_label(&of, picked, cx))
+        };
         let mut labels: Vec<AnyElement> = catalog
             .iter()
             .map(|label| {
                 let checked = own.iter().any(|own| own.id == label.id);
                 let key = ("menu-label", label.id as u64);
-                missing(MenuItem::context_dot(key, label.name.clone(), solid(label.color), checked)).into_any_element()
+                let item = MenuItem::context_dot(key, label.name.clone(), solid(label.color), checked);
+                pick(item, set_label(Some(label.id))).into_any_element()
             })
             .collect();
         if !own.is_empty() {
             labels.push(menu_divider(cx).into_any_element());
-            labels.push(action("label-none", lucide::X, "Bỏ phân loại").into_any_element());
+            let none = MenuItem::context("label-none", "Bỏ phân loại").icon(lucide::X);
+            labels.push(pick(none, set_label(None)).into_any_element());
         }
         labels.push(menu_divider(cx).into_any_element());
-        for (key, text) in [("label-add", "+ Thêm phân loại"), ("label-manage", "Quản lý phân loại")] {
-            labels.push(missing(MenuItem::context_button(key, text)).into_any_element());
+        for (key, text, create) in [("label-add", "+ Thêm phân loại", true), ("label-manage", TITLE, false)] {
+            let open: Run = Box::new(move |_, _, cx| cx.emit(WorkspaceEvent::ManageLabels { create }));
+            labels.push(pick(MenuItem::context_button(key, text), open).into_any_element());
         }
         rows.push(MenuRow::Nested(SubMenu {
             glyph: lucide::SLIDERS,
@@ -138,18 +143,23 @@ impl Workspace {
         }
         let hide = if hidden { "Bỏ ẩn trò chuyện" } else { "Ẩn trò chuyện" };
         rows.push(does("hide", lucide::LOCK, hide, Self::toggle_hidden).into());
-        rows.push(action("schedule", lucide::CLOCK, "Hẹn giờ gửi tin nhắn / Nhắc hẹn").into());
+        let schedule = |view: &mut Workspace, id: &str, cx: &mut Context<Workspace>| {
+            if view.open_by_id(id, cx) {
+                view.open_schedule(cx);
+            }
+        };
+        rows.push(does("schedule", lucide::CLOCK, "Hẹn giờ gửi tin nhắn / Nhắc hẹn", schedule).into());
         rows.push(line());
-        rows.push(action("delete", lucide::TRASH_2, "Xóa hội thoại").danger().into());
+        rows.push(does("delete", lucide::TRASH_2, "Xóa hội thoại", Self::ask_to_delete).danger().into());
         if thread.is_group {
-            rows.push(action("leave", lucide::LOG_OUT, "Rời nhóm").danger().into());
+            rows.push(does("leave", lucide::LOG_OUT, "Rời nhóm", Self::ask_to_leave).danger().into());
         }
         rows.push(line());
-        rows.push(action("report", lucide::BAN, "Báo xấu").into());
+        rows.push(does("report", lucide::BAN, "Báo xấu", Self::report).into());
         rows
     }
 
-    fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(thread) = self.thread(id) else { return };
         let is_group = thread.is_group;
         let pin = !is_pinned(thread, &self.settings.read(cx).pinned_threads);
@@ -181,19 +191,33 @@ impl Workspace {
 
     /// Turn notices of a conversation off for the named time, or on again.
     fn mute(&mut self, id: &str, time: Option<(&str, i64)>, cx: &mut Context<Self>) {
-        let Some(is_group) = self.thread(id).map(|thread| thread.is_group) else { return };
-        let secs = time.map(|(_, secs)| secs);
-        let duration_sec = self
-            .change_settings(cx, |settings, threads| mute_thread(settings, threads, (id, is_group), secs, unix_now()));
-        cx.emit(WorkspaceEvent::Told(match time {
+        let told = match time {
             Some((name, _)) => format!("🔕 Đã tắt thông báo ({name})"),
             None => "Đã mở lại thông báo hội thoại".to_owned(),
-        }));
+        };
+        self.set_mute(id, time.map(|(_, secs)| secs), told, cx);
+    }
+
+    /// Mute a conversation without end, or no longer.
+    pub(super) fn turn_mute(&mut self, id: &str, mute: bool, cx: &mut Context<Self>) {
+        let told = if mute {
+            "🔕 Đã tắt thông báo hội thoại"
+        } else {
+            "🔔 Đã bật lại thông báo hội thoại"
+        };
+        self.set_mute(id, mute.then_some(-1), told.to_owned(), cx);
+    }
+
+    fn set_mute(&mut self, id: &str, secs: Option<i64>, told: String, cx: &mut Context<Self>) {
+        let Some(is_group) = self.thread(id).map(|thread| thread.is_group) else { return };
+        let duration_sec = self
+            .change_settings(cx, |settings, threads| mute_thread(settings, threads, (id, is_group), secs, unix_now()));
+        cx.emit(WorkspaceEvent::Told(told));
         let (origin, thread_id, mute) = (self.stamp(), id.to_owned(), secs.is_some());
         self.changed_by_menu(id, WorkerCmd::MuteThread { origin, thread_id, is_group, duration_sec, mute }, cx);
     }
 
-    fn toggle_hidden(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_hidden(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(marked) = self.thread(id).map(|thread| thread.presentation.hidden) else { return };
         let settings = self.settings.read(cx);
         if is_hidden_locked(settings, &self.unlocked, id, marked) {
