@@ -277,8 +277,8 @@ impl Workspace {
         }
         let nonce = self.tasks.data.detail.nonce;
         let loaded = self.data.threads.iter().map(|thread| (thread.id.clone(), thread.name.clone())).collect();
-        let account = self.account.uin.clone();
-        let chooser = cx.new(|cx| FileChooserView::new(true, account, nonce, loaded, window, cx));
+        let (account, locked) = (self.account.uin.clone(), self.locked_threads(cx));
+        let chooser = cx.new(|cx| FileChooserView::new(true, account, nonce, (loaded, locked), window, cx));
         let told = cx.subscribe_in(&chooser, window, |view, chooser, event: &ChooserEvent, _, cx| match event {
             ChooserEvent::Closed => {
                 view.tasks.chooser = None;

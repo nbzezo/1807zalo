@@ -594,7 +594,7 @@ fn catalog(chooser: &mut FileChooser) {
 #[test]
 fn the_file_chooser_searches_again_at_every_letter() {
     let mut chooser = FileChooser::new(false, ME, 3);
-    chooser.started(HistoryJob::Catalog { loaded: Vec::new() }, true);
+    chooser.started(HistoryJob::Catalog { loaded: Vec::new(), locked: Default::default() }, true);
     assert!(chooser.loading && chooser.retry().is_none());
     catalog(&mut chooser);
     chooser.thread_query = "khach".into();
@@ -608,7 +608,7 @@ fn the_file_chooser_searches_again_at_every_letter() {
     assert!(!chooser.loading);
     chooser.started(job, false);
     assert!(chooser.retry().is_some() && !chooser.error.is_empty());
-    chooser.started(HistoryJob::Catalog { loaded: Vec::new() }, true);
+    chooser.started(HistoryJob::Catalog { loaded: Vec::new(), locked: Default::default() }, true);
     chooser.interrupt("dừng");
     assert_eq!((chooser.loading, chooser.error.as_str()), (false, "dừng"));
     chooser.error.clear();

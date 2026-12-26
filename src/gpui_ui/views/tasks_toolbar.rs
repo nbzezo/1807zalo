@@ -9,6 +9,7 @@ use super::tasks_fields::TaskField;
 use super::tasks_page::{caption, card_line, now_ms};
 use super::workspace::Workspace;
 use crate::app_core::model::task_view::PageView;
+use crate::chat::Thread;
 use crate::gpui_ui::components::button::TextButton;
 use crate::gpui_ui::components::chip::Chip;
 use crate::gpui_ui::components::field::TextField;
@@ -245,7 +246,9 @@ impl Workspace {
                 }))
                 .into_any_element()
         };
-        let found = self.data.threads.iter().filter(|thread| query.matches(&thread.name)).take(THREADS_SHOWN);
+        let locked = self.locked_threads(cx);
+        let shown = |thread: &&Thread| !locked.contains(&thread.id) && query.matches(&thread.name);
+        let found = self.data.threads.iter().filter(shown).take(THREADS_SHOWN);
         let rows: Vec<AnyElement> = std::iter::once(row(0, "Mọi hội thoại".to_owned(), None))
             .chain(found.enumerate().map(|(at, thread)| row(at + 1, thread.name.clone(), Some(thread.id.clone()))))
             .collect();

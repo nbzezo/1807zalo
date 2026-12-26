@@ -87,7 +87,8 @@ pub(super) fn swatches(
             let ring = div().absolute().inset(pt(if on { -0.5 } else { 0.0 })).rounded(pt(12.5));
             let ring = ring.border(pt(if on { 2.0 } else { 1.0 }));
             let ring = ring.border_color(if on { pal.primary } else { transparent() });
-            let ring = ring.group_hover("swatch", move |ring| if on { ring } else { ring.border_color(pal.text_muted) });
+            let ring =
+                ring.group_hover("swatch", move |ring| if on { ring } else { ring.border_color(pal.text_muted) });
             let disc = div().size(pt(18.0)).rounded(pt(9.0)).bg(paper_or_surface(cx, color));
             Press::new(SharedString::from(format!("{id}-{color:?}")), color.name())
                 .toggle(Role::RadioButton, on)
@@ -143,7 +144,10 @@ impl Workspace {
         let view = board.narrow.view;
         let name = |part: &str| SharedString::from(format!("note-{part}-{id}"));
 
-        let focus = window.use_keyed_state((gpui::ElementId::from(name("card")), "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let focus = window
+            .use_keyed_state((gpui::ElementId::from(name("card")), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         let has_focus = focus.contains_focused(window, cx);
         let group = name("group");
 
@@ -193,7 +197,8 @@ impl Workspace {
         };
         let is_dragged = self.notes.dragging == Some(id) && cx.has_active_drag();
         let on_key = cx.listener(move |view, event: &KeyDownEvent, _, cx| view.card_key(Some(id), event, cx));
-        let step = |step| cx.listener(move |view, (): &(), _, cx| view.card_asked(Some(id), CardAction::Move(step), cx));
+        let step =
+            |step| cx.listener(move |view, (): &(), _, cx| view.card_asked(Some(id), CardAction::Move(step), cx));
         let (up, down) = (step(KeyStep::Up), step(KeyStep::Down));
         let card = Press::new(name("card"), hint)
             .radius(12.0)
@@ -304,8 +309,7 @@ impl Workspace {
         };
         let trash = tool("trash", lucide::TRASH_2, "Chuyển vào thùng rác (Delete)", CardAction::Trash);
         let archive = tool("archive", lucide::ARCHIVE, "Lưu trữ (E)", CardAction::Archive);
-        let (glyph, hint) =
-            if note.pinned { (lucide::PIN_OFF, "Bỏ ghim (P)") } else { (lucide::PIN, "Ghim (P)") };
+        let (glyph, hint) = if note.pinned { (lucide::PIN_OFF, "Bỏ ghim (P)") } else { (lucide::PIN, "Ghim (P)") };
         let pin = tool("pin", glyph, hint, CardAction::Pin);
         let (view, color) = (cx.entity(), note.color);
         let trigger = PaletteTool { id: name("palette"), ink: ink.soft, open: false };
@@ -323,12 +327,21 @@ impl Workspace {
             vec![discs.into_any_element()]
         });
         let edited = edited_caption(note.updated_at_ms, chrono::Local::now()).unwrap_or_default();
-        let edited = div().relative().top(pt(-EDITED_RISE)).flex_1().min_w_0().truncate().role_text(TextRole::Caption).text_color(ink.faint).child(edited);
+        let edited = div()
+            .relative()
+            .top(pt(-EDITED_RISE))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .role_text(TextRole::Caption)
+            .text_color(ink.faint)
+            .child(edited);
         let open = window.use_keyed_state((gpui::ElementId::from(name("colors")), "open"), cx, |_, _| false);
         let shown = shown || *open.read(cx);
         let colors = colors.on_open_change(move |now, _, cx| open.update(cx, |open, _| *open = *now));
         let tools = div().flex().flex_none().gap(pt(2.0)).child(colors).child(pin).child(archive).child(trash);
-        let tools = tools.when(!shown, |tools| tools.opacity(0.0).group_hover(group.clone(), |tools| tools.opacity(1.0)));
+        let tools =
+            tools.when(!shown, |tools| tools.opacity(0.0).group_hover(group.clone(), |tools| tools.opacity(1.0)));
         div().flex().items_center().w_full().h(pt(TOOL)).gap(pt(2.0)).child(edited).child(tools)
     }
 
@@ -351,10 +364,9 @@ impl Workspace {
         let deleted = deleted_text(note)
             .map(|text| div().relative().top(pt(-5.0)).role_text(TextRole::Caption).text_color(ink.faint).child(text));
         let restore = Button::secondary(name("restore"), "Khôi phục").on_click(act(CardAction::Restore));
-        row.children(deleted).child(restore).child(DeleteForever {
-            id: name("delete"),
-            on_click: Rc::new(act(CardAction::Delete)),
-        })
+        row.children(deleted)
+            .child(restore)
+            .child(DeleteForever { id: name("delete"), on_click: Rc::new(act(CardAction::Delete)) })
     }
 }
 

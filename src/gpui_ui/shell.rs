@@ -608,7 +608,8 @@ impl Shell {
     ) -> bool {
         let Some(notes) = &mut self.notes else { return true };
         notes.settle_saves();
-        let first = [(notes.import_recovery.has_pending(), MESSAGE_FIRST), (notes.editor.picking.is_some(), FILES_FIRST)];
+        let first =
+            [(notes.import_recovery.has_pending(), MESSAGE_FIRST), (notes.editor.picking.is_some(), FILES_FIRST)];
         if let Some((_, text)) = first.into_iter().find(|(holds, _)| *holds) {
             self.toast(text, ToastKind::Info, cx);
             return false;
@@ -1997,11 +1998,7 @@ impl Shell {
     }
 
     /// A key of the Tasks page; any other page lets it through.
-    fn task_action(
-        &self,
-        cx: &mut Context<Self>,
-        act: impl FnOnce(&mut Workspace, &mut Context<Workspace>) -> bool,
-    ) {
+    fn task_action(&self, cx: &mut Context<Self>, act: impl FnOnce(&mut Workspace, &mut Context<Workspace>) -> bool) {
         let mut taken = false;
         if self.overlays.is_empty() {
             self.on_workspace(cx, |workspace, cx| taken = act(workspace, cx));
@@ -2286,7 +2283,8 @@ impl Render for Shell {
                 })
             }))
             .on_action(cx.listener(|shell, _: &NewOnPage, window, cx| {
-                shell.on_page_keys(window, cx, |page, window, cx| page.new_on_page(window, cx) || page.new_task_key(cx));
+                shell
+                    .on_page_keys(window, cx, |page, window, cx| page.new_on_page(window, cx) || page.new_task_key(cx));
             }))
             .on_action(cx.listener(|shell, _: &FindOnPage, window, cx| {
                 shell.on_page_keys(window, cx, |page, _, cx| page.find_on_page(cx));

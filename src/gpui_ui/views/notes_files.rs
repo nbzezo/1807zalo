@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, AppContext, ClickEvent, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    div, AnyElement, AppContext, ClickEvent, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::FocusTrapElement;
 
@@ -34,9 +34,9 @@ use crate::gpui_ui::pictures;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, popup_shadow, pt, view_size};
+use crate::note_draft::NoteDraft;
 use crate::note_history::HistoryJob;
 use crate::note_image::MAX_PREVIEWS;
-use crate::note_draft::NoteDraft;
 use crate::note_jobs::{self, NoteJob};
 use crate::personal_notes::{NoteAttachment, PersonalNote};
 use crate::store::db_path_for_account;
@@ -113,9 +113,9 @@ impl Workspace {
             }
             GuiEvent::NoteFileResolved { task: false, permit, account, nonce, relative, result } => {
                 let path = editor.file_came(&viewer, &account, nonce, &relative, result);
-                if path.is_some_and(|path| {
-                    !permit.is_cancelled() && open_external_url(&path.to_string_lossy()).is_err()
-                }) {
+                if path
+                    .is_some_and(|path| !permit.is_cancelled() && open_external_url(&path.to_string_lossy()).is_err())
+                {
                     editor.file_error = "Chưa mở được bản sao tệp. Hãy thử lại.".into();
                 }
             }
@@ -169,7 +169,14 @@ impl Workspace {
     ) -> bool {
         let editor = &mut self.notes.data.editor;
         let (account, nonce) = (self.account.uin.clone(), editor.nonce);
-        let ask = WorkerCmd::PickNoteAttachments { task: false, account: account.clone(), nonce, mode, paths, clipboard_image };
+        let ask = WorkerCmd::PickNoteAttachments {
+            task: false,
+            account: account.clone(),
+            nonce,
+            mode,
+            paths,
+            clipboard_image,
+        };
         let sent = ask_worker(ask);
         if sent {
             editor.picking = Some((account, nonce));
@@ -199,7 +206,8 @@ impl Workspace {
             return;
         }
         let paths = paths.or_else(|| Some(Vec::new()));
-        if self.ask_for_files(PickMode::Files, paths, clipboard_image, "Chưa thêm được tệp vào ghi chú. Hãy thử lại.") {
+        if self.ask_for_files(PickMode::Files, paths, clipboard_image, "Chưa thêm được tệp vào ghi chú. Hãy thử lại.")
+        {
             self.notes.data.editor.images_into_text = Some(self.notes.data.editor.nonce);
         }
         cx.notify();
@@ -279,13 +287,7 @@ impl Workspace {
         true
     }
 
-    fn view_note_picture(
-        &mut self,
-        title: String,
-        place: String,
-        picture: image::RgbaImage,
-        cx: &mut Context<Self>,
-    ) {
+    fn view_note_picture(&mut self, title: String, place: String, picture: image::RgbaImage, cx: &mut Context<Self>) {
         let relative = self.notes.data.editor.image_current.clone().unwrap_or_default();
         let key = format!("note-view-{}-{}-{relative}", self.account.uin, self.notes.data.editor.nonce);
         pictures::loaded(key.clone(), picture, cx);
@@ -347,7 +349,8 @@ impl Workspace {
             let tile = match file {
                 NoteAttachment::Conversation { source } => {
                     let (name, source) = (source.display_name.clone(), source.clone());
-                    let open = cx.listener(move |view, _: &ClickEvent, _, cx| view.open_note_source(source.clone(), cx));
+                    let open =
+                        cx.listener(move |view, _: &ClickEvent, _, cx| view.open_note_source(source.clone(), cx));
                     let detail = "Tệp trong hội thoại · Mở";
                     FileTile::new(("note-file", index), file_kind(&name, false), name, detail, open)
                 }
@@ -390,16 +393,17 @@ impl Workspace {
         }
     }
 
-    fn note_history_catalog(&self) -> HistoryJob {
+    fn note_history_catalog(&self, cx: &gpui::App) -> HistoryJob {
         let threads = self.data.threads.iter();
-        HistoryJob::Catalog { loaded: threads.map(|thread| (thread.id.clone(), thread.name.clone())).collect() }
+        let loaded = threads.map(|thread| (thread.id.clone(), thread.name.clone())).collect();
+        HistoryJob::Catalog { loaded, locked: self.locked_threads(cx) }
     }
 
     /// "Tệp trong hội thoại…".
     pub(super) fn choose_conversation_file(&mut self, cx: &mut Context<Self>) {
         let chooser = FileChooser::new(false, &self.account.uin, self.notes.data.editor.nonce);
         self.notes.data.chooser = Some(chooser);
-        self.read_note_history(Some(self.note_history_catalog()), cx);
+        self.read_note_history(Some(self.note_history_catalog(cx)), cx);
     }
 
     /// Have the worker look into the stored history.
@@ -475,7 +479,7 @@ impl Workspace {
             move |event: &ClickEvent, window: &mut Window, cx: &mut gpui::App| close(event, window, cx)
         };
         let again = cx.listener(|view, _, _, cx| {
-            let catalog = view.note_history_catalog();
+            let catalog = view.note_history_catalog(cx);
             view.change_chooser(|chooser| chooser.reload(catalog), cx);
         });
         let title = div().flex_1().role_text(TextRole::Title).strong().child("Chọn tệp hội thoại");
@@ -505,13 +509,16 @@ impl Workspace {
         } else {
             "Tìm trong lịch sử lưu trên máy, không tải từ máy chủ. Thiếu tệp thì đồng bộ rồi tải lại."
         };
-        let told = div().flex_1().min_w_0().truncate().role_text(TextRole::Caption).text_color(pal.text_muted).child(told);
+        let told =
+            div().flex_1().min_w_0().truncate().role_text(TextRole::Caption).text_color(pal.text_muted).child(told);
         let attach = cx.listener(|view, _, _, cx| {
             let chooser = view.notes.data.chooser.as_ref();
             let job = chooser.and_then(|chooser| chooser.attach(chooser.selected?));
             view.read_note_history(job, cx);
         });
-        let attach = Button::primary("chooser-attach", "Đính kèm").enabled(picked.is_some() && !chooser.loading).on_click(attach);
+        let attach = Button::primary("chooser-attach", "Đính kèm")
+            .enabled(picked.is_some() && !chooser.loading)
+            .on_click(attach);
         let footer = div().flex().flex_none().items_center().gap(pt(8.0)).child(told);
         let footer = footer.child(Button::secondary("chooser-cancel", "Hủy").on_click(close())).child(attach);
         let card = div()
@@ -576,7 +583,17 @@ impl Workspace {
             })
             .collect();
         let list = self.chooser_list("chooser-threads", 0, rows, window, cx);
-        div().flex().flex_col().flex_none().w(pt(width)).h_full().gap(pt(8.0)).child(search).children(none).children(pager).child(list)
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(pt(width))
+            .h_full()
+            .gap(pt(8.0))
+            .child(search)
+            .children(none)
+            .children(pager)
+            .child(list)
     }
 
     fn chooser_files(&self, chooser: &FileChooser, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -659,7 +676,8 @@ impl ChooserRow {
         cx: &mut gpui::App,
     ) -> AnyElement {
         let pal = palette(cx);
-        let line = |role, ink: Hsla, text: String| div().truncate().role_text(role).text_color(ink).child(written(text));
+        let line =
+            |role, ink: Hsla, text: String| div().truncate().role_text(role).text_color(ink).child(written(text));
         let height = if self.file.is_some() { 46.0 } else { 36.0 };
         let fill = if on { pal.bg_selected } else { pal.bg_elevated };
         let (mark, detail) = match self.file {

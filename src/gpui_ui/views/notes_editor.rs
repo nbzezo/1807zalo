@@ -5,22 +5,20 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    div, AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::{Input, InputState, Paste};
 
+use super::note_blocks::{NoteBlocks, NoteBlocksEvent};
 use super::notes_card::swatches;
 use super::notes_fields::Field;
 use super::notes_page::{delete_words, now_ms};
-use super::note_blocks::{NoteBlocks, NoteBlocksEvent};
-use crate::note_blocks::NoteBlock;
 use super::notes_text::note_paper;
 use super::source_card::source_card;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::attachments::PickMode;
 use crate::app_core::model::labels::LabelChange;
-use crate::task_editor::TaskEditor;
 use crate::app_core::model::note_editor::{label_named, task_from, EditorAsk};
 use crate::gpui_ui::components::button::{Button, IconButton, TextButton};
 use crate::gpui_ui::components::check_box::check_box;
@@ -39,8 +37,12 @@ use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, solid};
 use crate::labels::DEFAULT_LABELS;
+use crate::note_blocks::NoteBlock;
 use crate::note_draft::NoteDraft;
-use crate::personal_notes::{page_icon, with_page_icon, MessageSource, NoteColor, NoteRepeat, PersonalNote, PAGE_ICONS};
+use crate::personal_notes::{
+    page_icon, with_page_icon, MessageSource, NoteColor, NoteRepeat, PersonalNote, PAGE_ICONS,
+};
+use crate::task_editor::TaskEditor;
 use crate::ui_core::detail_pane::{PanePlace, PaneSize, DOCK_WIDTH};
 use crate::ui_core::hover_bar::Area;
 use crate::ui_core::navigation::Page;
@@ -131,7 +133,10 @@ impl gpui::RenderOnce for PageIcon {
 fn working(id: &'static str, text: &'static str, cx: &App) -> AnyElement {
     let pal = palette(cx);
     let line = div().flex().flex_none().items_center().gap(pt(8.0)).role_text(TextRole::Label);
-    line.text_color(pal.text_secondary).child(spinner(id, SMALL_SPINNER, pal.text_secondary)).child(text).into_any_element()
+    line.text_color(pal.text_secondary)
+        .child(spinner(id, SMALL_SPINNER, pal.text_secondary))
+        .child(text)
+        .into_any_element()
 }
 
 /// Covers the whole window of the app, over its title bar too.
@@ -322,9 +327,16 @@ impl Workspace {
             self.note_body(&draft, content_width(place, SIZE), window, cx)
         };
         let close = cx.listener(|view, _, _, cx| view.close_note(cx));
-        let pane = DetailPane::new("note-pane", &self.notes.pane, (lucide::STICKY_NOTE, title), (place, page, SIZE), body, close)
-            .tint(tint)
-            .action(action);
+        let pane = DetailPane::new(
+            "note-pane",
+            &self.notes.pane,
+            (lucide::STICKY_NOTE, title),
+            (place, page, SIZE),
+            body,
+            close,
+        )
+        .tint(tint)
+        .action(action);
         PaneLayer { in_row: place == PanePlace::Column, view: Some(pane.into_any_element()) }
     }
 
@@ -335,9 +347,16 @@ impl Workspace {
         let status = div().role_text(TextRole::Caption);
         let status = status.text_color(if draft.error.is_some() { pal.danger_text } else { pal.text_muted });
         let again = draft.error.is_some().then(|| {
-            TextButton::new("note-retry", None, "Thử lưu lại").on_click(cx.listener(|view, _, _, cx| view.save_note_now(false, cx)))
+            TextButton::new("note-retry", None, "Thử lưu lại")
+                .on_click(cx.listener(|view, _, _, cx| view.save_note_now(false, cx)))
         });
-        let status = div().flex().flex_none().items_center().h(pt(24.0)).gap(pt(8.0)).child(status.child(words::save_status(draft)));
+        let status = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(pt(24.0))
+            .gap(pt(8.0))
+            .child(status.child(words::save_status(draft)));
         let overflows = self.notes.editor_scroll.max_offset().y > gpui::px(0.0);
         let bar_room = if overflows { BAR_ROOM } else { 0.0 };
         let sheet = self.note_sheet(draft, width - bar_room, window, cx);
@@ -351,9 +370,15 @@ impl Workspace {
             .pr(pt(bar_room))
             .overflow_y_scroll()
             .track_scroll(&self.notes.editor_scroll)
-            .child(div().flex().flex_col().gap(pt(8.0)).children(self.note_parents(note, cx)).child(sheet).children(
-                self.lost_labels(note, cx),
-            ));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(pt(8.0))
+                    .children(self.note_parents(note, cx))
+                    .child(sheet)
+                    .children(self.lost_labels(note, cx)),
+            );
         let bar = overflows.then(|| scrolling::bar(&self.notes.editor_scroll, window, cx));
         let scroll = div().relative().flex_1().min_h_0().mt(pt(-3.0)).child(scroll).children(bar);
         div()
@@ -596,10 +621,12 @@ impl Workspace {
         let field = field.disabled(note.deleted_at_ms.is_some());
         let field = Styled::h(field, pt(line + 4.0)).p(pt(0.0)).role_text(TextRole::Title);
         let field = if note.title.is_empty() { field } else { field.strong() };
-        let (glyph, hint) = if note.pinned { (lucide::PIN_OFF, "Bỏ ghim") } else { (lucide::PIN, "Ghim lên đầu") };
-        let pin = IconButton::new("note-pin", glyph, hint).active(note.pinned).on_click(cx.listener(|view, _, _, cx| {
-            view.change_note(|note, _| note.pinned = !note.pinned, cx);
-        }));
+        let (glyph, hint) =
+            if note.pinned { (lucide::PIN_OFF, "Bỏ ghim") } else { (lucide::PIN, "Ghim lên đầu") };
+        let pin =
+            IconButton::new("note-pin", glyph, hint).active(note.pinned).on_click(cx.listener(|view, _, _, cx| {
+                view.change_note(|note, _| note.pinned = !note.pinned, cx);
+            }));
         let field = div().flex_1().min_w_0().pl(pt(4.0)).text_color(pal.text_primary).child(field);
         let field = field.capture_action(cx.listener(|view, _: &Paste, _, cx| {
             if Self::clipboard_has_files(cx) && view.paste_into_note(cx) {
@@ -657,16 +684,20 @@ impl Workspace {
         let can_pick = live && self.notes.data.editor.picking.is_none();
         let (edited, about) = words::footer_texts(note, chrono::Local::now());
         let button = |id: &'static str, glyph, hint: &'static str| IconButton::new(id, glyph, hint).enabled(live);
-        let todo = button("note-todo", lucide::SQUARE_CHECK, "Thêm việc cần làm").on_click(cx.listener(|view, _, _, cx| {
-            view.change_note(|note, editor| editor.add_todo(note), cx);
-        }));
+        let todo =
+            button("note-todo", lucide::SQUARE_CHECK, "Thêm việc cần làm").on_click(cx.listener(|view, _, _, cx| {
+                view.change_note(|note, editor| editor.add_todo(note), cx);
+            }));
         let pick = |mode: PickMode| {
             cx.listener(move |view: &mut Self, _: &ClickEvent, _, cx| {
                 view.pick_note_files(mode, "Không thể mở hộp chọn tệp. Hãy thử lại.", cx);
             })
         };
-        let image = button("note-image-add", lucide::IMAGE, "Thêm ảnh").enabled(can_pick).on_click(pick(PickMode::Images));
-        let file = button("note-file-add", lucide::PAPERCLIP, "Đính kèm tệp").enabled(can_pick).on_click(pick(PickMode::Files));
+        let image =
+            button("note-image-add", lucide::IMAGE, "Thêm ảnh").enabled(can_pick).on_click(pick(PickMode::Images));
+        let file = button("note-file-add", lucide::PAPERCLIP, "Đính kèm tệp")
+            .enabled(can_pick)
+            .on_click(pick(PickMode::Files));
         let archive = button("note-archive", lucide::ARCHIVE, if note.archived { "Bỏ lưu trữ" } else { "Lưu trữ" });
         let archive = archive.active(note.archived).on_click(cx.listener(|view, _, _, cx| {
             view.change_note(|note, _| note.archived = !note.archived, cx);
@@ -735,7 +766,15 @@ impl Workspace {
                         );
                     });
                 };
-                let row = check_box(("note-label", id as u64), label.name, on, Some(solid(label.color)), Rc::new(toggle), window, cx);
+                let row = check_box(
+                    ("note-label", id as u64),
+                    label.name,
+                    on,
+                    Some(solid(label.color)),
+                    Rc::new(toggle),
+                    window,
+                    cx,
+                );
                 rows.push(row.into_any_element());
             }
             let name = "Tên nhãn mới, nhấn Enter để tạo và gắn";
@@ -758,9 +797,12 @@ impl Workspace {
         let Some(note) = self.open_draft().map(|draft| draft.note.clone()) else { return Vec::new() };
         let form = self.notes.data.editor.reminder_form(&note).clone();
         let label = |text: &'static str| div().role_text(TextRole::Label).text_color(pal.text_muted).child(text);
-        let caption =
-            |text: SharedString| div().w(pt(REMINDER_WIDTH)).role_text(TextRole::Caption).text_color(pal.text_muted).child(text);
-        let wrong = |text: String| div().w(pt(REMINDER_WIDTH)).role_text(TextRole::Label).text_color(pal.danger_text).child(text);
+        let caption = |text: SharedString| {
+            div().w(pt(REMINDER_WIDTH)).role_text(TextRole::Caption).text_color(pal.text_muted).child(text)
+        };
+        let wrong = |text: String| {
+            div().w(pt(REMINDER_WIDTH)).role_text(TextRole::Label).text_color(pal.danger_text).child(text)
+        };
         let picks = words::reminder_picks(chrono::Local::now().naive_local()).into_iter().enumerate();
         let picks: Vec<_> = picks
             .map(|(at, (text, value))| {
@@ -769,7 +811,8 @@ impl Workspace {
                 Chip::new(("note-remind-pick", at), text, on).on_click(pick)
             })
             .collect();
-        let field = TextField::new(self.notes.fields.state(Field::Reminder), "Thời gian nhắc ghi chú").height(27.0).tight();
+        let field =
+            TextField::new(self.notes.fields.state(Field::Reminder), "Thời gian nhắc ghi chú").height(27.0).tight();
         let repeats = [NoteRepeat::Once, NoteRepeat::Daily, NoteRepeat::Weekly].map(|kind| (kind, repeat_name(kind)));
         let repeat = cx.listener(|view, kind: &NoteRepeat, _, cx| {
             let kind = *kind;
@@ -803,7 +846,8 @@ impl Workspace {
         }));
         let apply = Button::primary("note-remind-apply", "Áp dụng").on_click(shut(Self::apply_note_reminder));
         let error = self.notes.data.reminders.error.clone();
-        let buttons = div().flex().items_center().gap(pt(8.0)).child(off).child(div().flex_1()).child(cancel).child(apply);
+        let buttons =
+            div().flex().items_center().gap(pt(8.0)).child(off).child(div().flex_1()).child(cancel).child(apply);
         let mut rows = vec![
             label("Nhắc lúc").into_any_element(),
             div().flex().flex_wrap().w(pt(REMINDER_WIDTH)).gap(pt(6.0)).children(picks).into_any_element(),
@@ -813,7 +857,9 @@ impl Workspace {
             div().flex().child(repeat).into_any_element(),
             caption(words::REMINDER_SCOPE.into()).into_any_element(),
         ];
-        rows.extend([error, form.error].into_iter().filter(|text| !text.is_empty()).map(|text| wrong(text).into_any_element()));
+        rows.extend(
+            [error, form.error].into_iter().filter(|text| !text.is_empty()).map(|text| wrong(text).into_any_element()),
+        );
         rows.push(buttons.into_any_element());
         spaced(rows)
     }
@@ -852,7 +898,8 @@ impl Workspace {
                 let delete = delete.on_click(act(|view, cx| view.ask_about_note(EditorAsk::DeleteForever, cx)));
                 return spaced([restore.into_any_element(), delete.into_any_element()]);
             }
-            let task = row("note-to-task", lucide::SQUARE_CHECK, "Tạo công việc từ ghi chú").on_click(act(Self::note_to_task));
+            let task =
+                row("note-to-task", lucide::SQUARE_CHECK, "Tạo công việc từ ghi chú").on_click(act(Self::note_to_task));
             let desktop = row("note-to-desktop", lucide::PIN, "Dán lên màn hình")
                 .on_click(act(|_, cx| cx.emit(WorkspaceEvent::Missing)));
             let choose = row("note-from-chat", lucide::FOLDER_OPEN, "Tệp trong hội thoại…").enabled(can_pick);
@@ -864,9 +911,10 @@ impl Workspace {
             });
             let discard = row("note-discard", lucide::UNDO_2, "Bỏ thay đổi…").enabled(can_discard);
             let discard = discard.on_click(act(|view, cx| view.ask_about_note(EditorAsk::Discard, cx)));
-            let trash = row("note-trash", lucide::TRASH_2, "Chuyển vào thùng rác").danger().on_click(act(|view, cx| {
-                view.change_note(|note, _| note.deleted_at_ms = Some(now_ms()), cx);
-            }));
+            let trash =
+                row("note-trash", lucide::TRASH_2, "Chuyển vào thùng rác").danger().on_click(act(|view, cx| {
+                    view.change_note(|note, _| note.deleted_at_ms = Some(now_ms()), cx);
+                }));
             let mut rows = vec![task.into_any_element(), desktop.into_any_element(), choose.into_any_element()];
             rows.extend(unlink.map(IntoElement::into_any_element));
             rows.push(discard.into_any_element());
@@ -889,7 +937,8 @@ impl Workspace {
                     view.notes.data.drop_draft(&account);
                     view.hide_note(cx);
                     view.install_task_editor(TaskEditor::new_import(task), cx);
-                    "Đã mở công việc mới từ ghi chú. Bấm Tạo công việc để lưu; tệp đính kèm không được chép sang.".to_owned()
+                    "Đã mở công việc mới từ ghi chú. Bấm Tạo công việc để lưu; tệp đính kèm không được chép sang."
+                        .to_owned()
                 }
                 Err(error) => error.to_string(),
             };
@@ -935,7 +984,8 @@ impl Workspace {
                 view.notes.data.board.delete_ask = None;
                 cx.notify();
             });
-            let dialog = Dialog::new(focus, title, body, confirm, cancel, move |choice, window, cx| answer(&choice, window, cx));
+            let dialog =
+                Dialog::new(focus, title, body, confirm, cancel, move |choice, window, cx| answer(&choice, window, cx));
             return Some(over_all(dialog.danger()));
         }
         let ask = self.notes.data.editor.ask.filter(|_| self.shows_note())?;
@@ -947,7 +997,8 @@ impl Workspace {
             EditorAsk::DeleteForever => delete_words(note),
         };
         let answer = cx.listener(move |view, choice: &DialogChoice, _, cx| view.answer_about_note(ask, *choice, cx));
-        let dialog = Dialog::new(focus, title, body, confirm, cancel, move |choice, window, cx| answer(&choice, window, cx));
+        let dialog =
+            Dialog::new(focus, title, body, confirm, cancel, move |choice, window, cx| answer(&choice, window, cx));
         Some(over_all(dialog.danger()))
     }
 }

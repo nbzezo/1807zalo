@@ -358,6 +358,8 @@ pub struct HistoryRequest {
 pub enum HistoryJob {
     Catalog {
         loaded: Vec<(String, String)>,
+        /// Left out, also when only the store knows them.
+        locked: std::collections::HashSet<String>,
     },
     Files {
         search: LocalFileSearch,
@@ -422,7 +424,7 @@ impl HistoryJob {
                 request.nonce,
                 index,
             )?)),
-            Self::Catalog { mut loaded } => {
+            Self::Catalog { mut loaded, locked } => {
                 let mut ids: std::collections::HashSet<String> =
                     loaded.iter().map(|(id, _)| id.clone()).collect();
                 for thread in store.all_threads()? {
@@ -434,7 +436,7 @@ impl HistoryJob {
                     }
                 }
                 ids.clear();
-                loaded.retain(|(id, _)| !id.trim().is_empty() && ids.insert(id.clone()));
+                loaded.retain(|(id, _)| !id.trim().is_empty() && !locked.contains(id) && ids.insert(id.clone()));
                 for (id, name) in &mut loaded {
                     if name.trim().is_empty() {
                         name.clone_from(id);

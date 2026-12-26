@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use zalo_rust::app_core::model::inbox::locked_threads;
 use zalo_rust::app_core::model::saved::{card, due_told, shown, SavedBox};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::chat::Thread;
@@ -93,5 +94,11 @@ fn a_message_behind_the_pin_is_left_out_until_it_is_entered() {
     assert_eq!(ids(&settings(false, &["101"]), &locked, &[]), ["m1", "m2"], "no PIN is set");
     let mut marked = Thread { id: "102".into(), ..Thread::default() };
     marked.presentation.hidden = true;
-    assert_eq!(ids(&settings(true, &[]), &locked, &[marked]), ["m1"]);
+    let threads = [marked];
+    assert_eq!(ids(&settings(true, &[]), &locked, &threads), ["m1"]);
+
+    let both = HashSet::from(["101".to_owned(), "102".to_owned()]);
+    assert_eq!(locked_threads(&settings(true, &["101"]), &locked, &threads), both, "lists leave out the same ones");
+    assert!(locked_threads(&settings(true, &["101"]), &both, &threads).is_empty());
+    assert!(locked_threads(&settings(false, &["101"]), &locked, &threads).is_empty());
 }

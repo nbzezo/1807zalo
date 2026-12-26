@@ -1,6 +1,7 @@
 //! Panel with the details of the open conversation, beside the chat or over it, and the choice of
 //! how long its messages stay.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -18,7 +19,7 @@ use super::message_media::play_triangle;
 use super::message_ops::MessageAsk;
 use super::rich_text::opens;
 use super::workspace::{Columns, Slide, Workspace, WorkspaceEvent};
-use crate::app_core::model::inbox::{is_hidden_locked, is_pinned};
+use crate::app_core::model::inbox::{is_hidden_locked, is_pinned, locked_threads};
 use crate::app_core::model::thread_info::{
     self as info, FileBadge, Section, Shared, SharedFile, SharedLink, ThreadInfo,
 };
@@ -953,6 +954,11 @@ impl Workspace {
             send(WorkerCmd::FetchGroupMembers { group_id: id.to_owned() });
             cx.notify();
         }
+    }
+
+    /// Conversations that no list offers until their PIN is entered.
+    pub(super) fn locked_threads(&self, cx: &App) -> HashSet<String> {
+        locked_threads(self.settings.read(cx), &self.unlocked, &self.data.threads)
     }
 
     /// Open or close the choice of how long messages stay.

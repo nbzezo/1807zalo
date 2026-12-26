@@ -2,8 +2,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Window,
+    div, AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Styled, Subscription, Window,
 };
 use gpui_component::input::Paste;
 
@@ -91,11 +91,8 @@ impl Workspace {
         self.tasks.fields.show_pane(self.tasks.data.detail.nonce);
         let place = self.tasks.pane.read(cx).state.place(screen, page, SIZE);
         self.tasks.pane_shown = place != PanePlace::Bar;
-        let contents = if self.tasks.pane_shown {
-            self.pane_contents(content_width(place, SIZE), window, cx)
-        } else {
-            div()
-        };
+        let contents =
+            if self.tasks.pane_shown { self.pane_contents(content_width(place, SIZE), window, cx) } else { div() };
         let action = (place == PanePlace::Column).then(|| PaneAction {
             glyph: lucide::MAXIMIZE_2,
             name: "Mở rộng",

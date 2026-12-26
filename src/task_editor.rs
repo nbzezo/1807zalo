@@ -94,6 +94,10 @@ impl TaskEditor {
             self.task.id = saved.id;
             self.task.revision = saved.revision;
             self.task.updated_at_ms = saved.updated_at_ms;
+            let (form, stored) = (&mut self.task.content, &saved.content);
+            form.start_at_ms = stored.start_at_ms;
+            form.due_at_ms = stored.due_at_ms;
+            form.periods.clone_from(&stored.periods);
         }
         self.original = saved;
     }

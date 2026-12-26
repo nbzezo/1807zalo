@@ -1,8 +1,8 @@
 //! "Thêm vào ghi chú": a message on its way into a new note or one that is there already.
 
 use gpui::{
-    div, ClickEvent, Context, Div, Focusable, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window,
+    div, ClickEvent, Context, Div, Focusable, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::Textarea;
 use gpui_component::FocusTrapElement;
@@ -35,8 +35,8 @@ const TEXT_HEIGHT: f32 = 75.0;
 impl Workspace {
     fn note_import_of(&self, message: &ChatMessage) -> anyhow::Result<MessageImport> {
         use crate::message_model::MessageKind;
-        let is_file = is_zalo_file_or_video_message(message)
-            || matches!(message.kind, MessageKind::Photo | MessageKind::Voice);
+        let is_file =
+            is_zalo_file_or_video_message(message) || matches!(message.kind, MessageKind::Photo | MessageKind::Voice);
         let thread = self.data.selected().map_or("", |thread| thread.id.as_str());
         MessageImport::new(&self.account.uin, thread, message, is_file)
     }
@@ -189,8 +189,8 @@ impl Workspace {
             .rounded(pt(8.0))
             .role_text(TextRole::Body)
             .child(text);
-        let error = (!pending.error.is_empty())
-            .then(|| Notice::new("import-error", Tone::Danger, pending.error.clone()));
+        let error =
+            (!pending.error.is_empty()).then(|| Notice::new("import-error", Tone::Danger, pending.error.clone()));
         let row = || div().flex().flex_none().items_center().justify_end().gap(pt(8.0)).h(pt(30.0));
         let mut choices = Vec::new();
         if pending.asks_discard {

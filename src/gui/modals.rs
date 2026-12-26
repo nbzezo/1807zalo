@@ -10039,7 +10039,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             egui::Label::new(
                                 RichText::new(
                                     "Xoá zalo_history.db và threads_cache.json trên máy này. \
-                                     Không thể hoàn tác, và tin nhắn cũ chỉ tải lại được từ đám mây Zalo.",
+                                     Không thể hoàn tác: ghi chú và công việc mất hẳn, còn tin nhắn cũ chỉ tải lại được từ đám mây Zalo.",
                                 )
                                 .role(TextRole::Label)
                                 .color(pal.text_secondary),

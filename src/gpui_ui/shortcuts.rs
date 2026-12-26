@@ -121,7 +121,9 @@ pub(super) fn bind(cx: &mut App) {
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));
     let in_note = Some("NoteBlocks > Input");
     cx.bind_keys(MARK_KEYS.map(|(keys, mark)| KeyBinding::new(keys, MarkText(mark), in_note)));
-    cx.bind_keys([("alt-shift-up", -1), ("alt-shift-down", 1)].map(|(k, by)| KeyBinding::new(k, MoveBlock(by), in_note)));
+    cx.bind_keys(
+        [("alt-shift-up", -1), ("alt-shift-down", 1)].map(|(k, by)| KeyBinding::new(k, MoveBlock(by), in_note)),
+    );
     let pages = PAGE_KEYS.into_iter().zip(1..).filter_map(|(keys, digit)| Some((keys, page_for_digit(digit, true)?)));
     cx.bind_keys(pages.map(|(keys, page)| KeyBinding::new(keys, OpenPage(page), None)));
 }

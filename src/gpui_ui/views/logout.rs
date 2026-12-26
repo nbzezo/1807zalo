@@ -11,7 +11,7 @@ use crate::ui_core::type_scale::TextRole;
 const TITLE: &str = "Xác nhận đăng xuất";
 const ABOUT: &str = "Phiên đăng nhập và lịch sử trò chuyện vẫn được lưu trong danh sách tài khoản trên thiết bị để bạn có thể đăng nhập lại chỉ với 1 cú nhấp mà không cần quét lại mã QR.";
 const WIPE_TITLE: &str = "Xoá dữ liệu tin nhắn cục bộ";
-const WIPE_ABOUT: &str = "Xoá zalo_history.db và threads_cache.json trên máy này. Không thể hoàn tác, và tin nhắn cũ chỉ tải lại được từ đám mây Zalo.";
+const WIPE_ABOUT: &str = "Xoá zalo_history.db và threads_cache.json trên máy này. Không thể hoàn tác: ghi chú và công việc mất hẳn, còn tin nhắn cũ chỉ tải lại được từ đám mây Zalo.";
 const WIPE_KEEPS: &str = "Phiên đăng nhập trong session.json giữ nguyên.";
 
 /// `name`: the name of the account, if it has one.

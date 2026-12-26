@@ -108,7 +108,8 @@ fn todo_box(checked: bool, size: f32, ink: Ink) -> Div {
 fn mark(row: &PreviewRow, ink: Ink, tick: Option<ClickHandler>) -> Option<Div> {
     let line = type_scale::line_height(row.role);
     let letter = |text: String| div().flex_none().text_color(ink.soft).child(text);
-    let glyph = |glyph| div().flex().flex_none().items_center().h(pt(line)).text_color(ink.soft).child(icon(glyph, 12.0));
+    let glyph =
+        |glyph| div().flex().flex_none().items_center().h(pt(line)).text_color(ink.soft).child(icon(glyph, 12.0));
     Some(match row.kind {
         BlockKind::Bullet => letter("•".into()),
         BlockKind::Numbered => letter(format!("{}.", row.number)),

@@ -104,9 +104,9 @@ impl NoteBlocks {
                 .child(item)
         });
         let rows: Vec<_> = rows.collect();
-        let nothing = rows.is_empty().then(|| {
-            div().role_text(TextRole::Label).text_color(pal.text_muted).child("Không có loại khối phù hợp")
-        });
+        let nothing = rows
+            .is_empty()
+            .then(|| div().role_text(TextRole::Label).text_color(pal.text_muted).child("Không có loại khối phù hợp"));
         let keys = div().role_text(TextRole::Caption).text_color(pal.text_muted);
         let card = div()
             .id("note-slash-menu")
@@ -168,7 +168,9 @@ impl NoteBlocks {
                     None => item.into_any_element(),
                 }
             }));
-            let swatches = NoteColor::PICKER.map(|to| swatch(to, to == color, Rc::new(act(Rc::new(move |index| Op::Color(index, to)))), window, cx));
+            let swatches = NoteColor::PICKER.map(|to| {
+                swatch(to, to == color, Rc::new(act(Rc::new(move |index| Op::Color(index, to)))), window, cx)
+            });
             rows.push(divider(cx).into_any_element());
             rows.push(title("Màu nền", cx).into_any_element());
             rows.push(div().flex().flex_wrap().gap(pt(4.0)).w(pt(HANDLE_WIDTH)).children(swatches).into_any_element());

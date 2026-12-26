@@ -307,6 +307,7 @@ fn worker_catalog_merges_persisted_threads_without_loading_messages() -> Result<
             ("thread".into(), "Tên hiện tại".into()),
             ("thread".into(), "Trùng".into()),
         ],
+        locked: Default::default(),
     }
     .execute(&db, &request)?;
     let HistoryReply::Catalog(threads) = reply else {
@@ -315,6 +316,13 @@ fn worker_catalog_merges_persisted_threads_without_loading_messages() -> Result<
     assert_eq!(threads.len(), 2);
     assert!(threads.contains(&("stored".into(), "Hội thoại cũ".into())));
     assert!(threads.contains(&("thread".into(), "Tên hiện tại".into())));
+    let loaded = vec![("thread".into(), "Tên hiện tại".into()), ("open".into(), "Đang mở".into())];
+    let locked = ["thread".to_owned(), "stored".to_owned()].into();
+    let reply = HistoryJob::Catalog { loaded, locked }.execute(&db, &request)?;
+    let HistoryReply::Catalog(threads) = reply else {
+        anyhow::bail!("expected catalog");
+    };
+    assert_eq!(threads, [("open".to_owned(), "Đang mở".to_owned())], "hidden ones stay out, stored ones too");
     let reply = HistoryJob::Files {
         search: LocalFileSearch::new("1001", 7, "thread", "BÁO CÁO")?,
         cursor: None,

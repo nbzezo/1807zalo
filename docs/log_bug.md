@@ -583,3 +583,75 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: phát hiện khi đọc mã, chưa tái hiện. Zalo đôi khi gửi cùng một người dưới mã khác; nếu lúc đó hội thoại không mở thì chữ đang soạn, tệp và đoạn ghi âm giữ ở đó không hiện nữa.
   - Vị trí: `merge_alias` trong `src/app_core/model/delivery.rs`, `Drafts` và `Composer::waiting` trong `src/app_core/model/composer.rs`.
   - Trạng thái: **chưa sửa**. Lý do: phải đổi cả bản nháp đã lưu trên máy và nhãn, ghi chú gắn theo mã cũ, nên làm thành việc riêng, dự kiến trước β4.
+- [x] **Ghi chú: tin trích dẫn và trang vừa chuyển chỗ không được lưu** (ghi 26/12/2026, S8.1)
+  - Hiện tượng: trích tin vào ghi chú đang mở, hoặc chuyển trang khi trang đang mở, rồi mở lại thì mất.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Thêm chữ vào ghi chú làm ảnh và định dạng thành chữ thường** (ghi 26/12/2026, S8.1)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Dán hoặc xuống dòng ở chú thích ảnh còn trống thì mất ảnh** (ghi 26/12/2026, S8.1)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Mở lại thẻ ghi chú vừa lưu thì hiện nội dung cũ** (ghi 26/12/2026, S8.1)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Ghi chú nổi: mất chữ đang gõ** (ghi 26/12/2026, S8.1)
+  - Hiện tượng: khi lưu lỗi, khi ghi chú bị sửa ở nơi khác lúc đang đóng, hoặc khi thoát ứng dụng ngay sau khi gõ. Đánh dấu một dòng cũng có thể đưa chữ cũ trở lại.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Tìm và lọc nhãn bỏ sót trang con** (ghi 26/12/2026, S8.1)
+  - Alt + mũi tên cũng tính cả thẻ đang ẩn.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Gõ trong lúc đang tìm tệp thì danh sách trống tới khi bấm Enter** (ghi 26/12/2026, S8.1)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Thử lại việc thêm nhanh làm đóng công việc đang sửa** (ghi 26/12/2026, S8.1)
+  - Phần sửa chưa lưu bị mất theo.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Công việc: lưu bị từ chối nhưng việc con vẫn được đánh dấu xong ở lần lưu sau** (ghi 26/12/2026, S8.1)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Câu hỏi xoá công việc còn lại sau khi đổi tài khoản** (ghi 26/12/2026, S8.1)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Công việc lặp lại: tóm tắt, dòng thời gian và số quá hạn tính nhầm kỳ** (ghi 26/12/2026, S8.1)
+  - Danh sách đang mở còn hiện cả việc đã xong; chế độ xem đã lưu còn giữ nhãn đã xoá.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Hộp Ctrl+J đứng ở trạng thái đang lưu sau khi tải lại** (ghi 26/12/2026, S8.1)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nhãn không tải được lần đầu, báo "database is locked"** (ghi 26/12/2026, S8.2)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Ghi chú: danh sách kết quả quá ngắn, chữ trong tiêu đề giãn rời, ghi chú thu nhỏ sai màu** (ghi 26/12/2026, S8.2)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Trình soạn khối: Backspace ở đầu khối làm con trỏ nhảy chỗ, mã giống Markdown bị đổi định dạng** (ghi 26/12/2026, S8.3)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Tin trích dẫn trong ghi chú: nội dung bị ép vào phần còn lại bên cạnh tên người gửi** (ghi 26/12/2026, S8.3)
+  - Trạng thái: **đã sửa** 26/12/2026. Nội dung nằm dưới tên, theo lựa chọn của người dùng.
+- [x] **Công việc: nút Lưu bị đẩy khỏi khung hẹp, "Nhắc" và "Lặp lại" mở hai bảng cùng lúc** (ghi 26/12/2026, S8.4)
+  - Ngăn chi tiết cũng không mở ở dạng ghim như mặc định; Esc không đóng ô thêm nhanh và ô đặt tên.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Bình luận hoặc việc con chưa gửi hiện sang công việc khác** (ghi 26/12/2026, S8.4)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **GPUI: Esc ở trang Công việc nhảy trang và khoá thanh điều hướng** (ghi 26/12/2026, ghép S8)
+  - Xảy ra khi hộp "Thêm vào ghi chú" còn ẩn phía sau. Mở tin gốc từ ghi chú nổi cũng có thể khoá thanh điều hướng.
+  - Trạng thái: **đã sửa** 26/12/2026. Trường hợp mở từ ghi chú nổi chưa có test.
+- [x] **GPUI trên Windows: dán chữ từ Word hoặc Excel vào mô tả công việc thì mất** (ghi 26/12/2026, ghép S8)
+  - Trạng thái: **đã sửa** 26/12/2026. Chưa thử trên Windows thật.
+- [x] **GPUI: lưu ghi chú hỏng làm đóng công việc đang mở; ghi chú nổi che công việc vừa mở** (ghi 26/12/2026, ghép S8)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **GPUI: thoát ứng dụng mất chữ đang gõ dở bằng bộ gõ trong ghi chú** (ghi 26/12/2026, ghép S8)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **GPUI: hạn và giờ bắt đầu của công việc quay về giá trị cũ** (ghi 26/12/2026, kiểm lại S8)
+  - Hiện tượng: đổi hạn, rồi gõ tiếp vào tiêu đề hoặc mô tả đúng lúc đang lưu; lần lưu sau ghi đè hạn cũ.
+  - Vị trí: `accept_saved` trong `src/task_editor.rs`. Bản egui khoá biểu mẫu khi đang lưu nên không gặp.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Ghi chú và công việc: danh sách chọn hội thoại hiện cả hội thoại đang ẩn** (ghi 26/12/2026, kiểm lại S8)
+  - Hiện tượng: chưa nhập PIN vẫn thấy tên hội thoại ẩn ở "Tệp trong hội thoại…", "Gửi vào hội thoại", lọc theo hội thoại, cá nhân và nhóm liên quan; xem được cả danh sách tệp.
+  - Vị trí: `locked_threads` trong `src/app_core/model/inbox.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Cả hai giao diện.
+- [x] **"Xoá dữ liệu tin nhắn cục bộ" không báo là ghi chú và công việc cũng mất** (ghi 26/12/2026, kiểm lại S8)
+  - Trạng thái: **đã sửa** 26/12/2026. Hộp hỏi nay nói rõ. Việc xoá không đổi.
+- [ ] **Ghi chú và công việc tạo từ hội thoại đang ẩn vẫn hiện tên hội thoại đó** (ghi 26/12/2026, kiểm lại S8)
+  - Hiện tượng: thẻ ghi chú, thẻ nguồn và nhóm công việc theo hội thoại vẫn ghi tên. Bấm mở thì vẫn phải nhập PIN.
+  - Trạng thái: **chưa sửa**. Lý do: phải chọn giữa giấu cả ghi chú và chỉ giấu tên; cần hỏi người dùng, trước β4.
+- [ ] **Ghi chú đang sửa lúc xoá dữ liệu cục bộ thì không lưu được nữa** (ghi 26/12/2026, kiểm lại S8)
+  - Hiện tượng: báo ghi chú không còn tồn tại, và chặn thoát tới khi chọn "Bỏ thay đổi". Phát hiện khi đọc mã. Bấm thoát trong lúc đang xoá cũng không có phản hồi (GPUI).
+  - Trạng thái: **chưa sửa**. Lý do: hiếm gặp; phải cho bản nháp thành ghi chú mới sau khi xoá. Dự kiến trước β4.
+- [ ] **GPUI: mở tin gốc của hội thoại ẩn từ ghi chú hoặc công việc thì sau khi nhập PIN không nhảy tới tin** (ghi 26/12/2026, kiểm lại S8)
+  - Trạng thái: **chưa sửa**. Lý do: màn nhập PIN chưa nhớ việc phải làm tiếp; không mất dữ liệu. Dự kiến trước β4.
+- [ ] **GPUI: mở ghi chú khác đúng lúc đang ghim hoặc đổi màu nó thì có thể báo xung đột khi lưu** (ghi 26/12/2026, kiểm lại S8)
+  - Phát hiện khi đọc mã, chưa tái hiện.
+  - Trạng thái: **chưa sửa**. Lý do: chỉ xảy ra trong vài mili giây, cần tái hiện trước khi sửa. Dự kiến trước β4.

@@ -22,9 +22,9 @@ pub(super) fn source_card(
 ) -> impl IntoElement {
     let pal = palette(cx);
     let card = SourceCard::of(threads, source);
-    let quote = quote.filter(|quote| !quote.trim().is_empty()).map(|quote| {
-        div().role_text(TextRole::Body).text_color(pal.text_primary).child(written(quote.to_owned()))
-    });
+    let quote = quote
+        .filter(|quote| !quote.trim().is_empty())
+        .map(|quote| div().role_text(TextRole::Body).text_color(pal.text_primary).child(written(quote.to_owned())));
     let caption = |text: &'static str| div().role_text(TextRole::Caption).text_color(pal.text_muted).child(text);
     let not_loaded = (card.problem.is_none() && !card.loaded).then(|| caption(NOT_LOADED));
     let open = card.problem.is_none().then(|| {

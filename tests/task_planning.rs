@@ -165,6 +165,33 @@ fn the_detail_panel_keeps_editing_across_its_own_saves() -> Result<()> {
 }
 
 #[test]
+fn text_typed_during_a_save_keeps_the_dates_that_were_saved() -> Result<()> {
+    use zalo_rust::task_editor::TaskEditor;
+    let mut stored = work("Gọi khách")?;
+    stored.id = Some(7);
+    stored.revision = 1;
+    let mut editor = TaskEditor::new(stored);
+    editor.start = "10/01/2031 08:00".into();
+    editor.due = "10/01/2031 09:00".into();
+    let (_, mut saved) = editor.prepare_save()?;
+    let dates = (saved.content.start_at_ms, saved.content.due_at_ms);
+    assert!(dates.0.is_some() && dates.1.is_some());
+    editor.task.content.title = "Gọi khách hàng".into();
+    saved.revision = 2;
+    editor.accept_saved(saved);
+    let (_, mut next) = editor.prepare_save()?;
+    assert_eq!((next.content.start_at_ms, next.content.due_at_ms), dates);
+
+    editor.due = "10/01/2031 10:00".into();
+    next.revision = 3;
+    editor.accept_saved(next);
+    let (_, last) = editor.prepare_save()?;
+    assert_eq!(last.content.start_at_ms, dates.0);
+    assert_eq!(last.content.due_at_ms, dates.1.map(|due| due + 3_600_000), "a date typed during the save wins");
+    Ok(())
+}
+
+#[test]
 fn the_detail_panel_knows_when_a_save_completes_the_task() -> Result<()> {
     use zalo_rust::task_editor::TaskEditor;
     let mut stored = work("Báo cáo")?;

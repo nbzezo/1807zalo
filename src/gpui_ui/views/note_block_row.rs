@@ -7,9 +7,9 @@ use std::sync::Arc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, img, point, px, relative, AnyElement, App, Bounds, Context, Div, Font, FontWeight, InteractiveElement, IntoElement,
-    LineFragment, MouseButton, MouseDownEvent, ObjectFit, ParentElement, Pixels, RenderImage, StatefulInteractiveElement, Styled, StyledImage,
-    Window,
+    canvas, div, img, point, px, relative, AnyElement, App, Bounds, Context, Div, Font, FontWeight, InteractiveElement,
+    IntoElement, LineFragment, MouseButton, MouseDownEvent, ObjectFit, ParentElement, Pixels, RenderImage,
+    StatefulInteractiveElement, Styled, StyledImage, Window,
 };
 use gpui_component::input::Textarea;
 use gpui_component::{ActiveTheme, Sizable};
@@ -197,9 +197,7 @@ impl NoteBlocks {
         let line = || div().flex().items_start().w_full();
         let card = || div().w_full().rounded(pt(8.0)).px(pt(CARD_PAD.0)).py(pt(CARD_PAD.1));
         match kind {
-            BlockKind::Divider => {
-                line().h(pt(DIVIDER)).items_center().child(div().w_full().h(pt(1.0)).bg(pal.border))
-            }
+            BlockKind::Divider => line().h(pt(DIVIDER)).items_center().child(div().w_full().h(pt(1.0)).bg(pal.border)),
             BlockKind::Bullet => {
                 let dot = div().size(pt(5.0)).rounded(pt(2.5)).bg(pal.text_secondary);
                 line().gap(pt(MARKER_GAP)).child(marker.flex().items_center().justify_center().child(dot)).child(text)
@@ -285,13 +283,7 @@ impl NoteBlocks {
     }
 
     /// Who wrote a quoted message, and the way to it.
-    fn source_line(
-        &self,
-        index: usize,
-        pal: &Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn source_line(&self, index: usize, pal: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let block = &self.blocks[index];
         let link = block.source.clone().map(|source| {
             Press::new(("note-source", self.key(index)), SOURCE_LINK)
@@ -376,14 +368,7 @@ impl NoteBlocks {
             }))))
             .render(window, cx);
         let plus = gutter_look(plus, lucide::PLUS, &pal);
-        div()
-            .absolute()
-            .left_0()
-            .top(pt(2.0))
-            .flex()
-            .gap(pt(1.0))
-            .child(plus)
-            .child(self.handle_menu(index, cx))
+        div().absolute().left_0().top(pt(2.0)).flex().gap(pt(1.0)).child(plus).child(self.handle_menu(index, cx))
     }
 
     /// Where a menu under the text of a block starts.
@@ -397,7 +382,11 @@ impl NoteBlocks {
 }
 
 /// Look of a button left of a block.
-pub(super) fn gutter_look<E: Styled + ParentElement + InteractiveElement>(button: E, glyph: &'static str, pal: &Palette) -> E {
+pub(super) fn gutter_look<E: Styled + ParentElement + InteractiveElement>(
+    button: E,
+    glyph: &'static str,
+    pal: &Palette,
+) -> E {
     let over = pal.bg_hover;
     button
         .w(pt(18.0))

@@ -71,9 +71,9 @@ impl Workspace {
             let is_named = !note.title.trim().is_empty();
             let title = if is_named { preview(&note.title, 70) } else { "Không có tiêu đề".to_owned() };
             let head = div().flex().w_full().h(pt(HEAD_HEIGHT)).items_center().gap(pt(8.0));
-            let head = head.child(icon(lucide::FILE_TEXT, 14.0).text_color(pal.text_muted)).child(
-                div().flex_1().min_w_0().truncate().role_text(TextRole::Body).child(written(title.clone())),
-            );
+            let head = head
+                .child(icon(lucide::FILE_TEXT, 14.0).text_color(pal.text_muted))
+                .child(div().flex_1().min_w_0().truncate().role_text(TextRole::Body).child(written(title.clone())));
             let excerpt = (!hit.excerpt.is_empty()).then(|| {
                 let text = div().w_full().role_text(TextRole::Caption).text_color(pal.text_secondary);
                 text.child(written(hit.excerpt.clone()))

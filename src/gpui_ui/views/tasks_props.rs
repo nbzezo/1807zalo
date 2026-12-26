@@ -471,11 +471,13 @@ impl Workspace {
         let title = if query.is_empty() { "Gần đây" } else { "Kết quả" };
         rows.push(caption(title, cx).strong().into_any_element());
         let mut seen = std::collections::HashSet::new();
+        let locked = self.locked_threads(cx);
         let found: Vec<RelatedParty> = self
             .data
             .threads
             .iter()
-            .filter(|thread| thread.id != self.account.send2me_id && query.matches(&thread.name))
+            .filter(|thread| thread.id != self.account.send2me_id && !locked.contains(&thread.id))
+            .filter(|thread| query.matches(&thread.name))
             .filter(|thread| seen.insert((thread.is_group, thread.id.clone())))
             .take(RELATED_SHOWN)
             .map(|thread| RelatedParty {

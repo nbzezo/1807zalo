@@ -266,7 +266,8 @@ impl Workspace {
                 .child(written(preview(&heading.text, 40)))
         });
         let rows: Vec<_> = rows.collect();
-        let title = div().role_text(TextRole::Caption).strong().mb(pt(3.0)).text_color(pal.text_muted).child("Trên trang này");
+        let title =
+            div().role_text(TextRole::Caption).strong().mb(pt(3.0)).text_color(pal.text_muted).child("Trên trang này");
         let list = div().absolute().right(pt(32.0)).top(pt(96.0 - title_bar::HEIGHT)).w(pt(HEADINGS_WIDTH));
         Some(list.flex().flex_col().gap(pt(6.0)).child(title).children(rows))
     }

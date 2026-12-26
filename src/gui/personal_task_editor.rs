@@ -663,7 +663,9 @@ impl ZaloGuiApp {
         let appointment = editor.task.content.kind == TaskKind::Appointment;
         let now = chrono::Local::now().naive_local();
         let mut open = false;
+        let locked = self.locked_threads();
         let mut env = PropEnv {
+            locked: &locked,
             catalog: &self.acct.profile.shared_labels.catalog,
             threads: &self.acct.thread_data.threads,
             send2me: &self.acct.profile.send2me_id,
@@ -701,7 +703,9 @@ impl ZaloGuiApp {
         if missing.is_empty() {
             return false;
         }
+        let locked = self.locked_threads();
         let mut env = PropEnv {
+            locked: &locked,
             catalog: &self.acct.profile.shared_labels.catalog,
             threads: &self.acct.thread_data.threads,
             send2me: &self.acct.profile.send2me_id,
@@ -867,6 +871,7 @@ fn add_props(ui: &mut egui::Ui, pal: &ThemePalette, missing: &[Prop], editor: &m
 
 /// Borrowed state the property popovers edit besides the task itself.
 struct PropEnv<'a> {
+    locked: &'a std::collections::HashSet<String>,
     catalog: &'a [crate::labels::Label],
     threads: &'a [crate::chat::Thread],
     send2me: &'a str,
@@ -1080,7 +1085,7 @@ fn related_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, relate
         ui.label(RichText::new(if query.is_empty() { "Gần đây" } else { "Kết quả" }).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
         let mut seen = std::collections::HashSet::new();
         for thread in env.threads.iter()
-            .filter(|thread| thread.id != env.send2me && query.matches(&thread.name))
+            .filter(|thread| thread.id != env.send2me && !env.locked.contains(&thread.id) && query.matches(&thread.name))
             .filter(|thread| seen.insert((thread.is_group, thread.id.clone())))
             .take(48)
         {

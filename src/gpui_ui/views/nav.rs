@@ -87,9 +87,12 @@ impl Workspace {
             .children(rows);
         let shut = (self.page() == Page::Tasks && self.tasks.data.detail.editor.is_some())
             || (self.page() == Page::Notes && (self.shows_note() || self.notes.data.import.is_some()));
-        div().relative().flex_none().h_full().child(nav.when(shut, |el| el.opacity(0.5))).when(shut, |el| {
-            el.child(div().absolute().inset_0().occlude())
-        })
+        div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .child(nav.when(shut, |el| el.opacity(0.5)))
+            .when(shut, |el| el.child(div().absolute().inset_0().occlude()))
     }
 
     fn entry(&self, page: Page, cx: &App) -> Entry {

@@ -50,6 +50,10 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S7.5d2 | Hồ sơ mở từ tên người gửi và thẻ nhắc tên, kết quả kết bạn, dòng "Đang tìm tin nhắn gốc trên máy…", trích dẫn trong bản nháp. Quy tắc dùng chung ở `app_core/model/{profile_sheet,friendship}.rs` | Xong 26/12/2026 |
 | S7.5d3 | Cửa sổ "Đã lưu" trên GPUI; cửa sổ "Đã lưu", "Lịch sử sửa", "Quản lý thư mục" kéo và đổi cỡ được; bỏ tải các mức bản đồ đã lướt qua; tin lưu nhầm nhóm về đúng nhóm; bật script theo giờ, thông báo và số tin chưa đọc của tài khoản khác trên GPUI. Quy tắc dùng chung ở `app_core/model/{saved,rehoming,other_accounts}.rs`, `app_core/map_turns.rs`, `ui_core/window_place.rs`, `message_home.rs` | Xong 26/12/2026 |
 | β3 | Bản beta có đủ các màn hình của GĐ 7 trên `--gpui`; tệp chờ gửi ở lại đúng hội thoại, "Đã lưu" giấu tin của hội thoại ẩn | Người dùng đã duyệt 26/12/2026, đang phát hành v0.29.0-beta.3 |
+| S8.1 | Phần xử lý của ghi chú và công việc tách khỏi egui, dùng chung cho cả hai giao diện (`app_core/model/note*.rs`, `task*.rs`, `ui_core/note_*.rs`, `task_*.rs`) | Xong 26/12/2026 |
+| S8.2 | Trang Ghi chú trên GPUI: bảng, cây trang, tìm, nhãn, thùng rác, nhắc hẹn, tệp đính kèm, tin nhắn đưa vào ghi chú | Xong 26/12/2026 |
+| S8.3 | Trình soạn khối trên GPUI, dùng cho nội dung ghi chú và mô tả công việc | Xong 26/12/2026 |
+| S8.4 | Trang Công việc trên GPUI: danh sách, bảng, lịch, dòng thời gian; lọc, chế độ xem đã lưu; ngăn chi tiết ghim cột phải; thêm nhanh Ctrl+J; tạo từ tin nhắn; nhắc hẹn. Chưa thử trên Windows với tài khoản thật | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -84,11 +88,11 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5c: hẹn giờ gửi, nhắc hẹn từ tin nhắn; xoá hội thoại, rời nhóm.
 - [x] S7.5d1: mở hộp "Thêm thành viên" và mục "Xoá lịch sử trò chuyện" từ khung thông tin GPUI.
 - [x] S7.5d3: cửa sổ "Đã lưu" (ghi chú, hạn, nhảy tới tin) trên GPUI; quy tắc dùng chung ở `app_core/model/saved.rs`.
-- [ ] S8: tạo ghi chú và công việc từ tin nhắn. Lý do: hai trang đó chưa chuyển sang.
+- [x] S8: tạo ghi chú và công việc từ tin nhắn.
 - [ ] S9: gọi lại từ tin cuộc gọi; in ảnh từ trình xem ảnh. Lý do: cửa sổ cuộc gọi và cửa sổ in là cửa sổ riêng, làm chung ở S9.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
 - [ ] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Lý do hoãn: đụng dữ liệu đã lưu; xem `docs/log_bug.md`.
-- [ ] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó. Lý do: trang Ghi chú và cửa sổ nhắc nằm ở phiên S8.2.
+- [x] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó.
 - [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
 - [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
 - [x] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp, ở cả hai giao diện (S7.5d2).
@@ -118,7 +122,11 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.1b: danh sách chọn và bảng chọn màu mở ngược lên khi gần mép dưới; bảng chọn màu có dòng số R G B. Khác egui có chủ ý: bỏ độ trong suốt (A), "Blending" và nút U8 của thư viện egui, vì màu giao diện luôn đục.
 - [ ] S10.1: chế độ "Hệ thống" trên Linux không báo giao diện sáng/tối: egui chọn Tối, GPUI chọn Sáng.
 - [ ] S9.4: trang Sao lưu và Cập nhật trong Cài đặt trên GPUI.
-- [ ] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.
+- [x] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.
+- [ ] Trước β4: test cho trang Ghi chú khi thoát từ khay, khi có bản nháp của tài khoản khác và khi đang chờ lưu. Lý do: phiên S8.2 mới sửa mã, chưa viết test.
+- [ ] Trước β4: chạy thử ghi chú và công việc trên Windows, gồm gõ Telex trong trình soạn khối và cửa sổ nhắc hẹn. Lý do: máy tự kiểm chạy Linux, còn cửa sổ nhắc chỉ có trên Windows.
+- [ ] S10: thử Cmd+S ở ghi chú trên macOS. Lý do: chưa có máy macOS để biên dịch thử.
+- [ ] S11: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
 - [ ] S10: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows.
 
@@ -149,16 +157,15 @@ Ghi nhớ cho phiên sau:
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
 
 - Mọi phiên màn hình: phím tắt cả cửa sổ khai báo ở `gpui_ui/shortcuts.rs`; lớp nổi thêm vào `Shell::overlay` (Esc và thứ tự vẽ theo `OverlayStack`); thông báo đi qua `gpui_ui/toasts.rs`. Phím ghi sai làm ứng dụng sập khi mở, `tests/gpui_shell.rs` bắt được lỗi này.
-- S8: thông báo xuống góc dưới ở trang Ghi chú, Công việc.
 - Khi có nút đầu tiên trên thông báo ("Thử lại", "Hoàn tác", "Mở thư mục"): thay `Infallible` trong `gpui_ui/toasts.rs` bằng kiểu hành động.
 - CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
 - S5: hội thoại lưu trữ (`Workspace::archived`) chỉ có sau khi nhận dữ liệu máy chủ; tới lúc đó tab "Khác" trống.
 - S5: `gpui_ui/scrolling.rs` áp tốc độ cuộn cho cả cửa sổ, khung chat không phải làm gì thêm. Nó phải được vẽ trước mọi thứ cuộn được.
 - S7: các mục còn lại của menu hội thoại (`views/thread_menu.rs`, hàm `missing`) mới báo chưa có. "Báo xấu": đã bỏ ([log_bug.md](log_bug.md)).
-- Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S9.4, cùng trang Sao lưu (nơi kết nối Drive): tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`). S8, cùng trang ghi chú: "Trích vào ghi chú đang mở" (`note_open`).
+- Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S9.4, cùng trang Sao lưu (nơi kết nối Drive): tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`).
 - S7: xem lịch sử đã lưu rồi thì chưa quay lại màn hình đăng nhập được (cần menu tài khoản), phải mở lại ứng dụng.
 - Chụp ảnh thử cuộn trên Xvfb: `xdotool` làm egui nhận mỗi nấc hai lần, GPUI một lần; đừng dùng để so quãng cuộn.
-- S7: từ màn hình chính còn thiếu menu tài khoản, đồng bộ, cài đặt, tra số điện thoại, quản lý thư mục và phân loại (`WorkspaceEvent::Missing`). S8: số việc quá hạn trên nút Công việc.
+- S7: từ màn hình chính còn thiếu menu tài khoản, đồng bộ, cài đặt, tra số điện thoại, quản lý thư mục và phân loại (`WorkspaceEvent::Missing`).
 - `InputState::set_value` không phát `InputEvent::Change`; muốn theo dõi chữ trong ô nhập thì `observe` rồi so chữ, như `Workspace`.
 - S10: khi mở rộng từ khung hẹp, egui trên Windows kéo cửa sổ vào trong màn hình nếu tràn mép; GPUI mới chỉ đổi kích thước.
 - S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Lọc gói tin, tin đã xoá, hội thoại đang chờ xoá và ghi xuống máy ở `app_core/model/arrivals.rs` (`admit`, `DeleteMarks`, `hold_deleting`, `save_threads`).

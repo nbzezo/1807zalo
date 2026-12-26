@@ -61,7 +61,13 @@ pub(super) fn typed_marks(text: &str, kind: BlockKind, ink: MarkInk, window: &Wi
 
 /// `text` to read, such as on the card of a note: its marks applied and left out. Weight and role
 /// are those of [`crate::ui_core::note_block_edit::kind_role`].
-pub fn marked_text(text: &str, (role, strong): (TextRole, bool), ink: MarkInk, window: &Window, cx: &App) -> StyledText {
+pub fn marked_text(
+    text: &str,
+    (role, strong): (TextRole, bool),
+    ink: MarkInk,
+    window: &Window,
+    cx: &App,
+) -> StyledText {
     let mono = cx.theme().mono_font_family.clone();
     let mut base = window.text_style().to_run(0);
     base.font.weight = if strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };

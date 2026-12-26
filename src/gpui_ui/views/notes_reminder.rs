@@ -152,7 +152,10 @@ impl Workspace {
                 if !self.notes.data.reminders.waits_for(request, ReminderTarget::Task, task.id) {
                     return;
                 }
-                if self.notes.data.editor.picking.is_some() || self.notes.viewed.is_some() || self.is_choosing_task_file() {
+                if self.notes.data.editor.picking.is_some()
+                    || self.notes.viewed.is_some()
+                    || self.is_choosing_task_file()
+                {
                     self.notes.data.reminders.error =
                         "Hãy hoàn tất thao tác tệp hoặc đóng ảnh rồi bấm Mở công việc để thử lại.".into();
                     return;
@@ -216,8 +219,11 @@ impl Workspace {
             let sent = view.ask_reminder_job(request, job);
             let reminders = &mut view.notes.data.reminders;
             reminders.work.opening = sent;
-            reminders.error =
-                if sent { String::new() } else { format!("Chưa gửi được yêu cầu. Bấm {open} để thử lại.") };
+            reminders.error = if sent {
+                String::new()
+            } else {
+                format!("Chưa gửi được yêu cầu. Bấm {open} để thử lại.")
+            };
             cx.notify();
         };
         self.after_saving_note(Box::new(ask), cx);
@@ -364,7 +370,10 @@ impl ReminderCard {
         Self { page, focus: cx.focus_handle(), _clock: clock, _changed: changed }
     }
 
-    fn on_page(&self, act: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
+    fn on_page(
+        &self,
+        act: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
         let page = self.page.clone();
         move |_, _, cx| {
             let _ = page.update(cx, |view, cx| act(view, cx));

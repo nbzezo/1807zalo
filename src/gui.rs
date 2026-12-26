@@ -3202,6 +3202,11 @@ impl ZaloGuiApp {
         inbox::is_hidden_locked(&self.settings, &self.acct.dialogs.unlocked_hidden_threads, tid, presentation_hidden)
     }
 
+    /// Conversations that no list offers until their PIN is entered.
+    fn locked_threads(&self) -> HashSet<String> {
+        inbox::locked_threads(&self.settings, &self.acct.dialogs.unlocked_hidden_threads, &self.acct.thread_data.threads)
+    }
+
     pub(super) fn open_hidden_pin_modal(&mut self, action: HiddenPinAction) {
         self.acct.dialogs.hidden_pin_modal = Some(HiddenPinModalState {
             action,

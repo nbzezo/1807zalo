@@ -97,6 +97,7 @@ impl ZaloGuiApp {
     /// The conversation picker: the message (editable) and the conversations. Choosing one
     /// opens it with the message in its composer; the user reviews and sends it.
     pub(super) fn render_send_picker(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let locked = self.locked_threads();
         let Some(pick) = self.tasks_ui.data.view.send.as_mut() else { return; };
         let mut chosen: Option<usize> = None;
         let mut cancel = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
@@ -114,7 +115,7 @@ impl ZaloGuiApp {
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                     let mut shown = 0;
                     for (index, thread) in threads.iter().enumerate() {
-                        if !query.matches(&thread.name) {
+                        if locked.contains(&thread.id) || !query.matches(&thread.name) {
                             continue;
                         }
                         shown += 1;

@@ -65,7 +65,15 @@ impl Toasts {
     /// `slide` is how long a toast takes to appear; `None` without animations.
     pub fn new(slide: Option<Duration>, cx: &Context<Self>) -> Self {
         let epoch = cx.background_executor().now();
-        Self { queue: ToastQueue::default(), epoch, hovered: None, slide, countdown: None, signed_in: false, from_below: false }
+        Self {
+            queue: ToastQueue::default(),
+            epoch,
+            hovered: None,
+            slide,
+            countdown: None,
+            signed_in: false,
+            from_below: false,
+        }
     }
 
     /// See [`ToastQueue::push`]; errors stay until dismissed.

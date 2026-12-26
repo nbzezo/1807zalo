@@ -13,6 +13,7 @@ use super::tasks_page::caption;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::model::inbox::is_hidden;
 use crate::app_core::model::task_quick::{Capture, QuickRead};
+use crate::chat::Thread;
 use crate::gpui_ui::components::button::{Button, TextButton};
 use crate::gpui_ui::components::check_box::check_box;
 use crate::gpui_ui::components::field::TextField;
@@ -96,7 +97,9 @@ impl Workspace {
         let pick = self.tasks.data.view.send.as_ref()?;
         let ready = !pick.text.trim().is_empty();
         let query = crate::vn_search::NameQuery::new(&pick.query);
-        let found = self.data.threads.iter().filter(|thread| query.matches(&thread.name)).take(SEND_ROWS);
+        let locked = self.locked_threads(cx);
+        let shown = |thread: &&Thread| !locked.contains(&thread.id) && query.matches(&thread.name);
+        let found = self.data.threads.iter().filter(shown).take(SEND_ROWS);
         let rows = found.enumerate().map(|(at, thread)| {
             let glyph = if thread.is_group { lucide::USERS } else { lucide::USER };
             let id = thread.id.clone();

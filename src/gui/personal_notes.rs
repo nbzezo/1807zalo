@@ -1618,6 +1618,7 @@ impl ZaloGuiApp {
     fn note_history_catalog(&self) -> crate::note_history::HistoryJob {
         crate::note_history::HistoryJob::Catalog {
             loaded: self.acct.thread_data.threads.iter().map(|thread| (thread.id.clone(), thread.name.clone())).collect(),
+            locked: self.locked_threads(),
         }
     }
 

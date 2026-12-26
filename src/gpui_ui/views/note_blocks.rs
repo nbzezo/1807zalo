@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, point, px, App, AppContext, Bounds, ClipboardEntry, Context, Entity, EventEmitter, Font, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, Render, RenderImage, ScrollHandle, Styled, Subscription, Window,
+    canvas, div, point, px, App, AppContext, Bounds, ClipboardEntry, Context, Entity, EventEmitter, Font,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, RenderImage, ScrollHandle, Styled,
+    Subscription, Window,
 };
 use gpui_component::input::{
     Backspace, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, OutdentInline, Paste, TextareaState,
@@ -24,7 +25,6 @@ use crate::note_blocks::{numbering, slash_matches, toggle_mark, BlockKind, NoteB
 use crate::personal_notes::MessageSource;
 use crate::ui_core::lucide;
 use crate::ui_core::note_block_edit::{placeholder, BlockEdit, Op};
-
 
 /// How far beyond the visible part blocks are drawn, in points.
 const OVERSCAN: f32 = 400.0;
@@ -199,7 +199,9 @@ impl NoteBlocks {
     /// The same, when other pictures are there than last time.
     pub fn show_previews(&mut self, previews: &HashMap<String, Arc<RenderImage>>, cx: &mut Context<Self>) {
         let same = previews.len() == self.previews.len()
-            && previews.iter().all(|(path, image)| self.previews.get(path).is_some_and(|shown| Arc::ptr_eq(shown, image)));
+            && previews
+                .iter()
+                .all(|(path, image)| self.previews.get(path).is_some_and(|shown| Arc::ptr_eq(shown, image)));
         if !same {
             self.set_previews(previews.clone(), cx);
         }
@@ -485,7 +487,11 @@ impl NoteBlocks {
         let ends = state.prepaint_caret_geometry().is_some_and(|caret| {
             let (caret, area) = (caret.cursor_bounds().center().y, state.input_bounds());
             let line = state.line_height().unwrap_or_default();
-            if step < 0 { caret < area.top() + line } else { caret > area.bottom() - line }
+            if step < 0 {
+                caret < area.top() + line
+            } else {
+                caret > area.bottom() - line
+            }
         });
         let at_edge = self.selected(index, &field, cx) == (edge, edge);
         if ends && !at_edge {
@@ -576,7 +582,9 @@ impl NoteBlocks {
         if is_new {
             let state = cx.new(|cx| TextareaState::new(window, cx).context_menu(false));
             let events = [
-                cx.subscribe_in(&state, window, move |view, _, event, window, cx| view.field_event(key, event, window, cx)),
+                cx.subscribe_in(&state, window, move |view, _, event, window, cx| {
+                    view.field_event(key, event, window, cx)
+                }),
                 cx.observe_in(&state, window, move |view, _, window, cx| view.field_moved(key, window, cx)),
             ];
             self.rows[index].field =
@@ -750,10 +758,8 @@ impl Render for NoteBlocks {
             .tooltip("Tạo khối mới ở cuối (Ctrl+Enter: khối mới ngay tại con trỏ)")
             .on_click(cx.listener(|view, _, window, cx| view.apply(Op::Append, window, cx)));
         let view = cx.entity();
-        let caret = canvas(
-            move |_, window, cx| view.update(cx, |view, cx| view.follow_caret(window, cx)),
-            |_, (), _, _| {},
-        );
+        let caret =
+            canvas(move |_, window, cx| view.update(cx, |view, cx| view.follow_caret(window, cx)), |_, (), _, _| {});
         page.id(("note-blocks", cx.entity_id()))
             .key_context("NoteBlocks")
             .capture_action(cx.listener(|view, enter, window, cx| view.enter(enter, window, cx)))

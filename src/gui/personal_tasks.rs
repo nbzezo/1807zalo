@@ -631,6 +631,7 @@ impl ZaloGuiApp {
         let focus_search = std::mem::take(&mut self.tasks_ui.data.view.focus_search);
         let list_view = self.tasks_ui.data.view.page_view == PageView::List;
         let active = self.tasks_ui.data.view.active_filters();
+        let locked = self.locked_threads();
         let view = &mut self.tasks_ui.data.view;
         let (grouping, sort, filter, thread_query) = (&mut view.grouping, &mut view.sort, &mut view.filter, &mut view.thread_query);
         let columns = &mut view.columns;
@@ -680,7 +681,7 @@ impl ZaloGuiApp {
                         filter.thread_id = None;
                         changed = true;
                     }
-                    for thread in threads.iter().filter(|thread| query.matches(&thread.name)).take(48) {
+                    for thread in threads.iter().filter(|thread| !locked.contains(&thread.id) && query.matches(&thread.name)).take(48) {
                         let selected = filter.thread_id.as_deref() == Some(thread.id.as_str());
                         if controls::menu_item(ui, pal, check(selected), &thread.name, None, true, false).clicked() && !selected {
                             filter.thread_id = Some(thread.id.clone());

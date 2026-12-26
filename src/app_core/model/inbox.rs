@@ -129,6 +129,15 @@ pub fn is_hidden_locked(
         && !unlocked.contains(thread_id)
 }
 
+/// Conversations that no list offers until their PIN is entered.
+pub fn locked_threads(settings: &AppSettings, unlocked: &HashSet<String>, threads: &[Thread]) -> HashSet<String> {
+    if !settings.has_hidden_chat_pin() {
+        return HashSet::new();
+    }
+    let marked = threads.iter().filter(|thread| thread.presentation.hidden).map(|thread| &thread.id);
+    settings.hidden_threads.iter().chain(marked).filter(|id| !unlocked.contains(*id)).cloned().collect()
+}
+
 /// Whether the search text is the PIN of hidden conversations. `checked` keeps the last answer, as
 /// the check is slow on purpose.
 pub fn matches_hidden_pin(settings: &AppSettings, checked: &mut (String, bool), query: &str) -> bool {

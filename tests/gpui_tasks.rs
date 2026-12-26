@@ -274,13 +274,17 @@ fn open(stored: Stored, cx: &mut TestAppContext) -> App<'_> {
 }
 
 fn open_messages(stored: Stored, cx: &mut TestAppContext) -> App<'_> {
+    open_with(stored, AppSettings::default(), cx)
+}
+
+fn open_with(stored: Stored, settings: AppSettings, cx: &mut TestAppContext) -> App<'_> {
     let commands = worker();
     set_active_uin(UIN);
     cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
     let (events, source) = event_channel();
     let account = Account { uin: UIN.into(), name: "Người dùng thử".into(), ..Account::default() };
     let start = Start {
-        settings: AppSettings::default(),
+        settings,
         account: Some(account.clone()),
         expired: None,
         lock: LockModel::new(AppLockConfig::default(), false, false, unix_now()),
@@ -732,4 +736,26 @@ fn text_copied_with_a_picture_of_it_is_pasted_as_text(cx: &mut TestAppContext) {
     app.keys("ctrl-v");
     app.wait(5);
     assert_eq!(app.stored.get(id).content.description, "Bảng: 1 2");
+}
+
+#[gpui::test]
+fn a_hidden_conversation_is_not_offered_for_a_task(cx: &mut TestAppContext) {
+    let (salt, hash) = zalo_rust::app_lock::create_hidden_pin_digest("1357").unwrap();
+    let mut hidden = AppSettings::default();
+    hidden.hidden_threads.insert("101".into());
+    (hidden.hidden_chat_pin_enabled, hidden.hidden_chat_pin_salt, hidden.hidden_chat_pin_hash) = (true, salt, hash);
+    for (settings, offered) in [(AppSettings::default(), true), (hidden, false)] {
+        let mut stored = Stored::new();
+        stored.task("Báo cáo", |_| {});
+        let mut app = open_with(stored, settings, cx);
+        app.keys(PAGE_KEYS[5]);
+        let send = (120..400).step_by(12).find_map(|y| {
+            app.right_click(TITLES, y as f32);
+            app.cx.debug_bounds("Gửi vào hội thoại…")
+        });
+        let send = send.expect("in the menu of the task").center();
+        app.click(send.x.as_f32(), send.y.as_f32());
+        assert!(app.tasks(|tasks| tasks.view.send.is_some()));
+        assert_eq!(app.cx.debug_bounds("An").is_some(), offered);
+    }
 }

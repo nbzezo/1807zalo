@@ -1,6 +1,8 @@
 //! "Chọn tệp hội thoại": finds a file in the history on this machine, to attach it to a task or a
 //! note.
 
+use std::collections::HashSet;
+
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -22,8 +24,8 @@ use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, popup_shadow, pt, view_size};
 use crate::note_history::{HistoryJob, HistoryReply, HistoryRequest, HistorySelection, HistoryWork};
-use crate::ui_core::lucide;
 use crate::ui_core::file_kind::file_kind;
+use crate::ui_core::lucide;
 use crate::ui_core::note_board::{page_range, PAGE_SIZE};
 use crate::ui_core::type_scale::TextRole;
 
@@ -41,6 +43,7 @@ pub struct FileChooserView {
     work: HistoryWork,
     /// Ids and names of the conversations in memory.
     loaded: Vec<(String, String)>,
+    locked: HashSet<String>,
     threads: Entity<InputState>,
     files: Entity<InputState>,
     thread_scroll: ScrollHandle,
@@ -57,7 +60,7 @@ impl FileChooserView {
         task: bool,
         account: String,
         nonce: u64,
-        loaded: Vec<(String, String)>,
+        (loaded, locked): (Vec<(String, String)>, HashSet<String>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -87,6 +90,7 @@ impl FileChooserView {
             model: FileChooser::new(task, &account, nonce),
             work: HistoryWork::default(),
             loaded,
+            locked,
             threads,
             files,
             thread_scroll: ScrollHandle::new(),
@@ -105,7 +109,7 @@ impl FileChooserView {
     }
 
     fn catalog(&self) -> HistoryJob {
-        HistoryJob::Catalog { loaded: self.loaded.clone() }
+        HistoryJob::Catalog { loaded: self.loaded.clone(), locked: self.locked.clone() }
     }
 
     fn start(&mut self, job: Option<HistoryJob>, cx: &mut Context<Self>) {

@@ -52,7 +52,9 @@ use crate::store::{db_path_for_account, MessageStore};
 use crate::ui_core::detail_pane::is_sheet;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
-use crate::ui_core::note_board::{self, columns, count_text, empty_texts, search_texts, view_hint, CARD_GAP, PAGE_SIZE, VIEWS};
+use crate::ui_core::note_board::{
+    self, columns, count_text, empty_texts, search_texts, view_hint, CARD_GAP, PAGE_SIZE, VIEWS,
+};
 use crate::ui_core::toast::ToastKind;
 use crate::ui_core::type_scale::TextRole;
 
@@ -69,7 +71,8 @@ const TITLE_RISE: f32 = 4.0;
 const NOT_SAVED: &str = "Chưa lưu được ghi chú. Nội dung vẫn giữ trong ngăn soạn.";
 /// Said when another note is asked for while the open one cannot be put away.
 /// Why the app does not end.
-pub(in crate::gpui_ui) const MESSAGE_FIRST: &str = "Còn nội dung thêm vào ghi chú chưa lưu. Hãy đăng nhập lại đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.";
+pub(in crate::gpui_ui) const MESSAGE_FIRST: &str =
+    "Còn nội dung thêm vào ghi chú chưa lưu. Hãy đăng nhập lại đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.";
 pub(in crate::gpui_ui) const FILES_FIRST: &str = "Hãy hoàn tất hoặc hủy hộp chọn tệp trước khi thoát.";
 pub(in crate::gpui_ui) const OTHERS_UNSAVED: &str =
     "Chưa thể thoát vì còn ghi chú chưa lưu. Đăng nhập đúng tài khoản và thử lưu lại.";
@@ -755,8 +758,8 @@ impl Workspace {
         let labels = self.board_labels(cx);
         let notices = self.board_notices(cx);
         let capture = (view == NoteView::All).then(|| self.quick_capture(width, cx));
-        let hint = view_hint(view)
-            .map(|hint| div().role_text(TextRole::Label).text_color(pal.text_secondary).child(hint));
+        let hint =
+            view_hint(view).map(|hint| div().role_text(TextRole::Label).text_color(pal.text_secondary).child(hint));
         let count = if is_read { self.notes.data.board.cards().len() } else { 0 };
         let shown = self.notes.data.board.page_range(count);
         let pager = (count > PAGE_SIZE).then(|| {
