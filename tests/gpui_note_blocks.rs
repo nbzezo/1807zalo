@@ -461,7 +461,8 @@ fn clicks_tick_open_and_add(cx: &mut TestAppContext) {
     note.click(48.0, y);
     assert!(note.blocks()[0].checked);
     let (message, caption) = (note.field_area(1), note.field_area(2));
-    note.click(message.left().as_f32() - 20.0, message.center().y.as_f32());
+    assert!((message.left() - note.field_area(0).left()).as_f32() < 0.0, "the text starts below the sender");
+    note.click(message.left().as_f32() + 55.0, message.top().as_f32() - 14.0);
     note.click(100.0, caption.top().as_f32() - 100.0);
     assert_eq!(note.heard(), ["changed", "message m1", "image a.png"]);
     note.click(60.0, caption.bottom().as_f32() + 14.0);

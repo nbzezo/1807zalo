@@ -546,7 +546,7 @@ impl NoteBlocks {
         let count = match row.lines {
             Some(lines) if lines.width == width => lines.count,
             _ => {
-                let count = wrapped_lines(block, text_width(block, width, window), &self.font, window, cx);
+                let count = wrapped_lines(block, text_width(block, width), &self.font, window, cx);
                 row.lines = Some(Lines { width, count });
                 count
             }
@@ -597,7 +597,7 @@ impl NoteBlocks {
         if is_new {
             // The field knows its height in its first frame.
             let (font, size) = field_font(kind, &self.font, window, cx);
-            let wrap = pt_px(text_width(block, width, window), window) + px(FIELD_SPARE);
+            let wrap = pt_px(text_width(block, width), window) + px(FIELD_SPARE);
             field.state.update(cx, |state, cx| {
                 state.prewrap(font, size, wrap, cx);
                 state.set_auto_grow(1, usize::MAX, cx);

@@ -131,7 +131,7 @@ impl NoteBlocks {
             .children(rows)
             .child(keys.child("↑↓ chọn · Enter chèn · Esc đóng"));
         let popup = anchored().snap_to_window_with_margin(pt_px(4.0, window)).child(card);
-        Some(self.under_text(index, page, window).child(deferred(popup).with_priority(MENU_PRIORITY)))
+        Some(self.under_text(index, page).child(deferred(popup).with_priority(MENU_PRIORITY)))
     }
 
     /// The handle of a block with its menu.

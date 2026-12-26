@@ -20,7 +20,7 @@ use crate::gpui_ui::components::paint::line;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::pictures::pixels;
-use crate::gpui_ui::text::{self, icon, TextRoleExt};
+use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, Palette};
 use crate::note_blocks::{BlockKind, NoteBlock};
 use crate::ui_core::lucide;
@@ -46,9 +46,8 @@ const CARD_PAD: (f32, f32) = (8.0, 6.0);
 const MONO_RATIO: f32 = 1.164;
 const DIVIDER: f32 = 18.0;
 const CALLOUT_ICON: f32 = 16.0;
-/// Line before a quoted message with the name of the sender, and most of the page it takes.
-const SOURCE_LINE: f32 = 18.0;
-const SOURCE_SHARE: f32 = 0.6;
+/// Line over a quoted message with the name of the sender.
+const SOURCE_LINE: f32 = 20.0;
 const SOURCE_LINK: &str = "Mở tin gốc";
 const SOURCE_ICON: f32 = 13.0;
 /// Widest a picture is drawn.
@@ -78,27 +77,18 @@ fn sender(block: &NoteBlock) -> &str {
     block.source.as_ref().map_or("Tin nhắn Zalo", |source| source.display_name.as_str())
 }
 
-/// Room for the sender of a quoted message.
-fn source_width(block: &NoteBlock, page: f32, window: &Window) -> f32 {
-    let size = type_scale::size(TextRole::Caption);
-    let link = if block.source.is_some() { text::text_width(SOURCE_LINK, size, window) + MARKER_GAP } else { 0.0 };
-    let name = text::text_width(sender(block).to_owned(), size, window);
-    (SOURCE_ICON + MARKER_GAP + name + link).min(SOURCE_SHARE * page)
-}
-
 /// Least height of the text of a block: a line of the page's text.
 fn least_height() -> f32 {
     type_scale::size(TextRole::Body) * fonts::line_ratio()
 }
 
 /// Width in points of the text in a block when the page is `page` wide.
-pub(super) fn text_width(block: &NoteBlock, page: f32, window: &Window) -> f32 {
+pub(super) fn text_width(block: &NoteBlock, page: f32) -> f32 {
     let beside = match block.kind {
         BlockKind::Bullet | BlockKind::Numbered => MARKER + MARKER_GAP,
         BlockKind::Todo => TICK + MARKER_GAP,
         BlockKind::Quote => QUOTE + MARKER_GAP,
-        BlockKind::Message => 2.0 * CARD_PAD.0 + source_width(block, page, window) + MARKER_GAP,
-        BlockKind::Code => 2.0 * CARD_PAD.0,
+        BlockKind::Message | BlockKind::Code => 2.0 * CARD_PAD.0,
         BlockKind::Callout => 2.0 * CARD_PAD.0 + CALLOUT_ICON + MARKER_GAP,
         _ => 0.0,
     };
@@ -126,7 +116,8 @@ pub(super) fn block_height(
     match block.kind {
         BlockKind::Divider => DIVIDER,
         BlockKind::Bullet | BlockKind::Numbered | BlockKind::Quote => text.max(marker),
-        BlockKind::Message | BlockKind::Callout | BlockKind::Code => text + 2.0 * CARD_PAD.1,
+        BlockKind::Message => text + 2.0 * CARD_PAD.1 + SOURCE_LINE + GAP,
+        BlockKind::Callout | BlockKind::Code => text + 2.0 * CARD_PAD.1,
         BlockKind::Image => {
             let picture = block.image.as_ref().and_then(|path| previews.get(path));
             text + GAP + picture.map_or(NO_PICTURE, |picture| picture_size(picture, page).1)
@@ -242,17 +233,17 @@ impl NoteBlocks {
             }
             BlockKind::Code => card().bg(pal.code_bg).flex().child(text),
             BlockKind::Message => {
-                let source = self.source_line(index, page, pal, window, cx);
+                let source = self.source_line(index, pal, window, cx);
                 card()
                     .px(pt(CARD_PAD.0 - 1.0))
                     .py(pt(CARD_PAD.1 - 1.0))
                     .border(pt(1.0))
                     .border_color(pal.border)
                     .flex()
-                    .items_start()
-                    .gap(pt(MARKER_GAP))
+                    .flex_col()
+                    .gap(pt(GAP))
                     .child(source)
-                    .child(text)
+                    .child(line().child(text))
             }
             BlockKind::Image => {
                 let picture = self.picture(index, page, pal, window, cx);
@@ -299,7 +290,6 @@ impl NoteBlocks {
     fn source_line(
         &self,
         index: usize,
-        page: f32,
         pal: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -321,8 +311,7 @@ impl NoteBlocks {
             .flex()
             .flex_none()
             .items_center()
-            .max_w(pt(SOURCE_SHARE * page))
-            .mt(pt(1.0))
+            .max_w_full()
             .h(pt(SOURCE_LINE))
             .gap(pt(MARKER_GAP))
             .whitespace_nowrap()
@@ -400,11 +389,11 @@ impl NoteBlocks {
     }
 
     /// Where a menu under the text of a block starts.
-    pub(super) fn under_text(&self, index: usize, page: f32, window: &Window) -> Div {
+    pub(super) fn under_text(&self, index: usize, page: f32) -> Div {
         let block = &self.blocks[index];
         let card = matches!(block.kind, BlockKind::Message | BlockKind::Callout | BlockKind::Code);
         let after = 2.0 * TEXT_PAD.0 + if card { CARD_PAD.0 } else { 0.0 };
-        let left = page - text_width(block, page, window) - after;
+        let left = page - text_width(block, page) - after;
         div().absolute().left(pt(left)).top(relative(1.0)).mt(pt(if card { 4.0 - CARD_PAD.1 } else { 4.0 }))
     }
 }

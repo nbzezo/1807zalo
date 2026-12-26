@@ -402,16 +402,20 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
             .inner_margin(Margin::symmetric(8, 6))
             .stroke_inside()
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(egui::RichText::new(lucide::MESSAGE_SQUARE).font(icon_font(13.0)).color(pal.primary));
-                    let name = block.source.as_ref().map_or("Tin nhắn Zalo", |source| source.display_name.as_str());
-                    ui.label(egui::RichText::new(name).role(TextRole::Caption).color(pal.text_secondary));
-                    if block.source.is_some() {
-                        open = ui.link(egui::RichText::new("Mở tin gốc").role(TextRole::Caption)).clicked();
-                    }
-                });
-                field(ui, &mut block.text, &mut layouter)
+                // The row around the block is horizontal; the text goes below the sender.
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(egui::RichText::new(lucide::MESSAGE_SQUARE).font(icon_font(13.0)).color(pal.primary));
+                        let name = block.source.as_ref().map_or("Tin nhắn Zalo", |source| source.display_name.as_str());
+                        ui.label(egui::RichText::new(name).role(TextRole::Caption).color(pal.text_secondary));
+                        if block.source.is_some() {
+                            open = ui.link(egui::RichText::new("Mở tin gốc").role(TextRole::Caption)).clicked();
+                        }
+                    });
+                    field(ui, &mut block.text, &mut layouter)
+                })
+                .inner
             })
             .inner,
         BlockKind::Callout | BlockKind::Code => {
