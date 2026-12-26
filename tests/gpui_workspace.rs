@@ -543,10 +543,14 @@ fn a_hidden_conversation_opens_with_its_pin(cx: &mut TestAppContext) {
 #[gpui::test]
 fn stored_messages_can_be_read_after_the_login_ended(cx: &mut TestAppContext) {
     let mut app = open(None, AppSettings::default(), cx);
+    // Window buttons, which Windows always has, move the button of the test to the left.
+    let window = app.cx.update(|window, _| window.window_handle());
+    let decorations = gpui::Decorations::Client { tiling: gpui::Tiling::tiled() };
+    app.cx.simulate_window_decorations_change(window, decorations);
     let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
     stored.epoch = stored.epoch.wrapping_sub(1);
     app.send(GuiEvent::StoredListLoaded(stored));
-    let history = |app: &mut App| app.click(850.0, 16.0);
+    let history = |app: &mut App| app.click(715.0, 16.0);
     history(&mut app);
     assert_eq!(app.listed().len(), 3);
     assert!(app.cx.read(|cx| app.shell.read(cx).login().is_none()));
