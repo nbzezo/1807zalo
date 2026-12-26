@@ -269,6 +269,7 @@ impl SettingsWindow {
                 let button = button.role(TextRole::Label).height(30.0).when(!downloading, |button| {
                     button.letter(lucide::DOWNLOAD)
                 });
+                let button = if downloading { button.width(132.0) } else { button };
                 button.on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::InstallUpdate)))
             }
             _ => {
@@ -287,7 +288,7 @@ impl SettingsWindow {
             let line = div().flex().items_center().gap(pt(12.0)).child(mark).child(label(text));
             let bar = progress_bar(done, cx);
             let after = caption(INSTALLS_AFTER, cx);
-            div().flex().flex_col().pt(pt(18.0)).gap(pt(10.0)).child(line).child(bar).child(after)
+            div().flex().flex_col().pt(pt(24.0)).gap(pt(10.0)).child(line.pb(pt(4.0))).child(bar).child(after)
         });
         let failure = failure.map(|why| label(why).text_color(pal.danger).pt(pt(16.0)));
         let edge = if newer { pal.accent_online } else { pal.border };

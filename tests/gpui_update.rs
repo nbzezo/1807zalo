@@ -128,6 +128,7 @@ fn the_strip_is_hidden_until_asked_for(cx: &mut TestAppContext) {
     app.key("escape");
     app.press(STRIP);
     assert_eq!(app.sent(installs).len(), 1);
+    assert!(app.shows("Để sau"), "the window tells how far it is");
 }
 
 #[gpui::test]
@@ -153,6 +154,7 @@ fn the_page_looks_for_a_release_and_installs_it(cx: &mut TestAppContext) {
     app.key("escape");
     app.press("Cập nhật v99.0.0");
     assert_eq!(app.sent(installs).len(), 1);
+    assert!(app.shows("Đang cập nhật…") && !app.shows("Để sau"), "the page itself tells how far it is");
 }
 
 #[gpui::test]

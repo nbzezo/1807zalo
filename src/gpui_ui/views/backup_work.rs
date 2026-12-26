@@ -191,7 +191,8 @@ pub(super) struct SecretField {
 }
 
 impl SecretField {
-    /// The field for `secret`, a new one when there is none or its password was used.
+    /// The field for `secret`, a new one when there is none or its password was used. News of the
+    /// field that change no text do not bring a used password back.
     pub fn keep<V: 'static>(
         slot: &mut Option<Self>,
         (secret, hint): (Secret, &'static str),
@@ -207,8 +208,13 @@ impl SecretField {
         workspace.update(cx, |view, _| *secret.of(&mut view.backup.page) = Zeroizing::default());
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).masked(true));
         let page = workspace.clone();
+        let mut last = Zeroizing::<String>::default();
         let typed = cx.observe(&input, move |_, input, cx| {
             let typed = Zeroizing::new(input.read(cx).value().to_string());
+            if typed == last {
+                return;
+            }
+            last.clone_from(&typed);
             page.update(cx, |view, cx| view.type_secret(secret, &typed, cx));
             cx.notify();
         });
@@ -254,7 +260,7 @@ pub(super) fn mark_line((glyph, tone, text): MarkLine, cx: &App) -> Div {
 pub(super) fn progress_bar(done: f32, cx: &App) -> Div {
     let pal = palette(cx);
     let bar = div().h_full().w(relative(done)).rounded(pt(4.0)).bg(pal.primary);
-    div().w_full().h(pt(8.0)).rounded(pt(4.0)).bg(pal.bg_input_track).child(bar)
+    div().w_full().h(pt(8.0)).rounded(pt(4.0)).bg(pal.bg_input).child(bar)
 }
 
 pub(super) fn working_mark(cx: &App) -> impl IntoElement {

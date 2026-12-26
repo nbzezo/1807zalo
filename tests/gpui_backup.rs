@@ -200,6 +200,8 @@ fn a_wrong_password_is_asked_for_again_and_a_restore_waits_for_the_next_start(cx
     let (asked, password, operation) = only(&mut app);
     assert_eq!(asked, Asked::Restore { source: copy(true).source, set_up: false });
     assert_eq!(password, "sai mat khau");
+    let left = |app: &App| app.cx.read(|cx| workspace(app).read(cx).backup().restore_password.is_empty());
+    assert!(left(&app), "the field does not bring it back");
     finish(&mut app, &operation, Err(WRONG));
     assert_eq!(status(&app), (true, WRONG.to_owned()));
 
@@ -338,6 +340,7 @@ fn the_first_login_offers_a_restore(cx: &mut TestAppContext) {
     app.key("enter");
     let (_, password, operation) = only(&mut app);
     assert_eq!(password, PASSWORD);
+    assert!(app.cx.read(|cx| view.read(cx).backup().restore_password.is_empty()), "used once");
     finish(&mut app, &operation, Ok(LocalBackupDone::Staged(restored())));
     assert!(app.shows("Mở lại ứng dụng") && !app.shows("Bắt đầu mới"));
 }
