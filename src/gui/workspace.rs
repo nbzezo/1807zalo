@@ -296,7 +296,7 @@ impl ZaloGuiApp {
                     .stroke_inside(),
             )
             .show(root, |ui| {
-                if (self.page == Page::Notes && self.notes_ui.data.editor.open) || self.tasks_ui.editor.is_some() { ui.disable(); }
+                if (self.page == Page::Notes && self.notes_ui.data.editor.open) || self.tasks_ui.data.detail.editor.is_some() { ui.disable(); }
                 let nav_scrolls = ui.available_height() < if wide_nav { 400.0 } else { 500.0 };
                 let nav_scroll = egui::ScrollArea::vertical()
                     .id_salt("left_nav_scroll")
@@ -780,7 +780,7 @@ impl ZaloGuiApp {
         if self.page == Page::Tasks {
             self.render_personal_tasks(root, pal);
             self.render_image_viewer_modal(ctx, pal);
-            if self.tasks_ui.editor.is_some() {
+            if self.tasks_ui.data.detail.editor.is_some() {
                 self.render_toast_overlay(ctx, pal);
                 self.render_call_overlay(ctx, pal);
                 return true;

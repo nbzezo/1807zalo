@@ -152,7 +152,7 @@ fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
 fn tasks_page_uses_the_redesigned_layout() {
     let tasks = include_str!("../src/gui/personal_tasks.rs").replace("\r\n", "\n");
     for call in [
-        "controls::segmented(ui, pal, &mut self.tasks_ui.page_view, &[(PageView::List, \"Danh sách\"), (PageView::Board, \"Bảng\"), (PageView::Calendar, \"Lịch\"), (PageView::Timeline, \"Dòng thời gian\")])",
+        "controls::segmented(ui, pal, &mut self.tasks_ui.data.view.page_view, &PageView::ALL)",
         "controls::chip_menu(ui, pal, &format!(\"Nhóm: {group_name}\")",
         "controls::chip_menu(ui, pal, &format!(\"Sắp xếp: {sort_name}\")",
         "response.context_menu(|ui| row_menu(",
@@ -165,7 +165,7 @@ fn tasks_page_uses_the_redesigned_layout() {
         "filter_heading(ui, pal, \"Ưu tiên\")",
         "filter_heading(ui, pal, \"Nhãn\")",
         "filter_heading(ui, pal, \"Hội thoại\")",
-        "controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.error",
+        "controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.data.error",
         "controls::round_check(",
         "fn calendar_grid(",
         "fn agenda(",
@@ -193,7 +193,7 @@ fn tasks_page_uses_the_redesigned_layout() {
     let pane = page.find("self.render_task_editor(root, pal);");
     let central = page.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
-    assert!(page.contains("self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx)"));
+    assert!(page.contains("self.tasks_ui.data.detail.editor.is_none() || !controls::pane_modal(ctx)"));
     assert!(page.contains("!self.guard_task_editor(false)"));
 }
 

@@ -1,0 +1,235 @@
+//! The detail pane of a task: its editor, saving on its own, and the parts around the form.
+
+use crate::chat::{ChatMessage, Thread};
+use crate::note_blocks::{from_legacy, to_markdown, BlockKind, NoteBlock};
+use crate::note_message::{is_attachment, MessageImport};
+use crate::personal_notes::{ChecklistItem, MessageSource, NoteAttachment};
+use crate::personal_tasks::{PersonalTask, RelatedKind, RelatedParty, TaskKind};
+use crate::task_editor::{message_quote, TaskEditor, TaskRecovery};
+use crate::task_lists::{TaskEvent, TaskEventKind};
+use crate::ui_core::note_block_edit::BlockEdit;
+use crate::ui_core::note_board::preview;
+
+/// Seconds the pane waits after the last edit before it saves on its own.
+const AUTOSAVE_IDLE: f64 = 1.0;
+/// Tasks the "Sau việc" chooser offers.
+const AFTER_ROWS: usize = 12;
+
+/// Tab under a task's details: the user's comments or the recorded changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EventsTab {
+    #[default]
+    Comments,
+    Activity,
+}
+
+impl EventsTab {
+    pub const ALL: [(Self, &'static str); 2] = [(Self::Comments, "Bình luận"), (Self::Activity, "Hoạt động")];
+
+    pub fn kind(self) -> TaskEventKind {
+        match self {
+            Self::Comments => TaskEventKind::Comment,
+            Self::Activity => TaskEventKind::Activity,
+        }
+    }
+}
+
+/// What the autosave watches: the task, both time fields and the files.
+type Form = (PersonalTask, String, String, Vec<NoteAttachment>);
+
+struct Watched {
+    form: Form,
+    changed_at: f64,
+    /// This form was handed to a save already.
+    tried: bool,
+}
+
+/// Whether the pane saves on its own now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Autosave {
+    Rest,
+    /// Look again after this many seconds.
+    After(f64),
+    Now,
+}
+
+#[derive(Default)]
+pub struct TaskDetail {
+    pub editor: Option<TaskEditor>,
+    /// Unsaved editors of accounts that went away.
+    pub recovery: TaskRecovery,
+    /// Tells one opening of the pane from the next; answers of the worker carry it.
+    pub nonce: u64,
+    /// Put the cursor in the title.
+    pub focus_title: bool,
+    /// "Bỏ thay đổi chưa lưu?" is asked, and the message to go to after a yes.
+    pub confirm_discard: bool,
+    pub pending_source: Option<MessageSource>,
+    /// "Lần lưu trước chưa có kết quả" was closed for the current attempt.
+    pub pending_dismissed: bool,
+    /// Checklist line to focus.
+    pub focus_check: Option<usize>,
+    /// "Ẩn mục đã xong" of the checklist.
+    pub hide_done: bool,
+    description: Option<(u64, Vec<NoteBlock>)>,
+    pub description_edit: BlockEdit,
+    pub label_query: String,
+    pub related_query: String,
+    /// Search of the "Sau việc" chooser.
+    pub after_query: String,
+    /// Comments and activity of the task shown.
+    pub events: Option<(i64, Vec<TaskEvent>)>,
+    pub events_tab: EventsTab,
+    pub comment_text: String,
+    /// The save on its way was started by the pane itself: it stays open after it.
+    pub(super) autosaving: bool,
+    watched: Option<Watched>,
+}
+
+impl TaskDetail {
+    /// Show `editor`.
+    pub fn install(&mut self, editor: TaskEditor) {
+        self.editor = Some(editor);
+        self.nonce = self.nonce.wrapping_add(1);
+        self.focus_title = true;
+        self.confirm_discard = false;
+        self.pending_source = None;
+        self.pending_dismissed = false;
+        self.focus_check = None;
+        self.related_query.clear();
+        self.label_query.clear();
+    }
+
+    /// The account changes: put an unsaved editor aside for its owner.
+    pub(super) fn leave_account(&mut self) {
+        if let Some(editor) = self.editor.take() {
+            self.recovery.retain(editor);
+        }
+        self.confirm_discard = false;
+        self.pending_source = None;
+        self.after_query.clear();
+        self.events = None;
+        self.comment_text.clear();
+        self.autosaving = false;
+    }
+
+    pub fn open_id(&self) -> Option<i64> {
+        self.editor.as_ref().and_then(|editor| editor.task.id)
+    }
+
+    /// Whether the editor waits for the save with `token`.
+    pub(super) fn sent(&self, token: &str) -> bool {
+        let operation = self.editor.as_ref().and_then(|editor| editor.operation.as_ref());
+        operation.is_some_and(|(sent, _)| sent == token)
+    }
+
+    /// Whether the open (already stored) task should be saved: its form changed and then stayed
+    /// still for a moment, and nothing else is going on (`blocked`).
+    pub(super) fn autosave(&mut self, editor: &TaskEditor, blocked: bool, now: f64) -> Autosave {
+        let form = (editor.task.clone(), editor.start.clone(), editor.due.clone(), editor.file_candidates.clone());
+        let watched = match self.watched.take() {
+            Some(watched) if watched.form == form => watched,
+            _ => Watched { form, changed_at: now, tried: false },
+        };
+        let watched = self.watched.insert(watched);
+        let unready = editor.task.id.is_none() || !editor.dirty() || editor.saving() || self.confirm_discard;
+        if blocked || unready || watched.tried {
+            return Autosave::Rest;
+        }
+        let waited = now - watched.changed_at;
+        if waited < AUTOSAVE_IDLE {
+            return Autosave::After(AUTOSAVE_IDLE - waited);
+        }
+        watched.tried = true;
+        Autosave::Now
+    }
+
+    /// The description of the open task as blocks, kept while it is edited. Write the changed
+    /// blocks back with [`Self::store_description`].
+    pub fn description(&mut self, text: &str) -> &mut Vec<NoteBlock> {
+        let nonce = self.nonce;
+        let kept = self.description.take().filter(|(owner, blocks)| *owner == nonce && to_markdown(blocks) == text);
+        &mut self.description.insert(kept.unwrap_or_else(|| (nonce, from_legacy(text, &[])))).1
+    }
+
+    /// Both parts the block editor of the description works on.
+    pub fn description_parts(&mut self, text: &str) -> (&mut Vec<NoteBlock>, &mut BlockEdit) {
+        self.description(text);
+        let blocks = &mut self.description.get_or_insert_with(Default::default).1;
+        (blocks, &mut self.description_edit)
+    }
+
+    /// Put the edited blocks into `text`; empty blocks alone do not count as a description.
+    pub fn store_description(&self, text: &mut String) {
+        let Some((_, blocks)) = &self.description else {
+            return;
+        };
+        let blank = |block: &NoteBlock| block.is_empty() && block.kind == BlockKind::Text;
+        if !(text.is_empty() && blocks.iter().all(blank)) {
+            *text = to_markdown(blocks);
+        }
+    }
+
+    /// Add a checklist line after `index`, or at the end, with the cursor in it.
+    pub fn add_check(&mut self, items: &mut Vec<ChecklistItem>, after: Option<usize>) {
+        let at = after.map_or(items.len(), |index| (index + 1).min(items.len()));
+        items.insert(at, ChecklistItem::default());
+        self.focus_check = Some(at);
+    }
+
+    /// Events of task `id` in the open tab, newest first; `None` while they are read.
+    pub fn shown_events(&self, id: i64) -> Option<Vec<TaskEvent>> {
+        let (_, events) = self.events.as_ref().filter(|(shown, _)| *shown == id)?;
+        let kind = self.events_tab.kind();
+        Some(events.iter().filter(|event| event.kind == kind).cloned().collect())
+    }
+}
+
+/// Open tasks that task `own` can wait for besides `after` and that match `query`.
+pub fn after_choices<'a>(
+    own: Option<i64>,
+    after: &[i64],
+    query: &str,
+    tasks: &'a [PersonalTask],
+) -> Vec<&'a PersonalTask> {
+    let query = query.trim().to_lowercase();
+    tasks
+        .iter()
+        .filter(|task| task.id != own && task.id.is_some_and(|id| !after.contains(&id)))
+        .filter(|task| !task.content.state.terminal())
+        .filter(|task| own.is_none_or(|own| !task.content.after.contains(&own)))
+        .filter(|task| task.content.title.to_lowercase().contains(&query))
+        .take(AFTER_ROWS)
+        .collect()
+}
+
+/// A new task made from `message` of conversation `thread`.
+///
+/// # Errors
+/// The message cannot be linked.
+pub fn task_from_message(
+    account: &str,
+    thread: &str,
+    message: &ChatMessage,
+    kind: TaskKind,
+    threads: &[Thread],
+) -> anyhow::Result<PersonalTask> {
+    let import = MessageImport::new(account, thread, message, is_attachment(message))?;
+    let mut task = PersonalTask::new(account, kind)?;
+    let subject = if import.is_file { &import.source.display_name } else { &import.text };
+    task.content.title = preview(subject, 100);
+    task.content.source_quote = Some(message_quote(subject));
+    if let Some(id) = crate::chat::sidebar_sender_id(message) {
+        task.related.push(RelatedParty { kind: RelatedKind::Person, id, display_name: message.sender.clone() });
+    }
+    if let Some(group) = threads.iter().find(|other| other.id == thread && other.is_group) {
+        let (id, display_name) = (group.id.clone(), group.name.clone());
+        task.related.push(RelatedParty { kind: RelatedKind::Group, id, display_name });
+    }
+    if import.is_file {
+        task.attachments.push(NoteAttachment::Conversation { source: import.source.clone() });
+    }
+    task.content.description = import.text;
+    task.content.source = Some(import.source);
+    Ok(task)
+}

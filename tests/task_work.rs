@@ -254,7 +254,7 @@ fn ui_wiring_uses_bound_worker_snapshot_and_both_navigation_layouts() {
             && ui.contains("CalendarView::Week")
             && ui.contains("CalendarView::Month")
     );
-    assert!(ui.contains("self.tasks_ui.work.cancel()"));
+    assert!(ui.contains("self.tasks_ui.data.leave_account()"));
     let task_worker = worker
         .split("WorkerCmd::PersonalTask { request, job } =>")
         .nth(1)

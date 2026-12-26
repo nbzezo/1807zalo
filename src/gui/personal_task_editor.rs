@@ -1,59 +1,45 @@
 use super::*;
 use super::controls;
+use crate::app_core::model::task_detail::{after_choices, task_from_message, EventsTab};
 use crate::personal_tasks::{RelatedKind, RelatedParty};
 use crate::task_editor::TaskEditor;
+use crate::ui_core::task_props::{self, kind_name, Prop, PropPart};
 
 impl ZaloGuiApp {
     pub(in crate::gui) fn install_task_editor(&mut self, editor: TaskEditor) {
         self.suspend_note_editor_for_task();
         self.clear_task_images();
-        self.tasks_ui.files.error.clear();
-        self.tasks_ui.editor = Some(editor);
-        self.tasks_ui.editor_nonce = self.tasks_ui.editor_nonce.wrapping_add(1);
-        self.tasks_ui.confirm_discard = false;
-        self.tasks_ui.focus_editor = true;
-        self.tasks_ui.related_query.clear();
-        self.tasks_ui.label_query.clear();
-        self.tasks_ui.focus_check = None;
-        self.tasks_ui.pending_dismissed = false;
-        self.tasks_ui.pending_source = None;
+        self.tasks_ui.data.files.error.clear();
+        self.tasks_ui.data.detail.install(editor);
         self.page = Page::Tasks;
     }
 
     pub(in crate::gui) fn guard_task_editor(&mut self, exiting: bool) -> bool {
-        if self.tasks_ui.editor.is_none() && matches!(self.tasks_ui.retry, Some(TaskJob::Open { .. })) {
-            self.tasks_ui.work.cancel();
-            self.tasks_ui.loading = false;
-            self.tasks_ui.retry = None;
+        let busy_elsewhere = if self.task_history_open() {
+            Some("Hãy hoàn tất hoặc hủy chọn tệp hội thoại trước khi rời công việc.")
+        } else if self.tasks_ui.image_view.is_some() {
+            Some("Hãy đóng ảnh hoặc chờ tải ảnh trước khi rời công việc.")
+        } else {
+            None
+        };
+        if self.tasks_ui.data.is_opening() {
             self.tasks_ui.opener = None;
         }
-        if self.task_history_open() {
-            self.show_toast("Hãy hoàn tất hoặc hủy chọn tệp hội thoại trước khi rời công việc.");
-            return false;
-        }
-        if self.task_files_busy() || (exiting && !self.tasks_ui.files.requests.is_empty()) {
-            self.show_toast("Đang xử lý tệp công việc. Hãy chờ hoàn tất rồi thử lại.");
-            return false;
-        }
-        if self.tasks_ui.files.image_view.is_some() || self.tasks_ui.files.image_loading.is_some() {
-            self.show_toast("Hãy đóng ảnh hoặc chờ tải ảnh trước khi rời công việc.");
-            return false;
-        }
-        if let Some(editor) = self.tasks_ui.editor.as_ref() {
-            if !editor.dirty() && !self.tasks_ui.loading {
-                self.tasks_ui.editor = None;
+        match self.tasks_ui.data.may_leave(&self.user_uin, exiting, busy_elsewhere) {
+            Leave::Free => true,
+            Leave::PaneClosed => {
                 self.clear_task_images();
-                return true;
+                true
             }
-            self.tasks_ui.confirm_discard = true;
-            self.page = Page::Tasks;
-            return false;
+            Leave::Stay(reason) => {
+                self.show_toast(reason);
+                false
+            }
+            Leave::Asks => {
+                self.page = Page::Tasks;
+                false
+            }
         }
-        if exiting && self.tasks_ui.recovery.has_pending() {
-            self.show_toast("Còn bản nháp công việc. Đăng nhập đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.");
-            return false;
-        }
-        true
     }
 
     pub(in crate::gui) fn open_message_task(
@@ -65,53 +51,11 @@ impl ZaloGuiApp {
         if !self.flush_personal_note() {
             return;
         }
-        let result = (|| -> anyhow::Result<PersonalTask> {
-            let import = crate::note_message::MessageImport::new(
-                &self.user_uin,
-                thread,
-                message,
-                crate::note_message::is_attachment(message),
-            )?;
-            let mut task = PersonalTask::new(&self.user_uin, kind)?;
-            task.content.title = note_board::preview(
-                if import.is_file {
-                    &import.source.display_name
-                } else {
-                    &import.text
-                },
-                100,
-            );
-            task.content.source_quote = Some(crate::task_editor::message_quote(if import.is_file { &import.source.display_name } else { &import.text }));
-            task.content.description = import.text;
-            if let Some(id) = crate::chat::sidebar_sender_id(message) {
-                task.related.push(RelatedParty {
-                    kind: RelatedKind::Person,
-                    id,
-                    display_name: message.sender.clone(),
-                });
-            }
-            if let Some(group) = self.acct.thread_data.threads.iter().find(|t| t.id == thread && t.is_group) {
-                task.related.push(RelatedParty {
-                    kind: RelatedKind::Group,
-                    id: group.id.clone(),
-                    display_name: group.name.clone(),
-                });
-            }
-            task.content.source = Some(import.source.clone());
-            if import.is_file {
-                task.attachments
-                    .push(crate::personal_notes::NoteAttachment::Conversation {
-                        source: import.source,
-                    });
-            }
-            Ok(task)
-        })();
-        match result {
+        match task_from_message(&self.user_uin, thread, message, kind, &self.acct.thread_data.threads) {
             Ok(task) => self.install_task_editor(TaskEditor::new_import(task)),
             Err(error) => self.show_toast(error.to_string()),
         }
     }
-
 
     pub(super) fn render_task_editor(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
         let ctx = &root.ctx().clone();
@@ -119,18 +63,18 @@ impl ZaloGuiApp {
             return;
         }
         if self.task_history_open() { self.render_note_file_chooser(ctx); return; }
-        if let Some((key, focus)) = self.tasks_ui.files.image_view.clone() {
+        if let Some((key, focus)) = self.tasks_ui.image_view.clone() {
             if self.acct.dialogs.image_viewer.as_ref().is_some_and(|viewer| viewer.tex_key == key) { return; }
             self.clear_task_viewer();
             ctx.memory_mut(|memory| memory.request_focus(focus));
             ctx.request_repaint();
             return;
         }
-        let Some(mut editor) = self.tasks_ui.editor.take() else {
+        let Some(mut editor) = self.tasks_ui.data.detail.editor.take() else {
             return;
         };
         if editor.task.account_id != self.user_uin {
-            self.tasks_ui.recovery.retain(editor);
+            self.tasks_ui.data.detail.recovery.retain(editor);
             return;
         }
         self.request_task_previews(&editor.task);
@@ -143,36 +87,21 @@ impl ZaloGuiApp {
         let mut source_jump = None;
         let mut requests = PaneRequests::default();
         let mut sub = SubRequests::default();
-        let nonce = self.tasks_ui.editor_nonce;
+        let nonce = self.tasks_ui.data.detail.nonce;
         let title_id = Id::unique(("task_title", &self.user_uin, nonce));
         let appointment = editor.task.content.kind == TaskKind::Appointment;
-        let kind_name = if appointment { "Lịch hẹn" } else { "Công việc" };
-        let context_line = if editor.task.id.is_none() {
-            format!("{kind_name} mới · chưa lưu")
-        } else {
-            let group = super::task_board::deadline_group(&editor.task, chrono::Utc::now().timestamp_millis(), &chrono::Local);
-            let mut line = format!("trong nhóm {}", group.name());
-            if editor.task.content.source.is_some() {
-                if let Some(created) = chrono::DateTime::from_timestamp_millis(editor.task.created_at_ms) {
-                    line.push_str(&format!(" · tạo từ tin nhắn {}", created.with_timezone(&chrono::Local).format("%d/%m")));
-                }
-            }
-            line
-        };
+        let kind = kind_name(editor.task.content.kind).to_lowercase();
+        let context_line = task_props::pane_context(&editor, chrono::Utc::now().timestamp_millis());
         let pane_id = Id::unique(("task_editor", &self.user_uin, nonce));
-        let window_title = if editor.task.content.title.trim().is_empty() {
-            if editor.task.id.is_none() { format!("{kind_name} mới") } else { format!("{kind_name} chưa đặt tên") }
-        } else {
-            editor.task.content.title.trim().to_owned()
-        };
+        let window_title = task_props::pane_title(&editor);
         let spec = controls::PaneSpec { kind: "task", icon: if appointment { lucide::CALENDAR } else { lucide::SQUARE_CHECK }, title: &window_title, width: 760.0, max_content: 1100.0, tint: None, default_pinned: true, action: None };
         let docked = controls::pane_docked(ctx, "task", spec.default_pinned);
         let spec = controls::PaneSpec { action: docked.then_some((lucide::MAXIMIZE_2, "Mở rộng")), ..spec };
-        if self.tasks_ui.focus_editor {
+        if self.tasks_ui.data.detail.focus_title {
             controls::pane_restore(ctx, "task");
         }
         let pane = controls::detail_pane(root, pal, pane_id, &spec, |ui| {
-            let editable = editor.operation.is_none() && !self.tasks_ui.loading;
+            let editable = editor.operation.is_none() && !self.tasks_ui.data.loading;
             let files_enabled = editable && !self.task_files_busy();
             let source = editor.task.content.source.clone();
             ui.horizontal(|ui| {
@@ -236,14 +165,14 @@ impl ZaloGuiApp {
             });
             ui.label(RichText::new(&context_line).role(TextRole::Caption).color(pal.text_muted));
             if self.task_files_busy() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang chọn hoặc sao chép tệp…").role(TextRole::Label).color(pal.text_secondary)); }); }
-            if self.tasks_ui.files.previews_loading { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang tải ảnh xem trước…").role(TextRole::Label).color(pal.text_secondary)); }); }
-            if self.tasks_ui.files.file_loading.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang mở tệp…").role(TextRole::Label).color(pal.text_secondary)); }); }
-            if self.tasks_ui.files.image_loading.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang mở ảnh…").role(TextRole::Label).color(pal.text_secondary)); }); }
-            if !self.tasks_ui.files.preview_error.is_empty()
-                && controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.files.preview_error, Some("Tải lại ảnh xem trước")) {
-                self.tasks_ui.files.previews_requested = false;
+            if self.tasks_ui.data.files.previews_loading { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang tải ảnh xem trước…").role(TextRole::Label).color(pal.text_secondary)); }); }
+            if self.tasks_ui.data.files.file_loading.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang mở tệp…").role(TextRole::Label).color(pal.text_secondary)); }); }
+            if self.tasks_ui.data.files.image_loading.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang mở ảnh…").role(TextRole::Label).color(pal.text_secondary)); }); }
+            if !self.tasks_ui.data.files.preview_error.is_empty()
+                && controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.data.files.preview_error, Some("Tải lại ảnh xem trước")) {
+                self.tasks_ui.data.files.retry_previews();
             }
-            if !self.tasks_ui.files.error.is_empty() { controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.files.error, None); }
+            if !self.tasks_ui.data.files.error.is_empty() { controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.data.files.error, None); }
             if !editor.error.is_empty() { controls::notice(ui, pal, controls::Tone::Danger, &editor.error, None); }
             let footer = 48.0;
             let body_height = (ui.available_height() - footer).max(48.0);
@@ -262,7 +191,7 @@ impl ZaloGuiApp {
                         ui.horizontal(|ui| {
                             let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
                             let mut done = editor.task.content.state == TaskState::Completed;
-                            let label = format!("Hoàn thành {}", kind_name.to_lowercase());
+                            let label = format!("Hoàn thành {kind}");
                             let check = controls::round_check(ui, pal, &mut done, once, &label);
                             let check = if once { check } else { check.on_hover_text("Mục lặp: hoàn thành từng kỳ trong danh sách hoặc lịch.") };
                             if check.changed() {
@@ -272,8 +201,8 @@ impl ZaloGuiApp {
                                 .frame(PLAIN_TEXT_FRAME)
                                 .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
                                 .hint_text("Tiêu đề (bắt buộc)")
-                                .desired_width(ui.available_width())).named(&format!("Tiêu đề {}", kind_name.to_lowercase()));
-                            if self.tasks_ui.focus_editor { title.request_focus(); self.tasks_ui.focus_editor = false; }
+                                .desired_width(ui.available_width())).named(&format!("Tiêu đề {kind}"));
+                            if self.tasks_ui.data.detail.focus_title { title.request_focus(); self.tasks_ui.data.detail.focus_title = false; }
                         });
                         menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);
                         let missing: Vec<_> = editor.task.label_ids.iter().copied().filter(|id| !self.acct.profile.shared_labels.catalog.iter().any(|label| label.id == *id)).collect();
@@ -285,20 +214,12 @@ impl ZaloGuiApp {
                         ui.add_space(4.0);
                         controls::section_header(ui, pal, "Mô tả", None, None);
                         let hint = if appointment { "Thêm ghi chú cho lịch hẹn" } else { "Thêm ghi chú cho công việc" };
-                        let stale = self.tasks_ui.desc_blocks.as_ref().is_none_or(|(owner, blocks)| *owner != nonce || crate::note_blocks::to_markdown(blocks) != editor.task.content.description);
-                        if stale {
-                            self.tasks_ui.desc_blocks = Some((nonce, crate::note_blocks::from_legacy(&editor.task.content.description, &[])));
+                        if editor.task.content.description.is_empty() {
+                            ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
                         }
-                        if let Some((_, blocks)) = self.tasks_ui.desc_blocks.as_mut() {
-                            if editor.task.content.description.is_empty() {
-                                ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
-                            }
-                            super::super::note_block_editor::block_editor(ui, pal, blocks, &mut self.tasks_ui.desc_ui, &HashMap::new(), Id::unique(("task_description", nonce)));
-                            let text = crate::note_blocks::to_markdown(blocks);
-                            if text != editor.task.content.description && !(editor.task.content.description.is_empty() && blocks.iter().all(|block| block.is_empty() && block.kind == crate::note_blocks::BlockKind::Text)) {
-                                editor.task.content.description = text;
-                            }
-                        }
+                        let (blocks, state) = self.tasks_ui.data.detail.description_parts(&editor.task.content.description);
+                        super::super::note_block_editor::block_editor(ui, pal, blocks, state, &HashMap::new(), Id::unique(("task_description", nonce)));
+                        self.tasks_ui.data.detail.store_description(&mut editor.task.content.description);
                         if !editor.task.content.checklist.is_empty() {
                             self.task_checklist(ui, pal, &mut editor, nonce);
                         }
@@ -330,30 +251,14 @@ impl ZaloGuiApp {
                 });
             ui.separator();
             ui.horizontal(|ui| {
-                let saved_task = editor.task.id.is_some();
-                let status = if self.tasks_ui.loading {
+                if self.tasks_ui.data.loading {
                     ui.spinner();
-                    "Đang lưu…"
-                } else if editor.operation.is_some() {
-                    "Chờ kiểm tra lần lưu trước"
-                } else if editor.dirty() && saved_task {
-                    "Sẽ tự lưu khi bạn ngừng gõ"
-                } else if editor.dirty() {
-                    "Có thay đổi chưa lưu"
-                } else if saved_task {
-                    "Đã lưu · thay đổi được lưu tự động"
-                } else {
-                    "Ctrl+S để lưu · Esc để đóng"
-                };
+                }
+                let status = task_props::pane_status(&editor, self.tasks_ui.data.loading);
                 ui.label(RichText::new(status).role(TextRole::Caption).color(pal.text_muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = match (editor.operation.is_some(), editor.task.id.is_none(), appointment) {
-                        (true, _, _) => "Thử lưu lại",
-                        (false, true, true) => "Tạo lịch hẹn",
-                        (false, true, false) => "Tạo công việc",
-                        (false, false, _) => "Lưu",
-                    };
-                    if controls::primary_button_hint(ui, pal, label, "Ctrl+S", !self.tasks_ui.loading && !self.task_files_busy()).clicked() { save = true; }
+                    let label = task_props::save_label(&editor);
+                    if controls::primary_button_hint(ui, pal, label, "Ctrl+S", !self.tasks_ui.data.loading && !self.task_files_busy()).clicked() { save = true; }
                     if controls::secondary_button(ui, pal, "Hủy", true).clicked() { close = true; }
                 });
             });
@@ -361,6 +266,10 @@ impl ZaloGuiApp {
         close |= pane.closed;
         if pane.action {
             controls::pane_expand(ctx, "task");
+        }
+        if requests.add_check {
+            self.tasks_ui.data.detail.add_check(&mut editor.task.content.checklist, None);
+            ctx.request_repaint();
         }
         if requests.unlink_source {
             editor.task.content.source = None;
@@ -374,20 +283,19 @@ impl ZaloGuiApp {
                 Ok(())
             }) {
                 if let Some(id) = created { editor.task.label_ids.push(id); }
-                self.tasks_ui.label_query.clear();
+                self.tasks_ui.data.detail.label_query.clear();
             }
         }
         if requests.manage_labels {
             self.open_label_manager(false);
         }
-        let duplicate_key = pane.shown && editor.task.id.is_some() && !self.tasks_ui.loading
+        let duplicate_key = pane.shown && editor.task.id.is_some() && !self.tasks_ui.data.loading
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::D));
         let mut duplicate = None;
         if requests.duplicate || duplicate_key {
-            if editor.dirty() {
-                self.show_toast("Hãy lưu thay đổi trước khi nhân bản.");
-            } else {
-                duplicate = Some(crate::task_work::duplicate_task(&editor.task));
+            match Tasks::duplicate(&editor) {
+                Ok(copy) => duplicate = Some(copy),
+                Err(told) => self.show_toast(told),
             }
         }
         if requests.copy {
@@ -395,19 +303,14 @@ impl ZaloGuiApp {
             self.show_toast("Đã sao chép nội dung công việc.");
         }
         if requests.delete {
-            self.tasks_ui.confirm_delete = super::personal_tasks::DeleteAsk::new(&[&editor.task]).map(|ask| ask.with_children(&self.tasks_ui.tasks));
+            self.tasks_ui.data.confirm_delete = DeleteAsk::new(&[&editor.task], &self.tasks_ui.data.tasks);
         }
         if let Some(mode) = requests.pick {
             self.pick_task_files(mode, None, false);
         }
-        let blocking = !self.tasks_ui.loading && !self.task_files_busy();
-        if self.tasks_ui.confirm_discard {
-            let title = editor.task.content.title.trim();
-            let body = if title.is_empty() {
-                format!("{kind_name} này có thay đổi chưa lưu. Lần lưu đã gửi vẫn có thể hoàn tất.")
-            } else {
-                format!("“{}” có thay đổi chưa lưu. Lần lưu đã gửi vẫn có thể hoàn tất.", note_board::preview(title, 60))
-            };
+        let blocking = !self.tasks_ui.data.loading && !self.task_files_busy();
+        if self.tasks_ui.data.detail.confirm_discard {
+            let body = task_props::discard_question(&editor);
             let spec = controls::Confirm {
                 title: "Bỏ thay đổi chưa lưu?",
                 body: &body,
@@ -420,17 +323,17 @@ impl ZaloGuiApp {
             match controls::dialog(ctx, pal, Id::unique(("task_discard", nonce)), &spec) {
                 Some(controls::DialogChoice::Confirm) => discard = true,
                 Some(controls::DialogChoice::Alternate) => {
-                    self.tasks_ui.confirm_discard = false;
-                    self.tasks_ui.pending_source = None;
+                    self.tasks_ui.data.detail.confirm_discard = false;
+                    self.tasks_ui.data.detail.pending_source = None;
                     save = true;
                 }
                 Some(controls::DialogChoice::Cancel) => {
-                    self.tasks_ui.confirm_discard = false;
-                    self.tasks_ui.pending_source = None;
+                    self.tasks_ui.data.detail.confirm_discard = false;
+                    self.tasks_ui.data.detail.pending_source = None;
                 }
                 None => {}
             }
-        } else if editor.operation.is_some() && !self.tasks_ui.loading && !self.tasks_ui.pending_dismissed {
+        } else if editor.operation.is_some() && !self.tasks_ui.data.loading && !self.tasks_ui.data.detail.pending_dismissed {
             let spec = controls::Confirm {
                 title: "Lần lưu trước chưa có kết quả",
                 body: "Chưa rõ lần lưu vừa rồi đã hoàn tất hay chưa. Bấm Thử lưu lại để kiểm tra; ứng dụng không tạo bản trùng.",
@@ -442,7 +345,7 @@ impl ZaloGuiApp {
             };
             match controls::dialog(ctx, pal, Id::unique(("task_pending_save", nonce)), &spec) {
                 Some(controls::DialogChoice::Confirm) => save = true,
-                Some(_) => self.tasks_ui.pending_dismissed = true,
+                Some(_) => self.tasks_ui.data.detail.pending_dismissed = true,
                 None => {}
             }
         }
@@ -455,149 +358,53 @@ impl ZaloGuiApp {
             close = true;
         }
         save |= ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
-        let stored = editor.task.id.is_some();
-        let close_save = close && stored && editor.dirty() && !editor.saving() && !self.tasks_ui.loading;
-        save |= close_save;
-        let auto = !save && !close && !menu_open && self.task_autosave_due(ctx, &editor);
-        let job = if (save || auto) && !self.tasks_ui.loading && !self.task_files_busy() {
-            let completes = editor.completes();
-            match editor.prepare_save() {
-                Ok((token, task)) => {
-                    editor.error.clear();
-                    self.tasks_ui.pending_dismissed = false;
-                    let job = TaskJob::Save { task: Box::new(task), token };
-                    let children = if completes { self.open_subtasks(editor.task.id) } else { Vec::new() };
-                    if children.is_empty() {
-                        self.tasks_ui.autosaving = auto;
-                        Some(job)
-                    } else {
-                        let title = note_board::preview(&editor.task.content.title, 50);
-                        self.tasks_ui.pending_dismissed = true;
-                        self.tasks_ui.follow_ask = Some(super::FollowAsk::Editor { job, auto, title, children });
-                        None
-                    }
-                }
-                Err(_) if auto => None,
-                Err(error) => {
-                    editor.error = error.to_string();
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let asking = self.tasks_ui.follow_ask.is_some();
-        let land_closes = close && stored && self.tasks_ui.autosaving && self.tasks_ui.loading && !editor.edited_since_sent();
-        if land_closes {
-            self.tasks_ui.autosaving = false;
+        let input = PaneInput { save, close, discard, menu_open, source: source_jump };
+        let step = self.tasks_ui.data.settle_pane(&self.user_uin, editor, input, ctx.input(|input| input.time));
+        if let Some(wait) = step.wait {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
-        let handled = land_closes || (close_save && job.is_some()) || (close && asking);
-        if !handled && (close || source_jump.is_some()) {
-            if editor.dirty() {
-                self.tasks_ui.confirm_discard = true;
-                self.tasks_ui.pending_source = source_jump.take();
-            } else if !self.tasks_ui.loading && !self.task_files_busy() {
-                discard = true;
-            }
-        }
-        if job.is_some() {
-            discard = false;
-        }
-        if discard && !self.tasks_ui.loading && !self.task_files_busy() {
-            self.tasks_ui.work.cancel();
-            self.tasks_ui.retry = None;
-            self.queue_task_file_cleanup(&editor.task.account_id, editor.file_candidates.clone());
-            self.clear_task_images();
-            self.tasks_ui.confirm_discard = false;
+        if step.closed {
+            self.drop_task_pictures();
             if let Some(opener) = self.tasks_ui.opener.take() {
                 ctx.memory_mut(|m| m.request_focus(opener));
             }
-            if let Some(source) = source_jump.or_else(|| self.tasks_ui.pending_source.take()) {
+            if let Some(source) = step.source {
                 self.jump_to_task_source(&source);
             }
-        } else {
-            self.tasks_ui.editor = Some(editor);
         }
+        let job = step.job;
         if let Some(job) = job {
             self.send_task_job(job);
         } else if let Some(id) = sub.open {
             self.open_from_detail(id);
         } else if let Some(text) = sub.add_subtask {
-            let place = self.tasks_ui.editor.as_ref().and_then(|editor| editor.task.id).map(|parent| super::TaskPlace { list: None, section: None, parent: Some(parent) });
-            if let Some(place) = place {
-                if let Err(error) = self.save_quick_task(&text, None, false, true, Vec::new(), place) {
+            if let Some(parent) = self.tasks_ui.data.detail.open_id() {
+                let place = TaskPlace { parent: Some(parent), ..TaskPlace::default() };
+                let line = QuickLine { text, read_when: true, place, ..QuickLine::default() };
+                if let Err(error) = self.save_quick_task(&line) {
                     self.show_toast(error);
                 }
             }
         } else if let Some(job) = sub.job {
-            if self.tasks_ui.loading {
-                self.show_toast("Đang xử lý công việc khác. Thử lại sau giây lát.");
-            } else {
-                self.send_task_job(job);
-            }
-        } else if let Some(copy) = duplicate.filter(|_| self.tasks_ui.editor.is_some()) {
+            self.send_task_job_or_say_busy(job);
+        } else if let Some(copy) = duplicate.filter(|_| self.tasks_ui.data.detail.editor.is_some()) {
             self.install_task_editor(crate::task_editor::TaskEditor::new(copy));
             self.show_toast("Đã tạo bản sao. Bấm Lưu để giữ.");
         } else if let Some(opener) = requests.history {
-            if self.tasks_ui.editor.is_some() { self.open_task_history(self.tasks_ui.editor_nonce, opener); }
+            if self.tasks_ui.data.detail.editor.is_some() { self.open_task_history(nonce, opener); }
         }
-    }
-
-    /// Open (not repeating, not closed) subtasks of task `parent`, with their revisions.
-    fn open_subtasks(&self, parent: Option<i64>) -> Vec<(i64, i64)> {
-        let Some(parent) = parent else { return Vec::new(); };
-        self.tasks_ui
-            .tasks
-            .iter()
-            .filter(|task| task.content.parent_id == Some(parent) && !task.content.state.terminal() && task.content.repeat == crate::personal_tasks::TaskRepeat::Once)
-            .filter_map(|task| task.id.map(|id| (id, task.revision)))
-            .collect()
-    }
-
-    /// Whether the open (already stored) task should be saved now: its form changed and then
-    /// stayed still for [`AUTOSAVE_IDLE`] seconds, nothing else is running and no dialog waits.
-    fn task_autosave_due(&mut self, ctx: &egui::Context, editor: &crate::task_editor::TaskEditor) -> bool {
-        let now = ctx.input(|input| input.time);
-        let form = (editor.task.clone(), editor.start.clone(), editor.due.clone(), editor.file_candidates.clone());
-        if self.tasks_ui.autosave_seen.as_ref().is_none_or(|(seen, _, _)| *seen != form) {
-            self.tasks_ui.autosave_seen = Some((form, now, false));
-        }
-        let blocked = editor.task.id.is_none()
-            || !editor.dirty()
-            || editor.saving()
-            || self.tasks_ui.loading
-            || self.task_files_busy()
-            || self.tasks_ui.confirm_discard
-            || self.tasks_ui.confirm_delete.is_some();
-        let Some((_, changed_at, tried)) = self.tasks_ui.autosave_seen.as_mut() else { return false; };
-        if blocked || *tried {
-            return false;
-        }
-        let waited = now - *changed_at;
-        if waited < AUTOSAVE_IDLE {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(AUTOSAVE_IDLE - waited));
-            return false;
-        }
-        *tried = true;
-        true
     }
 
     /// Open task `id` in the detail column in place of the current one, unless it has unsaved
     /// changes.
     fn open_from_detail(&mut self, id: i64) {
-        if self.tasks_ui.editor.as_ref().is_some_and(|editor| editor.dirty()) {
-            self.show_toast("Hãy lưu hoặc bỏ thay đổi trước khi mở công việc khác.");
-            return;
+        match self.tasks_ui.data.leave_for_other(&self.user_uin) {
+            Ok(()) => {
+                self.drop_task_pictures();
+                self.send_task_job(TaskJob::Open { id });
+            }
+            Err(reason) => self.show_toast(reason),
         }
-        if self.tasks_ui.loading || self.task_files_busy() {
-            self.show_toast("Đang xử lý công việc khác. Thử lại sau giây lát.");
-            return;
-        }
-        if let Some(editor) = self.tasks_ui.editor.take() {
-            self.queue_task_file_cleanup(&editor.task.account_id, editor.file_candidates);
-        }
-        self.clear_task_images();
-        self.send_task_job(TaskJob::Open { id });
     }
 
     /// "Danh sách · Mục" row: which task list (at most one) and section the task is in. A subtask
@@ -605,7 +412,7 @@ impl ZaloGuiApp {
     fn task_place(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, sub: &mut SubRequests) {
         let content = &mut editor.task.content;
         if let Some(parent) = content.parent_id {
-            let title = self.tasks_ui.tasks.iter().find(|task| task.id == Some(parent)).map_or_else(|| "việc cha".to_owned(), |task| format!("“{}”", note_board::preview(&task.content.title, 50)));
+            let title = self.tasks_ui.data.tasks.iter().find(|task| task.id == Some(parent)).map_or_else(|| "việc cha".to_owned(), |task| format!("“{}”", note_board::preview(&task.content.title, 50)));
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Việc con của").role(TextRole::Label).color(pal.text_secondary));
                 if controls::text_button(ui, pal, None, &title, true).on_hover_text("Mở việc cha").clicked() {
@@ -615,7 +422,7 @@ impl ZaloGuiApp {
             });
             return;
         }
-        let lists: Vec<(i64, String, [u8; 3])> = self.tasks_ui.lists.iter().filter(|list| !list.archived || content.list_id == Some(list.id)).map(|list| (list.id, list.name.clone(), list.color)).collect();
+        let lists: Vec<(i64, String, [u8; 3])> = self.tasks_ui.data.lists.iter().filter(|list| !list.archived || content.list_id == Some(list.id)).map(|list| (list.id, list.name.clone(), list.color)).collect();
         if lists.is_empty() && content.list_id.is_none() {
             return;
         }
@@ -641,7 +448,7 @@ impl ZaloGuiApp {
                     }
                 }
             });
-            let sections: Vec<(i64, String)> = self.tasks_ui.sections.iter().filter(|section| Some(section.list_id) == content.list_id).map(|section| (section.id, section.name.clone())).collect();
+            let sections: Vec<(i64, String)> = self.tasks_ui.data.sections.iter().filter(|section| Some(section.list_id) == content.list_id).map(|section| (section.id, section.name.clone())).collect();
             if !sections.is_empty() {
                 ui.label(RichText::new("Mục").role(TextRole::Label).color(pal.text_secondary));
                 let current = content.section_id.and_then(|id| sections.iter().find(|(other, _)| *other == id)).map_or("Chưa xếp mục", |(_, name)| name.as_str()).to_owned();
@@ -666,8 +473,8 @@ impl ZaloGuiApp {
     fn task_after(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor) {
         let own = editor.task.id;
         let after = &mut editor.task.content.after;
-        let tasks = &self.tasks_ui.tasks;
-        let query = &mut self.tasks_ui.after_query;
+        let tasks = &self.tasks_ui.data.tasks;
+        let query = &mut self.tasks_ui.data.detail.after_query;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             ui.label(RichText::new("Sau việc").role(TextRole::Label).color(pal.text_secondary));
@@ -688,28 +495,16 @@ impl ZaloGuiApp {
                 controls::chip_menu(ui, pal, label, 0, |ui| {
                     ui.set_width(280.0);
                     ui.add(egui::TextEdit::singleline(query).hint_text("Tìm công việc").desired_width(f32::INFINITY)).named("Tìm công việc để chờ");
-                    let needle = query.trim().to_lowercase();
-                    let candidates = tasks
-                        .iter()
-                        .filter(|task| task.id.is_some() && task.id != own && !task.id.is_some_and(|id| after.contains(&id)))
-                        .filter(|task| !task.content.state.terminal())
-                        .filter(|task| own.is_none_or(|own| !task.content.after.contains(&own)))
-                        .filter(|task| needle.is_empty() || task.content.title.to_lowercase().contains(&needle))
-                        .take(12)
-                        .collect::<Vec<_>>();
-                    let mut any = false;
-                    for task in candidates {
-                        any = true;
+                    let choices = after_choices(own, after, query, tasks);
+                    if choices.is_empty() {
+                        ui.label(RichText::new("Không có công việc phù hợp.").role(TextRole::Caption).color(pal.text_muted));
+                    }
+                    for task in choices {
                         if controls::menu_item(ui, pal, Some(lucide::SQUARE_CHECK), &note_board::preview(&task.content.title, 40), None, true, false).clicked() {
-                            if let Some(id) = task.id {
-                                after.push(id);
-                            }
+                            after.extend(task.id);
                             query.clear();
                             egui::Popup::close_all(ui.ctx());
                         }
-                    }
-                    if !any {
-                        ui.label(RichText::new("Không có công việc phù hợp.").role(TextRole::Caption).color(pal.text_muted));
                     }
                 });
             }
@@ -727,8 +522,8 @@ impl ZaloGuiApp {
             return;
         };
         let now = chrono::Utc::now().timestamp_millis();
-        let kids: Vec<PersonalTask> = self.tasks_ui.tasks.iter().filter(|task| task.content.parent_id == Some(id)).cloned().collect();
-        let progress = super::subtask_progress(&self.tasks_ui.tasks, id);
+        let kids: Vec<PersonalTask> = self.tasks_ui.data.tasks.iter().filter(|task| task.content.parent_id == Some(id)).cloned().collect();
+        let progress = task_rows::subtask_progress(&self.tasks_ui.data.tasks, id);
         ui.add_space(4.0);
         controls::section_header(ui, pal, "Việc con", progress.map(|(_, total)| total), None);
         if let Some((done, total)) = progress {
@@ -737,7 +532,7 @@ impl ZaloGuiApp {
                 controls::progress_bar(ui, pal, done, total);
             });
         }
-        let enabled = !self.tasks_ui.loading;
+        let enabled = !self.tasks_ui.data.loading;
         for kid in &kids {
             ui.horizontal(|ui| {
                 let mut done = kid.content.state == TaskState::Completed;
@@ -753,8 +548,8 @@ impl ZaloGuiApp {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let deadline = super::super::task_board::deadline_group(kid, now, &chrono::Local);
-                    if let Some((time, tone)) = when_text(kid, deadline, kid.content.state.terminal()) {
-                        ui.label(RichText::new(time).role(TextRole::Caption).color(tone_color(pal, tone)));
+                    if let Some((time, tone)) = words::when_text(kid, deadline, kid.content.state.terminal(), chrono::Local::now().naive_local()) {
+                        ui.label(RichText::new(time).role(TextRole::Caption).color(tone_color(pal, tone.into())));
                     }
                     if let Some(party) = kid.related.first() {
                         ui.label(RichText::new(note_board::preview(&party.display_name, 18)).role(TextRole::Caption).color(pal.text_secondary));
@@ -765,17 +560,17 @@ impl ZaloGuiApp {
         let box_id = Id::unique(("subtask_add", id));
         let response = ui.add_enabled(
             enabled,
-            egui::TextEdit::singleline(&mut self.tasks_ui.subtask_text)
+            egui::TextEdit::singleline(&mut self.tasks_ui.data.quick.subtask_text)
                 .id(box_id)
                 .hint_text("+ Thêm việc con… vd: Gửi bản nháp mai 9h")
                 .desired_width(ui.available_width())
                 .margin(Margin::symmetric(8, 5)),
         ).named("Thêm việc con");
-        if std::mem::take(&mut self.tasks_ui.subtask_refocus) {
+        if std::mem::take(&mut self.tasks_ui.data.quick.subtask_refocus) {
             response.request_focus();
         }
-        if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) && !self.tasks_ui.subtask_text.trim().is_empty() {
-            sub.add_subtask = Some(self.tasks_ui.subtask_text.trim().to_owned());
+        if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) && !self.tasks_ui.data.quick.subtask_text.trim().is_empty() {
+            sub.add_subtask = Some(self.tasks_ui.data.quick.subtask_text.trim().to_owned());
         }
     }
 
@@ -785,8 +580,8 @@ impl ZaloGuiApp {
             return;
         };
         ui.add_space(6.0);
-        controls::segmented(ui, pal, &mut self.tasks_ui.events_tab, &[(super::EventsTab::Comments, "Bình luận"), (super::EventsTab::Activity, "Hoạt động")]);
-        let events = self.tasks_ui.events.as_ref().filter(|(shown, _)| *shown == id).map(|(_, events)| events.clone());
+        controls::segmented(ui, pal, &mut self.tasks_ui.data.detail.events_tab, &EventsTab::ALL);
+        let events = self.tasks_ui.data.detail.shown_events(id);
         let Some(events) = events else {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -794,17 +589,13 @@ impl ZaloGuiApp {
             });
             return;
         };
-        let kind = match self.tasks_ui.events_tab {
-            super::EventsTab::Comments => TaskEventKind::Comment,
-            super::EventsTab::Activity => TaskEventKind::Activity,
-        };
-        let shown: Vec<&TaskEvent> = events.iter().filter(|event| event.kind == kind).collect();
-        if shown.is_empty() {
+        let kind = self.tasks_ui.data.detail.events_tab.kind();
+        if events.is_empty() {
             let empty = if kind == TaskEventKind::Comment { "Chưa có bình luận." } else { "Chưa có hoạt động." };
             ui.label(RichText::new(empty).role(TextRole::Caption).color(pal.text_muted));
         }
-        let enabled = !self.tasks_ui.loading;
-        for event in shown {
+        let enabled = !self.tasks_ui.data.loading;
+        for event in &events {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width((ui.available_width() - 34.0).max(80.0));
@@ -821,7 +612,7 @@ impl ZaloGuiApp {
         if kind == TaskEventKind::Comment {
             let response = ui.add_enabled(
                 enabled,
-                egui::TextEdit::multiline(&mut self.tasks_ui.comment_text)
+                egui::TextEdit::multiline(&mut self.tasks_ui.data.detail.comment_text)
                     .id(Id::unique(("task_comment", id)))
                     .hint_text("Viết bình luận — chỉ lưu trên máy")
                     .desired_rows(2)
@@ -831,7 +622,7 @@ impl ZaloGuiApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Ctrl+Enter để gửi").role(TextRole::Caption).color(pal.text_muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let text = self.tasks_ui.comment_text.trim().to_owned();
+                    let text = self.tasks_ui.data.detail.comment_text.trim().to_owned();
                     if (controls::secondary_button(ui, pal, "Gửi", enabled && !text.is_empty()).clicked() || send_key) && !text.is_empty() {
                         sub.job = Some(TaskJob::Comment { id, text });
                     }
@@ -870,41 +661,32 @@ impl ZaloGuiApp {
     /// row for what is not set yet. Returns true while one of their popovers is open.
     fn task_properties(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, files_enabled: bool, requests: &mut PaneRequests, adds_inline: bool) -> bool {
         let appointment = editor.task.content.kind == TaskKind::Appointment;
-        let shown = prop_shown;
-        let tiles: &[Prop] = if appointment {
-            &[Prop::Time, Prop::State, Prop::Location, Prop::Remind, Prop::Related, Prop::Labels, Prop::Priority, Prop::Repeat]
-        } else {
-            &[Prop::Labels, Prop::Due, Prop::Start, Prop::State, Prop::Priority, Prop::Remind, Prop::Repeat, Prop::Location, Prop::Related]
-        };
-        let adds = add_list(appointment);
-        let today = chrono::Local::now().date_naive();
         let now = chrono::Local::now().naive_local();
         let mut open = false;
         let mut env = PropEnv {
             catalog: &self.acct.profile.shared_labels.catalog,
             threads: &self.acct.thread_data.threads,
             send2me: &self.acct.profile.send2me_id,
-            label_query: &mut self.tasks_ui.label_query,
-            related_query: &mut self.tasks_ui.related_query,
+            label_query: &mut self.tasks_ui.data.detail.label_query,
+            related_query: &mut self.tasks_ui.data.detail.related_query,
             requests,
             files_enabled,
         };
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-            let visible: Vec<Prop> = tiles.iter().copied().filter(|prop| shown(*prop, editor)).collect();
-            for prop in visible {
-                let parts = tile_parts(prop, editor, env.catalog, pal, today, now);
+            for prop in Prop::tiles(editor) {
+                let parts: Vec<_> = prop.parts(editor, env.catalog, now).into_iter().map(|part| tile_part(pal, part)).collect();
                 let popover = controls::tile_popover(ui, pal, prop.key(), prop.caption(appointment), &parts, |ui| prop_body(ui, pal, prop, editor, &mut env));
                 open |= popover.open;
             }
         });
         if adds_inline {
-            let missing: Vec<Prop> = adds.iter().copied().filter(|prop| !shown(*prop, editor)).collect();
+            let missing = Prop::missing(editor);
             if !missing.is_empty() {
                 ui.label(RichText::new("Thêm").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    open |= Self::add_props(ui, pal, &missing, editor, &mut env, &mut self.tasks_ui.focus_check);
+                    open |= add_props(ui, pal, &missing, editor, &mut env);
                 });
             }
         }
@@ -915,8 +697,7 @@ impl ZaloGuiApp {
     /// property that is not set yet. Returns true while one of their popovers is open.
     fn task_adds_column(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, files_enabled: bool, requests: &mut PaneRequests) -> bool {
         let appointment = editor.task.content.kind == TaskKind::Appointment;
-        let adds = add_list(appointment);
-        let missing: Vec<Prop> = adds.iter().copied().filter(|prop| !prop_shown(*prop, editor)).collect();
+        let missing = Prop::missing(editor);
         if missing.is_empty() {
             return false;
         }
@@ -924,32 +705,15 @@ impl ZaloGuiApp {
             catalog: &self.acct.profile.shared_labels.catalog,
             threads: &self.acct.thread_data.threads,
             send2me: &self.acct.profile.send2me_id,
-            label_query: &mut self.tasks_ui.label_query,
-            related_query: &mut self.tasks_ui.related_query,
+            label_query: &mut self.tasks_ui.data.detail.label_query,
+            related_query: &mut self.tasks_ui.data.detail.related_query,
             requests,
             files_enabled,
         };
         let heading = if appointment { "Thêm vào lịch hẹn" } else { "Thêm vào công việc" };
         ui.label(RichText::new(heading).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-        Self::add_props(ui, pal, &missing, editor, &mut env, &mut self.tasks_ui.focus_check)
-    }
-
-    /// Dashed add controls for `missing` properties; Checklist adds a line at once.
-    fn add_props(ui: &mut egui::Ui, pal: &ThemePalette, missing: &[Prop], editor: &mut TaskEditor, env: &mut PropEnv, focus_check: &mut Option<usize>) -> bool {
-        let mut open = false;
-        for &prop in missing {
-            if prop == Prop::Checklist {
-                if controls::add_chip(ui, pal, prop.add_name()).clicked() {
-                    editor.task.content.checklist.push(crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
-                    *focus_check = Some(editor.task.content.checklist.len() - 1);
-                }
-                continue;
-            }
-            let popover = controls::add_popover(ui, pal, prop.key(), prop.add_name(), |ui| prop_body(ui, pal, prop, editor, env));
-            open |= popover.open;
-        }
-        open
+        add_props(ui, pal, &missing, editor, &mut env)
     }
 
     /// Checklist section: progress, "Ẩn mục đã xong", items that add a line on Enter.
@@ -961,17 +725,17 @@ impl ZaloGuiApp {
                 ui.label(RichText::new(format!("{done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let hide = self.tasks_ui.hide_done;
+                let hide = self.tasks_ui.data.detail.hide_done;
                 let any_done = progress.is_some_and(|(done, _)| done > 0);
                 let text = if hide { "Hiện mục đã xong" } else { "Ẩn mục đã xong" };
                 if controls::text_button(ui, pal, None, text, hide || any_done).clicked() {
-                    self.tasks_ui.hide_done = !hide;
+                    self.tasks_ui.data.detail.hide_done = !hide;
                 }
             });
         });
         if let Some((done, total)) = progress { controls::progress_bar(ui, pal, done, total); }
-        let focus = self.tasks_ui.focus_check.take();
-        let hide = self.tasks_ui.hide_done;
+        let focus = self.tasks_ui.data.detail.focus_check.take();
+        let hide = self.tasks_ui.data.detail.hide_done;
         let mut remove = None;
         let mut insert_after = None;
         for (index, item) in editor.task.content.checklist.iter_mut().enumerate() {
@@ -993,12 +757,10 @@ impl ZaloGuiApp {
         if let Some(index) = remove {
             editor.task.content.checklist.remove(index);
         } else if let Some(index) = insert_after {
-            editor.task.content.checklist.insert(index + 1, crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
-            self.tasks_ui.focus_check = Some(index + 1);
+            self.tasks_ui.data.detail.add_check(&mut editor.task.content.checklist, Some(index));
         }
         if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm mục · Enter thêm dòng tiếp", true).clicked() {
-            editor.task.content.checklist.push(crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
-            self.tasks_ui.focus_check = Some(editor.task.content.checklist.len() - 1);
+            self.tasks_ui.data.detail.add_check(&mut editor.task.content.checklist, None);
         }
     }
 
@@ -1012,7 +774,7 @@ impl ZaloGuiApp {
         let mut open_file = None;
         let mut view_image = None;
         let mut jump = None;
-        let previews = &self.tasks_ui.files.previews;
+        let previews = &self.tasks_ui.previews;
         let files = &editor.task.attachments;
         controls::tile_grid(ui, count + 1, |ui, index, width| {
             let Some(file) = files.get(index) else {
@@ -1044,22 +806,19 @@ impl ZaloGuiApp {
                 if response.remove { remove = Some(index); }
             });
         });
-        if let Some(relative) = open_file.filter(|_| self.tasks_ui.files.file_loading.is_none()) {
+        if let Some(relative) = open_file.filter(|_| self.tasks_ui.data.files.file_loading.is_none()) {
             if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ResolveNoteFile { task: true, permit: self.notes_ui.data.editor.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
-                self.tasks_ui.files.file_loading = Some(relative);
-            } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở tệp. Hãy thử lại.".into(); }
+                self.tasks_ui.data.files.file_loading = Some(relative);
+            } else { self.tasks_ui.data.files.error = "Chưa gửi được yêu cầu mở tệp. Hãy thử lại.".into(); }
         }
-        if let Some((relative, opener)) = view_image.filter(|_| self.tasks_ui.files.image_loading.is_none()) {
+        if let Some((relative, opener)) = view_image.filter(|_| self.tasks_ui.data.files.image_loading.is_none()) {
             if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::LoadNoteImage { task: true, permit: self.notes_ui.data.editor.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
-                self.tasks_ui.files.image_loading = Some(relative);
-                self.tasks_ui.files.image_opener = Some(opener);
-            } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở ảnh. Hãy thử lại.".into(); }
+                self.tasks_ui.data.files.image_loading = Some(relative);
+                self.tasks_ui.image_opener = Some(opener);
+            } else { self.tasks_ui.data.files.error = "Chưa gửi được yêu cầu mở ảnh. Hãy thử lại.".into(); }
         }
         if let Some(index) = remove {
-            if let NoteAttachment::LocalCopy { relative_path, .. } = &editor.task.attachments[index] {
-                self.tasks_ui.files.previews.remove(relative_path);
-            }
-            editor.task.attachments.remove(index);
+            self.tasks_ui.data.files.remove(&mut editor.task, index);
         }
         jump
     }
@@ -1084,72 +843,26 @@ struct PaneRequests {
     create_label: Option<String>,
     manage_labels: bool,
     unlink_source: bool,
+    /// Start a checklist.
+    add_check: bool,
     /// "⋯" menu: whole-task actions.
     duplicate: bool,
     copy: bool,
     delete: bool,
 }
 
-/// One property of the detail pane, shown as a tile when set and as a "+" chip otherwise.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Prop {
-    Labels,
-    Due,
-    Start,
-    Time,
-    State,
-    Priority,
-    Remind,
-    Repeat,
-    Location,
-    Related,
-    Checklist,
-    Files,
-}
-
-impl Prop {
-    /// Popover key, shared by the tile and its "+" chip.
-    fn key(self) -> &'static str {
-        match self {
-            Prop::Labels => "task_labels",
-            Prop::Due => "task_due",
-            Prop::Start => "task_start",
-            Prop::Time => "task_time",
-            Prop::State => "task_state",
-            Prop::Priority => "task_priority",
-            Prop::Remind | Prop::Repeat => "task_schedule",
-            Prop::Location => "task_location",
-            Prop::Related => "task_related",
-            Prop::Checklist => "task_checklist",
-            Prop::Files => "task_files",
+/// Dashed add controls for `missing` properties; Checklist adds a line at once.
+fn add_props(ui: &mut egui::Ui, pal: &ThemePalette, missing: &[Prop], editor: &mut TaskEditor, env: &mut PropEnv) -> bool {
+    let mut open = false;
+    for &prop in missing {
+        if prop == Prop::Checklist {
+            env.requests.add_check |= controls::add_chip(ui, pal, prop.add_name()).clicked();
+            continue;
         }
+        let popover = controls::add_popover(ui, pal, prop.key(), prop.add_name(), |ui| prop_body(ui, pal, prop, editor, env));
+        open |= popover.open;
     }
-
-    fn caption(self, appointment: bool) -> &'static str {
-        match self {
-            Prop::Labels => "Nhãn",
-            Prop::Due if appointment => "Kết thúc",
-            Prop::Due => "Hạn",
-            Prop::Start => "Bắt đầu",
-            Prop::Time => "Thời gian · bắt buộc",
-            Prop::State => "Trạng thái",
-            Prop::Priority => "Ưu tiên",
-            Prop::Remind => "Nhắc",
-            Prop::Repeat => "Lặp lại",
-            Prop::Location => "Địa điểm",
-            Prop::Related => "Liên quan",
-            Prop::Checklist => "Checklist",
-            Prop::Files => "Tệp",
-        }
-    }
-
-    fn add_name(self) -> &'static str {
-        match self {
-            Prop::Start => "Ngày bắt đầu",
-            Prop::Time => "Thời gian",
-            other => other.caption(false),
-        }
-    }
+    open
 }
 
 /// Borrowed state the property popovers edit besides the task itself.
@@ -1172,60 +885,13 @@ fn priority_color(pal: &ThemePalette, priority: TaskPriority) -> Color32 {
     }
 }
 
-fn remind_text(offset_ms: i64) -> String {
-    match offset_ms {
-        0 => "Đúng giờ".to_owned(),
-        ms if ms % 3_600_000 == 0 => format!("{} giờ trước", ms / 3_600_000),
-        ms => format!("{} phút trước", ms / 60_000),
-    }
-}
-
-/// Value shown inside a property tile.
-fn tile_parts(prop: Prop, editor: &TaskEditor, catalog: &[crate::labels::Label], pal: &ThemePalette, today: chrono::NaiveDate, now: chrono::NaiveDateTime) -> Vec<controls::TilePart> {
-    use super::super::date_pick;
-    use controls::TilePart;
-    let content = &editor.task.content;
-    match prop {
-        Prop::Labels => {
-            let attached: Vec<_> = catalog.iter().filter(|label| editor.task.label_ids.contains(&label.id)).collect();
-            let mut parts: Vec<TilePart> = attached.iter().take(2).map(|label| TilePart::dot(rgb(label.color), note_board::preview(&label.name, 24))).collect();
-            if attached.len() > 2 {
-                parts.push(TilePart::text(format!("+{}", attached.len() - 2)));
-            }
-            if parts.is_empty() {
-                parts.push(TilePart::text("Nhãn đã xóa"));
-            }
-            parts
-        }
-        Prop::Due => vec![TilePart::text(match date_pick::parse_field(&editor.due) {
-            Some(moment) if content.kind == TaskKind::Work => date_pick::deadline_text(moment, now),
-            Some(moment) => format!("{} {}", date_pick::day_word(moment.date(), today), moment.format("%H:%M")),
-            None => editor.due.clone(),
-        })],
-        Prop::Start => vec![TilePart::text(match date_pick::parse_field(&editor.start) {
-            Some(moment) => format!("{} {}", date_pick::day_word(moment.date(), today), moment.format("%H:%M")),
-            None => editor.start.clone(),
-        })],
-        Prop::Time => vec![TilePart::text(match (date_pick::parse_field(&editor.start), date_pick::parse_field(&editor.due)) {
-            (Some(start), Some(end)) if end >= start => date_pick::span_pair(start, end, today),
-            (Some(start), _) => format!("{} {} → chọn giờ kết thúc", date_pick::day_word(start.date(), today), start.format("%H:%M")),
-            _ => "Chọn giờ bắt đầu và kết thúc".to_owned(),
-        })],
-        Prop::State => vec![TilePart::text(state_name(content.state))],
-        Prop::Priority => vec![TilePart::dot(priority_color(pal, content.priority), priority_name(content.priority))],
-        Prop::Remind => vec![TilePart::text(content.remind_before_ms.map(remind_text).unwrap_or_default())],
-        Prop::Repeat => vec![TilePart::text(repeat_name(content.repeat))],
-        Prop::Location => vec![TilePart::text(note_board::preview(&content.location, 40))],
-        Prop::Related => {
-            let mut parts: Vec<TilePart> = editor.task.related.iter().take(3).map(|party| TilePart::avatar(&party.display_name)).collect();
-            match editor.task.related.as_slice() {
-                [only] => parts.push(TilePart::text(note_board::preview(&only.display_name, 28))),
-                all if all.len() > 3 => parts.push(TilePart::text(format!("+{}", all.len() - 3))),
-                _ => {}
-            }
-            parts
-        }
-        Prop::Checklist | Prop::Files => Vec::new(),
+/// A piece of a property's value as its tile draws it.
+fn tile_part(pal: &ThemePalette, part: PropPart) -> controls::TilePart {
+    match part {
+        PropPart::Text(text) => controls::TilePart::text(text),
+        PropPart::Label { color, name } => controls::TilePart::dot(rgb(color), name),
+        PropPart::Priority(priority) => controls::TilePart::dot(priority_color(pal, priority), priority_name(priority)),
+        PropPart::Avatar(name) => controls::TilePart::avatar(&name),
     }
 }
 
@@ -1245,7 +911,7 @@ fn prop_body(ui: &mut egui::Ui, pal: &ThemePalette, prop: Prop, editor: &mut Tas
         Prop::Time => time_body(ui, pal, editor),
         Prop::State => {
             let once = editor.task.content.repeat == TaskRepeat::Once;
-            for state in [TaskState::Todo, TaskState::Doing, TaskState::Waiting, TaskState::Completed, TaskState::Cancelled] {
+            for state in words::OPEN_STATES.into_iter().chain(words::CLOSED_STATES) {
                 let allowed = !state.terminal() || once;
                 let icon = (editor.task.content.state == state).then_some(lucide::CHECK);
                 if controls::menu_item(ui, pal, icon.or(Some(" ")), state_name(state), None, allowed, false).clicked() {
@@ -1258,7 +924,7 @@ fn prop_body(ui: &mut egui::Ui, pal: &ThemePalette, prop: Prop, editor: &mut Tas
             }
         }
         Prop::Priority => {
-            for priority in [TaskPriority::Urgent, TaskPriority::High, TaskPriority::Medium, TaskPriority::Low] {
+            for priority in words::PRIORITIES {
                 let icon = if editor.task.content.priority == priority { lucide::CHECK } else { " " };
                 if controls::menu_item(ui, pal, Some(icon), priority_name(priority), None, true, false).clicked() {
                     editor.task.content.priority = priority;
@@ -1341,7 +1007,7 @@ fn schedule_body(ui: &mut egui::Ui, pal: &ThemePalette, content: &mut crate::per
     use crate::personal_tasks::TaskRepeat;
     ui.set_max_width(320.0);
     ui.label(RichText::new("Lặp lại").role(TextRole::Label).color(pal.text_muted));
-    controls::segmented(ui, pal, &mut content.repeat, &[(TaskRepeat::Once, "Một lần"), (TaskRepeat::Daily, "Hằng ngày"), (TaskRepeat::Weekly, "Hằng tuần"), (TaskRepeat::Monthly, "Hằng tháng")]);
+    controls::segmented(ui, pal, &mut content.repeat, &[TaskRepeat::Once, TaskRepeat::Daily, TaskRepeat::Weekly, TaskRepeat::Monthly].map(|repeat| (repeat, words::repeat_name(repeat))));
     ui.label(RichText::new("Đổi mốc hoặc quy tắc lặp sẽ bắt đầu lịch mới và bỏ trạng thái các kỳ cũ.").role(TextRole::Caption).color(pal.text_muted));
     ui.label(RichText::new("Nhắc trước hạn").role(TextRole::Label).color(pal.text_muted));
     ui.horizontal_wrapped(|ui| {
@@ -1463,33 +1129,4 @@ fn party_row(ui: &mut egui::Ui, pal: &ThemePalette, name: &str, kind: &str, sele
         }
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// Whether a task property already has a value, so it shows as a tile instead of an add control.
-fn prop_shown(prop: Prop, editor: &TaskEditor) -> bool {
-    use crate::personal_tasks::TaskRepeat;
-    let content = &editor.task.content;
-    let appointment = content.kind == TaskKind::Appointment;
-    match prop {
-        Prop::Labels => !editor.task.label_ids.is_empty(),
-        Prop::Due => !editor.due.trim().is_empty(),
-        Prop::Start => !editor.start.trim().is_empty(),
-        Prop::Time | Prop::State => true,
-        Prop::Priority => !appointment || content.priority != TaskPriority::Medium,
-        Prop::Remind => content.remind_before_ms.is_some(),
-        Prop::Repeat => content.repeat != TaskRepeat::Once,
-        Prop::Location => !content.location.trim().is_empty(),
-        Prop::Related => !editor.task.related.is_empty(),
-        Prop::Checklist => !content.checklist.is_empty(),
-        Prop::Files => false,
-    }
-}
-
-/// Properties offered as "Thêm" controls, in order.
-fn add_list(appointment: bool) -> &'static [Prop] {
-    if appointment {
-        &[Prop::Labels, Prop::Priority, Prop::Repeat, Prop::Location, Prop::Remind, Prop::Related, Prop::Checklist, Prop::Files]
-    } else {
-        &[Prop::Labels, Prop::Due, Prop::Start, Prop::Remind, Prop::Repeat, Prop::Location, Prop::Related, Prop::Checklist, Prop::Files]
-    }
 }

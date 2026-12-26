@@ -67,7 +67,7 @@ fn gui_import_guard_precedes_save_and_retains_forced_identity_edits() {
     }
     assert!(ui.contains("self.notes_ui.data.import_recovery.retain(pending.import, pending.initial_text)"));
     assert!(ui.contains("self.notes_ui.data.import_recovery.take(&self.user_uin)"));
-    assert!(ui.contains("if self.notes_ui.data.import.is_some() || self.tasks_ui.editor.is_some() { return; }"));
+    assert!(ui.contains("if self.notes_ui.data.import.is_some() || self.tasks_ui.data.detail.editor.is_some() { return; }"));
 }
 
 #[test]

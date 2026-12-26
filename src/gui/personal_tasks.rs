@@ -1,3 +1,5 @@
+//! The Tasks page in egui. Its state and rules are in [`crate::app_core::model::tasks`].
+
 #[path = "personal_task_editor.rs"]
 mod editor;
 #[path = "personal_task_files.rs"]
@@ -5,437 +7,61 @@ mod files;
 #[path = "personal_task_views.rs"]
 mod views;
 use super::*;
-use crate::personal_tasks::{PersonalTask, TaskFilter, TaskKind, TaskPriority, TaskState};
-use crate::task_calendar::CalendarView;
-use crate::task_work::{TaskJob, TaskPatch, TaskReply, TaskRequest, TaskWork};
 use super::task_board::{self as board, GroupKey, QuickView, TaskColumn, TaskColumns, TaskGroup, TaskGrouping, TaskSort};
-use crate::personal_tasks::{RelatedKind, RelatedParty, TaskRepeat};
-use std::collections::{BTreeSet, HashMap, HashSet};
-use crate::task_lists::{TaskEvent, TaskEventKind, TaskList, TaskSection};
-use crate::task_work::ListOp;
+use crate::app_core::model::task_quick::{Capture, QuickLine, QuickRead, QuickSlot, TaskPlace};
+use crate::app_core::model::task_rows::{self, completion_job, ListRows, Shown, TaskRow};
+use crate::app_core::model::task_view::{PageView, RowKey};
+use crate::app_core::model::tasks::{DeleteAsk, Effect, FollowAsk, FollowChoice, Leave, PaneInput, Tasks, BUSY};
+use crate::personal_tasks::{PersonalTask, RelatedKind, RelatedParty, TaskFilter, TaskKind, TaskPriority, TaskRepeat, TaskState};
+use crate::task_calendar::CalendarView;
+use crate::task_lists::{TaskEventKind, TaskList};
+use crate::task_work::{ListOp, TaskJob, TaskPatch, TaskReply, TaskRequest};
+use crate::ui_core::task_words::{self as words, date_label, due_presets, long_date, table_columns, Cell, CellTone, RowFamily};
+use std::collections::BTreeSet;
 
+/// What this frontend keeps besides the model.
+#[derive(Default)]
 pub(super) struct TasksUi {
+    pub(super) data: Tasks,
     pub menu_open: bool,
-    identity: Option<(String, u64)>,
-    work: TaskWork,
-    loading: bool,
-    loaded: bool,
-    tasks: Vec<PersonalTask>,
-    filter: TaskFilter,
-    thread_query: String,
-    selected: chrono::NaiveDate,
-    date_only: bool,
-    page_view: PageView,
-    view: CalendarView,
-    page: usize,
-    quick: QuickView,
-    error: String,
-    retry: Option<TaskJob>,
-    pub(super) editor: Option<crate::task_editor::TaskEditor>,
-    recovery: crate::task_editor::TaskRecovery,
-    confirm_discard: bool,
-    focus_editor: bool,
+    /// What opened the detail pane, to give the focus back to.
     opener: Option<Id>,
-    return_focus: bool,
-    editor_nonce: u64,
-    related_query: String,
-    pending_source: Option<crate::personal_notes::MessageSource>,
-    files: files::TaskFilesUi,
-    /// Text of the one-line composer above the list.
-    quick_text: String,
-    /// A composer save is in flight; its text is cleared only once it is stored.
-    quick_pending: bool,
-    quick_refocus: bool,
-    /// Group whose "Thêm công việc" box is open (`Some(None)`: the no-deadline group).
-    quick_slot: Option<QuickSlot>,
-    /// Open the quick-added task in the detail pane once it is stored (Shift+Enter).
-    quick_open_after: bool,
-    /// Checklist line to focus next frame (a new line from Enter or "Thêm mục").
-    focus_check: Option<usize>,
-    /// Blocks of the open task's description, kept while it is edited.
-    pub(super) desc_blocks: Option<(u64, Vec<crate::note_blocks::NoteBlock>)>,
-    /// Focus and "/" menu of the description editor.
-    pub(super) desc_ui: crate::ui_core::note_block_edit::BlockEdit,
-    /// "Ẩn mục đã xong" in the detail pane's checklist.
-    hide_done: bool,
-    label_query: String,
-    /// The "Lần lưu trước chưa có kết quả" dialog was closed for the current attempt.
-    pending_dismissed: bool,
-    /// "Nhóm theo" and "Sắp xếp" of the list, and whether "Đã xong" is expanded.
-    grouping: TaskGrouping,
-    sort: TaskSort,
-    done_open: bool,
-    /// Row the keyboard is on (↑/↓), and whether to scroll it into view this frame.
-    cursor: Option<RowKey>,
-    scroll_cursor: bool,
-    /// Rows of the list page as last drawn, for keyboard stepping.
-    visible_keys: Vec<RowKey>,
-    /// Put the cursor in the search field next frame ("/").
-    focus_search: bool,
-    /// Tasks ticked for the bulk bar (series ids).
-    picked: BTreeSet<i64>,
-    /// "Không phải ngày giờ" in the composer: keep date and time words in the title.
-    quick_when_off: bool,
-    /// The Ctrl+J box for adding a task from anywhere.
-    capture: Option<CaptureUi>,
-    /// A Ctrl+J save is in flight; `true` keeps the box open for the next one.
-    capture_pending: Option<bool>,
-    /// "Xóa công việc…" waiting for confirmation: targets and the dialog's wording.
-    pub(super) confirm_delete: Option<DeleteAsk>,
-    /// The left column ("Việc của tôi") is open; it also hides itself on narrow pages.
-    nav_open: bool,
-    /// Optional columns of the list table ("Cột").
-    columns: TaskColumns,
     /// The left column is drawn this frame (open and the page is wide enough).
     nav_shown: bool,
-    /// Rows per "Việc của tôi" entry this frame, in `QuickView::ALL` order.
-    counts: [usize; 7],
-    /// Task lists and sections of the account, and whether they were read.
-    pub(super) lists: Vec<TaskList>,
-    pub(super) sections: Vec<TaskSection>,
-    catalog_loaded: bool,
-    /// Task list open in the main area; `None` shows the selected "Việc của tôi" entry.
-    pub(super) scope: Option<i64>,
-    /// Name box of the left column: a new list (`None`) or the list being renamed.
-    list_name: Option<(Option<i64>, String)>,
-    /// Name box of the open list: a new section (`None`) or the section being renamed.
-    section_name: Option<(Option<i64>, String)>,
-    /// "Xóa danh sách…" waiting for confirmation.
-    delete_list: Option<i64>,
-    /// Archived lists are listed in the left column.
-    show_archived: bool,
-    /// Parents whose subtasks are folded away in the list.
-    folded: BTreeSet<i64>,
-    /// Comments and activity of the task open in the detail column.
-    pub(super) events: Option<(i64, Vec<TaskEvent>)>,
-    pub(super) events_tab: EventsTab,
-    pub(super) comment_text: String,
-    /// Title typed in the detail column's "Thêm việc con" box, and whether its save is in flight.
-    pub(super) subtask_text: String,
-    subtask_pending: bool,
-    pub(super) subtask_refocus: bool,
-    /// Saved views of the left column.
-    views: Vec<crate::task_lists::TaskView>,
-    /// Name box of a new (`None`) or renamed saved view.
-    view_name: Option<(Option<i64>, String)>,
-    /// The saved view last applied.
-    active_view: Option<i64>,
-    timeline_scale: board::TimelineScale,
-    /// First day of the timeline grid; `None` follows today.
-    timeline_first: Option<chrono::NaiveDate>,
-    timeline_drag: Option<views::TimelineDrag>,
-    /// "Gửi vào hội thoại" picker.
-    send: Option<views::SendPick>,
-    /// Search text of the "Sau việc" chooser.
-    pub(super) after_query: String,
-    /// "Hoàn thành luôn việc con?" / "Dời luôn việc chờ?" waiting for an answer.
-    follow_ask: Option<FollowAsk>,
-    /// Subtasks to complete once the detail panel's save is back ("Hoàn thành cả việc con").
-    then_complete: Vec<(i64, i64)>,
-    /// The save in flight was started by the detail panel on its own: keep the panel open.
-    autosaving: bool,
-    /// Account whose column widths from `app_settings.json` are applied to `columns`.
-    widths_for: Option<String>,
-    /// Last form of the open task, when it last changed and whether that form was tried.
-    autosave_seen: Option<(AutosaveForm, f64, bool)>,
-}
-
-/// Tab under a task's details: the user's comments or the recorded changes.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum EventsTab {
-    #[default]
-    Comments,
-    Activity,
-}
-
-/// Where a quick-added task goes: list, section and parent task.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct TaskPlace {
-    pub list: Option<i64>,
-    pub section: Option<i64>,
-    pub parent: Option<i64>,
-}
-
-/// Which "Thêm công việc" box is open: one of a deadline group (`None`: above the list) or one
-/// of a section of the open list (`None`: "Chưa xếp mục").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum QuickSlot {
-    Group(Option<TaskGroup>),
-    Section(Option<i64>),
-}
-
-impl QuickSlot {
-    fn date(self, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
-        match self {
-            QuickSlot::Group(group) => group.and_then(|group| group.quick_date(today)),
-            QuickSlot::Section(_) => None,
-        }
-    }
-
-    fn key(self) -> String {
-        match self {
-            QuickSlot::Group(group) => group.map_or("top", TaskGroup::name).to_owned(),
-            QuickSlot::Section(section) => format!("section-{section:?}"),
-        }
-    }
-}
-
-/// Seconds the detail panel waits after the last edit before it saves on its own.
-const AUTOSAVE_IDLE: f64 = 1.0;
-
-/// What the autosave watches: the task, both time fields and the files.
-type AutosaveForm = (PersonalTask, String, String, Vec<crate::personal_notes::NoteAttachment>);
-
-/// A change that could carry other tasks along, kept until the user answers.
-pub(super) enum FollowAsk {
-    /// Saving the detail panel completes a parent whose subtasks are still open.
-    Editor { job: TaskJob, auto: bool, title: String, children: Vec<(i64, i64)> },
-    /// Completing a parent whose subtasks are still open.
-    Children { job: TaskJob, title: String, children: Vec<(i64, i64)> },
-    /// Moving a task on the timeline that others wait for.
-    Dependents { target: (i64, i64), days: i64, title: String, dependents: Vec<(i64, i64)> },
-}
-
-/// Tasks the user asked to delete, kept until the dialog is answered.
-#[derive(Clone)]
-pub(super) struct DeleteAsk {
-    pub targets: Vec<(i64, i64)>,
-    pub body: String,
-}
-
-impl DeleteAsk {
-    /// Wording for one task (by title) or a count, with how many attachments go with them.
-    pub(super) fn new(tasks: &[&PersonalTask]) -> Option<Self> {
-        let targets: Vec<(i64, i64)> = tasks.iter().filter_map(|task| task.id.map(|id| (id, task.revision))).collect();
-        let files: usize = tasks.iter().map(|task| task.attachments.len()).sum();
-        let name = match tasks {
-            [] => return None,
-            [task] if !task.content.title.trim().is_empty() => format!("“{}”", note_board::preview(task.content.title.trim(), 60)),
-            [_] => "Công việc này".to_owned(),
-            _ => format!("{} công việc", tasks.len()),
-        };
-        let body = if files > 0 {
-            format!("{name} và {files} tệp đính kèm sẽ bị xóa khỏi máy. Không thể khôi phục.")
-        } else {
-            format!("{name} sẽ bị xóa khỏi máy. Không thể khôi phục.")
-        };
-        Some(Self { targets, body })
-    }
-
-    /// Mention subtasks that go with the targets, counted from the loaded `tasks`.
-    pub(super) fn with_children(mut self, tasks: &[PersonalTask]) -> Self {
-        let count = tasks.iter().filter(|task| task.content.parent_id.is_some_and(|parent| self.targets.iter().any(|(id, _)| *id == parent))).count();
-        if count > 0 {
-            self.body.push_str(&format!(" Các việc con ({count}) cũng bị xóa."));
-        }
-        self
-    }
-}
-
-/// Page layout: list, board by state, or calendar.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PageView {
-    List,
-    Board,
-    Calendar,
-    Timeline,
-}
-
-/// One row of the list: the task (series) id and the occurrence it shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RowKey {
-    id: i64,
-    at: Option<i64>,
-}
-
-/// The Ctrl+J box.
-struct CaptureUi {
-    text: String,
-    when_off: bool,
-    /// Attach the conversation that was open when the box was opened.
-    link: bool,
-    thread: Option<RelatedParty>,
-    error: String,
-    refocus: bool,
-}
-
-impl Default for TasksUi {
-    fn default() -> Self {
-        Self {
-            menu_open: false,
-            identity: None,
-            work: TaskWork::default(),
-            loading: false,
-            loaded: false,
-            tasks: Vec::new(),
-            filter: TaskFilter::default(),
-            thread_query: String::new(),
-            selected: chrono::Local::now().date_naive(),
-            date_only: false,
-            page_view: PageView::List,
-            view: CalendarView::Month,
-            page: 0,
-            quick: QuickView::All,
-            error: String::new(),
-            retry: None,
-            editor: None,
-            recovery: crate::task_editor::TaskRecovery::default(),
-            confirm_discard: false,
-            focus_editor: false,
-            opener: None,
-            return_focus: false,
-            editor_nonce: 0,
-            related_query: String::new(),
-            pending_source: None,
-            files: files::TaskFilesUi::default(),
-            quick_text: String::new(),
-            quick_pending: false,
-            quick_refocus: false,
-            quick_slot: None,
-            quick_open_after: false,
-            focus_check: None,
-            desc_blocks: None,
-            desc_ui: Default::default(),
-            hide_done: false,
-            label_query: String::new(),
-            pending_dismissed: false,
-            grouping: TaskGrouping::Deadline,
-            sort: TaskSort::Deadline,
-            done_open: false,
-            cursor: None,
-            scroll_cursor: false,
-            visible_keys: Vec::new(),
-            focus_search: false,
-            picked: BTreeSet::new(),
-            quick_when_off: false,
-            capture: None,
-            capture_pending: None,
-            confirm_delete: None,
-            nav_open: true,
-            columns: TaskColumns::default(),
-            nav_shown: false,
-            counts: [0; 7],
-            lists: Vec::new(),
-            sections: Vec::new(),
-            catalog_loaded: false,
-            scope: None,
-            list_name: None,
-            section_name: None,
-            delete_list: None,
-            show_archived: false,
-            folded: BTreeSet::new(),
-            events: None,
-            events_tab: EventsTab::Comments,
-            comment_text: String::new(),
-            subtask_text: String::new(),
-            subtask_pending: false,
-            subtask_refocus: false,
-            views: Vec::new(),
-            view_name: None,
-            active_view: None,
-            timeline_scale: board::TimelineScale::Day,
-            timeline_first: None,
-            timeline_drag: None,
-            send: None,
-            after_query: String::new(),
-            follow_ask: None,
-            then_complete: Vec::new(),
-            autosaving: false,
-            widths_for: None,
-            autosave_seen: None,
-        }
-    }
+    /// Pictures of [`crate::app_core::model::task_files::TaskFiles::previews`].
+    previews: HashMap<String, TextureHandle>,
+    /// Texture and opener of the image in the viewer.
+    image_view: Option<(String, Id)>,
+    image_opener: Option<Id>,
 }
 
 impl ZaloGuiApp {
     pub(in crate::gui) fn open_reminded_task(&mut self, task: PersonalTask) {
-        if self.tasks_ui.editor.as_ref().is_some_and(|editor| editor.task.id == task.id && editor.task.account_id == task.account_id) {
+        let shown = self.tasks_ui.data.detail.editor.as_ref().is_some_and(|editor| editor.task.id == task.id && editor.task.account_id == task.account_id);
+        if shown {
             self.page = Page::Tasks;
         } else { self.install_task_editor(crate::task_editor::TaskEditor::new(task)); }
     }
 
     pub(super) fn close_tasks_for_identity_change(&mut self) {
         self.close_task_history();
-        self.clear_task_images();
-        if let Some(editor) = self.tasks_ui.editor.take() {
-            self.tasks_ui.recovery.retain(editor);
-        }
-        self.tasks_ui.confirm_discard = false;
-        self.tasks_ui.pending_source = None;
+        self.drop_task_pictures();
+        self.tasks_ui.data.leave_account();
         self.tasks_ui.opener = None;
-        self.tasks_ui.return_focus = false;
-        self.tasks_ui.work.cancel();
-        self.tasks_ui.quick_pending = false;
-        self.tasks_ui.quick_open_after = false;
-        self.tasks_ui.quick_slot = None;
-        self.tasks_ui.quick_text.clear();
-        self.tasks_ui.quick_when_off = false;
-        self.tasks_ui.picked.clear();
-        self.tasks_ui.cursor = None;
-        self.tasks_ui.visible_keys.clear();
-        self.tasks_ui.capture = None;
-        self.tasks_ui.capture_pending = None;
-        self.tasks_ui.identity = None;
         self.leave_page(Page::Tasks);
-        self.tasks_ui.loading = false;
-        self.tasks_ui.loaded = false;
-        self.tasks_ui.tasks.clear();
-        self.tasks_ui.filter = TaskFilter::default();
-        self.tasks_ui.thread_query.clear();
-        self.tasks_ui.selected = chrono::Local::now().date_naive();
-        self.tasks_ui.date_only = false;
-        self.tasks_ui.page = 0;
-        self.tasks_ui.quick = QuickView::All;
-        self.tasks_ui.error.clear();
-        self.tasks_ui.retry = None;
-        self.tasks_ui.lists.clear();
-        self.tasks_ui.sections.clear();
-        self.tasks_ui.catalog_loaded = false;
-        self.tasks_ui.scope = None;
-        self.tasks_ui.list_name = None;
-        self.tasks_ui.section_name = None;
-        self.tasks_ui.delete_list = None;
-        self.tasks_ui.folded.clear();
-        self.tasks_ui.views.clear();
-        self.tasks_ui.view_name = None;
-        self.tasks_ui.active_view = None;
-        self.tasks_ui.timeline_drag = None;
-        self.tasks_ui.send = None;
-        self.tasks_ui.after_query.clear();
-        self.tasks_ui.follow_ask = None;
-        self.tasks_ui.events = None;
-        self.tasks_ui.comment_text.clear();
-        self.tasks_ui.subtask_text.clear();
-        self.tasks_ui.subtask_pending = false;
     }
 
     pub(super) fn invalidate_tasks(&mut self) {
-        self.tasks_ui.work.cancel();
-        self.tasks_ui.quick_pending = false;
-        self.tasks_ui.loading = false;
-        self.tasks_ui.loaded = false;
+        self.tasks_ui.data.invalidate();
     }
 
     pub(super) fn task_overdue_badge(&self) -> String {
-        if !self.tasks_ui.loaded {
-            return String::new();
-        }
-        let count = self
-            .tasks_ui
-            .tasks
-            .iter()
-            .filter(|t| crate::task_work::display_task(t, None, &chrono::Local).is_ok_and(|item| item.overdue(chrono::Utc::now().timestamp_millis())))
-            .count();
-        if count == 0 {
-            String::new()
-        } else {
-            count.to_string()
-        }
+        self.tasks_ui.data.overdue_badge(chrono::Utc::now().timestamp_millis())
     }
 
     fn task_request_current(&self, request: &TaskRequest) -> bool {
         !self.lock.locked
-            && self.tasks_ui.work.accepts(
+            && self.tasks_ui.data.work.accepts(
                 request,
                 &self.user_uin,
                 self.active_account_epoch,
@@ -447,70 +73,37 @@ impl ZaloGuiApp {
     }
 
     fn send_task_job(&mut self, job: TaskJob) {
-        if self.tasks_ui.loading
-            || !self.is_logged_in
-            || self.account_switch_in_flight
-            || self.lock.locked
-        {
+        if !self.is_logged_in || self.account_switch_in_flight || self.lock.locked {
             return;
         }
-        self.tasks_ui.quick_pending = false;
-        self.tasks_ui.quick_open_after = false;
-        self.tasks_ui.capture_pending = None;
-        self.tasks_ui.subtask_pending = false;
-        if matches!(job, TaskJob::Save { .. } | TaskJob::Complete { .. } | TaskJob::Period { .. } | TaskJob::Patch { .. }) { self.invalidate_note_reminder_reads(); }
-        let request = self
-            .tasks_ui
-            .work
-            .begin(&self.user_uin, self.active_account_epoch);
+        let Some(request) = self.tasks_ui.data.begin(&self.user_uin, self.active_account_epoch) else { return; };
+        if Tasks::moves_reminders(&job) { self.invalidate_note_reminder_reads(); }
         if !self.task_request_current(&request) {
             return;
         }
-        self.tasks_ui.retry = Some(job.clone());
-        self.tasks_ui.loading = WORKER_TX
-            .get()
-            .is_some_and(|tx| tx.send(WorkerCmd::PersonalTask { request, job }).is_ok());
-        if !self.tasks_ui.loading {
-            self.tasks_ui.error = "Chưa gửi được thao tác công việc. Hãy thử lại.".into();
-        }
+        let sent = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::PersonalTask { request, job: job.clone() }).is_ok());
+        self.tasks_ui.data.started(job, sent);
     }
 
     pub(super) fn tick_personal_tasks(&mut self) {
         if !self.is_logged_in || self.account_switch_in_flight || self.lock.locked {
             self.clear_task_images();
-            if self.tasks_ui.loading {
-                self.invalidate_tasks();
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error =
-                    "Thao tác đã dừng. Tải lại để xem trạng thái mới nhất.".into();
-            }
+            self.tasks_ui.data.stop();
             return;
         }
-        let identity = (self.user_uin.clone(), self.active_account_epoch);
-        if self.tasks_ui.identity.as_ref() != Some(&identity) {
+        if self.tasks_ui.data.is_foreign(&self.user_uin, self.active_account_epoch) {
             self.close_tasks_for_identity_change();
-            self.tasks_ui.identity = Some(identity);
+            self.tasks_ui.data.enter_account(&self.user_uin, self.active_account_epoch);
         }
-        if self.tasks_ui.editor.is_none() {
-            if let Some(editor) = self.tasks_ui.recovery.take(&self.user_uin) {
+        if self.tasks_ui.data.detail.editor.is_none() {
+            if let Some(editor) = self.tasks_ui.data.detail.recovery.take(&self.user_uin) {
                 self.install_task_editor(editor);
             }
         }
-        if !self.tasks_ui.loading && self.tasks_ui.editor.is_none()
-            && self.tasks_ui.files.cleanup_warning.is_empty()
-            && self.tasks_ui.files.pending.contains_key(&self.user_uin) {
+        if self.tasks_ui.data.cleans_up(&self.user_uin) {
             self.start_task_file_cleanup();
-            return;
-        }
-        if !self.tasks_ui.loaded && !self.tasks_ui.loading && self.tasks_ui.error.is_empty() {
-            self.send_task_job(TaskJob::List);
-        } else if !self.tasks_ui.catalog_loaded && !self.tasks_ui.loading && self.tasks_ui.error.is_empty() {
-            self.send_task_job(TaskJob::Lists);
-        } else if let Some(id) = self.tasks_ui.editor.as_ref().and_then(|editor| editor.task.id) {
-            let stale = self.tasks_ui.events.as_ref().is_none_or(|(shown, _)| *shown != id);
-            if stale && !self.tasks_ui.loading && self.tasks_ui.error.is_empty() {
-                self.send_task_job(TaskJob::Events { id });
-            }
+        } else if let Some(job) = self.tasks_ui.data.wanted_read() {
+            self.send_task_job(job);
         }
     }
 
@@ -522,245 +115,27 @@ impl ZaloGuiApp {
         if !self.task_request_current(&request) {
             return;
         }
-        self.tasks_ui.loading = false;
-        self.tasks_ui.work.cancel();
-        let quick = std::mem::take(&mut self.tasks_ui.quick_pending);
-        let open_after = std::mem::take(&mut self.tasks_ui.quick_open_after);
-        let capture = self.tasks_ui.capture_pending.take();
-        let subtask = std::mem::take(&mut self.tasks_ui.subtask_pending);
-        if let (Some(box_), Err(error) | Ok(TaskReply::SaveRejected(error))) = (self.tasks_ui.capture.as_mut(), &result) {
-            if capture.is_some() {
-                box_.error = error.clone();
-            }
-        }
-        match result {
-            Ok(TaskReply::Cleaned(candidates, errors)) => {
-                if errors.is_empty() {
-                    if let Some(pending) = self.tasks_ui.files.pending.get_mut(&request.account) {
-                        pending.retain(|file| !candidates.contains(file));
-                        if pending.is_empty() { self.tasks_ui.files.pending.remove(&request.account); }
-                    }
-                    self.tasks_ui.files.cleanup_warning.clear();
-                } else {
-                    self.tasks_ui.files.cleanup_warning = "Chưa dọn được một số bản sao tệp. Bấm Thử dọn tệp lại.".into();
-                }
-                self.tasks_ui.retry = None;
-            }
-            Ok(TaskReply::SaveRejected(error)) => {
-                match self.tasks_ui.editor.as_mut() {
-                    Some(editor) if !quick => {
-                        editor.error = error;
-                        editor.operation = None;
-                    }
-                    _ => self.tasks_ui.error = error,
-                }
-                self.tasks_ui.retry = None;
-            }
-            Ok(TaskReply::Opened(task)) => {
-                self.tasks_ui.retry = None;
-                if self.page != Page::Tasks { return; }
-                self.tasks_ui.error.clear();
-                self.install_task_editor(crate::task_editor::TaskEditor::new(task));
-            }
-            Ok(TaskReply::Patched { saved, skipped }) => {
-                let bulk = matches!(&self.tasks_ui.retry, Some(TaskJob::Patch { targets, .. }) if targets.len() > 1);
-                let count = saved.len();
-                for task in saved {
-                    if let Some(current) = self.tasks_ui.tasks.iter_mut().find(|t| t.id == task.id) {
-                        *current = task;
-                    }
-                }
-                if bulk {
-                    self.tasks_ui.picked.clear();
-                }
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error.clear();
-                match skipped.first() {
-                    Some(reason) if !bulk => self.show_toast(reason.clone()),
-                    Some(reason) => self.show_toast(format!("Đã cập nhật {count} công việc, bỏ qua {}. {reason}", skipped.len())),
-                    None if bulk => self.show_toast(format!("Đã cập nhật {count} công việc.")),
-                    None => {}
-                }
-            }
-            Ok(TaskReply::Deleted(id, files)) => {
-                self.tasks_ui.tasks.retain(|task| task.id != Some(id));
-                self.queue_task_file_cleanup(&request.account, files);
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error.clear();
-                self.show_toast("Đã hoàn tác: công việc vừa tạo đã được xóa.");
-            }
-            Ok(TaskReply::Removed { deleted, files, skipped }) => {
-                self.tasks_ui.tasks.retain(|task| task.id.is_none_or(|id| !deleted.contains(&id)));
-                for id in &deleted {
-                    self.tasks_ui.picked.remove(id);
-                }
-                if self.tasks_ui.editor.as_ref().is_some_and(|editor| editor.task.id.is_some_and(|id| deleted.contains(&id))) {
-                    if let Some(editor) = self.tasks_ui.editor.take() {
-                        self.queue_task_file_cleanup(&editor.task.account_id, editor.file_candidates.clone());
-                    }
-                    self.clear_task_images();
-                }
-                self.queue_task_file_cleanup(&request.account, files);
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error.clear();
-                let count = deleted.len();
-                match skipped.first() {
-                    Some(reason) if count == 0 => self.show_toast(reason.clone()),
-                    Some(reason) => self.show_toast(format!("Đã xóa {count} công việc, giữ lại {}. {reason}", skipped.len())),
-                    None if count == 1 => self.show_toast("Đã xóa công việc."),
-                    None => self.show_toast(format!("Đã xóa {count} công việc.")),
-                }
-            }
-            Ok(TaskReply::Catalog { lists, sections, created, moved_tasks, views }) => {
-                let op = match &self.tasks_ui.retry {
-                    Some(TaskJob::ListOp(op)) => Some(op.clone()),
-                    _ => None,
-                };
-                self.tasks_ui.lists = lists;
-                self.tasks_ui.sections = sections;
-                self.tasks_ui.views = views;
-                self.tasks_ui.catalog_loaded = true;
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error.clear();
-                match op {
-                    Some(ListOp::CreateList { .. }) => {
-                        self.tasks_ui.list_name = None;
-                        if let Some(id) = created {
-                            self.open_task_list(id);
-                        }
-                    }
-                    Some(ListOp::RenameList { .. }) => self.tasks_ui.list_name = None,
-                    Some(ListOp::CreateSection { .. } | ListOp::RenameSection { .. }) => self.tasks_ui.section_name = None,
-                    Some(ListOp::DeleteList { .. }) => self.show_toast("Đã xóa danh sách. Công việc của nó được giữ lại."),
-                    Some(ListOp::DeleteSection { .. }) => self.show_toast("Đã xóa mục. Công việc của nó được giữ lại trong danh sách."),
-                    Some(ListOp::SaveView { name, .. }) => {
-                        self.tasks_ui.view_name = None;
-                        self.tasks_ui.active_view = created;
-                        self.show_toast(format!("Đã lưu bộ lọc “{name}”."));
-                    }
-                    Some(ListOp::RenameView { .. }) => self.tasks_ui.view_name = None,
-                    _ => {}
-                }
-                if self.tasks_ui.scope.is_some_and(|id| !self.tasks_ui.lists.iter().any(|list| list.id == id)) {
-                    self.tasks_ui.scope = None;
-                    self.tasks_ui.grouping = TaskGrouping::Deadline;
-                }
-                if moved_tasks {
-                    self.invalidate_tasks();
-                }
-            }
-            Ok(TaskReply::Events(id, events)) => {
-                if matches!(self.tasks_ui.retry, Some(TaskJob::Comment { .. })) {
-                    self.tasks_ui.comment_text.clear();
-                }
-                self.tasks_ui.events = Some((id, events));
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error.clear();
-            }
-            Ok(TaskReply::Listed(tasks)) => {
-                self.tasks_ui.tasks = tasks;
-                if self.acct.profile.shared_labels.ready {
-                    self.tasks_ui.filter.labels.retain(|id| {
-                        self.acct.profile.shared_labels
-                            .catalog
-                            .iter()
-                            .any(|label| label.id == *id)
-                    });
-                }
-                self.tasks_ui.loaded = true;
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error.clear();
-            }
-            Ok(TaskReply::Saved(task)) => {
-                let editor_save = matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. })) && !quick;
-                let autosaved = std::mem::take(&mut self.tasks_ui.autosaving) && editor_save;
-                if self.tasks_ui.events.as_ref().is_some_and(|(shown, _)| Some(*shown) == task.id) {
-                    self.tasks_ui.events = None;
-                }
-                if quick && subtask {
-                    self.tasks_ui.subtask_text.clear();
-                    self.tasks_ui.subtask_refocus = true;
-                    self.show_toast(format!("Đã thêm việc con “{}”.", note_board::preview(&task.content.title, 60)));
-                } else if quick {
-                    match capture {
-                        Some(true) => {
-                            if let Some(box_) = self.tasks_ui.capture.as_mut() {
-                                box_.text.clear();
-                                box_.when_off = false;
-                                box_.error.clear();
-                                box_.refocus = true;
-                            }
-                        }
-                        Some(false) => self.tasks_ui.capture = None,
-                        None => {
-                            self.tasks_ui.quick_text.clear();
-                            self.tasks_ui.quick_when_off = false;
-                            self.tasks_ui.quick_refocus = !open_after;
-                            if open_after {
-                                self.tasks_ui.quick_slot = None;
-                            }
-                        }
-                    }
-                    if let Some(id) = task.id {
-                        let text = format!("Đã tạo “{}”.", note_board::preview(&task.content.title, 60));
-                        self.show_toast_with_undo(text, super::UndoAction::DeleteTask { account: task.account_id.clone(), id, revision: task.revision });
-                    }
-                    if open_after && self.tasks_ui.editor.is_none() {
-                        self.install_task_editor(crate::task_editor::TaskEditor::new(task.clone()));
-                    }
-                }
-                let (saved_id, saved_copy) = (task.id, task.clone());
-                if let Some(current) = self.tasks_ui.tasks.iter_mut().find(|t| t.id == task.id) {
-                    *current = task;
-                } else {
-                    self.tasks_ui.tasks.push(task);
-                }
-                if autosaved {
-                    if let Some(editor) = self.tasks_ui.editor.as_mut().filter(|editor| editor.task.id == saved_id) {
-                        editor.accept_saved(saved_copy);
-                    }
-                } else if editor_save {
-                    if let Some(editor) = self.tasks_ui.editor.take() {
-                        self.queue_task_file_cleanup(&editor.task.account_id, editor.file_candidates);
-                    }
-                    self.clear_task_images();
-                    self.tasks_ui.confirm_discard = false;
-                    self.tasks_ui.return_focus = true;
-                }
-                self.tasks_ui.retry = None;
-                self.tasks_ui.error.clear();
-                let children = std::mem::take(&mut self.tasks_ui.then_complete);
-                if !children.is_empty() && editor_save {
-                    self.send_task_job(TaskJob::Patch { targets: children, patch: TaskPatch::Complete(true) });
-                }
-            }
-            Err(error) => {
-                self.tasks_ui.then_complete.clear();
-                if matches!(self.tasks_ui.retry, Some(TaskJob::Cleanup { .. })) {
-                    self.tasks_ui.files.cleanup_warning = "Chưa dọn được bản sao tệp. Dữ liệu đã lưu được giữ nguyên; bấm Thử dọn tệp lại.".into();
-                    self.tasks_ui.retry = None;
-                    return;
-                }
-                self.tasks_ui.autosaving = false;
-                if matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. })) && !quick {
-                    if let Some(editor) = self.tasks_ui.editor.as_mut() {
-                        editor.error = error.clone();
-                    }
-                    self.tasks_ui.retry = None;
-                }
-                self.tasks_ui.error = error;
+        let labels = &self.acct.profile.shared_labels;
+        let labels = labels.ready.then_some(labels.catalog.as_slice());
+        for effect in self.tasks_ui.data.came(&request.account, result, self.page == Page::Tasks, labels) {
+            match effect {
+                Effect::Toast(text) => self.show_toast(text),
+                Effect::Created { text, account, id, revision } => self.show_toast_with_undo(text, super::UndoAction::DeleteTask { account, id, revision }),
+                Effect::Open(editor) => self.install_task_editor(*editor),
+                Effect::ClosePane => self.drop_task_pictures(),
+                Effect::Send(job) => self.send_task_job(job),
             }
         }
     }
 
     /// Whether the Ctrl+J quick-add window is open.
     pub(super) fn task_capture_open(&self) -> bool {
-        self.tasks_ui.capture.is_some()
+        self.tasks_ui.data.quick.capture.is_some()
     }
 
     /// Close the Ctrl+J quick-add window (Esc through the overlay stack).
     pub(super) fn close_task_capture(&mut self) {
-        self.tasks_ui.capture = None;
+        self.tasks_ui.data.quick.capture = None;
     }
 
     pub(super) fn nav_open_tasks(&mut self) {
@@ -774,17 +149,12 @@ impl ZaloGuiApp {
         let ctx = &root.ctx().clone();
         let mut actions = TaskActions::default();
         let now = chrono::Utc::now().timestamp_millis();
-        if self.tasks_ui.widths_for.as_deref() != Some(self.user_uin.as_str()) {
-            self.tasks_ui.widths_for = Some(self.user_uin.clone());
-            self.tasks_ui.columns.widths = TaskColumns::default().widths;
-            if let Some(saved) = self.settings.task_column_widths_by_uin.get(&self.user_uin) {
-                self.tasks_ui.columns.restore_widths(saved);
-            }
-        }
+        let widths = self.settings.task_column_widths_by_uin.get(&self.user_uin);
+        self.tasks_ui.data.view.use_widths(&self.user_uin, widths);
         self.render_task_editor(root, pal);
-        let list_enabled = self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx);
-        self.tasks_ui.counts = board::quick_counts(&self.quick_rows(now));
-        self.tasks_ui.nav_shown = self.tasks_ui.nav_open && root.available_rect_before_wrap().width() >= TASK_NAV_MIN_PAGE;
+        let list_enabled = self.tasks_ui.data.detail.editor.is_none() || !controls::pane_modal(ctx);
+        self.tasks_ui.data.count_quick(now);
+        self.tasks_ui.nav_shown = self.tasks_ui.data.view.nav_open && root.available_rect_before_wrap().width() >= TASK_NAV_MIN_PAGE;
         if self.tasks_ui.nav_shown {
             egui::Panel::left(Id::unique(("tasks_nav", &self.user_uin)))
                 .exact_size(TASK_NAV_WIDTH)
@@ -808,9 +178,9 @@ impl ZaloGuiApp {
                             self.tasks_header(ui, pal, &mut actions);
                             self.tasks_notices(ui, pal, &mut actions);
                             if self.tasks_toolbar(ui, pal, now) {
-                                self.tasks_ui.page = 0;
+                                self.tasks_ui.data.view.page = 0;
                             }
-                            match self.tasks_ui.page_view {
+                            match self.tasks_ui.data.view.page_view {
                                 PageView::Calendar => self.tasks_calendar(ui, pal, now, &mut actions),
                                 PageView::Board => self.tasks_board(ui, pal, now, &mut actions),
                                 PageView::List => self.tasks_list(ui, pal, now, &mut actions),
@@ -820,36 +190,24 @@ impl ZaloGuiApp {
                     );
                 });
             });
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) && !self.tasks_ui.loading {
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) && !self.tasks_ui.data.loading {
             actions.create = Some(TaskKind::Work);
         }
-        self.tasks_ui.picked.retain(|id| self.tasks_ui.tasks.iter().any(|task| task.id == Some(*id)));
-        if self.tasks_ui.page_view != PageView::Calendar && !self.tasks_ui.picked.is_empty() {
+        let picked = !self.tasks_ui.data.picked().is_empty();
+        if self.tasks_ui.data.view.page_view != PageView::Calendar && picked {
             self.task_bulk_bar(ctx, pal, &mut actions);
         }
-        if list_enabled && self.tasks_ui.page_view == PageView::List {
+        if list_enabled && self.tasks_ui.data.view.page_view == PageView::List {
             self.task_list_keys(ctx, &mut actions);
         }
         if let Some(id) = actions.pick {
-            if !self.tasks_ui.picked.remove(&id) {
-                self.tasks_ui.picked.insert(id);
-            }
+            self.tasks_ui.data.view.toggle_picked(id);
         }
         if let Some(key) = actions.cursor_to {
-            self.tasks_ui.cursor = Some(key);
-        }
-        if let (Some((targets, _)), Some(editor)) = (&mut actions.patch, &self.tasks_ui.editor) {
-            let before = targets.len();
-            targets.retain(|(id, _)| editor.task.id != Some(*id));
-            if targets.len() < before {
-                self.show_toast("Công việc đang mở được giữ nguyên. Hãy đổi trong cửa sổ chi tiết rồi bấm Lưu.");
-            }
-            if targets.is_empty() {
-                actions.patch = None;
-            }
+            self.tasks_ui.data.view.cursor = Some(key);
         }
         let opens_editor = actions.quick.as_ref().is_some_and(|quick| quick.open);
-        if (actions.create.is_some() || actions.edit.is_some() || actions.duplicate.is_some() || opens_editor) && self.tasks_ui.editor.is_some() && !self.guard_task_editor(false) {
+        if (actions.create.is_some() || actions.edit.is_some() || actions.duplicate.is_some() || opens_editor) && self.tasks_ui.data.detail.editor.is_some() && !self.guard_task_editor(false) {
             if opens_editor { actions.quick = None; }
             actions.create = None;
             actions.edit = None;
@@ -862,114 +220,80 @@ impl ZaloGuiApp {
             self.open_label_manager(false);
         }
         if let Some(ask) = actions.delete.take() {
-            self.tasks_ui.confirm_delete = Some(ask.with_children(&self.tasks_ui.tasks));
+            self.tasks_ui.data.confirm_delete = Some(ask);
         }
         self.render_task_delete_confirm(ctx, pal);
-        if let (Some(TaskJob::Complete { id, .. } | TaskJob::Period { id, .. }), Some(editor)) = (&actions.completion, &self.tasks_ui.editor) {
-            if editor.task.id == Some(*id) {
-                actions.completion = None;
-                self.show_toast("Công việc này đang mở. Hãy đổi trạng thái trong ngăn chi tiết rồi bấm Lưu.");
+        let change = actions.change.take().and_then(|job| {
+            let (job, told) = self.tasks_ui.data.spare_open_task(job);
+            if let Some(told) = told {
+                self.show_toast(told);
             }
-        }
-        self.ask_follow_ups(&mut actions);
+            job.and_then(|job| self.tasks_ui.data.ask_follow_ups(job))
+        });
         self.render_follow_ask(ctx, pal);
         if let Some(text) = actions.send.take() {
             self.begin_send(text);
         }
         self.render_send_picker(ctx, pal);
         if let Some(id) = actions.fold {
-            if !self.tasks_ui.folded.remove(&id) {
-                self.tasks_ui.folded.insert(id);
-            }
+            self.tasks_ui.data.view.toggle_folded(id);
         }
         if let Some(op) = actions.list_op.take() {
-            if self.tasks_ui.loading {
-                self.show_toast("Đang xử lý công việc khác. Thử lại sau giây lát.");
-            } else {
-                self.send_task_job(TaskJob::ListOp(op));
-            }
+            self.send_task_job_or_say_busy(TaskJob::ListOp(op));
         }
         self.render_delete_list_confirm(ctx, pal);
-        if actions.capture && self.tasks_ui.capture.is_none() {
-            self.tasks_ui.capture = Some(CaptureUi { text: String::new(), when_off: false, link: false, thread: None, error: String::new(), refocus: true });
+        if actions.capture && self.tasks_ui.data.quick.capture.is_none() {
+            self.tasks_ui.data.quick.capture = Some(Capture::new(None));
         }
         if actions.cleanup {
             self.start_task_file_cleanup();
         } else if let Some(kind) = actions.create {
             match PersonalTask::new(&self.user_uin, kind) {
                 Ok(mut task) => {
-                    task.content.list_id = self.tasks_ui.scope;
+                    task.content.list_id = self.tasks_ui.data.view.scope;
                     self.install_task_editor(crate::task_editor::TaskEditor::new(task));
                 }
-                Err(error) => self.tasks_ui.error = error.to_string(),
+                Err(error) => self.tasks_ui.data.error = error.to_string(),
             }
         } else if let Some((id, opener)) = actions.edit {
             self.tasks_ui.opener = Some(opener);
             self.send_task_job(TaskJob::Open { id });
         } else if actions.reload {
-            self.invalidate_tasks();
-            self.tasks_ui.error.clear();
-            self.tasks_ui.retry = None;
+            self.tasks_ui.data.reload();
         } else if let Some(quick) = actions.quick {
-            if let Err(error) = self.save_quick_task(&quick.text, quick.date, quick.open, quick.read_when, Vec::new(), quick.place) {
-                self.tasks_ui.error = error;
+            if let Err(error) = self.save_quick_task(&quick) {
+                self.tasks_ui.data.error = error;
             }
         } else if let Some(copy) = actions.duplicate {
             self.install_task_editor(crate::task_editor::TaskEditor::new(copy));
             self.show_toast("Đã tạo bản sao. Bấm Lưu để giữ.");
         } else if let Some(source) = actions.source {
             self.jump_to_task_source(&source);
-        } else if let Some((targets, patch)) = actions.patch {
-            self.send_task_job(TaskJob::Patch { targets, patch });
-        } else if let Some(job) = actions.retry.or(actions.completion) {
+        } else if let Some(job) = change.or(actions.retry) {
             self.send_task_job(job);
         }
-        if self.tasks_ui.return_focus {
-            self.tasks_ui.return_focus = false;
+        if self.tasks_ui.data.return_focus {
+            self.tasks_ui.data.return_focus = false;
             if let Some(opener) = self.tasks_ui.opener.take() {
                 ctx.memory_mut(|m| m.request_focus(opener));
             }
         }
     }
 
-    /// Store a task typed in a group's "Thêm công việc" box or the Ctrl+J box; the text stays
-    /// until the save succeeds. A line without a date takes `group_date` (the group the box sits
-    /// in). `open_after` opens the new task in the detail pane once stored (Shift+Enter);
-    /// `read_when: false` keeps date and time words in the title; `related` links conversations.
-    pub(super) fn save_quick_task(&mut self, text: &str, group_date: Option<chrono::NaiveDate>, open_after: bool, read_when: bool, related: Vec<RelatedParty>, place: TaskPlace) -> Result<(), String> {
-        if self.tasks_ui.loading {
-            return Err("Đang xử lý công việc khác. Thử lại sau giây lát.".into());
+    /// Send `job`, or say that another one is running.
+    fn send_task_job_or_say_busy(&mut self, job: TaskJob) {
+        if self.tasks_ui.data.loading {
+            self.show_toast(BUSY);
+        } else {
+            self.send_task_job(job);
         }
-        let now = chrono::Local::now().naive_local();
-        let labels: Vec<(i64, &str)> = self.acct.profile.shared_labels.catalog.iter().map(|label| (label.id, label.name.as_str())).collect();
-        let parsed = super::task_quick_add::parse_at(text, now, &labels, read_when);
-        if parsed.title.is_empty() {
-            return Err("Nhập tiêu đề công việc, rồi thêm ngày giờ, #nhãn hoặc !ưu tiên nếu cần.".into());
-        }
-        let mut task = PersonalTask::new(&self.user_uin, TaskKind::Work).map_err(|error| error.to_string())?;
-        task.content.title = parsed.title.clone();
-        task.label_ids = parsed.label_ids.clone();
-        task.related = related;
-        task.content.list_id = place.list;
-        task.content.section_id = place.section;
-        task.content.parent_id = place.parent;
-        if let Some(priority) = parsed.priority {
-            task.content.priority = priority;
-        }
-        let mut editor = crate::task_editor::TaskEditor::new(task);
-        if let Some(due) = quick_due(&parsed, group_date, now) {
-            editor.due = super::date_pick::format_field(due);
-        }
-        let (token, task) = editor.prepare_save().map_err(|error| error.to_string())?;
-        self.tasks_ui.error.clear();
-        self.send_task_job(TaskJob::Save { task: Box::new(task), token });
-        if !self.tasks_ui.loading {
-            return Err("Chưa gửi được thao tác công việc. Hãy thử lại.".into());
-        }
-        self.tasks_ui.quick_pending = true;
-        self.tasks_ui.quick_open_after = open_after;
-        self.tasks_ui.subtask_pending = place.parent.is_some();
-        Ok(())
+    }
+
+    /// Store a task typed in one of the boxes; the text stays until the save succeeds.
+    pub(super) fn save_quick_task(&mut self, line: &QuickLine) -> Result<(), String> {
+        let job = self.tasks_ui.data.quick_job(line, &self.user_uin, &self.acct.profile.shared_labels.catalog)?;
+        self.send_task_job(job);
+        self.tasks_ui.data.quick_started(line)
     }
 
     /// Undo of a quick add from its toast: remove the task again.
@@ -977,7 +301,7 @@ impl ZaloGuiApp {
         if account != self.user_uin {
             return;
         }
-        if self.tasks_ui.editor.as_ref().is_some_and(|editor| editor.task.id == Some(id)) {
+        if self.tasks_ui.data.detail.open_id() == Some(id) {
             self.show_toast("Công việc đang mở trong ngăn chi tiết. Đóng ngăn rồi xóa nếu cần.");
             return;
         }
@@ -990,26 +314,15 @@ impl ZaloGuiApp {
     fn task_quick_add(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, slot: QuickSlot, actions: &mut TaskActions) {
         let now = chrono::Local::now().naive_local();
         let group_date = slot.date(now.date());
-        let place = TaskPlace {
-            list: self.tasks_ui.scope,
-            section: match slot {
-                QuickSlot::Section(section) => section,
-                QuickSlot::Group(_) => None,
-            },
-            parent: None,
-        };
-        if self.tasks_ui.quick_slot != Some(slot) {
+        if self.tasks_ui.data.quick.slot != Some(slot) {
             let response = ui.add(egui::Button::new(RichText::new(format!("{} Thêm công việc", lucide::PLUS)).role(TextRole::Label).color(pal.text_secondary)).frame(false))
                 .on_hover_cursor(CursorIcon::PointingHand);
             if response.clicked() {
-                self.tasks_ui.quick_slot = Some(slot);
-                self.tasks_ui.quick_text.clear();
-                self.tasks_ui.quick_when_off = false;
-                self.tasks_ui.quick_refocus = true;
+                self.tasks_ui.data.quick.open(slot);
             }
             return;
         }
-        let enabled = !self.tasks_ui.loading;
+        let enabled = !self.tasks_ui.data.loading;
         let id = Id::unique(("task_quick_add", &self.user_uin, slot.key()));
         let focused = ui.memory(|memory| memory.has_focus(id));
         let mut submit = None;
@@ -1026,15 +339,15 @@ impl ZaloGuiApp {
                 let response = ui
                     .add_enabled(
                         enabled,
-                        egui::TextEdit::singleline(&mut self.tasks_ui.quick_text)
+                        egui::TextEdit::singleline(&mut self.tasks_ui.data.quick.text)
                             .id(id)
                             .frame(PLAIN_TEXT_FRAME)
                             .hint_text("Nhập tiêu đề… vd: Gọi khách mai 9h #khách !cao")
                             .desired_width(ui.available_width()),
                     )
                     .named("Tiêu đề công việc mới");
-                if self.tasks_ui.quick_refocus && enabled {
-                    self.tasks_ui.quick_refocus = false;
+                if self.tasks_ui.data.quick.refocus && enabled {
+                    self.tasks_ui.data.quick.refocus = false;
                     response.request_focus();
                 }
                 if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
@@ -1043,8 +356,8 @@ impl ZaloGuiApp {
                 if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
-                let text = self.tasks_ui.quick_text.trim().to_owned();
-                quick_preview(ui, pal, &self.acct.profile.shared_labels.catalog, &text, group_date, now, &mut self.tasks_ui.quick_when_off);
+                let text = self.tasks_ui.data.quick.text.trim().to_owned();
+                quick_preview(ui, pal, &self.acct.profile.shared_labels.catalog, &text, group_date, now, &mut self.tasks_ui.data.quick.when_off);
                 ui.horizontal(|ui| {
                     let ready = enabled && !text.is_empty();
                     if controls::primary_button(ui, pal, "Thêm", ready).on_hover_text("Enter").clicked() {
@@ -1061,56 +374,11 @@ impl ZaloGuiApp {
                 });
             });
         if cancel {
-            self.tasks_ui.quick_slot = None;
-            self.tasks_ui.quick_text.clear();
-            self.tasks_ui.quick_when_off = false;
+            self.tasks_ui.data.quick.close();
             return;
         }
-        let text = self.tasks_ui.quick_text.trim();
-        if let Some(open) = submit.filter(|_| !text.is_empty()) {
-            actions.quick = Some(QuickSubmit { place, text: text.to_owned(), date: group_date, open, read_when: !self.tasks_ui.quick_when_off });
-        }
-    }
-
-    /// Deadline group and "from a message" of every row the filter keeps, for the left column's
-    /// counts. Repeating tasks count their active occurrence.
-    fn quick_rows(&self, now: i64) -> Vec<(TaskGroup, bool)> {
-        let tasks = &self.tasks_ui.tasks;
-        crate::task_work::visible_indices(tasks, &self.tasks_ui.filter, None, now, &chrono::Local)
-            .into_iter()
-            .map(|index| {
-                let at = crate::task_calendar::active_occurrence(&tasks[index], &chrono::Local).ok().flatten();
-                let shown = at.and_then(|at| crate::task_calendar::project(&tasks[index], at).ok());
-                let task = shown.as_ref().unwrap_or(&tasks[index]);
-                (board::deadline_group(task, now, &chrono::Local), tasks[index].content.source.is_some())
-            })
-            .collect()
-    }
-
-    /// "8 công việc · 1 quá hạn" for the open entry of the left column.
-    fn view_summary(&self) -> String {
-        if let Some(list) = self.tasks_ui.scope {
-            let now = chrono::Utc::now().timestamp_millis();
-            let tasks: Vec<&PersonalTask> = self.tasks_ui.tasks.iter().filter(|task| task.content.list_id == Some(list) && task.content.parent_id.is_none()).collect();
-            let open = tasks.iter().filter(|task| !task.content.state.terminal()).count();
-            let late = tasks.iter().filter(|task| task.overdue(now)).count();
-            let sections = self.tasks_ui.sections.iter().filter(|section| section.list_id == list).count();
-            let mut parts = vec![format!("{open} công việc")];
-            if sections > 0 {
-                parts.push(format!("{sections} mục"));
-            }
-            if late > 0 {
-                parts.push(format!("{late} quá hạn"));
-            }
-            return parts.join(" · ");
-        }
-        let position = QuickView::ALL.iter().position(|(view, _)| *view == self.tasks_ui.quick).unwrap_or(0);
-        let count = self.tasks_ui.counts.get(position).copied().unwrap_or(0);
-        let overdue = self.tasks_ui.counts.get(3).copied().unwrap_or(0);
-        if overdue > 0 && matches!(self.tasks_ui.quick, QuickView::All | QuickView::FromMessage) {
-            format!("{count} công việc · {overdue} quá hạn")
-        } else {
-            format!("{count} công việc")
+        if let Some(open) = submit.filter(|_| !self.tasks_ui.data.quick.text.trim().is_empty()) {
+            actions.quick = Some(self.tasks_ui.data.quick.line(slot, self.tasks_ui.data.view.scope, open, now.date()));
         }
     }
 
@@ -1124,9 +392,9 @@ impl ZaloGuiApp {
             ui.label(RichText::new("Công việc").font(role_font_weighted(TextRole::Title, Weight::SemiBold)).color(pal.text_primary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if controls::icon_button(ui, pal, lucide::CHEVRON_LEFT, "Thu gọn cột", true).clicked() {
-                    self.tasks_ui.nav_open = false;
+                    self.tasks_ui.data.view.nav_open = false;
                 }
-                if controls::icon_button(ui, pal, lucide::PLUS, "Thêm nhanh công việc (Ctrl+J)", !self.tasks_ui.loading).clicked() {
+                if controls::icon_button(ui, pal, lucide::PLUS, "Thêm nhanh công việc (Ctrl+J)", !self.tasks_ui.data.loading).clicked() {
                     actions.capture = true;
                 }
             });
@@ -1134,18 +402,12 @@ impl ZaloGuiApp {
         ui.add_space(10.0);
         nav_heading(ui, pal, "Việc của tôi");
         let icons = [lucide::LIST_CHECKS, lucide::SUN, lucide::CALENDAR, lucide::CLOCK, lucide::MESSAGE_SQUARE, lucide::CIRCLE_DOT, lucide::CHECK_CHECK];
-        for (((view, name), count), icon) in QuickView::ALL.into_iter().zip(self.tasks_ui.counts).zip(icons) {
-            let selected = self.tasks_ui.scope.is_none() && self.tasks_ui.quick == view;
+        for (((view, name), count), icon) in QuickView::ALL.into_iter().zip(self.tasks_ui.data.view.counts).zip(icons) {
+            let selected = self.tasks_ui.data.view.scope.is_none() && self.tasks_ui.data.view.quick == view;
             let shown_count = (view != QuickView::Done).then_some(count);
             let item = controls::NavItem { mark: controls::NavMark::Icon(icon), text: name, count: shown_count, alert: view == QuickView::Overdue };
             if controls::nav_item(ui, pal, &item, selected).clicked() && !selected {
-                self.tasks_ui.quick = view;
-                self.tasks_ui.scope = None;
-                if self.tasks_ui.grouping == TaskGrouping::Section {
-                    self.tasks_ui.grouping = TaskGrouping::Deadline;
-                }
-                self.tasks_ui.page = 0;
-                self.tasks_ui.cursor = None;
+                self.tasks_ui.data.view.open_quick(view);
             }
         }
         ui.add_space(12.0);
@@ -1165,78 +427,72 @@ impl ZaloGuiApp {
         ui.horizontal(|ui| {
             nav_heading(ui, pal, "Danh sách công việc");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let enabled = self.tasks_ui.catalog_loaded && !self.tasks_ui.loading;
+                let enabled = self.tasks_ui.data.catalog_loaded && !self.tasks_ui.data.loading;
                 if controls::icon_button(ui, pal, lucide::PLUS, "Danh sách mới", enabled).clicked() {
-                    self.tasks_ui.list_name = Some((None, String::new()));
+                    self.tasks_ui.data.view.list_name = Some((None, String::new()));
                 }
             });
         });
-        if let Some((None, text)) = self.tasks_ui.list_name.as_mut() {
+        if let Some((None, text)) = self.tasks_ui.data.view.list_name.as_mut() {
             if let Some(done) = name_box(ui, text, "Tên danh sách, vd: Dự án Minh An", Id::unique("task_list_new")) {
-                let color = crate::task_lists::LIST_COLORS[self.tasks_ui.lists.len() % crate::task_lists::LIST_COLORS.len()];
+                let color = self.tasks_ui.data.next_list_color();
                 actions.list_op = done.map(|name| ListOp::CreateList { name, color });
                 if actions.list_op.is_none() {
-                    self.tasks_ui.list_name = None;
+                    self.tasks_ui.data.view.list_name = None;
                 }
             }
         }
-        let mut open_counts: HashMap<i64, usize> = HashMap::new();
-        for task in self.tasks_ui.tasks.iter().filter(|task| !task.content.state.terminal() && task.content.parent_id.is_none()) {
-            if let Some(list) = task.content.list_id {
-                *open_counts.entry(list).or_default() += 1;
-            }
-        }
-        if self.tasks_ui.catalog_loaded && self.tasks_ui.lists.iter().all(|list| list.archived) && self.tasks_ui.list_name.is_none() {
+        if self.tasks_ui.data.catalog_loaded && self.tasks_ui.data.lists.iter().all(|list| list.archived) && self.tasks_ui.data.view.list_name.is_none() {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(RichText::new("Gom công việc theo dự án hoặc khách hàng.").role(TextRole::Caption).color(pal.text_muted));
             });
         }
-        let lists: Vec<TaskList> = self.tasks_ui.lists.iter().filter(|list| !list.archived || self.tasks_ui.show_archived).cloned().collect();
-        let archived = self.tasks_ui.lists.iter().filter(|list| list.archived).count();
+        let lists: Vec<TaskList> = self.tasks_ui.data.lists.iter().filter(|list| !list.archived || self.tasks_ui.data.view.show_archived).cloned().collect();
+        let archived = self.tasks_ui.data.lists.iter().filter(|list| list.archived).count();
         for list in lists.iter().filter(|list| !list.archived) {
-            self.nav_list_row(ui, pal, list, open_counts.get(&list.id).copied().unwrap_or(0), actions);
+            self.nav_list_row(ui, pal, list, self.tasks_ui.data.list_count(list.id), actions);
         }
         if archived > 0 {
             let text = format!("Đã lưu trữ ({archived})");
-            let icon = if self.tasks_ui.show_archived { lucide::CHEVRON_DOWN } else { lucide::ARCHIVE };
+            let icon = if self.tasks_ui.data.view.show_archived { lucide::CHEVRON_DOWN } else { lucide::ARCHIVE };
             let item = controls::NavItem { mark: controls::NavMark::Icon(icon), text: &text, count: None, alert: false };
             if controls::nav_item(ui, pal, &item, false).clicked() {
-                self.tasks_ui.show_archived = !self.tasks_ui.show_archived;
+                self.tasks_ui.data.view.show_archived = !self.tasks_ui.data.view.show_archived;
             }
             for list in lists.iter().filter(|list| list.archived) {
-                self.nav_list_row(ui, pal, list, open_counts.get(&list.id).copied().unwrap_or(0), actions);
+                self.nav_list_row(ui, pal, list, self.tasks_ui.data.list_count(list.id), actions);
             }
         }
     }
 
     /// One list of the left column, or its rename box.
     fn nav_list_row(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, list: &TaskList, count: usize, actions: &mut TaskActions) {
-        if let Some((Some(_), text)) = self.tasks_ui.list_name.as_mut().filter(|(editing, _)| *editing == Some(list.id)) {
+        if let Some((Some(_), text)) = self.tasks_ui.data.view.list_name.as_mut().filter(|(editing, _)| *editing == Some(list.id)) {
             if let Some(done) = name_box(ui, text, "Tên danh sách", Id::unique(("task_list_rename", list.id))) {
                 actions.list_op = done.map(|name| ListOp::RenameList { id: list.id, name });
                 if actions.list_op.is_none() {
-                    self.tasks_ui.list_name = None;
+                    self.tasks_ui.data.view.list_name = None;
                 }
             }
             return;
         }
-        let selected = self.tasks_ui.scope == Some(list.id);
+        let selected = self.tasks_ui.data.view.scope == Some(list.id);
         let item = controls::NavItem { mark: controls::NavMark::Dot(rgb(list.color)), text: &list.name, count: Some(count), alert: false };
         let response = controls::nav_item(ui, pal, &item, selected);
         if response.clicked() && !selected {
-            self.open_task_list(list.id);
+            self.tasks_ui.data.open_task_list(list.id);
         }
-        let enabled = !self.tasks_ui.loading;
+        let enabled = !self.tasks_ui.data.loading;
         response.context_menu(|ui| {
             ui.set_min_width(200.0);
             if controls::menu_item(ui, pal, Some(lucide::PENCIL), "Đổi tên", None, enabled, false).clicked() {
-                self.tasks_ui.list_name = Some((Some(list.id), list.name.clone()));
+                self.tasks_ui.data.view.list_name = Some((Some(list.id), list.name.clone()));
                 ui.close();
             }
             ui.menu_button("Màu", |ui| {
                 for (position, color) in crate::task_lists::LIST_COLORS.iter().enumerate() {
-                    let item = controls::NavItem { mark: controls::NavMark::Dot(rgb(*color)), text: LIST_COLOR_NAMES[position], count: None, alert: false };
+                    let item = controls::NavItem { mark: controls::NavMark::Dot(rgb(*color)), text: words::LIST_COLOR_NAMES[position], count: None, alert: false };
                     if controls::nav_item(ui, pal, &item, list.color == *color).clicked() {
                         actions.list_op = Some(ListOp::ColorList { id: list.id, color: *color });
                         ui.close();
@@ -1250,7 +506,7 @@ impl ZaloGuiApp {
             }
             ui.separator();
             if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa danh sách…", None, enabled, true).clicked() {
-                self.tasks_ui.delete_list = Some(list.id);
+                self.tasks_ui.data.view.delete_list = Some(list.id);
                 ui.close();
             }
         });
@@ -1258,27 +514,20 @@ impl ZaloGuiApp {
 
     /// "Xóa danh sách?": its tasks move back to "Việc của tôi"; none is deleted.
     fn render_delete_list_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(id) = self.tasks_ui.delete_list else {
+        let Some(id) = self.tasks_ui.data.view.delete_list else {
             return;
         };
-        let Some(list) = self.tasks_ui.lists.iter().find(|list| list.id == id) else {
-            self.tasks_ui.delete_list = None;
+        let Some((title, body)) = self.tasks_ui.data.delete_list_question(id) else {
+            self.tasks_ui.data.view.delete_list = None;
             return;
         };
-        let count = self.tasks_ui.tasks.iter().filter(|task| task.content.list_id == Some(id)).count();
-        let title = format!("Xóa danh sách “{}”?", note_board::preview(&list.name, 40));
-        let body = if count == 0 {
-            "Danh sách chưa có công việc nào.".to_owned()
-        } else {
-            format!("{count} công việc sẽ chuyển về Việc của tôi. Không công việc nào bị xóa.")
-        };
-        let spec = controls::Confirm { title: &title, body: &body, confirm: "Xóa danh sách", cancel: "Hủy", danger: true, enabled: !self.tasks_ui.loading, alternate: None };
+        let spec = controls::Confirm { title: &title, body: &body, confirm: "Xóa danh sách", cancel: "Hủy", danger: true, enabled: !self.tasks_ui.data.loading, alternate: None };
         match controls::confirm_dialog(ctx, pal, Id::unique(("task_list_delete", id)), &spec) {
             Some(true) => {
-                self.tasks_ui.delete_list = None;
+                self.tasks_ui.data.view.delete_list = None;
                 self.send_task_job(TaskJob::ListOp(ListOp::DeleteList { id, move_to: None }));
             }
-            Some(false) => self.tasks_ui.delete_list = None,
+            Some(false) => self.tasks_ui.data.view.delete_list = None,
             None => {}
         }
     }
@@ -1287,27 +536,22 @@ impl ZaloGuiApp {
     fn tasks_header(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, actions: &mut TaskActions) {
         let wide = ui.available_width() >= HEADER_ONE_ROW;
         ui.horizontal(|ui| {
-            if !self.tasks_ui.nav_open
+            if !self.tasks_ui.data.view.nav_open
                 && controls::icon_button(ui, pal, lucide::LIST, "Mở cột Việc của tôi", true).clicked()
             {
-                self.tasks_ui.nav_open = true;
+                self.tasks_ui.data.view.nav_open = true;
             }
-            let quick = self.tasks_ui.quick;
-            let list = self.tasks_ui.scope.and_then(|id| self.tasks_ui.lists.iter().find(|list| list.id == id));
-            let title = match list {
-                Some(list) => list.name.clone(),
-                None if quick == QuickView::All => "Công việc".to_owned(),
-                None => quick.name().to_owned(),
-            };
+            let title = self.tasks_ui.data.heading();
+            let list = self.tasks_ui.data.open_list();
             if let Some(list) = list {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(12.0, 20.0), Sense::hover());
                 ui.painter().circle_filled(rect.center(), 6.0, rgb(list.color));
             }
             ui.label(RichText::new(title).font(role_font_weighted(TextRole::Heading, Weight::SemiBold)));
-            if self.tasks_ui.loaded {
-                ui.label(RichText::new(self.view_summary()).role(TextRole::Label).color(pal.text_muted));
+            if self.tasks_ui.data.loaded {
+                ui.label(RichText::new(self.tasks_ui.data.view_summary(chrono::Utc::now().timestamp_millis())).role(TextRole::Label).color(pal.text_muted));
             }
-            if self.tasks_ui.loading {
+            if self.tasks_ui.data.loading {
                 ui.spinner();
                 ui.label(RichText::new("Đang xử lý công việc…").role(TextRole::Label).color(pal.text_secondary));
             }
@@ -1322,7 +566,7 @@ impl ZaloGuiApp {
 
     /// "Tạo ▾" (text: new task; arrow: Công việc, Lịch hẹn, Tải lại danh sách) and the view switch.
     fn tasks_header_controls(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, actions: &mut TaskActions) {
-        let enabled = !self.tasks_ui.loading;
+        let enabled = !self.tasks_ui.data.loading;
         let (create, menu) = controls::split_button(ui, pal, "Tạo", enabled, |ui| {
             if controls::menu_item(ui, pal, Some(lucide::SQUARE_CHECK), "Công việc", Some("Ctrl+N"), true, false).clicked() {
                 actions.create = Some(TaskKind::Work);
@@ -1332,8 +576,8 @@ impl ZaloGuiApp {
                 actions.create = Some(TaskKind::Appointment);
                 egui::Popup::close_all(ui.ctx());
             }
-            if self.tasks_ui.scope.is_some() && controls::menu_item(ui, pal, Some(lucide::LIST), "Mục mới", None, true, false).clicked() {
-                self.tasks_ui.section_name = Some((None, String::new()));
+            if self.tasks_ui.data.view.scope.is_some() && controls::menu_item(ui, pal, Some(lucide::LIST), "Mục mới", None, true, false).clicked() {
+                self.tasks_ui.data.view.section_name = Some((None, String::new()));
                 egui::Popup::close_all(ui.ctx());
             }
             ui.separator();
@@ -1350,36 +594,30 @@ impl ZaloGuiApp {
             self.tasks_ui.opener = Some(Id::unique("task_create_button"));
         }
         let now = chrono::Utc::now().timestamp_millis();
-        if controls::icon_button(ui, pal, lucide::SEND, "Gửi tóm tắt vào hội thoại · điền sẵn vào ô soạn tin, không tự gửi", self.tasks_ui.loaded).clicked() {
-            let heading = self.tasks_ui.scope.and_then(|id| self.tasks_ui.lists.iter().find(|list| list.id == id)).map_or_else(|| self.tasks_ui.quick.name().to_owned(), |list| list.name.clone());
-            actions.send = Some(self.summary_message(&heading, now));
+        if controls::icon_button(ui, pal, lucide::SEND, "Gửi tóm tắt vào hội thoại · điền sẵn vào ô soạn tin, không tự gửi", self.tasks_ui.data.loaded).clicked() {
+            actions.send = Some(self.tasks_ui.data.summary_message(now));
         }
-        if controls::segmented(ui, pal, &mut self.tasks_ui.page_view, &[(PageView::List, "Danh sách"), (PageView::Board, "Bảng"), (PageView::Calendar, "Lịch"), (PageView::Timeline, "Dòng thời gian")]) {
-            self.tasks_ui.cursor = None;
+        if controls::segmented(ui, pal, &mut self.tasks_ui.data.view.page_view, &PageView::ALL) {
+            self.tasks_ui.data.view.cursor = None;
         }
     }
 
     fn tasks_notices(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, actions: &mut TaskActions) {
-        let pending = self.tasks_ui.files.pending.contains_key(&self.user_uin);
-        if pending || !self.tasks_ui.files.cleanup_warning.is_empty() {
-            let text = if self.tasks_ui.files.cleanup_warning.is_empty() {
-                "Còn bản sao tệp chưa dọn. Dữ liệu đã lưu được giữ nguyên."
-            } else {
-                self.tasks_ui.files.cleanup_warning.as_str()
-            };
-            let enabled = !self.tasks_ui.loading && self.tasks_ui.editor.is_none();
+        let pending = self.tasks_ui.data.files.to_clean(&self.user_uin).is_some();
+        if let Some(text) = self.tasks_ui.data.files.cleanup_notice(&self.user_uin) {
+            let enabled = !self.tasks_ui.data.loading && self.tasks_ui.data.detail.editor.is_none();
             let clicked = ui
                 .add_enabled_ui(enabled, |ui| controls::notice(ui, pal, controls::Tone::Warning, text, pending.then_some("Thử dọn tệp lại")))
                 .inner;
             actions.cleanup |= clicked;
         }
-        if !self.tasks_ui.error.is_empty() {
-            let action = self.tasks_ui.retry.is_some().then_some("Thử lại");
+        if !self.tasks_ui.data.error.is_empty() {
+            let action = self.tasks_ui.data.retry.is_some().then_some("Thử lại");
             let clicked = ui
-                .add_enabled_ui(!self.tasks_ui.loading, |ui| controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.error, action))
+                .add_enabled_ui(!self.tasks_ui.data.loading, |ui| controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.data.error, action))
                 .inner;
             if clicked {
-                actions.retry = self.tasks_ui.retry.clone();
+                actions.retry = self.tasks_ui.data.retry.clone();
             }
         }
     }
@@ -1388,19 +626,15 @@ impl ZaloGuiApp {
     /// many filters are on. Returns true when a filter changed.
     fn tasks_toolbar(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, now: i64) -> bool {
         let mut changed = false;
-        let shown = crate::task_work::visible_indices(&self.tasks_ui.tasks, &self.tasks_ui.filter, None, now, &chrono::Local).len();
-        let focus_search = std::mem::take(&mut self.tasks_ui.focus_search);
-        let list_view = self.tasks_ui.page_view == PageView::List;
-        let grouping = &mut self.tasks_ui.grouping;
-        let sort = &mut self.tasks_ui.sort;
-        let filter = &mut self.tasks_ui.filter;
+        let shown = crate::task_work::visible_indices(&self.tasks_ui.data.tasks, &self.tasks_ui.data.view.filter, None, now, &chrono::Local).len();
+        let focus_search = std::mem::take(&mut self.tasks_ui.data.view.focus_search);
+        let list_view = self.tasks_ui.data.view.page_view == PageView::List;
+        let active = self.tasks_ui.data.view.active_filters();
+        let view = &mut self.tasks_ui.data.view;
+        let (grouping, sort, filter, thread_query) = (&mut view.grouping, &mut view.sort, &mut view.filter, &mut view.thread_query);
+        let columns = &mut view.columns;
         let catalog = &self.acct.profile.shared_labels.catalog;
         let threads = &self.acct.thread_data.threads;
-        let thread_query = &mut self.tasks_ui.thread_query;
-        let active = usize::from(!filter.states.is_empty())
-            + usize::from(!filter.priorities.is_empty())
-            + usize::from(!filter.labels.is_empty())
-            + usize::from(filter.thread_id.is_some());
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 120.0).clamp(160.0, 420.0);
             let search = controls::search_field(ui, pal, &mut filter.query, "Tìm tiêu đề, mô tả, checklist (/)", "Tìm công việc", width);
@@ -1413,8 +647,7 @@ impl ZaloGuiApp {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                 filter_heading(ui, pal, "Trạng thái");
                 ui.horizontal_wrapped(|ui| {
-                    let open = [TaskState::Todo, TaskState::Doing, TaskState::Waiting];
-                    let closed = [TaskState::Completed, TaskState::Cancelled];
+                    let (open, closed) = (words::OPEN_STATES, words::CLOSED_STATES);
                     changed |= filter_group(ui, pal, &mut filter.states, &open, "Chưa xong");
                     for state in open {
                         changed |= filter_toggle(ui, pal, &mut filter.states, state, state_name(state), None);
@@ -1423,7 +656,7 @@ impl ZaloGuiApp {
                 });
                 filter_heading(ui, pal, "Ưu tiên");
                 ui.horizontal_wrapped(|ui| {
-                    for priority in [TaskPriority::Urgent, TaskPriority::High, TaskPriority::Medium, TaskPriority::Low] {
+                    for priority in words::PRIORITIES {
                         changed |= filter_toggle(ui, pal, &mut filter.priorities, priority, priority_name(priority), None);
                     }
                 });
@@ -1489,7 +722,6 @@ impl ZaloGuiApp {
                         }
                     }
                 });
-                let columns = &mut self.tasks_ui.columns;
                 controls::chip_menu(ui, pal, "Cột", 0, |ui| {
                     ui.set_width(200.0);
                     ui.label(RichText::new("Cột Tên công việc luôn hiện. Cửa sổ hẹp tự ẩn bớt cột.").role(TextRole::Caption).color(pal.text_muted));
@@ -1510,85 +742,44 @@ impl ZaloGuiApp {
     /// ("Sắp xếp"); by deadline each group ends in its "Thêm công việc" box and finished tasks
     /// collect in a collapsed "Đã xong" group at the end.
     fn tasks_list(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, now: i64, actions: &mut TaskActions) {
-        let date = self.tasks_ui.date_only.then_some(self.tasks_ui.selected);
-        let rows: Vec<(usize, Option<i64>)> = if let Some(date) = date {
-            match crate::task_work::occurrence_rows(&self.tasks_ui.tasks, &self.tasks_ui.filter, date, &chrono::Local) {
-                Ok(rows) => rows.into_iter().map(|(index, at)| (index, Some(at))).collect(),
-                Err(error) => {
-                    controls::notice(ui, pal, controls::Tone::Danger, &error.to_string(), None);
-                    Vec::new()
-                }
-            }
-        } else {
-            crate::task_work::visible_indices(&self.tasks_ui.tasks, &self.tasks_ui.filter, None, now, &chrono::Local)
-                .into_iter()
-                .map(|index| (index, crate::task_calendar::active_occurrence(&self.tasks_ui.tasks[index], &chrono::Local).ok().flatten()))
-                .collect()
-        };
-        let scope = self.tasks_ui.scope;
-        let grouping = self.effective_grouping();
-        let sort = self.tasks_ui.sort;
-        let list_sections: Vec<(i64, String)> = scope.map_or_else(Vec::new, |list| {
-            self.tasks_ui.sections.iter().filter(|section| section.list_id == list).map(|section| (section.id, section.name.clone())).collect()
-        });
-        let rows: Vec<TaskRowRef> = {
-            let threads = &self.acct.thread_data.threads;
-            let thread_name = |id: &str| threads.iter().find(|thread| thread.id == id).map(|thread| thread.name.clone());
-            let tasks = &self.tasks_ui.tasks;
-            let mut rows: Vec<TaskRowRef> = rows
-                .into_iter()
-                .filter(|(index, _)| scope.is_none_or(|list| tasks[*index].content.list_id == Some(list)))
-                .map(|(index, at)| {
-                    let mut row = TaskRowRef::new(tasks, index, at, grouping, now, &self.acct.profile.shared_labels.catalog, &thread_name);
-                    if grouping == TaskGrouping::Section && row.key.group != Some(TaskGroup::Done) {
-                        row.key = board::section_key(tasks[index].content.section_id, &list_sections);
-                    }
-                    row
-                })
-                .collect();
-            rows.sort_by(|a, b| board::compare_groups(&a.key, &b.key).then_with(|| board::compare_tasks(a.task(tasks), b.task(tasks), sort)));
-            rows
-        };
+        let date = self.tasks_ui.data.view.date_only.then_some(self.tasks_ui.data.view.selected);
+        let scope = self.tasks_ui.data.view.scope;
+        let grouping = self.tasks_ui.data.view.effective_grouping();
         if !self.tasks_ui.nav_shown && scope.is_none() {
             ui.horizontal_wrapped(|ui| {
-                for ((view, name), count) in QuickView::ALL.into_iter().zip(self.tasks_ui.counts) {
-                    if view != QuickView::All && count == 0 && self.tasks_ui.quick != view {
+                for ((view, name), count) in QuickView::ALL.into_iter().zip(self.tasks_ui.data.view.counts) {
+                    if view != QuickView::All && count == 0 && self.tasks_ui.data.view.quick != view {
                         continue;
                     }
-                    if controls::filter_chip(ui, pal, self.tasks_ui.quick == view, &format!("{name} {count}"), None).clicked() {
-                        self.tasks_ui.quick = view;
-                        self.tasks_ui.page = 0;
+                    if controls::filter_chip(ui, pal, self.tasks_ui.data.view.quick == view, &format!("{name} {count}"), None).clicked() {
+                        self.tasks_ui.data.view.quick = view;
+                        self.tasks_ui.data.view.page = 0;
                     }
                 }
             });
         }
-        let quick = if scope.is_some() { QuickView::All } else { self.tasks_ui.quick };
-        let rows: Vec<TaskRowRef> = rows.into_iter().filter(|row| quick.matches(row.deadline, row.from_message)).collect();
-        let nest = quick == QuickView::All;
-        let (rows, children) = nest_subtasks(&self.tasks_ui.tasks, rows, nest);
-        let done_count = rows.iter().filter(|row| row.key.group == Some(TaskGroup::Done)).count();
-        let done_open = self.tasks_ui.done_open || quick == QuickView::Done;
-        let rows: Vec<TaskRowRef> = rows.into_iter().filter(|row| done_open || row.key.group != Some(TaskGroup::Done)).collect();
-        let by_section = grouping == TaskGrouping::Section;
-        let range = if by_section { 0..rows.len() } else { note_board::page_range(&mut self.tasks_ui.page, rows.len()) };
+        let quick = self.tasks_ui.data.view.effective_quick();
+        let page = match self.tasks_ui.data.list_rows(&self.acct.profile.shared_labels.catalog, &self.acct.thread_data.threads, now) {
+            Ok(page) => page,
+            Err(error) => {
+                controls::notice(ui, pal, controls::Tone::Danger, &error, None);
+                ListRows::default()
+            }
+        };
+        let (rows, done_count, done_open) = (&page.rows, page.done_count, page.done_open);
+        let by_section = page.sections.is_some();
+        let range = if by_section { 0..rows.len() } else { note_board::page_range(&mut self.tasks_ui.data.view.page, rows.len()) };
         if rows.len() > note_board::PAGE_SIZE && !by_section {
+            let page = &mut self.tasks_ui.data.view.page;
             match controls::pager(ui, pal, range.start, range.end, rows.len()) {
-                -1 => self.tasks_ui.page = self.tasks_ui.page.saturating_sub(1),
-                1 => self.tasks_ui.page = self.tasks_ui.page.saturating_add(1),
+                -1 => *page = page.saturating_sub(1),
+                1 => *page = page.saturating_add(1),
                 _ => {}
             }
         }
-        self.tasks_ui.visible_keys = rows[range.clone()]
-            .iter()
-            .flat_map(|row| {
-                let id = self.tasks_ui.tasks[row.index].id;
-                let kids = id.filter(|id| !self.tasks_ui.folded.contains(id)).and_then(|id| children.get(&id));
-                std::iter::once(row).chain(kids.into_iter().flatten())
-            })
-            .filter_map(|row| row.row_key(&self.tasks_ui.tasks))
-            .collect();
-        if self.tasks_ui.cursor.is_some_and(|cursor| !self.tasks_ui.visible_keys.contains(&cursor)) {
-            self.tasks_ui.cursor = None;
+        self.tasks_ui.data.view.visible_keys = page.keys(&self.tasks_ui.data.tasks, range.clone(), &self.tasks_ui.data.view);
+        if self.tasks_ui.data.view.cursor.is_some_and(|cursor| !self.tasks_ui.data.view.visible_keys.contains(&cursor)) {
+            self.tasks_ui.data.view.cursor = None;
         }
         let by_deadline = grouping == TaskGrouping::Deadline;
         let today_missing = by_deadline
@@ -1596,75 +787,56 @@ impl ZaloGuiApp {
             && range.start == 0
             && !rows.iter().any(|row| row.key.group == Some(TaskGroup::Today));
         let last_page = range.end == rows.len();
-        if let Some(columns) = table_columns(self.tasks_ui.columns, ui.available_width()) {
-            if let Some((column, width, done)) = table_header(ui, pal, columns, self.tasks_ui.picked.is_empty()) {
-                self.tasks_ui.columns.set_width(column, width);
+        if let Some(columns) = table_columns(self.tasks_ui.data.view.columns, ui.available_width()) {
+            if let Some((column, width, done)) = table_header(ui, pal, columns, self.tasks_ui.data.view.picked.is_empty()) {
+                self.tasks_ui.data.view.columns.set_width(column, width);
                 if done && crate::account_manager::is_safe_uin(&self.user_uin) {
-                    self.settings.task_column_widths_by_uin.insert(self.user_uin.clone(), self.tasks_ui.columns.widths.to_vec());
+                    self.settings.task_column_widths_by_uin.insert(self.user_uin.clone(), self.tasks_ui.data.view.columns.widths.to_vec());
                     self.settings.save();
                 }
             }
         }
-        let page_rows = TaskPage { sections: by_section, rows: &rows, children: &children, nest };
         egui::ScrollArea::vertical()
-            .id_salt(("task_list", self.tasks_ui.page, date, scope))
+            .id_salt(("task_list", self.tasks_ui.data.view.page, date, scope))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if by_section {
-                    self.section_groups(ui, pal, &page_rows, &list_sections, actions);
+                    self.section_groups(ui, pal, &page, actions);
                 } else {
-                    if !by_deadline && range.start == 0 && self.tasks_ui.loaded {
+                    if !by_deadline && range.start == 0 && self.tasks_ui.data.loaded {
                         self.task_quick_add(ui, pal, QuickSlot::Group(None), actions);
                         ui.add_space(4.0);
                     }
-                    if today_missing && self.tasks_ui.loaded {
+                    if today_missing && self.tasks_ui.data.loaded {
                         let overdue = rows.iter().take_while(|row| row.key.group == Some(TaskGroup::Overdue)).count().min(range.len());
-                        self.task_group(ui, pal, &page_rows, range.start..range.start + overdue, actions);
+                        self.task_group(ui, pal, &page, range.start..range.start + overdue, actions);
                         let today = GroupKey { rank: TaskGroup::Today as i64, name: TaskGroup::Today.name().into(), group: Some(TaskGroup::Today), color: None, section: None };
                         group_header(ui, pal, &today, 0, None);
                         self.task_quick_add(ui, pal, QuickSlot::Group(Some(TaskGroup::Today)), actions);
-                        self.task_group(ui, pal, &page_rows, range.start + overdue..range.end, actions);
+                        self.task_group(ui, pal, &page, range.start + overdue..range.end, actions);
                     } else {
-                        self.task_group(ui, pal, &page_rows, range.clone(), actions);
+                        self.task_group(ui, pal, &page, range.clone(), actions);
                     }
                 }
                 if !done_open && done_count > 0 && last_page {
                     let done = GroupKey { rank: i64::MAX, name: TaskGroup::Done.name().into(), group: Some(TaskGroup::Done), color: None, section: None };
                     if group_header(ui, pal, &done, done_count, Some(false)) {
-                        self.tasks_ui.done_open = true;
+                        self.tasks_ui.data.view.done_open = true;
                     }
                 }
-                if rows.is_empty() && done_count == 0 && self.tasks_ui.loaded && !by_section {
+                if rows.is_empty() && done_count == 0 && self.tasks_ui.data.loaded && !by_section {
                     let hint = if scope.is_some() { "Danh sách chưa có công việc. Thêm ở ô phía trên." } else { "Thử bỏ bộ lọc hoặc thêm công việc ở nhóm Hôm nay." };
                     controls::empty_state(ui, pal, lucide::CHECK_CHECK, "Không có công việc phù hợp", hint);
                 }
             });
-        self.tasks_ui.scroll_cursor = false;
-    }
-
-    /// "Nhóm theo" in effect: "Mục" only applies while a task list is open.
-    fn effective_grouping(&self) -> TaskGrouping {
-        match (self.tasks_ui.grouping, self.tasks_ui.scope) {
-            (TaskGrouping::Section, None) => TaskGrouping::Deadline,
-            (grouping, _) => grouping,
-        }
-    }
-
-    /// Open task list `id` in the main area, grouped by its sections.
-    pub(super) fn open_task_list(&mut self, id: i64) {
-        self.tasks_ui.scope = Some(id);
-        self.tasks_ui.grouping = TaskGrouping::Section;
-        self.tasks_ui.page = 0;
-        self.tasks_ui.cursor = None;
-        self.tasks_ui.quick_slot = None;
-        self.tasks_ui.section_name = None;
+        self.tasks_ui.data.view.scroll_cursor = false;
     }
 
     /// Rows `range` of one page, a header before each group and, when grouped by deadline,
     /// "Thêm công việc" after it (not after "Quá hạn" or "Đã xong").
-    fn task_group(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, page: &TaskPage, range: std::ops::Range<usize>, actions: &mut TaskActions) {
-        let by_deadline = self.effective_grouping() == TaskGrouping::Deadline;
+    fn task_group(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, page: &ListRows, range: std::ops::Range<usize>, actions: &mut TaskActions) {
+        let by_deadline = self.tasks_ui.data.view.effective_grouping() == TaskGrouping::Deadline;
         let rows = &page.rows[range];
         let mut previous: Option<&GroupKey> = None;
         for (position, row) in rows.iter().enumerate() {
@@ -1672,7 +844,7 @@ impl ZaloGuiApp {
                 let count = page.rows.iter().filter(|other| other.key == row.key).count();
                 let collapsible = (row.key.group == Some(TaskGroup::Done)).then_some(true);
                 if group_header(ui, pal, &row.key, count, collapsible) {
-                    self.tasks_ui.done_open = false;
+                    self.tasks_ui.data.view.done_open = false;
                 }
                 previous = Some(&row.key);
             }
@@ -1689,8 +861,9 @@ impl ZaloGuiApp {
 
     /// The open list grouped by section: "Chưa xếp mục" (when it has rows), every section in
     /// order (empty ones too) with its menu and "Thêm công việc", then "+ Thêm mục".
-    fn section_groups(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, page: &TaskPage, sections: &[(i64, String)], actions: &mut TaskActions) {
-        let open = |row: &&TaskRowRef| row.key.group != Some(TaskGroup::Done);
+    fn section_groups(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, page: &ListRows, actions: &mut TaskActions) {
+        let sections = page.sections.as_deref().unwrap_or_default();
+        let open = |row: &&TaskRow| !row.is_done();
         let loose: Vec<usize> = page.rows.iter().enumerate().filter(|(_, row)| open(row) && row.key.section.is_none()).map(|(at, _)| at).collect();
         if !loose.is_empty() || sections.is_empty() {
             let block = ui.vertical(|ui| {
@@ -1717,11 +890,11 @@ impl ZaloGuiApp {
         }
         ui.add_space(8.0);
         self.new_section_box(ui, pal, actions);
-        let done: Vec<usize> = page.rows.iter().enumerate().filter(|(_, row)| row.key.group == Some(TaskGroup::Done)).map(|(at, _)| at).collect();
+        let done: Vec<usize> = page.rows.iter().enumerate().filter(|(_, row)| row.is_done()).map(|(at, _)| at).collect();
         if !done.is_empty() {
             let key = GroupKey { rank: i64::MAX, name: TaskGroup::Done.name().into(), group: Some(TaskGroup::Done), color: None, section: None };
             if group_header(ui, pal, &key, done.len(), Some(true)) {
-                self.tasks_ui.done_open = false;
+                self.tasks_ui.data.view.done_open = false;
             }
             for at in done {
                 self.task_row_with_subtasks(ui, pal, page, &page.rows[at], actions);
@@ -1731,12 +904,12 @@ impl ZaloGuiApp {
 
     /// Header of one section: name and count, or its rename box, and "⋯" (Đổi tên, Xóa mục).
     fn section_header(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, id: i64, name: &str, count: usize, actions: &mut TaskActions) {
-        if let Some((Some(editing), text)) = self.tasks_ui.section_name.as_mut().filter(|(editing, _)| *editing == Some(id)) {
+        if let Some((Some(editing), text)) = self.tasks_ui.data.view.section_name.as_mut().filter(|(editing, _)| *editing == Some(id)) {
             let editing = *editing;
             if let Some(done) = name_box(ui, text, "Tên mục", Id::unique(("section_rename", editing))) {
                 actions.list_op = done.map(|name| ListOp::RenameSection { id: editing, name });
                 if actions.list_op.is_none() {
-                    self.tasks_ui.section_name = None;
+                    self.tasks_ui.data.view.section_name = None;
                 }
             }
             return;
@@ -1744,10 +917,10 @@ impl ZaloGuiApp {
         ui.horizontal(|ui| {
             let key = GroupKey { rank: 1, name: name.to_owned(), group: None, color: None, section: Some(id) };
             group_header(ui, pal, &key, count, None);
-            let menu = controls::icon_popover(ui, pal, lucide::ELLIPSIS, &format!("Thao tác với mục {name}"), false, !self.tasks_ui.loading, |ui| {
+            let menu = controls::icon_popover(ui, pal, lucide::ELLIPSIS, &format!("Thao tác với mục {name}"), false, !self.tasks_ui.data.loading, |ui| {
                 ui.set_min_width(180.0);
                 if controls::menu_item(ui, pal, Some(lucide::PENCIL), "Đổi tên mục", None, true, false).clicked() {
-                    self.tasks_ui.section_name = Some((Some(id), name.to_owned()));
+                    self.tasks_ui.data.view.section_name = Some((Some(id), name.to_owned()));
                     egui::Popup::close_all(ui.ctx());
                 }
                 if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa mục", None, true, true)
@@ -1764,46 +937,47 @@ impl ZaloGuiApp {
 
     /// "+ Thêm mục" at the end of the open list, and its name box once clicked.
     fn new_section_box(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, actions: &mut TaskActions) {
-        let Some(list) = self.tasks_ui.scope else {
+        let Some(list) = self.tasks_ui.data.view.scope else {
             return;
         };
-        match self.tasks_ui.section_name.as_mut() {
+        match self.tasks_ui.data.view.section_name.as_mut() {
             Some((None, text)) => {
                 if let Some(done) = name_box(ui, text, "Tên mục mới, vd: Thanh toán", Id::unique(("section_new", list))) {
                     actions.list_op = done.map(|name| ListOp::CreateSection { list, name });
                     if actions.list_op.is_none() {
-                        self.tasks_ui.section_name = None;
+                        self.tasks_ui.data.view.section_name = None;
                     }
                 }
             }
             _ => {
-                if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm mục", !self.tasks_ui.loading).clicked() {
-                    self.tasks_ui.section_name = Some((None, String::new()));
+                if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm mục", !self.tasks_ui.data.loading).clicked() {
+                    self.tasks_ui.data.view.section_name = Some((None, String::new()));
                 }
             }
         }
     }
 
     /// One row, then its subtasks (indented) unless folded.
-    fn task_row_with_subtasks(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, page: &TaskPage, row: &TaskRowRef, actions: &mut TaskActions) {
-        let tasks = &self.tasks_ui.tasks;
-        let id = tasks[row.index].id;
-        let kids = id.and_then(|id| page.children.get(&id));
-        let progress = id.and_then(|id| subtask_progress(tasks, id));
-        let folded = id.is_some_and(|id| self.tasks_ui.folded.contains(&id));
-        let parent_title = (!page.nest).then(|| tasks[row.index].content.parent_id.and_then(|parent| tasks.iter().find(|task| task.id == Some(parent)))).flatten().map(|parent| parent.content.title.clone());
+    fn task_row_with_subtasks(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, page: &ListRows, row: &TaskRow, actions: &mut TaskActions) {
+        let tasks = &self.tasks_ui.data.tasks;
+        let series = &tasks[row.shown.index];
+        let kids = series.id.and_then(|id| page.children.get(&id));
+        let progress = series.id.and_then(|id| task_rows::subtask_progress(tasks, id));
+        let folded = series.id.is_some_and(|id| self.tasks_ui.data.view.folded.contains(&id));
+        let parent = series.content.parent_id.filter(|_| !page.nest).and_then(|parent| tasks.iter().find(|task| task.id == Some(parent)));
         let mut env = self.row_env(pal, true);
-        env.columns = table_columns(self.tasks_ui.columns, ui.available_width());
-        env.shape = RowShape { depth: 0, nest: page.nest, subtasks: progress, folded, parent_title: parent_title.as_deref(), draggable: page.sections };
-        task_row(ui, &env, &self.tasks_ui.tasks[row.index], actions, row.at, row.deadline);
+        env.columns = table_columns(self.tasks_ui.data.view.columns, ui.available_width());
+        let family = RowFamily { subtasks: progress, parent_title: parent.map(|parent| parent.content.title.as_str()) };
+        env.shape = RowShape { depth: 0, nest: page.nest, family, folded, draggable: page.sections.is_some() };
+        task_row(ui, &env, series, actions, row.shown.at, row.shown.deadline);
         if folded {
             return;
         }
         for kid in kids.into_iter().flatten() {
             let mut env = self.row_env(pal, true);
-            env.columns = table_columns(self.tasks_ui.columns, ui.available_width() - SUBTASK_INDENT);
-            env.shape = RowShape { depth: 1, nest: true, subtasks: None, folded: false, parent_title: None, draggable: false };
-            task_row(ui, &env, &self.tasks_ui.tasks[kid.index], actions, kid.at, kid.deadline);
+            env.columns = table_columns(self.tasks_ui.data.view.columns, ui.available_width() - SUBTASK_INDENT);
+            env.shape = RowShape { depth: 1, nest: true, ..RowShape::default() };
+            task_row(ui, &env, &tasks[kid.shown.index], actions, kid.shown.at, kid.shown.deadline);
         }
     }
 
@@ -1812,15 +986,15 @@ impl ZaloGuiApp {
         RowEnv {
             pal,
             labels: &self.acct.profile.shared_labels.catalog,
-            loading: self.tasks_ui.loading,
-            open_id: self.tasks_ui.editor.as_ref().and_then(|editor| editor.task.id),
-            picked: &self.tasks_ui.picked,
+            loading: self.tasks_ui.data.loading,
+            open_id: self.tasks_ui.data.detail.open_id(),
+            picked: &self.tasks_ui.data.view.picked,
             pickable,
-            cursor: self.tasks_ui.cursor,
-            scroll_cursor: self.tasks_ui.scroll_cursor,
+            cursor: self.tasks_ui.data.view.cursor,
+            scroll_cursor: self.tasks_ui.data.view.scroll_cursor,
             columns: None,
             shape: RowShape::default(),
-            tasks: &self.tasks_ui.tasks,
+            tasks: &self.tasks_ui.data.tasks,
         }
     }
 
@@ -1828,21 +1002,8 @@ impl ZaloGuiApp {
     fn tasks_board(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, now: i64, actions: &mut TaskActions) {
         const GAP: f32 = 10.0;
         const DONE_LIMIT: usize = 50;
-        let tasks = &self.tasks_ui.tasks;
-        let quick = self.tasks_ui.quick;
-        let scope = self.tasks_ui.scope;
-        let cards: Vec<BoardCard> = crate::task_work::visible_indices(tasks, &self.tasks_ui.filter, None, now, &chrono::Local)
-            .into_iter()
-            .filter(|index| scope.is_none_or(|list| tasks[*index].content.list_id == Some(list)))
-            .map(|index| {
-                let at = crate::task_calendar::active_occurrence(&tasks[index], &chrono::Local).ok().flatten();
-                (index, at, at.and_then(|at| crate::task_calendar::project(&tasks[index], at).ok()))
-            })
-            .filter(|(index, _, shown)| {
-                let task = shown.as_ref().unwrap_or(&tasks[*index]);
-                scope.is_some() || quick.matches(board::deadline_group(task, now, &chrono::Local), tasks[*index].content.source.is_some())
-            })
-            .collect();
+        let tasks = &self.tasks_ui.data.tasks;
+        let columns = task_rows::board(tasks, &self.tasks_ui.data.view, now);
         ui.label(RichText::new("Kéo thẻ sang cột khác để đổi trạng thái. Việc lặp lại hoàn thành theo từng kỳ ở Danh sách.").role(TextRole::Caption).color(pal.text_muted));
         let env = self.row_env(pal, false);
         let width = ui.available_width();
@@ -1852,14 +1013,8 @@ impl ZaloGuiApp {
         egui::ScrollArea::horizontal().id_salt("task_board").auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                for (state, name) in board::BOARD_COLUMNS {
-                    let shown = |card: &BoardCard| -> PersonalTask { card.2.clone().unwrap_or_else(|| tasks[card.0].clone()) };
-                    let mut column: Vec<(&BoardCard, PersonalTask)> = cards
-                        .iter()
-                        .map(|card| (card, shown(card)))
-                        .filter(|(_, task)| board::board_column(task.content.state) == state)
-                        .collect();
-                    column.sort_by(|a, b| board::compare_tasks(&a.1, &b.1, TaskSort::Deadline));
+                for (state, name, column) in &columns {
+                    let state = *state;
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(column_width, height), Sense::hover());
                     let target = dragging && ui.rect_contains_pointer(rect);
                     let stroke = if target { pal.primary } else { pal.border };
@@ -1872,8 +1027,8 @@ impl ZaloGuiApp {
                             ui.label(RichText::new("Kéo thẻ vào đây").role(TextRole::Caption).color(pal.text_muted));
                         }
                         let limit = if state == TaskState::Completed { DONE_LIMIT } else { usize::MAX };
-                        for ((index, at, _), task) in column.iter().take(limit) {
-                            board_card(ui, &env, &tasks[*index], task, *at, now, actions);
+                        for card in column.iter().take(limit) {
+                            board_card(ui, &env, card, actions);
                         }
                         if column.len() > limit {
                             ui.label(RichText::new(format!("+{} mục cũ hơn. Dùng Danh sách để xem hết.", column.len() - limit)).role(TextRole::Caption).color(pal.text_muted));
@@ -1882,7 +1037,7 @@ impl ZaloGuiApp {
                     if target && ui.input(|input| input.pointer.any_released()) {
                         if let Some(card) = egui::DragAndDrop::take_payload::<CardDrag>(ui.ctx()) {
                             if card.state != state {
-                                actions.patch = Some((vec![(card.id, card.revision)], TaskPatch::State(state)));
+                                actions.patch(vec![(card.id, card.revision)], TaskPatch::State(state));
                             }
                         }
                     }
@@ -1894,10 +1049,10 @@ impl ZaloGuiApp {
     /// ↑/↓ move between rows (the open detail window follows when it has no unsaved change),
     /// Enter opens, Ctrl+Enter completes, "/" goes to search, Esc clears the bulk selection.
     fn task_list_keys(&mut self, ctx: &egui::Context, actions: &mut TaskActions) {
-        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || self.tasks_ui.capture.is_some() {
+        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || self.tasks_ui.data.quick.capture.is_some() {
             return;
         }
-        let picked = !self.tasks_ui.picked.is_empty();
+        let picked = !self.tasks_ui.data.view.picked.is_empty();
         let (up, down, complete, enter, slash, escape) = ctx.input_mut(|input| {
             (
                 input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
@@ -1910,46 +1065,41 @@ impl ZaloGuiApp {
         });
         let opener = Id::unique("task_list_keyboard");
         if up || down {
-            if let Some(next) = board::step(&self.tasks_ui.visible_keys, self.tasks_ui.cursor.as_ref(), if up { -1 } else { 1 }) {
-                self.tasks_ui.cursor = Some(next);
-                self.tasks_ui.scroll_cursor = true;
-                let follow = self.tasks_ui.editor.as_ref().is_some_and(|editor| !editor.dirty() && editor.task.id.is_some() && editor.task.id != Some(next.id));
-                if follow && actions.edit.is_none() && !self.tasks_ui.loading {
+            if let Some(next) = board::step(&self.tasks_ui.data.view.visible_keys, self.tasks_ui.data.view.cursor.as_ref(), if up { -1 } else { 1 }) {
+                self.tasks_ui.data.view.cursor = Some(next);
+                self.tasks_ui.data.view.scroll_cursor = true;
+                let follow = self.tasks_ui.data.detail.editor.as_ref().is_some_and(|editor| !editor.dirty() && editor.task.id.is_some() && editor.task.id != Some(next.id));
+                if follow && actions.edit.is_none() && !self.tasks_ui.data.loading {
                     actions.edit = Some((next.id, opener));
                 }
             }
         }
         if enter {
-            if let Some(cursor) = self.tasks_ui.cursor {
+            if let Some(cursor) = self.tasks_ui.data.view.cursor {
                 actions.edit = Some((cursor.id, opener));
             }
         }
         if complete {
-            if let Some(cursor) = self.tasks_ui.cursor {
-                if let Some(series) = self.tasks_ui.tasks.iter().find(|task| task.id == Some(cursor.id)) {
+            if let Some(cursor) = self.tasks_ui.data.view.cursor {
+                if let Some(series) = self.tasks_ui.data.tasks.iter().find(|task| task.id == Some(cursor.id)) {
                     let shown = cursor.at.and_then(|at| crate::task_calendar::project(series, at).ok());
                     let done = shown.as_ref().unwrap_or(series).content.state == TaskState::Completed;
-                    actions.completion = completion_job(series, cursor.at, !done);
+                    actions.change = completion_job(series, cursor.at, !done);
                 }
             }
         }
         if slash {
-            self.tasks_ui.focus_search = true;
+            self.tasks_ui.data.view.focus_search = true;
         }
         if escape {
-            self.tasks_ui.picked.clear();
+            self.tasks_ui.data.view.picked.clear();
         }
     }
 
     /// Floating bar while tasks are ticked: complete, priority, deadline, label, cancel.
     fn task_bulk_bar(&mut self, ctx: &egui::Context, pal: &ThemePalette, actions: &mut TaskActions) {
-        let targets: Vec<(i64, i64)> = self
-            .tasks_ui
-            .tasks
-            .iter()
-            .filter_map(|task| task.id.filter(|id| self.tasks_ui.picked.contains(id)).map(|id| (id, task.revision)))
-            .collect();
-        let enabled = !self.tasks_ui.loading;
+        let targets: Vec<(i64, i64)> = self.tasks_ui.data.picked().iter().filter_map(|task| task.id.map(|id| (id, task.revision))).collect();
+        let enabled = !self.tasks_ui.data.loading;
         let today = chrono::Local::now().date_naive();
         let mut patch = None;
         let mut delete = false;
@@ -1977,7 +1127,7 @@ impl ZaloGuiApp {
                                 patch = Some(TaskPatch::Complete(true));
                             }
                             controls::chip_menu(ui, pal, "Ưu tiên", 0, |ui| {
-                                for priority in [TaskPriority::Urgent, TaskPriority::High, TaskPriority::Medium, TaskPriority::Low] {
+                                for priority in words::PRIORITIES {
                                     if controls::menu_item(ui, pal, None, priority_name(priority), None, enabled, false).clicked() {
                                         patch = Some(TaskPatch::Priority(priority));
                                         egui::Popup::close_all(ui.ctx());
@@ -2016,124 +1166,46 @@ impl ZaloGuiApp {
                     });
             });
         if clear {
-            self.tasks_ui.picked.clear();
+            self.tasks_ui.data.view.picked.clear();
         }
         if pick_page {
-            self.tasks_ui.picked.extend(self.tasks_ui.visible_keys.iter().map(|key| key.id));
+            self.tasks_ui.data.view.picked.extend(self.tasks_ui.data.view.visible_keys.iter().map(|key| key.id));
         }
         if delete {
-            let picked: Vec<&PersonalTask> = self.tasks_ui.tasks.iter().filter(|task| targets.iter().any(|(id, _)| task.id == Some(*id))).collect();
-            actions.delete = DeleteAsk::new(&picked);
+            let picked: Vec<PersonalTask> = self.tasks_ui.data.picked().into_iter().cloned().collect();
+            actions.delete = DeleteAsk::new(&picked.iter().collect::<Vec<_>>(), &self.tasks_ui.data.tasks);
         }
         if let Some(patch) = patch {
-            actions.patch = Some((targets, patch));
-        }
-    }
-
-    /// Hold back a completion or a timeline move that should ask about related tasks first.
-    fn ask_follow_ups(&mut self, actions: &mut TaskActions) {
-        let tasks = &self.tasks_ui.tasks;
-        let title_of = |id: i64| tasks.iter().find(|task| task.id == Some(id)).map_or_else(String::new, |task| note_board::preview(&task.content.title, 50));
-        let open = |task: &&PersonalTask| !task.content.state.terminal() && task.content.repeat == TaskRepeat::Once;
-        let finishing = match (&actions.completion, &actions.patch) {
-            (Some(TaskJob::Complete { id, completed: true, revision }), _) => Some((*id, *revision)),
-            (_, Some((targets, TaskPatch::Complete(true) | TaskPatch::State(TaskState::Completed)))) if targets.len() == 1 => targets.first().copied(),
-            _ => None,
-        };
-        if let Some((id, revision)) = finishing {
-            let children: Vec<(i64, i64)> = tasks.iter().filter(|task| task.content.parent_id == Some(id)).filter(open).filter_map(|task| task.id.map(|child| (child, task.revision))).collect();
-            if !children.is_empty() {
-                let title = title_of(id);
-                actions.completion = None;
-                actions.patch = None;
-                let job = TaskJob::Complete { id, revision, completed: true };
-                self.tasks_ui.follow_ask = Some(FollowAsk::Children { job, title, children });
-                return;
-            }
-        }
-        if let Some((targets, TaskPatch::Shift(days))) = &actions.patch {
-            if let [target] = targets.as_slice() {
-                let (target, days) = (*target, *days);
-                let dependents: Vec<(i64, i64)> = tasks
-                    .iter()
-                    .filter(|task| task.content.after.contains(&target.0))
-                    .filter(open)
-                    .filter(|task| task.content.due_at_ms.is_some() || task.content.start_at_ms.is_some())
-                    .filter_map(|task| task.id.map(|id| (id, task.revision)))
-                    .collect();
-                if !dependents.is_empty() {
-                    let title = title_of(target.0);
-                    self.tasks_ui.follow_ask = Some(FollowAsk::Dependents { target, days, title, dependents });
-                    actions.patch = None;
-                }
-            }
+            actions.patch(targets, patch);
         }
     }
 
     /// The dialog of [`FollowAsk`]: only this task, this task and the others, or neither.
     fn render_follow_ask(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(ask) = &self.tasks_ui.follow_ask else { return; };
-        let (title, body, only, all) = match ask {
-            FollowAsk::Children { title, children, .. } | FollowAsk::Editor { title, children, .. } => (
-                format!("Hoàn thành luôn {} việc con?", children.len()),
-                format!("“{title}” còn {} việc con chưa xong.", children.len()),
-                "Chỉ việc này",
-                "Hoàn thành cả việc con",
-            ),
-            FollowAsk::Dependents { title, days, dependents, .. } => (
-                format!("Dời luôn {} việc đang chờ?", dependents.len()),
-                format!("Các việc chờ “{title}” xong có thể dời theo {days:+} ngày."),
-                "Chỉ dời việc này",
-                "Dời cả việc chờ",
-            ),
-        };
-        let spec = controls::Confirm { title: &title, body: &body, confirm: only, cancel: "Hủy", danger: false, enabled: !self.tasks_ui.loading, alternate: Some(all) };
+        let Some(texts) = self.tasks_ui.data.follow_ask.as_ref().map(FollowAsk::texts) else { return; };
+        let spec = controls::Confirm { title: &texts.title, body: &texts.body, confirm: texts.only, cancel: "Hủy", danger: false, enabled: !self.tasks_ui.data.loading, alternate: Some(texts.all) };
         let Some(choice) = controls::dialog(ctx, pal, Id::unique("task_follow_ask"), &spec) else { return; };
-        let Some(ask) = self.tasks_ui.follow_ask.take() else { return; };
-        let job = match (ask, choice) {
-            (FollowAsk::Editor { .. }, controls::DialogChoice::Cancel) => {
-                if let Some(editor) = self.tasks_ui.editor.as_mut() {
-                    editor.cancel_save();
-                }
-                None
-            }
-            (FollowAsk::Editor { job, auto, children, .. }, choice) => {
-                self.tasks_ui.autosaving = auto;
-                if choice == controls::DialogChoice::Alternate {
-                    self.tasks_ui.then_complete = children;
-                }
-                Some(job)
-            }
-            (_, controls::DialogChoice::Cancel) => None,
-            (FollowAsk::Children { job: TaskJob::Complete { id, revision, .. }, children, .. }, controls::DialogChoice::Alternate) => {
-                Some(TaskJob::Patch { targets: std::iter::once((id, revision)).chain(children).collect(), patch: TaskPatch::Complete(true) })
-            }
-            (FollowAsk::Children { job, .. }, _) => Some(job),
-            (FollowAsk::Dependents { target, days, .. }, controls::DialogChoice::Confirm) => Some(TaskJob::Patch { targets: vec![target], patch: TaskPatch::Shift(days) }),
-            (FollowAsk::Dependents { target, days, dependents, .. }, controls::DialogChoice::Alternate) => {
-                Some(TaskJob::Patch { targets: std::iter::once(target).chain(dependents).collect(), patch: TaskPatch::Shift(days) })
-            }
+        let choice = match choice {
+            controls::DialogChoice::Cancel => FollowChoice::Neither,
+            controls::DialogChoice::Confirm => FollowChoice::Only,
+            controls::DialogChoice::Alternate => FollowChoice::All,
         };
-        if let Some(job) = job {
-            if self.tasks_ui.loading {
-                self.show_toast("Đang xử lý công việc khác. Thử lại sau giây lát.");
-            } else {
-                self.send_task_job(job);
-            }
+        if let Some(job) = self.tasks_ui.data.answer_follow_up(choice) {
+            self.send_task_job_or_say_busy(job);
         }
     }
 
     /// "Xóa công việc?" for the targets in `confirm_delete`; the editor and the list share it.
     pub(super) fn render_task_delete_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(ask) = self.tasks_ui.confirm_delete.clone() else { return; };
-        let title = if ask.targets.len() > 1 { "Xóa các công việc đã chọn?" } else { "Xóa công việc này?" };
-        let spec = controls::Confirm { title, body: &ask.body, confirm: "Xóa", cancel: "Hủy", danger: true, enabled: !self.tasks_ui.loading, alternate: None };
+        let Some(ask) = self.tasks_ui.data.confirm_delete.clone() else { return; };
+        let title = ask.title();
+        let spec = controls::Confirm { title, body: &ask.body, confirm: "Xóa", cancel: "Hủy", danger: true, enabled: !self.tasks_ui.data.loading, alternate: None };
         match controls::confirm_dialog(ctx, pal, Id::unique(("task_delete", ask.targets.first().copied())), &spec) {
             Some(true) => {
-                self.tasks_ui.confirm_delete = None;
+                self.tasks_ui.data.confirm_delete = None;
                 self.send_task_job(TaskJob::Remove { targets: ask.targets });
             }
-            Some(false) => self.tasks_ui.confirm_delete = None,
+            Some(false) => self.tasks_ui.data.confirm_delete = None,
             None => {}
         }
     }
@@ -2147,7 +1219,7 @@ impl ZaloGuiApp {
         if !ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::J)) {
             return;
         }
-        if self.tasks_ui.capture.take().is_some() {
+        if self.tasks_ui.data.quick.capture.take().is_some() {
             return;
         }
         let in_chat = self.page != Page::Tasks && self.page != Page::Notes;
@@ -2160,20 +1232,20 @@ impl ZaloGuiApp {
                 id: thread.id.clone(),
                 display_name: thread.name.clone(),
             });
-        self.tasks_ui.capture = Some(CaptureUi { text: String::new(), when_off: false, link: thread.is_some(), thread, error: String::new(), refocus: true });
+        self.tasks_ui.data.quick.capture = Some(Capture::new(thread));
     }
 
     /// The Ctrl+J box: one line read the same way as the list's composer. Enter adds and
     /// closes, Shift+Enter adds and keeps it open, Esc closes.
     pub(in crate::gui) fn render_task_capture(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(mut capture) = self.tasks_ui.capture.take() else {
+        let Some(mut capture) = self.tasks_ui.data.quick.capture.take() else {
             return;
         };
         if self.lock.locked || !self.is_logged_in {
             return;
         }
         let now = chrono::Local::now().naive_local();
-        let busy = self.tasks_ui.capture_pending.is_some();
+        let busy = self.tasks_ui.data.quick.capture_pending.is_some();
         let mut open = true;
         let mut submit: Option<bool> = None;
         egui::Window::new("Thêm công việc nhanh")
@@ -2232,46 +1304,45 @@ impl ZaloGuiApp {
         }
         let text = capture.text.trim().to_owned();
         if let Some(keep) = submit.filter(|_| !text.is_empty() && !busy) {
-            let related = capture.thread.clone().filter(|_| capture.link).into_iter().collect();
-            match self.save_quick_task(&text, None, false, !capture.when_off, related, TaskPlace::default()) {
+            match self.save_quick_task(&capture.line()) {
                 Ok(()) => {
                     capture.error.clear();
-                    self.tasks_ui.capture_pending = Some(keep);
+                    self.tasks_ui.data.quick.capture_pending = Some(keep);
                 }
                 Err(error) => capture.error = error,
             }
         }
-        self.tasks_ui.capture = Some(capture);
+        self.tasks_ui.data.quick.capture = Some(capture);
     }
 
     /// Month or week grid with an agenda for the selected day; the day view is the agenda alone.
     fn tasks_calendar(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, now: i64, actions: &mut TaskActions) {
         let today = chrono::Local::now().date_naive();
-        let dates = crate::task_calendar::visible_dates(self.tasks_ui.selected, self.tasks_ui.view).unwrap_or_default();
+        let dates = crate::task_calendar::visible_dates(self.tasks_ui.data.view.selected, self.tasks_ui.data.view.calendar).unwrap_or_default();
         ui.horizontal(|ui| {
             if controls::icon_button(ui, pal, lucide::CHEVRON_LEFT, "Khoảng ngày trước", true).clicked() {
-                shift_date(&mut self.tasks_ui, false);
+                self.tasks_ui.data.view.shift_date(false);
             }
             if controls::icon_button(ui, pal, lucide::CHEVRON_RIGHT, "Khoảng ngày sau", true).clicked() {
-                shift_date(&mut self.tasks_ui, true);
+                self.tasks_ui.data.view.shift_date(true);
             }
-            let title = match self.tasks_ui.view {
-                CalendarView::Month => super::date_pick::month_title(self.tasks_ui.selected),
-                CalendarView::Day => long_date(self.tasks_ui.selected),
+            let title = match self.tasks_ui.data.view.calendar {
+                CalendarView::Month => super::date_pick::month_title(self.tasks_ui.data.view.selected),
+                CalendarView::Day => long_date(self.tasks_ui.data.view.selected),
                 CalendarView::Week => match (dates.first(), dates.last()) {
                     (Some(first), Some(last)) => format!("{} – {}", first.format("%d/%m"), last.format("%d/%m/%Y")),
-                    _ => long_date(self.tasks_ui.selected),
+                    _ => long_date(self.tasks_ui.data.view.selected),
                 },
             };
             ui.label(RichText::new(title).font(role_font_weighted(TextRole::Title, Weight::SemiBold)));
-            if controls::secondary_button(ui, pal, "Hôm nay", self.tasks_ui.selected != today).clicked() {
-                self.tasks_ui.selected = today;
+            if controls::secondary_button(ui, pal, "Hôm nay", self.tasks_ui.data.view.selected != today).clicked() {
+                self.tasks_ui.data.view.selected = today;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 controls::segmented(
                     ui,
                     pal,
-                    &mut self.tasks_ui.view,
+                    &mut self.tasks_ui.data.view.calendar,
                     &[(CalendarView::Day, "Ngày"), (CalendarView::Week, "Tuần"), (CalendarView::Month, "Tháng")],
                 );
             });
@@ -2282,11 +1353,11 @@ impl ZaloGuiApp {
                 .color(pal.text_muted),
         );
         let env = self.row_env(pal, false);
-        let scoped: Option<Vec<PersonalTask>> = self.tasks_ui.scope.map(|list| self.tasks_ui.tasks.iter().filter(|task| task.content.list_id == Some(list)).cloned().collect());
-        let tasks: &[PersonalTask] = scoped.as_deref().unwrap_or(&self.tasks_ui.tasks);
-        let filter = &self.tasks_ui.filter;
-        let selected = self.tasks_ui.selected;
-        if self.tasks_ui.view == CalendarView::Day {
+        let scoped: Option<Vec<PersonalTask>> = self.tasks_ui.data.view.scope.map(|list| self.tasks_ui.data.tasks.iter().filter(|task| task.content.list_id == Some(list)).cloned().collect());
+        let tasks: &[PersonalTask] = scoped.as_deref().unwrap_or(&self.tasks_ui.data.tasks);
+        let filter = &self.tasks_ui.data.view.filter;
+        let selected = self.tasks_ui.data.view.selected;
+        if self.tasks_ui.data.view.calendar == CalendarView::Day {
             egui::ScrollArea::vertical().id_salt("task_calendar").auto_shrink([false, false]).show(ui, |ui| {
                 agenda(ui, &env, tasks, filter, selected, now, actions);
             });
@@ -2300,7 +1371,7 @@ impl ZaloGuiApp {
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(grid_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("task_calendar").auto_shrink([false, false]).show(ui, |ui| {
-                    let month = (self.tasks_ui.view == CalendarView::Month).then_some(selected);
+                    let month = (self.tasks_ui.data.view.calendar == CalendarView::Month).then_some(selected);
                     open_day = calendar_grid(ui, &env, tasks, filter, &dates, (selected, today, month), actions);
                     if !side {
                         ui.add_space(8.0);
@@ -2317,70 +1388,36 @@ impl ZaloGuiApp {
             }
         });
         if let Some(day) = open_day {
-            self.tasks_ui.selected = day;
+            self.tasks_ui.data.view.selected = day;
         }
-    }
-}
-
-fn shift_date(state: &mut TasksUi, forward: bool) {
-    use chrono::{Days, Months};
-    let calendar = state.page_view == PageView::Calendar;
-    let next = if calendar && state.view == CalendarView::Month {
-        if forward {
-            state.selected.checked_add_months(Months::new(1))
-        } else {
-            state.selected.checked_sub_months(Months::new(1))
-        }
-    } else {
-        let days = Days::new(if calendar && state.view == CalendarView::Day {
-            1
-        } else {
-            7
-        });
-        if forward {
-            state.selected.checked_add_days(days)
-        } else {
-            state.selected.checked_sub_days(days)
-        }
-    };
-    if let Some(date) = next {
-        state.selected = date;
-        state.page = 0;
     }
 }
 
 const AGENDA_WIDTH: f32 = 300.0;
-/// Names of `task_lists::LIST_COLORS`, for the "Màu" menu.
-const LIST_COLOR_NAMES: [&str; 6] = ["Cam", "Xanh dương", "Xanh lá", "Tím", "Đỏ", "Xanh ngọc"];
 /// Width of the left column ("Việc của tôi").
 const TASK_NAV_WIDTH: f32 = 224.0;
 /// Narrowest page (after the navigation rail and a pinned detail column) that keeps the left
 /// column; below it the entries become chips above the list.
 const TASK_NAV_MIN_PAGE: f32 = 860.0;
-/// Narrowest title column of the list table before optional columns are dropped.
-const TITLE_MIN_WIDTH: f32 = 240.0;
-/// Bulk box, round check, row padding and gaps before a row's title.
-const ROW_LEAD_WIDTH: f32 = 18.0 + 22.0 + 16.0 + 20.0;
 /// Below this width the page header puts its controls on a second row.
 const HEADER_ONE_ROW: f32 = 640.0;
 
 /// What the user asked for this frame; applied after the panel is drawn.
 #[derive(Default)]
 struct TaskActions {
-    completion: Option<TaskJob>,
+    /// A row ticked, or changed from a menu, the board or the bulk bar.
+    change: Option<TaskJob>,
     edit: Option<(i64, Id)>,
     create: Option<TaskKind>,
     retry: Option<TaskJob>,
     reload: bool,
     cleanup: bool,
     /// Line submitted from a group's "Thêm công việc" box.
-    quick: Option<QuickSubmit>,
+    quick: Option<QuickLine>,
     /// A row's bulk-selection box was toggled (series id).
     pick: Option<i64>,
     /// A row was clicked: the keyboard continues from it.
     cursor_to: Option<RowKey>,
-    /// A row menu, board drop or bulk bar change to `(id, revision)` targets.
-    patch: Option<(Vec<(i64, i64)>, TaskPatch)>,
     /// "Mở tin gốc" from a row menu.
     source: Option<crate::personal_notes::MessageSource>,
     /// "Nhân bản công việc" from a row menu: open an unsaved copy.
@@ -2401,14 +1438,10 @@ struct TaskActions {
     send: Option<String>,
 }
 
-/// A quick-add line with the date of the group it was typed in.
-struct QuickSubmit {
-    place: TaskPlace,
-    text: String,
-    date: Option<chrono::NaiveDate>,
-    open: bool,
-    /// False after "Không phải ngày giờ": date and time words stay in the title.
-    read_when: bool,
+impl TaskActions {
+    fn patch(&mut self, targets: Vec<(i64, i64)>, patch: TaskPatch) {
+        self.change = Some(TaskJob::Patch { targets, patch });
+    }
 }
 
 /// Shared inputs of every task row.
@@ -2439,49 +1472,14 @@ struct RowShape<'a> {
     depth: u8,
     /// Rows leave room for the fold arrow (subtasks are nested in this view).
     nest: bool,
-    subtasks: Option<(usize, usize)>,
+    family: RowFamily<'a>,
     folded: bool,
-    parent_title: Option<&'a str>,
     /// The row can be dragged onto another section of the open list.
     draggable: bool,
 }
 
-/// Rows of the list page and the subtasks to show under each parent.
-struct TaskPage<'a> {
-    /// Rows are grouped by the open list's sections and can be dragged between them.
-    sections: bool,
-    rows: &'a [TaskRowRef],
-    children: &'a HashMap<i64, Vec<TaskRowRef>>,
-    nest: bool,
-}
-
 /// Indent of a subtask row under its parent.
 const SUBTASK_INDENT: f32 = 28.0;
-
-/// Split `rows` into top rows and the subtasks of each listed parent (`nest`); a subtask whose
-/// parent is not listed stays a top row.
-fn nest_subtasks(tasks: &[PersonalTask], rows: Vec<TaskRowRef>, nest: bool) -> (Vec<TaskRowRef>, HashMap<i64, Vec<TaskRowRef>>) {
-    let mut children: HashMap<i64, Vec<TaskRowRef>> = HashMap::new();
-    if !nest {
-        return (rows, children);
-    }
-    let listed: HashSet<i64> = rows.iter().filter_map(|row| tasks[row.index].id).collect();
-    let mut top = Vec::with_capacity(rows.len());
-    for row in rows {
-        match tasks[row.index].content.parent_id.filter(|parent| listed.contains(parent)) {
-            Some(parent) => children.entry(parent).or_default().push(row),
-            None => top.push(row),
-        }
-    }
-    (top, children)
-}
-
-/// Done and total subtasks of task `id` (cancelled ones count as done).
-pub(super) fn subtask_progress(tasks: &[PersonalTask], id: i64) -> Option<(usize, usize)> {
-    let kids = tasks.iter().filter(|task| task.content.parent_id == Some(id));
-    let (done, total) = kids.fold((0, 0), |(done, total), task| (done + usize::from(task.content.state.terminal()), total + 1));
-    (total > 0).then_some((done, total))
-}
 
 /// One-line name box (new or renamed list or section): Enter gives `Some(Some(name))`, Esc or
 /// an empty Enter `Some(None)`, otherwise `None`.
@@ -2497,48 +1495,6 @@ fn name_box(ui: &mut egui::Ui, text: &mut String, hint: &str, id: Id) -> Option<
     (response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape))).then_some(None)
 }
 
-/// One listed occurrence: task index, occurrence time, its projection, deadline group and the
-/// group it is listed under.
-struct TaskRowRef {
-    index: usize,
-    at: Option<i64>,
-    shown: Option<PersonalTask>,
-    deadline: TaskGroup,
-    key: GroupKey,
-    /// Made from a message ("Từ tin nhắn").
-    from_message: bool,
-}
-
-impl TaskRowRef {
-    fn new(
-        tasks: &[PersonalTask],
-        index: usize,
-        at: Option<i64>,
-        grouping: TaskGrouping,
-        now: i64,
-        labels: &[crate::labels::Label],
-        thread_name: &dyn Fn(&str) -> Option<String>,
-    ) -> Self {
-        let shown = at.and_then(|at| crate::task_calendar::project(&tasks[index], at).ok());
-        let task = shown.as_ref().unwrap_or(&tasks[index]);
-        let deadline = board::deadline_group(task, now, &chrono::Local);
-        let key = board::group_key(task, grouping, now, &chrono::Local, labels, thread_name);
-        Self { index, at, shown, deadline, key, from_message: tasks[index].content.source.is_some() }
-    }
-
-    /// The occurrence as shown (the series itself when it does not repeat).
-    fn task<'a>(&'a self, tasks: &'a [PersonalTask]) -> &'a PersonalTask {
-        self.shown.as_ref().unwrap_or(&tasks[self.index])
-    }
-
-    fn row_key(&self, tasks: &[PersonalTask]) -> Option<RowKey> {
-        tasks[self.index].id.map(|id| RowKey { id, at: self.at })
-    }
-}
-
-/// A board card: task index, occurrence and its projection.
-type BoardCard = (usize, Option<i64>, Option<PersonalTask>);
-
 /// What a list row dragged between sections carries.
 struct RowDrag {
     id: i64,
@@ -2551,35 +1507,6 @@ struct CardDrag {
     id: i64,
     revision: i64,
     state: TaskState,
-}
-
-/// Job for ticking (or unticking) a row: the occurrence of a repeating task, else the task.
-/// `None` for a cancelled task or a repeating one listed without an occurrence.
-fn completion_job(series: &PersonalTask, at_ms: Option<i64>, completed: bool) -> Option<TaskJob> {
-    let id = series.id?;
-    let recurring = series.content.repeat != TaskRepeat::Once;
-    if series.content.state == TaskState::Cancelled || (recurring && at_ms.is_none()) {
-        return None;
-    }
-    Some(if recurring {
-        TaskJob::Period { id, revision: series.revision, at_ms: at_ms.unwrap_or_default(), state: completed.then_some(TaskState::Completed) }
-    } else {
-        TaskJob::Complete { id, revision: series.revision, completed }
-    })
-}
-
-/// Deadline shortcuts of the row menu and the bulk bar.
-fn due_presets(today: chrono::NaiveDate) -> [(&'static str, Option<chrono::NaiveDate>); 4] {
-    use chrono::Datelike;
-    let monday = today.checked_add_days(chrono::Days::new(u64::from(7 - today.weekday().num_days_from_monday())));
-    [("Hôm nay", Some(today)), ("Ngày mai", today.succ_opt()), ("Thứ 2 tới", monday), ("Bỏ hạn", None)]
-}
-
-fn long_date(date: chrono::NaiveDate) -> String {
-    use chrono::Datelike;
-    let day = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
-        [date.weekday().num_days_from_monday() as usize];
-    format!("{day}, {}", date.format("%d/%m/%Y"))
 }
 
 /// Day cells of a month or week, Monday first. Returns the day the user clicked. Narrow panes
@@ -2753,27 +1680,6 @@ fn group_header(ui: &mut egui::Ui, pal: &ThemePalette, key: &GroupKey, count: us
     ui.add(egui::Button::new(job).frame(false)).on_hover_cursor(CursorIcon::PointingHand).named(&name).clicked()
 }
 
-/// Deadline of a quick-added task: what the line says (a typed time without a day that has
-/// passed means tomorrow), else the group's date (today at 17:00, or 23:59 once 17:00 has
-/// passed, so it stays in "Hôm nay"; other days at 09:00).
-fn quick_due(parsed: &super::task_quick_add::QuickTask, group_date: Option<chrono::NaiveDate>, now: chrono::NaiveDateTime) -> Option<chrono::NaiveDateTime> {
-    let today = now.date();
-    if parsed.has_when() {
-        return match (parsed.date, group_date) {
-            (None, Some(date)) => Some(date.and_time(parsed.time.unwrap_or_else(super::date_pick::default_time))),
-            _ => parsed.due_at(now, super::date_pick::default_time()),
-        };
-    }
-    let date = group_date?;
-    let time = if date == today {
-        let five = chrono::NaiveTime::from_hms_opt(17, 0, 0).unwrap_or(chrono::NaiveTime::MIN);
-        if now.time() < five { five } else { chrono::NaiveTime::from_hms_opt(23, 59, 0).unwrap_or(chrono::NaiveTime::MIN) }
-    } else {
-        super::date_pick::default_time()
-    };
-    Some(date.and_time(time))
-}
-
 /// Chips under a composer line: what it understood ("Mai, 09:00 · tự hiểu", labels, priority)
 /// and the "Không phải ngày giờ" switch that keeps date words in the title.
 fn quick_preview(
@@ -2785,12 +1691,10 @@ fn quick_preview(
     now: chrono::NaiveDateTime,
     when_off: &mut bool,
 ) {
-    let labels: Vec<(i64, &str)> = catalog.iter().map(|label| (label.id, label.name.as_str())).collect();
-    let parsed = super::task_quick_add::parse_at(text, now, &labels, !*when_off);
-    let read = super::task_quick_add::parse_at(text, now, &labels, true).has_when();
+    let QuickRead { parsed, due, names_when } = QuickRead::of(text, group_date, now, catalog, !*when_off);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-        if let Some(due) = quick_due(&parsed, group_date, now) {
+        if let Some(due) = due {
             let day = super::date_pick::day_word(due.date(), now.date());
             let hint = if parsed.has_when() { " · tự hiểu" } else { "" };
             controls::badge(ui, pal, lucide::CLOCK, &format!("{day}, {}{hint}", due.format("%H:%M")), true, None);
@@ -2801,7 +1705,7 @@ fn quick_preview(
         if let Some(priority) = parsed.priority {
             controls::badge(ui, pal, lucide::FLAG, &format!("Ưu tiên {}", priority_name(priority).to_lowercase()), true, None);
         }
-        if read {
+        if names_when {
             let (label, tip) = if *when_off {
                 ("Hiểu ngày giờ", "Đọc lại ngày giờ trong dòng này")
             } else {
@@ -2889,7 +1793,7 @@ fn task_row(
                         ui.add_space(SUBTASK_INDENT - 10.0);
                     }
                     if env.shape.nest && env.shape.depth == 0 {
-                        match (env.shape.subtasks, series.id) {
+                        match (env.shape.family.subtasks, series.id) {
                             (Some((_, total)), Some(id)) => {
                                 let (icon, name) = if env.shape.folded { (lucide::CHEVRON_RIGHT, format!("Mở {total} việc con")) } else { (lucide::CHEVRON_DOWN, format!("Thu gọn {total} việc con")) };
                                 let (rect, response) = ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::click());
@@ -2921,7 +1825,7 @@ fn task_row(
                     let mut checked = done;
                     let can_complete = !env.loading && task.content.state != TaskState::Cancelled && (!recurring || at_ms.is_some());
                     if controls::round_check(ui, pal, &mut checked, can_complete, &format!("Hoàn thành: {title}")).changed() {
-                        actions.completion = completion_job(series, at_ms, checked);
+                        actions.change = completion_job(series, at_ms, checked);
                     }
                     let side = env.columns.map_or_else(|| row_side_width(task, env), TaskColumns::width);
                     ui.vertical(|ui| {
@@ -2939,7 +1843,7 @@ fn task_row(
                                     let label = if closed { "Mở lại kỳ này" } else { "Hủy kỳ này" };
                                     let button = egui::Button::new(RichText::new(label).role(TextRole::Caption).color(pal.primary_text)).frame(false);
                                     if ui.add_enabled(!env.loading, button).on_hover_text(RECURRING_HINT).clicked() {
-                                        actions.completion = Some(TaskJob::Period { id, revision: task.revision, at_ms, state: (!closed).then_some(TaskState::Cancelled) });
+                                        actions.change = Some(TaskJob::Period { id, revision: task.revision, at_ms, state: (!closed).then_some(TaskState::Cancelled) });
                                     }
                                 }
                             }
@@ -3009,30 +1913,26 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
     if let Some(job) = completion_job(series, at_ms, !done) {
         let label = if done { "Bỏ hoàn thành" } else { "Hoàn thành" };
         if controls::menu_item(ui, pal, Some(lucide::CHECK), label, Some("Ctrl+Enter"), enabled, false).clicked() {
-            actions.completion = Some(job);
+            actions.change = Some(job);
             ui.close();
         }
     }
     ui.separator();
     ui.menu_button("Trạng thái", |ui| {
-        let states: &[TaskState] = if recurring {
-            &[TaskState::Todo, TaskState::Doing, TaskState::Waiting]
-        } else {
-            &[TaskState::Todo, TaskState::Doing, TaskState::Waiting, TaskState::Completed, TaskState::Cancelled]
-        };
+        let states = words::OPEN_STATES.into_iter().chain(words::CLOSED_STATES).filter(|state| !recurring || !state.terminal());
         for state in states {
-            let current = series.content.state == *state;
-            if controls::menu_item(ui, pal, current.then_some(lucide::CHECK), state_name(*state), None, enabled && !current, false).clicked() {
-                actions.patch = Some((target.clone(), TaskPatch::State(*state)));
+            let current = series.content.state == state;
+            if controls::menu_item(ui, pal, current.then_some(lucide::CHECK), state_name(state), None, enabled && !current, false).clicked() {
+                actions.patch(target.clone(), TaskPatch::State(state));
                 ui.close();
             }
         }
     });
     ui.menu_button("Ưu tiên", |ui| {
-        for priority in [TaskPriority::Urgent, TaskPriority::High, TaskPriority::Medium, TaskPriority::Low] {
+        for priority in words::PRIORITIES {
             let current = series.content.priority == priority;
             if controls::menu_item(ui, pal, current.then_some(lucide::CHECK), priority_name(priority), None, enabled && !current, false).clicked() {
-                actions.patch = Some((target.clone(), TaskPatch::Priority(priority)));
+                actions.patch(target.clone(), TaskPatch::Priority(priority));
                 ui.close();
             }
         }
@@ -3045,7 +1945,7 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
                     continue;
                 }
                 if controls::menu_item(ui, pal, None, name, None, enabled, false).clicked() {
-                    actions.patch = Some((target.clone(), TaskPatch::Due(day)));
+                    actions.patch(target.clone(), TaskPatch::Due(day));
                     ui.close();
                 }
             }
@@ -3072,7 +1972,7 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
     if !recurring && !series.content.state.terminal()
         && controls::menu_item(ui, pal, Some(lucide::BAN), "Hủy công việc", None, enabled, true).clicked()
     {
-        actions.patch = Some((target, TaskPatch::State(TaskState::Cancelled)));
+        actions.patch(target, TaskPatch::State(TaskState::Cancelled));
         ui.close();
     }
     if controls::menu_item(ui, pal, Some(lucide::SEND), "Gửi vào hội thoại…", None, true, false).clicked() {
@@ -3080,18 +1980,18 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
         ui.close();
     }
     if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa công việc…", None, enabled, true).clicked() {
-        actions.delete = DeleteAsk::new(&[series]);
+        actions.delete = DeleteAsk::new(&[series], env.tasks);
         ui.close();
     }
 }
 
 /// A card of the board view: title, the row's meta line, flag and labels. Click opens it,
 /// drag moves it to another column, right-click opens the row menu.
-fn board_card(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &PersonalTask, at_ms: Option<i64>, now: i64, actions: &mut TaskActions) {
+fn board_card(ui: &mut egui::Ui, env: &RowEnv, card: &Shown, actions: &mut TaskActions) {
     let pal = env.pal;
+    let (series, task, at_ms, deadline) = (&env.tasks[card.index], card.task(env.tasks), card.at, card.deadline);
     let closed = task.content.state.terminal();
     let title = note_board::preview(&task.content.title, 100);
-    let deadline = board::deadline_group(task, now, &chrono::Local);
     let selected = series.id.is_some() && series.id == env.open_id;
     ui.push_id((series.id, at_ms, "card"), |ui| {
         let background = ui.painter().add(egui::Shape::Noop);
@@ -3135,7 +2035,7 @@ fn section_drop(ui: &egui::Ui, pal: &ThemePalette, rect: Rect, section: Option<i
     ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(8), Stroke::new(1.5_f32, pal.primary), egui::StrokeKind::Middle);
     if ui.input(|input| input.pointer.any_released()) {
         if let Some(drag) = egui::DragAndDrop::take_payload::<RowDrag>(ui.ctx()) {
-            actions.patch = Some((vec![(drag.id, drag.revision)], TaskPatch::Section(section)));
+            actions.patch(vec![(drag.id, drag.revision)], TaskPatch::Section(section));
         }
     }
 }
@@ -3185,46 +2085,13 @@ fn row_side(ui: &mut egui::Ui, env: &RowEnv, task: &PersonalTask) {
 /// when close, then place, progress, files, repeat and a non-default state.
 fn row_meta(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &PersonalTask, deadline: TaskGroup, closed: bool, table: bool) {
     let pal = env.pal;
-    let (time, tone) = match when_text(task, deadline, closed) {
+    let (time, tone) = match words::when_text(task, deadline, closed, chrono::Local::now().naive_local()) {
         Some((time, tone)) if !table => (Some(time), tone),
         _ => (None, board::DeadlineTone::Normal),
     };
-    let mut rest: Vec<String> = Vec::new();
-    if let Some((done, total)) = env.shape.subtasks {
-        rest.push(format!("{done}/{total} việc con"));
-    }
-    if let Some(parent) = env.shape.parent_title {
-        rest.push(format!("Việc con của “{}”", note_board::preview(parent, 40)));
-    }
-    let waiting: Vec<&PersonalTask> = series.content.after.iter().filter_map(|id| env.tasks.iter().find(|other| other.id == Some(*id))).filter(|other| !other.content.state.terminal()).collect();
-    match waiting.as_slice() {
-        [] => {}
-        [one] => rest.push(format!("Chờ “{}”", note_board::preview(&one.content.title, 30))),
-        many => rest.push(format!("Chờ {} việc", many.len())),
-    }
-    if !task.content.location.trim().is_empty() {
-        rest.push(note_board::preview(&task.content.location, 40));
-    }
-    if let Some((checked, total)) = task.progress() {
-        rest.push(format!("{checked}/{total}"));
-    }
-    if !task.attachments.is_empty() {
-        rest.push(format!("{} tệp", task.attachments.len()));
-    }
-    if series.content.repeat != TaskRepeat::Once {
-        rest.push(repeat_name(series.content.repeat).to_owned());
-    }
-    if !table && matches!(task.content.state, TaskState::Doing | TaskState::Waiting | TaskState::Cancelled) {
-        rest.push(state_name(task.content.state).to_owned());
-    }
-    if task.content.source.is_some() && table {
-        rest.push("Từ tin nhắn".to_owned());
-    }
-    if !table && task.content.kind == TaskKind::Appointment && task.content.location.trim().is_empty() && time.is_none() {
-        rest.push("Lịch hẹn".to_owned());
-    }
+    let rest = words::row_notes(series, task, env.shape.family, env.tasks, time.is_some(), table);
     if let Some(time) = &time {
-        ui.label(RichText::new(time).role(TextRole::Caption).color(tone_color(pal, tone)));
+        ui.label(RichText::new(time).role(TextRole::Caption).color(tone_color(pal, tone.into())));
     }
     if !rest.is_empty() {
         let lead = if time.is_some() { " · " } else { "" };
@@ -3232,49 +2099,14 @@ fn row_meta(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
     }
 }
 
-fn tone_color(pal: &ThemePalette, tone: board::DeadlineTone) -> Color32 {
+fn tone_color(pal: &ThemePalette, tone: CellTone) -> Color32 {
     match tone {
-        board::DeadlineTone::Late => pal.danger_text,
-        board::DeadlineTone::Soon => pal.warning_fg,
-        board::DeadlineTone::Normal => pal.text_secondary,
+        CellTone::Muted => pal.text_muted,
+        CellTone::Normal => pal.text_secondary,
+        CellTone::Accent => pal.primary_text,
+        CellTone::Warning => pal.warning_fg,
+        CellTone::Danger => pal.danger_text,
     }
-}
-
-/// When a row is due or happens: "Quá hạn 2 ngày", "17:00", "09:30 – 10:30", with its tone.
-fn when_text(task: &PersonalTask, deadline: TaskGroup, closed: bool) -> Option<(String, board::DeadlineTone)> {
-    let now = chrono::Local::now().naive_local();
-    let today = now.date();
-    let local = |time: i64| chrono::DateTime::from_timestamp_millis(time).map(|t| t.with_timezone(&chrono::Local).naive_local());
-    let when = |moment: chrono::NaiveDateTime| {
-        if deadline == TaskGroup::Today && moment.date() == today {
-            moment.format("%H:%M").to_string()
-        } else {
-            format!("{}, {}", super::date_pick::day_word(moment.date(), today), moment.format("%H:%M"))
-        }
-    };
-    let late = deadline == TaskGroup::Overdue && !closed;
-    let mut tone = if late { board::DeadlineTone::Late } else { board::DeadlineTone::Normal };
-    let time = match (task.content.kind, task.content.start_at_ms.and_then(local), task.content.due_at_ms.and_then(local)) {
-        (TaskKind::Appointment, Some(start), Some(end)) => {
-            let end = if end.date() == start.date() { end.format("%H:%M").to_string() } else { when(end) };
-            Some(format!("{} – {end}", when(start)))
-        }
-        (TaskKind::Work, _, Some(due)) if !closed => {
-            let (word, word_tone) = board::deadline_word(due, now);
-            tone = word_tone;
-            Some(word)
-        }
-        (_, _, Some(due)) => Some(when(due)),
-        (_, Some(start), None) => Some(format!("Bắt đầu {}", when(start))),
-        _ => None,
-    };
-    time.map(|time| (time, tone))
-}
-
-/// Columns that fit beside a title of at least `TITLE_MIN_WIDTH`; `None` when none fit.
-fn table_columns(columns: TaskColumns, width: f32) -> Option<TaskColumns> {
-    let fitted = columns.fit(width - ROW_LEAD_WIDTH, TITLE_MIN_WIDTH);
-    fitted.any().then_some(fitted)
 }
 
 /// Column titles above the list table, aligned with `row_cells`. The left edge of each title
@@ -3309,58 +2141,15 @@ fn table_header(ui: &mut egui::Ui, pal: &ThemePalette, columns: TaskColumns, _no
 /// Table cells at the right of a row, one per shown column of [`TaskColumn::ALL`].
 fn row_cells(ui: &mut egui::Ui, env: &RowEnv, columns: TaskColumns, task: &PersonalTask, deadline: TaskGroup, closed: bool) {
     let pal = env.pal;
+    let now = chrono::Local::now().naive_local();
     ui.spacing_mut().item_spacing.x = TaskColumns::GAP;
     for (column, _, width) in columns.shown() {
-        let (text, color, dot): (String, Color32, Option<Color32>) = match column {
-            TaskColumn::Related => match task.related.as_slice() {
-                [] => ("—".into(), pal.text_muted, None),
-                [one] => (one.display_name.clone(), pal.text_secondary, None),
-                [one, rest @ ..] => (format!("{} +{}", one.display_name, rest.len()), pal.text_secondary, None),
-            },
-            TaskColumn::Labels => match env.labels.iter().find(|label| task.label_ids.contains(&label.id)) {
-                Some(label) => (label.name.clone(), pal.text_secondary, Some(rgb(label.color))),
-                None => ("—".into(), pal.text_muted, None),
-            },
-            TaskColumn::Start => match task.content.start_at_ms {
-                Some(_) => (crate::task_editor::format_time(task.content.start_at_ms), pal.text_secondary, None),
-                None => ("—".into(), pal.text_muted, None),
-            },
-            TaskColumn::Remind => {
-                let text = board::remind_text(task.content.remind_before_ms);
-                let color = if task.content.remind_before_ms.is_some() { pal.text_secondary } else { pal.text_muted };
-                (text, color, None)
-            }
-            TaskColumn::Location => match task.content.location.trim() {
-                "" => ("—".into(), pal.text_muted, None),
-                place => (place.to_owned(), pal.text_secondary, None),
-            },
-            TaskColumn::Due => match when_text(task, deadline, closed) {
-                Some((time, tone)) => (time, tone_color(pal, tone), None),
-                None => ("—".into(), pal.text_muted, None),
-            },
-            TaskColumn::Priority => {
-                let color = match task.content.priority {
-                    TaskPriority::Urgent => pal.danger_text,
-                    TaskPriority::High => pal.warning_fg,
-                    TaskPriority::Medium => pal.text_secondary,
-                    TaskPriority::Low => pal.text_muted,
-                };
-                (priority_name(task.content.priority).to_owned(), color, None)
-            }
-            TaskColumn::State => {
-                let color = match task.content.state {
-                    TaskState::Doing => pal.primary_text,
-                    TaskState::Waiting => pal.warning_fg,
-                    TaskState::Completed | TaskState::Cancelled => pal.text_muted,
-                    TaskState::Todo => pal.text_secondary,
-                };
-                (state_name(task.content.state).to_owned(), color, None)
-            }
-        };
+        let Cell { text, tone, dot } = Cell::of(column, task, env.labels, deadline, closed, now);
+        let color = tone_color(pal, tone);
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
         let mut x = rect.left();
         if let Some(dot) = dot {
-            ui.painter().circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.0, dot);
+            ui.painter().circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.0, rgb(dot));
             x += 14.0;
         }
         let galley = controls::one_line(ui, &text, role_font(TextRole::Label), color, rect.right() - x);
@@ -3372,21 +2161,6 @@ fn row_cells(ui: &mut egui::Ui, env: &RowEnv, columns: TaskColumns, task: &Perso
     }
 }
 
-fn repeat_name(repeat: crate::personal_tasks::TaskRepeat) -> &'static str {
-    match repeat {
-        crate::personal_tasks::TaskRepeat::Once => "Một lần",
-        crate::personal_tasks::TaskRepeat::Daily => "Hằng ngày",
-        crate::personal_tasks::TaskRepeat::Weekly => "Hằng tuần",
-        crate::personal_tasks::TaskRepeat::Monthly => "Hằng tháng",
-    }
-}
-
-fn date_label(date: chrono::NaiveDate) -> String {
-    use chrono::Datelike;
-    let day =
-        ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][date.weekday().num_days_from_monday() as usize];
-    format!("{day} {}", date.format("%d/%m"))
-}
 fn state_name(state: TaskState) -> &'static str {
     board::state_name(state)
 }

@@ -614,7 +614,7 @@ impl ZaloGuiApp {
         if self.notes_ui.data.reminders.wake_snoozed(&self.user_uin, self.active_account_epoch, wall, ctx.input(|i| i.time)) {
             ctx.request_repaint_after(Duration::from_secs(30));
         }
-        if self.notes_ui.data.import.is_some() || self.tasks_ui.editor.is_some() { return; }
+        if self.notes_ui.data.import.is_some() || self.tasks_ui.data.detail.editor.is_some() { return; }
         if let Some(draft) = self.notes_ui.data.editor.draft(&self.user_uin) {
             if draft.due(ui_now_ms(ctx)) {
                 self.flush_personal_note();
@@ -1590,7 +1590,7 @@ impl ZaloGuiApp {
             let threads = &self.acct.thread_data.threads;
             let attached = if chooser.task {
                 selection.validate_live(&self.user_uin, chooser.nonce, threads).and_then(|import| {
-                    let editor = self.tasks_ui.editor.as_mut().ok_or_else(|| anyhow::anyhow!("Không còn bản nháp công việc."))?;
+                    let editor = self.tasks_ui.data.detail.editor.as_mut().ok_or_else(|| anyhow::anyhow!("Không còn bản nháp công việc."))?;
                     editor.add_attachment(NoteAttachment::Conversation { source: import.source }).map(|_| ())
                 })
             } else {

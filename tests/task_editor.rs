@@ -177,9 +177,9 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     let notes = include_str!("../src/gui/personal_notes.rs");
     let workspace = include_str!("../src/gui/workspace.rs");
     assert!(board.contains("self.send_task_job(TaskJob::Open { id })"));
-    assert!(board.contains("self.tasks_ui.recovery.take(&self.user_uin)"));
-    assert!(board.contains("self.tasks_ui.recovery.retain(editor)"));
-    assert!(popup.contains("TaskJob::Save { task: Box::new(task), token }"));
+    assert!(board.contains("self.tasks_ui.data.detail.recovery.take(&self.user_uin)"));
+    assert!(popup.contains("self.tasks_ui.data.detail.recovery.retain(editor)"));
+    assert!(popup.contains("self.tasks_ui.data.settle_pane("));
     assert!(popup.contains("egui::Modifiers::COMMAND, egui::Key::S"));
     assert!(popup.contains("egui::Key::Escape"));
     assert!(popup.contains("close |= pane.closed;"));
@@ -192,7 +192,7 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     assert!(notes.contains("guard_task_editor(false)"));
     assert!(notes.contains("guard_task_editor(true)"));
     let modal = workspace
-        .split("if self.tasks_ui.editor.is_some() {")
+        .split("if self.tasks_ui.data.detail.editor.is_some() {")
         .nth(1)
         .unwrap_or_default()
         .split("return")
@@ -266,7 +266,7 @@ fn task_modal_boundaries_cancel_late_open_and_preserve_note_drafts() {
         .next()
         .unwrap_or_default();
     assert!(tick
-        .find("self.tasks_ui.editor.is_some()")
+        .find("self.tasks_ui.data.detail.editor.is_some()")
         .zip(tick.find("draft.due(ui_now_ms(ctx))"))
         .is_some_and(|(guard, save)| guard < save));
     let suspend = notes
@@ -284,18 +284,17 @@ fn task_modal_boundaries_cancel_late_open_and_preserve_note_drafts() {
     assert!(!open.editor.open && history.permit.is_cancelled());
     assert!(open.editor.draft("1001").is_some(), "the draft waits for the task editor to close");
     assert!(editor.contains("self.suspend_note_editor_for_task()"));
-    assert!(editor.contains("self.tasks_ui.editor.is_none() && matches!(self.tasks_ui.retry, Some(TaskJob::Open { .. }))"));
-    let opened = tasks
-        .split("Ok(TaskReply::Opened(task))")
-        .nth(1)
-        .unwrap_or_default()
-        .split("Ok(TaskReply::Listed")
-        .next()
-        .unwrap_or_default();
-    assert!(opened
-        .find("if self.page != Page::Tasks")
-        .zip(opened.find("self.install_task_editor"))
-        .is_some_and(|(guard, open)| guard < open));
+    assert!(editor.contains("self.tasks_ui.data.may_leave("));
+    // A task that opens after the page was left stays closed.
+    assert!(tasks.contains("self.page == Page::Tasks"));
+    let mut late = zalo_rust::app_core::model::tasks::Tasks::default();
+    for on_page in [false, true] {
+        assert!(late.begin("1001", 1).is_some());
+        late.started(TaskJob::Open { id: 1 }, true);
+        let task = PersonalTask::new("1001", TaskKind::Work).unwrap();
+        let effects = late.came("1001", Ok(TaskReply::Opened(task)), on_page, None);
+        assert_eq!(effects.len(), usize::from(on_page));
+    }
 }
 
 #[test]
