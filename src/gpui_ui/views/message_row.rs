@@ -46,7 +46,7 @@ use crate::ui_core::location_card::{inline_map_size, location_width, text_beside
 use crate::ui_core::lucide;
 use crate::ui_core::map_viewer::{sharer, MapView};
 use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
-use crate::ui_core::media::photo_caption;
+use crate::ui_core::media::{caption_source, photo_caption};
 use crate::ui_core::message_kind::attachment_download_target;
 use crate::ui_core::message_text::{
     is_end_to_end, kept_after_recall, shown_text, vanish_badge_label, without_recall_mark, Content,
@@ -195,7 +195,8 @@ impl Workspace {
         let kept = kept_after_recall(msg);
         let quoted = self.chat.quoted.get(&shape.first).and_then(|index| thread.messages.get(*index));
         let quote = Quote::of(msg, quoted, cx);
-        let caption = std::iter::once(msg).chain(photos).find_map(photo_caption).filter(|_| is_photo);
+        let caption = std::iter::once(msg).chain(photos).find_map(|photo| Some((photo, photo_caption(photo)?)));
+        let caption = caption.filter(|_| is_photo);
         let bare = is_sticker || (is_photo && caption.is_none() && !kept && quote.is_none());
         // Bare content stands on the background of the conversation, a call on a card of its own.
         let pal = if bare || is_call { palette(cx) } else { bubble_palette(out, cx) };
@@ -287,7 +288,7 @@ impl Workspace {
         let head = shows_sender.then(|| {
             Press::new("sender", format!("Xem thông tin {sender}"))
                 .tooltip(Some(format!("Xem thông tin {sender}").into()))
-                .on_click(Some(missing.clone()))
+                .on_click(Some(Self::opens_sender(msg, sender, cx)))
                 .render(window, cx)
                 .self_start()
                 .mb(pt(if bare { 6.0 } else { 2.0 }))
@@ -298,9 +299,19 @@ impl Workspace {
         });
         let quote = quote.map(|quote| quote.draw(&pal, out, Self::jumps_to(msg, cx), words, window, cx));
 
-        let source = without_recall_mark(&msg.text);
-        let rich =
-            RichText { pal: &pal, ink, options, names: mention_names(msg, source), on_person: missing.clone(), words };
+        let (tagged_in, source) = match caption {
+            Some((photo, caption)) => (photo, caption_source(photo, caption)),
+            None => (msg, without_recall_mark(&msg.text)),
+        };
+        let rich = RichText {
+            pal: &pal,
+            ink,
+            options,
+            names: mention_names(tagged_in, source),
+            on_person: Self::opens_tagged(tagged_in, source, cx),
+            tags: Rc::default(),
+            words,
+        };
         let rows = |rows: Vec<AnyElement>| div().w_full().flex().flex_col().gap(pt(GAP)).children(rows);
         let mut time_place = TimePlace::Foot;
         let has_time = note.is_some();
@@ -371,7 +382,7 @@ impl Workspace {
                     Some(photo) if photos.is_empty() => photo.draw(inner, over, &paint, window, cx),
                     _ => album(std::iter::once(msg).chain(photos).collect(), inner, over, &paint, window, cx),
                 };
-                let caption = caption.map(|caption| {
+                let caption = caption.map(|(_, caption)| {
                     let caption = text_emoticons_to_emoji(caption);
                     let (lines, place) = rich.draw(&caption, inner, note_width, window, cx);
                     time_place = place;

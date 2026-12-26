@@ -38,6 +38,7 @@ pub mod passcode_form;
 pub mod phone_lookup;
 pub mod photo_viewer;
 pub mod planned;
+pub mod profile_sheet;
 pub mod quick_switch;
 pub mod reminder_windows;
 mod rich_text;

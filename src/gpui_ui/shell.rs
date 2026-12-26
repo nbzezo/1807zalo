@@ -41,6 +41,7 @@ use super::views::message_windows::{HistoryWindow, ReactorWindow, WindowClosed};
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::photo_viewer::{PhotoViewer, ViewerClosed};
+use super::views::profile_sheet::ProfileWindow;
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::reminder_windows::{ReminderWindow, RemindersWindow};
 use super::views::schedule_window::ScheduleWindow;
@@ -1211,6 +1212,10 @@ impl Shell {
                 (Overlay::ReminderPicker, AnyView::from(view))
             }
             MessageAsk::Reminders => return self.show_reminders(workspace, window, cx),
+            MessageAsk::Person(sheet) => {
+                let view = cx.new(|cx| ProfileWindow::new(*sheet, workspace, window, cx));
+                return self.show_window(Overlay::MentionProfile, view, window, cx);
+            }
         };
         self.about_message = Some((overlay, view));
         self.overlays.open(overlay);
@@ -1640,6 +1645,7 @@ impl Shell {
             Overlay::Forward
             | Overlay::Reactions
             | Overlay::EditHistory
+            | Overlay::MentionProfile
             | Overlay::DeleteThreadConfirm
             | Overlay::LeaveGroupConfirm => self.end_about(overlay),
             Overlay::GroupInvite => {
@@ -1779,6 +1785,7 @@ impl Shell {
             Overlay::Forward
             | Overlay::Reactions
             | Overlay::EditHistory
+            | Overlay::MentionProfile
             | Overlay::Schedule
             | Overlay::ReminderPicker
             | Overlay::DeleteThreadConfirm

@@ -1,13 +1,14 @@
 //! Text of a message with its formatting: marks inside a line, titles, lists, code and tables.
 
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, FontStyle, FontWeight, Hsla, InteractiveElement,
-    InteractiveText, IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement,
+    div, AnyElement, App, ClipboardItem, Div, Entity, FontStyle, FontWeight, Hsla, InteractiveElement, InteractiveText,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement,
     StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window,
 };
 use gpui_component::ActiveTheme;
@@ -77,22 +78,34 @@ pub(super) struct RichText<'a> {
     /// Who is tagged in the message.
     pub names: Option<Vec<String>>,
     /// Opens the profile of a tagged person.
-    pub on_person: ClickHandler,
+    pub on_person: TagHandler,
+    /// Names of the tags drawn so far.
+    pub tags: Rc<RefCell<Vec<SharedString>>>,
     pub words: &'a MessageTexts,
+}
+
+pub(super) type TagHandler = Rc<dyn Fn(&Tagged, &mut Window, &mut App)>;
+
+/// A tag that was clicked: its name, how many with that name come before it and how many there are.
+pub(super) struct Tagged {
+    pub name: SharedString,
+    pub nth: usize,
+    pub drawn: usize,
 }
 
 /// A part of a line that answers a click.
 #[derive(Clone)]
 enum Spot {
     Link(SharedString),
-    Person(SharedString),
+    /// Name, and how many tags with that name come before it.
+    Person(SharedString, usize),
 }
 
 impl Spot {
     fn hint(&self) -> SharedString {
         match self {
             Self::Link(url) => url.clone(),
-            Self::Person(name) => format!("Xem thông tin {name}").into(),
+            Self::Person(name, _) => format!("Xem thông tin {name}").into(),
         }
     }
 }
@@ -201,6 +214,14 @@ impl RichText<'_> {
         (row.into_any_element(), if beside { TimePlace::Beside } else { TimePlace::Below })
     }
 
+    /// Count a tag that is being drawn.
+    fn person(&self, name: SharedString) -> Spot {
+        let mut tags = self.tags.borrow_mut();
+        let nth = tags.iter().filter(|tag| **tag == name).count();
+        tags.push(name.clone());
+        Spot::Person(name, nth)
+    }
+
     fn plain(&self, text: String, window: &Window) -> Line {
         let run = TextRun { color: self.ink, ..window.text_style().to_run(text.len()) };
         Line { runs: color_emoji(&text, vec![run]), text, spots: Vec::new() }
@@ -243,7 +264,7 @@ impl RichText<'_> {
                 InlineMdRun::Mention(label) => {
                     run.color = pal.link_text;
                     let name = label.trim_start_matches('@').to_owned();
-                    let spot = (!is_all_mention(&label)).then(|| Spot::Person(name.into()));
+                    let spot = (!is_all_mention(&label)).then(|| self.person(name.into()));
                     (label, spot)
                 }
                 InlineMdRun::Link { label, url } => {
@@ -278,7 +299,7 @@ impl RichText<'_> {
         }
         let pointer = window.use_keyed_state(("pointer", id), cx, |_, _| Pointer::default());
         let over = pointer.read(cx).over;
-        if let Some(Spot::Person(_)) = over.and_then(|index| spots.get(index)) {
+        if let Some(Spot::Person(..)) = over.and_then(|index| spots.get(index)) {
             let range = over.and_then(|index| ranges.get(index)).cloned().unwrap_or_default();
             let mut at = 0;
             for run in &mut runs {
@@ -293,7 +314,7 @@ impl RichText<'_> {
             move |at: usize| ranges.iter().position(|range| range.contains(&at))
         };
         let (find_hint, hints) = (find.clone(), spots.clone());
-        let on_person = self.on_person.clone();
+        let (on_person, tags) = (self.on_person.clone(), self.tags.clone());
         let (pressed, left, moved) = (pointer.clone(), pointer.clone(), pointer.clone());
         let point_at = |pointer: &Entity<Pointer>, over: Option<usize>, cx: &mut App| {
             if pointer.read(cx).over != over {
@@ -310,7 +331,10 @@ impl RichText<'_> {
                     Some(Spot::Link(url)) => {
                         let _ = open_external_url(url);
                     }
-                    Some(Spot::Person(_)) => on_person(&ClickEvent::default(), window, cx),
+                    Some(Spot::Person(name, nth)) => {
+                        let drawn = tags.borrow().iter().filter(|tag| *tag == name).count();
+                        on_person(&Tagged { name: name.clone(), nth: *nth, drawn }, window, cx);
+                    }
                     None => {}
                 }
             })

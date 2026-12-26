@@ -30,6 +30,7 @@ use zalo_rust::gpui_ui::shortcuts::{
     QUICK_SWITCH_KEYS, SEARCH_CHAT_KEYS, SHORTCUT_SHEET_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
+use zalo_rust::gpui_ui::views::profile_sheet::ProfileWindow;
 use zalo_rust::gpui_ui::views::settings::{SettingsEvent, SettingsWindow};
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::labels::LabelTarget;
@@ -91,6 +92,14 @@ impl App<'_> {
 
     fn toasts(&self) -> Vec<String> {
         self.cx.read(|cx| self.shell.read(cx).toasts().read(cx).texts().map(str::to_owned).collect())
+    }
+
+    /// Whose sheet is open.
+    fn person(&self) -> Option<String> {
+        self.cx.read(|cx| {
+            let sheet = self.shell.read(cx).about_message::<ProfileWindow>()?;
+            Some(sheet.read(cx).sheet().name.clone())
+        })
     }
 
     /// How many photos the viewer steps through and which one it shows.
@@ -839,11 +848,13 @@ fn every_kind_of_message_is_drawn(cx: &mut TestAppContext) {
 fn the_name_of_a_sender_answers_a_click(cx: &mut TestAppContext) {
     let mut app = open_group_with(vec![from_an(0, "Chào")], cx);
     for row in 0..85 {
-        if app.toasts().is_empty() {
+        if app.person().is_none() {
             app.click(655.0, 90.0 + row as f32 * 6.0);
         }
     }
-    assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
+    assert_eq!(app.person().as_deref(), Some("Lê An"));
+    app.keys("escape");
+    assert_eq!(app.person(), None);
 }
 
 #[gpui::test]
@@ -853,19 +864,19 @@ fn only_the_main_button_opens_what_a_text_points_to(cx: &mut TestAppContext) {
     let sweep = |app: &mut App, press: fn(&mut App, f32, f32)| {
         // Below the name of the sender, which answers clicks too.
         let mut y = 228.0;
-        while app.toasts().is_empty() && y < 600.0 {
+        while app.person().is_none() && y < 600.0 {
             press(app, 670.0, y);
             y += 6.0;
         }
-        app.toasts().len()
+        app.person()
     };
     let own = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..message(0) };
     let next = ChatMessage { text: tagged.into(), ..message(1) };
     let next = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..next };
     let mut app = open_group_with(vec![own, next], cx);
-    assert_eq!(sweep(&mut app, |app, x, y| app.right_click(x, y)), 0, "the other button opens nothing");
+    assert_eq!(sweep(&mut app, |app, x, y| app.right_click(x, y)), None, "the other button opens nothing");
     app.keys("escape");
-    assert_eq!(sweep(&mut app, |app, x, y| app.click(x, y)), 1);
+    assert_eq!(sweep(&mut app, |app, x, y| app.click(x, y)).as_deref(), Some(&tagged[1..]));
 }
 
 /// A photo sent by someone else.
@@ -1001,45 +1012,6 @@ fn a_quote_leads_to_its_message_and_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_quoted_message_that_is_only_stored_is_read_first(cx: &mut TestAppContext) {
-    use zalo_rust::history_jump::{JumpOutcome, JumpState, MISSING_MESSAGE};
-    let quoting = ChatMessage {
-        reply_to_id: Some(message(1).id),
-        reply_to_text: Some("Câu hỏi khá dài để rộng bằng bong bóng".into()),
-        ..from_an(90, "Trả lời")
-    };
-    let messages: Vec<_> = (30..90).map(|number| from_an(number, "Chào")).chain([quoting]).collect();
-    // The first request the window makes, or one for another turn of the account.
-    let answer = |epoch, outcome| {
-        let coverage = zalo_rust::history_coverage::generation("201");
-        let request = JumpState::default().begin(UIN, "201", epoch, coverage, &message(1).id, None);
-        GuiEvent::AroundMessageLoaded { request, outcome }
-    };
-    let block = || {
-        let messages = (0..30).map(|number| from_an(number, "Cũ")).collect();
-        JumpOutcome::Loaded { thread: Box::new(Thread { messages, ..thread("201", "", 0) }), rows: 30 }
-    };
-
-    let mut app = open_group_with(messages.clone(), cx);
-    assert!(click_down(&mut app, 680.0, |app| {
-        app.send(answer(account_epoch().wrapping_add(1), block()));
-        assert_eq!(app.reading().1, 61, "an answer for another turn changes nothing");
-        app.send(answer(account_epoch(), JumpOutcome::Missing));
-        !app.toasts().is_empty()
-    }));
-    assert_eq!(app.toasts(), [MISSING_MESSAGE]);
-
-    let mut app = open_group_with(messages, cx);
-    assert!(click_down(&mut app, 680.0, |app| {
-        app.send(answer(account_epoch(), block()));
-        app.reading().1 == 91
-    }));
-    app.settle();
-    assert!(app.reading().0 > 1500.0, "{:?}", app.reading());
-    assert!(app.toasts().is_empty());
-}
-
-#[gpui::test]
 fn a_poll_stands_under_its_event_and_takes_a_vote(cx: &mut TestAppContext) {
     use zalo_rust::account_manager::AccountStamp;
     use zalo_rust::poll::{PollDetail, PollOption};
@@ -1158,22 +1130,30 @@ fn menu_at_row(app: &mut App, row: usize) {
     }
 }
 
+/// The box starts with the name of who is answered.
+fn answers_an(app: &App) -> bool {
+    app.read(|view, _| view.compose_text().starts_with("@Lê An"))
+}
+
+/// Double click upwards from the bottom, to keep away from the name of the sender.
+fn double_click_below(app: &mut App, x: f32, y: f32) {
+    double_click(app, x, 650.0 - y);
+}
+
 #[gpui::test]
 fn a_double_click_answers_a_text(cx: &mut TestAppContext) {
     let own = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..message(0) };
     let mut app = open_group_with(vec![own], cx);
-    // From the bottom, to keep away from the name of the sender.
-    let below = |app: &mut App, x: f32, y: f32| double_click(app, x, 650.0 - y);
-    assert!(sweep(&mut app, below, |app| !app.toasts().is_empty()));
+    assert!(sweep(&mut app, double_click_below, answers_an));
+    assert_eq!(app.person(), None);
 }
 
 #[gpui::test]
 fn a_double_click_does_nothing_when_turned_off(cx: &mut TestAppContext) {
-    let own = ChatMessage { is_outgoing: true, ..message(0) };
+    let own = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..message(0) };
     let off = settings(serde_json::json!({ "double_click_to_reply": false }));
     let mut app = open_group(vec![own], off, cx);
-    let at_right = |app: &mut App, _: f32, y: f32| double_click(app, 960.0, y);
-    assert!(!sweep(&mut app, at_right, |app| !app.toasts().is_empty()));
+    assert!(!sweep(&mut app, double_click_below, answers_an));
 }
 
 #[gpui::test]
@@ -1288,12 +1268,11 @@ fn selecting_the_name_of_a_person_does_not_open_it(cx: &mut TestAppContext) {
         !selected_text(&mut app).is_empty()
     });
     let y = found.expect("the text is on screen");
-    let before = app.toasts();
     drag_text(&mut app, (651.0, y), (680.0, y));
     assert!(selected_text(&mut app).starts_with('@'));
-    assert_eq!(app.toasts(), before);
+    assert_eq!(app.person(), None);
     app.click(660.0, y);
-    assert_eq!(app.toasts().len(), before.len() + 1, "a click still does");
+    assert_eq!(app.person().as_deref(), Some("Bình"), "a click still does");
 }
 
 #[gpui::test]

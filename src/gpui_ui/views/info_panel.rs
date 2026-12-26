@@ -416,7 +416,9 @@ impl Workspace {
             let act = Self::on_click(cx, move |view, _, cx| view.invite_to_group(&of, cx));
             Some(round("info-invite", lucide::USER_PLUS, ["Thêm", "thành viên"], false, act))
         } else {
-            let act = Self::on_click(cx, move |view, _, cx| view.open_feed_profile(&of, cx));
+            let act = Self::on_click(cx, move |view, _, cx| {
+                view.open_profile(&of, cx);
+            });
             let feed = round("info-feed", lucide::NEWSPAPER, ["Xem hồ sơ", "& Nhật ký"], false, act);
             self.shows_feed(cx).then_some(feed)
         };
@@ -617,7 +619,9 @@ impl Workspace {
         let write = member_tool(("info-write", &member.id), "Nhắn tin riêng", (lucide::SEND, 11.0), write, window, cx);
         let of = member.id.clone();
         let feed = self.shows_feed(cx).then(|| {
-            let act = Self::on_click(cx, move |view, _, cx| view.open_feed_profile(&of, cx));
+            let act = Self::on_click(cx, move |view, _, cx| {
+                view.open_profile(&of, cx);
+            });
             member_tool(("info-profile", &member.id), "Xem trang cá nhân", (lucide::USER, 12.0), act, window, cx)
         });
         div()

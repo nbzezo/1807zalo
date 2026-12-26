@@ -117,7 +117,7 @@ impl<T> Screen<'_, T> {
     }
 
     fn reply_id(&self) -> Option<String> {
-        self.composer.replying_to.as_ref().map(|message| message.id.clone())
+        Some(self.composer.reply_id()).filter(|id| !id.is_empty())
     }
 
     /// Take the conversation of `plan` out of the list, with what was being written for it. If it
@@ -144,7 +144,7 @@ impl<T> Screen<'_, T> {
             let typed = std::mem::take(&mut composer.input_message);
             let typed = composer.editing_message.take().map_or(typed, |editing| editing.draft);
             unsent.text = (!typed.trim().is_empty()).then_some(typed);
-            unsent.reply = composer.replying_to.take().map(|message| message.id);
+            unsent.reply = composer.take_reply();
             unsent.marked = unsent.text.is_some();
             unsent.files = std::mem::take(&mut composer.pending_attachments);
             replacement = self.data.selected().map(|next| next.id.clone());
@@ -248,7 +248,7 @@ impl<T> Deleting<T> {
         }
         let reply = screen.reply_id();
         let composer = &mut *screen.composer;
-        let as_opened = composer.input_message == replacement_box.0 && reply == replacement_box.1;
+        let as_opened = composer.input_message == replacement_box.0 && (reply.is_none() || reply == replacement_box.1);
         let emptied = open.is_empty() && composer.input_message.trim().is_empty() && reply.is_none();
         let untouched = (as_opened || emptied)
             && composer.pending_attachments.is_empty()

@@ -3,6 +3,7 @@ use std::time::Duration;
 use super::ami_stickers::{get_ami_fat_cat_gif, AMI_FAT_CAT_CATE_ID};
 use super::events::*;
 use super::feed_lifecycle;
+use super::model::friendship::{checked, FriendStep};
 use super::model::stored_list::{Account, StoredList};
 use super::settings::AppSettings;
 use crate::chat::{ChatMessage, Thread};
@@ -2157,6 +2158,28 @@ async fn fill_seen_senders(
     })
     .await
     .unwrap_or(kept)
+}
+
+/// Tell what came of a step about the friendship with `(user_id, name)`.
+fn tell_friend_step(
+    gui_tx: &GuiTx,
+    origin: &crate::account_manager::AccountStamp,
+    step: FriendStep,
+    (user_id, name): (String, &str),
+    answer: &Result<(), String>,
+) {
+    if answer.is_ok() {
+        let _ = gui_tx.send(GuiEvent::FriendStatusChecked {
+            origin: origin.clone(),
+            user_id,
+            status: step.leads_to(),
+            online: None,
+            is_oa: false,
+        });
+    }
+    let text = answer.as_ref().map_or_else(|why| step.failed(name, why), |()| step.done(name));
+    let _ = gui_tx.send(GuiEvent::MessageActionTold { origin: origin.clone(), text, failed: answer.is_err() });
+    gui_tx.wake();
 }
 
 pub(crate) fn resp_error_code(resp: &serde_json::Value) -> Option<i64> {
@@ -5748,7 +5771,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             );
                             crate::logger::log_error("gui::mute", &msg);
                             let _ = gui_tx_clone
-                                .send(GuiEvent::SendProgress { origin: origin.clone(), text: msg });
+                                .send(GuiEvent::MessageActionTold { origin: origin.clone(), text: msg, failed: true });
                             false
                         } else {
                             true
@@ -5757,7 +5780,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     Err(err) => {
                         let msg = format!("Cập nhật thông báo thất bại: {err}");
                         crate::logger::log_error("gui::mute", &msg);
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: msg });
+                        let _ = gui_tx_clone.send(GuiEvent::MessageActionTold { origin: origin.clone(), text: msg, failed: true });
                         false
                     }
                 };
@@ -8522,26 +8545,8 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     });
                     return;
                 }
-                match crate::chat::accept_friend_request(&s, &user_id).await {
-                    Ok(_) => {
-                        let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
-                            origin: origin.clone(),
-                            user_id,
-                            status: crate::chat::FriendshipStatus::Friend,
-                            online: None,
-                            is_oa: false,
-                        });
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                            "Đã đồng ý kết bạn với {user_name}!"
-                        ) });
-                    }
-                    Err(e) => {
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                            "Không thể đồng ý kết bạn với {user_name}: {e}"
-                        ) });
-                    }
-                }
-                gui_tx_clone.wake();
+                let answer = checked(crate::chat::accept_friend_request(&s, &user_id).await);
+                tell_friend_step(&gui_tx_clone, &origin, FriendStep::Accept, (user_id, &user_name), &answer);
             });
         }
         WorkerCmd::RejectFriend { origin, user_id, user_name } => {
@@ -8556,21 +8561,8 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     });
                     return;
                 }
-                if crate::chat::reject_friend_request(&s, &user_id)
-                    .await
-                    .is_ok()
-                {
-                    let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
-                        origin: origin.clone(),
-                        user_id,
-                        status: crate::chat::FriendshipStatus::Stranger,
-                        online: None,
-                        is_oa: false,
-                    });
-                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                        "Đã từ chối lời mời kết bạn của {user_name}."
-                    ) });
-                }
+                let answer = checked(crate::chat::reject_friend_request(&s, &user_id).await);
+                tell_friend_step(&gui_tx_clone, &origin, FriendStep::Reject, (user_id, &user_name), &answer);
             });
         }
         WorkerCmd::UndoFriend { origin, user_id, user_name } => {
@@ -8585,18 +8577,8 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     });
                     return;
                 }
-                if crate::chat::undo_friend_request(&s, &user_id).await.is_ok() {
-                    let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
-                        origin: origin.clone(),
-                        user_id,
-                        status: crate::chat::FriendshipStatus::Stranger,
-                        online: None,
-                        is_oa: false,
-                    });
-                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                        "Đã hủy lời mời kết bạn tới {user_name}."
-                    ) });
-                }
+                let answer = checked(crate::chat::undo_friend_request(&s, &user_id).await);
+                tell_friend_step(&gui_tx_clone, &origin, FriendStep::Undo, (user_id, &user_name), &answer);
             });
         }
         WorkerCmd::AddFriend { origin, user_id, user_name } => {
@@ -8613,44 +8595,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
                 // Check if there is an incoming request we can accept directly
                 if crate::chat::accept_friend_request(&s, &user_id).await.is_ok() {
-                    let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
-                        origin: origin.clone(),
-                        user_id,
-                        status: crate::chat::FriendshipStatus::Friend,
-                        online: None,
-                        is_oa: false,
-                    });
-                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                        "Đã đồng ý kết bạn với {user_name}! Bạn có thể gọi lại ngay."
-                    ) });
-                    return;
+                    return tell_friend_step(&gui_tx_clone, &origin, FriendStep::Accept, (user_id, &user_name), &Ok(()));
                 }
-                match crate::chat::send_friend_request(
-                    &s,
-                    &user_id,
-                    "Xin chào, kết bạn với mình nhé!",
-                )
-                .await
-                {
-                    Ok(_) => {
-                        let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
-                            origin: origin.clone(),
-                            user_id: user_id.clone(),
-                            status: crate::chat::FriendshipStatus::OutgoingPending,
-                            online: None,
-                            is_oa: false,
-                        });
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                            "Đã gửi lời mời kết bạn tới {user_name} ({user_id})."
-                        ) });
-                    }
-                    Err(e) => {
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                            "Không thể gửi lời mời kết bạn tới {user_name}: {e}"
-                        ) });
-                    }
-                }
-                gui_tx_clone.wake();
+                let greeting = "Xin chào, kết bạn với mình nhé!";
+                let answer = checked(crate::chat::send_friend_request(&s, &user_id, greeting).await);
+                tell_friend_step(&gui_tx_clone, &origin, FriendStep::Ask, (user_id, &user_name), &answer);
             });
         }
         WorkerCmd::LookupPhone { origin, phone } => {
@@ -9138,11 +9087,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 "confirm_sync_msg rejected: sync={sync_id} code={err_code} msg={err_msg}"
                             ));
                             if session_matches_active(&s) {
-                                let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: 
-                                    format!(
-                                        "⚠️ Xác nhận đồng bộ bị từ chối (mã {err_code}): {err_msg}"
-                                    ),
-                                 });
+                                let _ = gui_tx_clone.send(GuiEvent::MessageActionTold {
+                                    origin: origin.clone(),
+                                    text: format!("⚠️ Xác nhận đồng bộ bị từ chối (mã {err_code}): {err_msg}"),
+                                    failed: true,
+                                });
                             }
                         } else if session_matches_active(&s) {
                             let note = if confirmed {
@@ -9150,7 +9099,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             } else {
                                 "Đã từ chối phiên đồng bộ tin nhắn".to_string()
                             };
-                            let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: note });
+                            let _ = gui_tx_clone.send(GuiEvent::MessageActionTold { origin: origin.clone(), text: note, failed: false });
                         }
                     }
                     Err(err) => {
@@ -9158,9 +9107,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             "confirm_sync_msg failed: sync={sync_id} err={err}"
                         ));
                         if session_matches_active(&s) {
-                            let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                                "⚠️ Không thể gửi xác nhận đồng bộ: {err}"
-                            ) });
+                            let _ = gui_tx_clone.send(GuiEvent::MessageActionTold {
+                                origin: origin.clone(),
+                                text: format!("⚠️ Không thể gửi xác nhận đồng bộ: {err}"),
+                                failed: true,
+                            });
                         }
                     }
                 }
@@ -9268,18 +9219,25 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         });
                         return;
                     }
-                    let _ = gui_tx.send(GuiEvent::SendProgress { origin: origin.clone(), text: 
-                        "⚠️ Tiến trình đồng bộ tin nhắn đang chạy, vui lòng chờ trong giây lát…".into(),
-                     });
+                    if send_phone_prompt {
+                        let _ = gui_tx.send(GuiEvent::MessageActionTold {
+                            origin,
+                            text: "⚠️ Tiến trình đồng bộ tin nhắn đang chạy, vui lòng chờ trong giây lát…".into(),
+                            failed: true,
+                        });
+                    }
                     return;
                 }
                 crate::history_sync::BeginPhoneSyncOutcome::StaleEpoch => {
                     return;
                 }
                 crate::history_sync::BeginPhoneSyncOutcome::Draining => {
-                    let _ = gui_tx.send(GuiEvent::SendProgress { origin: origin.clone(), text:
-                        "⚠️ Đang dừng lần đồng bộ của tài khoản trước, vui lòng thử lại sau giây lát…".into(),
-                    });
+                    if send_phone_prompt {
+                        let text = "⚠️ Đang dừng lần đồng bộ của tài khoản trước, vui lòng thử lại sau giây lát…";
+                        let uin = origin.uin.clone();
+                        let _ = gui_tx.send(GuiEvent::PhoneSyncProgress { uin, progress: 0.0, status: text.into() });
+                        let _ = gui_tx.send(GuiEvent::MessageActionTold { origin, text: text.into(), failed: true });
+                    }
                     return;
                 }
             };

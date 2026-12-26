@@ -29,6 +29,8 @@ use crate::message_edit::{fail_toast, EditFailStage};
 use crate::message_model::DeliveryState;
 use crate::outbox::{Recovery, RecoveryBook};
 use crate::outgoing::{can_edit, FailureOutcome};
+use crate::store::MessageStore;
+use crate::store_reads::{self, StoreRead};
 use crate::thread_draft::{DraftChangeLog, LoadedDrafts, PersistDraft};
 use crate::ui_core::composer_bar::loading_link;
 use crate::ui_core::mention_draft::step_mention_selection;
@@ -211,6 +213,10 @@ impl Workspace {
         let enter_sends = !self.sends_with_ctrl(cx);
         let compose = &mut self.compose;
         compose.model.show_waiting_draft(&self.data, &mut compose.drafts);
+        if !self.wiping {
+            self.read_reply(cx);
+        }
+        let compose = &mut self.compose;
         let replaced = compose.shown.as_ref() != Some(&compose.model.input_message);
         let (hinted, rebound) = (compose.hint != hint, compose.enter_sends != Some(enter_sends));
         let cursor = compose.cursor.take();
@@ -522,6 +528,32 @@ impl Workspace {
         let members = self.data.group_members_map.get(&id);
         self.compose.model.reply_to(is_group, message, members.map(Vec::as_slice));
         self.focus_box(cx);
+    }
+
+    /// Tag `name` at the end of what is typed.
+    pub(super) fn tag_person(&mut self, name: &str, uid: &str, cx: &mut Context<Self>) {
+        self.take_marked(cx);
+        let model = &mut self.compose.model;
+        model.confirmed_mentions.tag_member(&mut model.input_message, name, uid);
+        self.focus_box(cx);
+    }
+
+    /// Read the message that the draft of the open conversation answers, when it is not loaded.
+    fn read_reply(&mut self, cx: &mut Context<Self>) {
+        let Some(read) = self.compose.model.reply_to_read() else { return };
+        let origin = self.stamp();
+        let work = move |store: &mut MessageStore| store_reads::run(read, store, "");
+        self.on_store("gpui::reply_message", work, cx, move |view, read, cx| {
+            let Ok(StoreRead::ReplyMessage { thread_id, msg_id, message }) = read else { return };
+            if view.stamp() != origin {
+                return;
+            }
+            let compose = &mut view.compose;
+            let message = message.map(|message| *message);
+            if compose.model.reply_read(&mut compose.drafts, &thread_id, &msg_id, message) {
+                cx.notify();
+            }
+        });
     }
 
     pub(super) fn cancel_reply(&mut self, cx: &mut Context<Self>) {

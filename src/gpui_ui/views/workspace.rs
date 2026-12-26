@@ -21,12 +21,14 @@ use crate::app_core::model::arrivals::{
 };
 use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::feed::is_on;
+use crate::app_core::model::friendship;
 use crate::app_core::model::group_invite::GroupInvite;
 use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
-use crate::app_core::model::phone_lookup::{chat_opened, new_chat, new_conversation, stored_vanish};
+use crate::app_core::model::phone_lookup::{new_conversation, stored_vanish};
+use crate::app_core::model::profile_sheet::{chat_opened, new_chat};
 use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::model::translations::Translations;
@@ -719,7 +721,7 @@ impl Workspace {
             return cx.emit(WorkspaceEvent::Told("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.".to_owned()));
         }
         let (user_id, user_name) = (found.user_id.clone(), found.display_name.clone());
-        cx.emit(WorkspaceEvent::Told(format!("Đang gửi lời mời kết bạn tới {user_name}…")));
+        cx.emit(WorkspaceEvent::Told(friendship::asking(&user_name)));
         send(WorkerCmd::AddFriend { origin: self.stamp(), user_id, user_name });
     }
 

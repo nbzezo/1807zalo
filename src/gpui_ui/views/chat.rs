@@ -36,7 +36,8 @@ use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, raised_shadow, soft_tint, white};
 use crate::history_coverage;
 use crate::history_jump::{
-    anchor_ids, too_far_message, JumpOutcome, JumpRequest, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, MISSING_MESSAGE,
+    anchor_ids, too_far_message, JumpOutcome, JumpRequest, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, LOOKING,
+    LOOKING_AFTER_SECS, MISSING_MESSAGE,
 };
 use crate::history_sync::should_auto_hydrate_thread;
 use crate::history_sync::{AutoOlder, OlderStep, OlderView};
@@ -131,6 +132,8 @@ pub(super) struct Chat {
     names: Rc<HashMap<String, String>>,
     /// The highlighted message after a jump.
     pub jump: Option<JumpTarget>,
+    /// The lookup of a message that takes long enough to be told.
+    looks_long: Option<JumpRequest>,
     /// Frames left to bring that message to the middle.
     centering: u8,
     /// Draws again when the highlight starts to fade.
@@ -208,6 +211,7 @@ impl Chat {
             polls: HashMap::new(),
             names: Rc::default(),
             jump: None,
+            looks_long: None,
             centering: 0,
             fades: None,
             guess: 0.0,
@@ -970,10 +974,43 @@ impl Workspace {
                 let (id, anchors) = (&thread.id, anchor_ids(&thread.messages));
                 let (epoch, coverage) = (account_epoch(), history_coverage::generation(id));
                 let request = self.jumps.begin(&self.account.uin, id, epoch, coverage, reference, from);
-                send(WorkerCmd::LoadAroundMessage { request, anchors });
+                self.look_up(request, anchors, cx);
             }
         }
         cx.notify();
+    }
+
+    fn look_up(&mut self, request: JumpRequest, anchors: Vec<String>, cx: &mut Context<Self>) {
+        self.chat.looks_long = None;
+        if !send_command(WorkerCmd::LoadAroundMessage { request: request.clone(), anchors }) {
+            return self.jumps.not_sent();
+        }
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(Duration::from_secs_f32(LOOKING_AFTER_SECS)).await;
+            let _ = view.update(cx, |view, cx| {
+                if view.jumps.pending() == Some(&request) {
+                    view.chat.looks_long = Some(request);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the messages say that the one a jump leads to is being looked up.
+    pub fn says_it_looks(&self) -> bool {
+        self.chat.looks_long.is_some()
+            && self.jumps.pending() == self.chat.looks_long.as_ref()
+            && self.jumps.looks_in(&self.chat.shown.0)
+    }
+
+    /// Note over the messages while the message of a jump is looked up in the store.
+    fn search_note(&self, cx: &Context<Self>) -> Option<Div> {
+        let pal = palette(cx);
+        let note = div().px(pt(9.0)).py(pt(4.0)).rounded(pt(12.0)).bg(pal.bg_elevated).border(pt(1.0));
+        let note = note.border_color(pal.border).role_text(TextRole::Label).text_color(pal.text_secondary);
+        let place = div().absolute().top(pt(10.0)).left_0().right_0().flex().justify_center();
+        self.says_it_looks().then(|| place.child(note.child(LOOKING)))
     }
 
     fn start_jump(&mut self, reference: String, from: Option<String>, cx: &mut Context<Self>) {
@@ -1133,7 +1170,7 @@ impl Workspace {
         let messages = list(state.clone(), cx.processor(Self::stream_item));
         let area = area.child(messages.size_full()).child(check.absolute().size_0());
         let area = self.with_actions(area, window, cx).child(scrolling::bar(&state, window, cx));
-        area.children(self.jump_button(window, cx))
+        area.children(self.jump_button(window, cx)).children(self.search_note(cx))
     }
 
     fn stream_item(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

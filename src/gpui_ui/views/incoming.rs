@@ -286,7 +286,7 @@ impl Workspace {
                 Changed::Nothing
             }
             GuiEvent::MessageActionTold { origin, text, failed } if ours(&origin) => {
-                cx.emit(if failed { WorkspaceEvent::Failed(text) } else { WorkspaceEvent::Told(text) });
+                cx.emit(if failed { WorkspaceEvent::Warned(text) } else { WorkspaceEvent::Told(text) });
                 Changed::Nothing
             }
             GuiEvent::MessagePinResult { origin, thread_id, msg_id, pin, topic_id, error, seq } if ours(&origin) => {

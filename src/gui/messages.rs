@@ -22,7 +22,7 @@ use crate::ui_core::markdown::{
     CODE_COPIED_LABEL, CODE_COPY_TOOLTIP, LINE_SIZE, QUOTE_SIZE,
 };
 use crate::ui_core::media::{
-    album_columns, album_order, album_rendered_width, album_tile, attachment_color, attachment_kind_label, attachment_meta,
+    album_columns, album_order, album_rendered_width, album_tile, attachment_color, attachment_kind_label, attachment_meta, caption_source,
     compute_video_thumb_size, image_file_preview_size, image_file_url, is_sharper, media_source_size, photo_caption,
     photo_display_size, photo_expired_width, photo_frame_size, photo_open_target, photo_placeholder_size,
     photo_time_fits_inside, photo_title, previewable_ext, save_button_size, sharper_photo_url, shows_video_words, video_thumb_key,
@@ -1758,14 +1758,12 @@ pub(super) fn render_message_body(
             }
             if let Some(cap) = photo_caption(msg) {
                 ui.add_space(5.0);
+                let source = caption_source(msg, cap);
                 let cap = crate::chat::text_emoticons_to_emoji(cap);
-                if let Some(name) =
+                let clicked = mention_click_action(msg, source, || {
                     render_chat_markdown_block_opts(ui, &cap, text_col, pal, md, time_note)
-                {
-                    if body_action.is_none() {
-                        body_action = Some(BubbleAction::OpenMentionProfile { name, uid: None });
-                    }
-                }
+                });
+                body_action = body_action.or(clicked);
             }
             return body_action;
         }
@@ -4150,16 +4148,14 @@ fn render_photo_album_grid(
             }
         });
     }
-    if let Some(cap) = members.iter().find_map(|(_, m)| photo_caption(m)) {
+    if let Some((m, cap)) = members.iter().find_map(|(_, m)| Some((m, photo_caption(m)?))) {
         ui.add_space(5.0);
+        let source = caption_source(m, cap);
         let cap = crate::chat::text_emoticons_to_emoji(cap);
-        if let Some(name) =
+        let clicked = mention_click_action(m, source, || {
             render_chat_markdown_block_opts(ui, &cap, text_col, pal, md, time_note)
-        {
-            if action.is_none() {
-                action = Some(BubbleAction::OpenMentionProfile { name, uid: None });
-            }
-        }
+        });
+        action = action.or(clicked);
     }
     action
 }

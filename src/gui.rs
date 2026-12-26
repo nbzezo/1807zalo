@@ -1130,16 +1130,6 @@ fn title_bar_controls_reserve_width(shows_lock_btn: bool) -> f32 {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct MentionProfileSheet {
-    pub uid: String,
-    pub name: String,
-    pub avatar: Option<String>,
-    pub role_label: String,
-    pub role_kind: String,
-    pub is_group_context: bool,
-}
-
 pub struct ZaloGuiApp {
     dark_mode: bool,
     theme_dirty: bool,
@@ -2519,6 +2509,15 @@ impl ZaloGuiApp {
             (StoreReadKind::ThreadScripts { thread_id, ticket }, Err(error)) => {
                 self.acct.workspace.scripts.came(&thread_id, ticket, Err(error));
             }
+            (_, Ok(StoreRead::NewChat { person, vanish })) => self.open_new_chat(&person, vanish),
+            (StoreReadKind::NewChat { person }, Err(_)) => self.open_new_chat(&person, None),
+            (_, Ok(StoreRead::ReplyMessage { thread_id, msg_id, message })) => {
+                let message = message.map(|message| *message);
+                if let Some(message) = &message {
+                    ensure_cjk_font(&self.repaint_ctx, [message.sender.as_str(), message.text.as_str()].into_iter());
+                }
+                self.acct.composer.reply_read(&mut self.acct.drafts, &thread_id, &msg_id, message);
+            }
             (_, Ok(StoreRead::DeleteThreadConfirm { thread_id, thread_name: name, is_group, last_msg_id, scheduled })) => {
                 self.acct.dialogs.pending_delete_thread =
                     Some(DeleteQuestion { thread_id, name, is_group, last_msg_id, scheduled: Some(scheduled) });
@@ -2536,7 +2535,7 @@ impl ZaloGuiApp {
             }
             (StoreReadKind::Scheduled { .. }, Err(_)) => self.acct.saved.planned.scheduled_items.clear(),
             (StoreReadKind::Saved, Err(_)) => self.acct.saved.saved_items.clear(),
-            (StoreReadKind::DueSaved { .. } | StoreReadKind::LabelUsage, Err(_)) => {}
+            (StoreReadKind::DueSaved { .. } | StoreReadKind::LabelUsage | StoreReadKind::ReplyMessage { .. }, Err(_)) => {}
         }
     }
     /// Drop what the GUI still holds for a conversation whose local data was just deleted
@@ -3075,6 +3074,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.group_invite = None;
         self.acct.composer.end_edit();
         self.acct.dialogs.edit_history_open = None;
+        self.acct.dialogs.mention_profile_sheet = None;
         self.acct.dialogs.remind_pick_msg = None;
         self.vanish_picker_open = false;
         self.stickers.open = false;
@@ -4911,9 +4911,9 @@ impl ZaloGuiApp {
             GuiEvent::SendProgress { origin: _, text } => {
                 self.status_msg = text;
             }
-            GuiEvent::MessageActionTold { origin, text, .. } => {
+            GuiEvent::MessageActionTold { origin, text, failed } => {
                 if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
-                    self.show_toast(text);
+                    self.show_toast_kind(text, if failed { toast::ToastKind::Warning } else { toast::ToastKind::Info });
                 }
             }
             GuiEvent::StatusUpdate(msg) => {

@@ -10,6 +10,7 @@ use super::incoming::Changed;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::model::inbox::is_hidden;
 use crate::app_core::model::message_actions::{pin_failed, save_star, Me, PinSettled, Reactors, Share, ShareTarget};
+use crate::app_core::model::profile_sheet::ProfileSheet;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::ChatMessage;
 use crate::gpui_ui::components::form_button::FormButton;
@@ -40,6 +41,8 @@ pub enum MessageAsk {
     Remind { preview: String },
     /// Which reminders there are.
     Reminders,
+    /// Who somebody named in the messages is.
+    Person(Box<ProfileSheet>),
 }
 
 #[derive(Default)]

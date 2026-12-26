@@ -3,8 +3,9 @@
 //! asked for them.
 
 use zalo_rust::account_manager::AccountStamp;
+use zalo_rust::chat::SidebarMember;
 use zalo_rust::labels::{LabelTarget, Labels};
-use zalo_rust::store::MessageStore;
+use zalo_rust::store::{MessageStore, StoredMessage};
 use zalo_rust::store_reads::{applies, run, StoreRead, StoreReadKind};
 
 fn store() -> MessageStore {
@@ -21,6 +22,53 @@ fn store() -> MessageStore {
     st.save_message_item("m2", "t1", 2).unwrap();
     st.set_saved_note_due("m2", "t1", "nhắc", 100).unwrap();
     st
+}
+
+fn stored(msg_id: &str, thread_id: &str, text: &str, ts: i64) -> StoredMessage {
+    StoredMessage {
+        msg_id: msg_id.into(),
+        thread_id: thread_id.into(),
+        sender_id: "7".into(),
+        sender_name: "An".into(),
+        text: text.into(),
+        msg_type: "webchat".into(),
+        ts,
+        is_outgoing: false,
+        raw_json: String::new(),
+    }
+}
+
+#[test]
+fn the_message_a_draft_answers_is_read_alone() {
+    let mut st = store();
+    for (id, thread, text, ts) in
+        [("801", "t1", "trước", 5_000), ("802", "t1", "gốc", 5_000), ("803", "t1", "sau", 6_000), ("804", "t2", "khác", 5_000)]
+    {
+        st.upsert_message(&stored(id, thread, text, ts)).unwrap();
+    }
+    let read = |thread_id: &str, msg_id: &str| {
+        let kind = StoreReadKind::ReplyMessage { thread_id: thread_id.into(), msg_id: msg_id.into() };
+        let StoreRead::ReplyMessage { message, .. } = run(kind, &st, "1").unwrap() else { panic!() };
+        message.map(|message| (message.id, message.sender, message.text))
+    };
+    assert_eq!(read("t1", "802"), Some(("802".into(), "An".into(), "gốc".into())));
+    assert_eq!(read("t1", "804"), None, "of another conversation");
+    assert_eq!(read("t1", "999"), None);
+}
+
+#[test]
+fn a_new_chat_learns_when_its_messages_vanish() {
+    let mut st = store();
+    st.upsert_thread_vanish("7", 60, 5).unwrap();
+    let vanish = |id: &str| {
+        let person = SidebarMember { id: id.into(), name: "An".into(), ..Default::default() };
+        let StoreRead::NewChat { person, vanish } = run(StoreReadKind::NewChat { person }, &st, "1").unwrap() else {
+            panic!()
+        };
+        assert_eq!(person.id, id);
+        vanish.map(|vanish| (vanish.duration_sec, vanish.started_at_sec))
+    };
+    assert_eq!((vanish("7"), vanish("8")), (Some((60, 5)), None));
 }
 
 #[test]

@@ -47,8 +47,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S7.5b2 | Video tải ngay trên bong bóng rồi mở bằng trình xem của máy; bản đồ lớn phủ khung chat; xem trước tài liệu trên thẻ và trong cửa sổ riêng; dấu trạng thái tin nhắn. Người dùng chọn thiết kế video, bản đồ và dấu trạng thái từ mockup ngày 26/12/2026, nên cả hai giao diện cùng đổi: đây là ngoại lệ của quy tắc "giữ nguyên giao diện", như bong bóng đang gõ | Xong 26/12/2026 |
 | S7.5c | Hẹn giờ gửi (cửa sổ, dải chờ gửi, sửa, gửi ngay, huỷ) và nhắc hẹn từ tin nhắn; quản lý phân loại và thư mục; xoá hội thoại, rời nhóm, hộp mời thành viên. Trạng thái và câu chữ dùng chung ở `app_core/model/{planned,labels,folders,removal,group_invite}.rs`, `ui_core/schedule.rs`; GPUI vẽ ở `views/{planned,schedule_window,reminder_windows,label_manager,folder_manager,thread_removal,invite_dialog}.rs`. Sửa cửa sổ gọi egui bị cắt phần dưới. | Xong 26/12/2026 |
 | S7.5d1 | Khung thông tin hội thoại trên GPUI, nằm cạnh khung chat hoặc trượt đè lên khi cửa sổ hẹp: đổi tên gợi nhớ, tắt thông báo, ghim, đồng bộ lại, thành viên, bảng tin, ảnh, tệp, link, ẩn trò chuyện, xoá lịch sử, rời nhóm; bảng chọn tin nhắn tự xoá; lọc tin đánh dấu sao; ghi chú, thống kê và từ khoá theo dõi của nhóm; script của hội thoại. Trạng thái và câu chữ dùng chung ở `app_core/model/{thread_info,group_workspace,thread_scripts}.rs` | Xong 26/12/2026 |
-| S7.5d2 | Hồ sơ mở từ tên người gửi và thẻ nhắc tên, kết quả kết bạn, dòng "Đang tìm tin nhắn gốc trên máy…", trích dẫn trong bản nháp | Đang làm |
-| S7.5d3 | Cửa sổ "Đã lưu" và các việc còn lại của S7.5 trong danh sách bắt buộc | Chưa làm: làm sau S7.5d2 vì cùng đụng `views/workspace.rs` |
+| S7.5d2 | Hồ sơ mở từ tên người gửi và thẻ nhắc tên, kết quả kết bạn, dòng "Đang tìm tin nhắn gốc trên máy…", trích dẫn trong bản nháp. Quy tắc dùng chung ở `app_core/model/{profile_sheet,friendship}.rs` | Xong 26/12/2026 |
+| S7.5d3 | Cửa sổ "Đã lưu" và các việc còn lại của S7.5 trong danh sách bắt buộc | Chưa làm: phần kế tiếp |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -78,7 +78,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5b1: xem ảnh phóng to, lưu ảnh và tệp, mở thư mục, dòng "✓ Đã lưu" dưới tệp, báo đang tải, phát tin thoại.
 - [x] S7.5b2: phát video, bản đồ lớn và xem trước tài liệu trên GPUI.
 - [ ] S7.5d3: lăn nhanh qua nhiều mức trên bản đồ lớn thì các mức đã bỏ qua vẫn tải hết rồi mới tới mức đang xem (cả hai giao diện). Lý do: phải cho phần tải mảnh bản đồ trong worker biết dừng, và chỉ đo được khi có mạng thật.
-- [ ] S7.5d2: mở hồ sơ từ tên người gửi và thẻ nhắc tên; dòng "Đang tìm tin nhắn gốc trên máy…". Lý do: màn hình hồ sơ chưa chuyển sang.
+- [x] S7.5d2: mở hồ sơ từ tên người gửi và thẻ nhắc tên; dòng "Đang tìm tin nhắn gốc trên máy…".
 - [x] S7.5c: hẹn giờ gửi, nhắc hẹn từ tin nhắn; xoá hội thoại, rời nhóm.
 - [x] S7.5d1: mở hộp "Thêm thành viên" và mục "Xoá lịch sử trò chuyện" từ khung thông tin GPUI.
 - [ ] S7.5d3: cửa sổ "Đã lưu" (ghi chú, hạn, nhảy tới tin) trên GPUI; nút "Đã lưu" ở khung thông tin mới báo chưa có. Lý do: quy tắc của cửa sổ này còn nằm trong mã vẽ egui, phải tách ra trước, và ở egui trước S7.5d1 nó không mở được nên bị bỏ sót khi lập kế hoạch.
@@ -102,7 +102,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5b1: bấm ảnh, ảnh bìa trên trang Nhật ký GPUI mở trình xem ảnh.
 - [x] S7.5d1: mở Nhật ký một người từ khung thông tin và danh sách thành viên.
 - [x] S7.5c: quản lý thư mục và phân loại trên GPUI, gồm nút "Quản lý phân loại" ở danh sách và hộp Chia sẻ.
-- [ ] S7.5d2: hiện kết quả kết bạn và xác nhận đồng bộ ở cả hai giao diện; xem `docs/log_bug.md`. Lý do: phải xem từng chỗ gửi để không báo thừa hoặc báo hai lần; làm cùng màn hình hồ sơ và kết bạn.
+- [x] S7.5d2: hiện kết quả kết bạn và xác nhận đồng bộ ở cả hai giao diện; xem `docs/log_bug.md`.
 - [ ] S7.5d3: cửa sổ "Lịch sử sửa" trên GPUI kéo và đổi cỡ được như bản egui; hiện đứng yên ở góc trên bên trái. Lý do: khung cửa sổ nổi dùng chung trên GPUI chưa hỗ trợ kéo và đổi cỡ.
 - [ ] S7.5d3: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa; xem `docs/log_bug.md`.
 - [ ] S7.5d3: chuyển tin đã lưu nhầm nhóm về đúng nhóm khi máy chủ gửi lại tin kèm mã nhóm; xem `docs/log_bug.md`.
@@ -122,7 +122,7 @@ Ghi nhớ cho phiên sau:
 - S5.3: nội dung bong bóng lấy từ `Content::of` (`ui_core/message_text.rs`) và `ui_core/markdown.rs`; GPUI vẽ ở `views/message_row.rs`, `message_cards.rs`, `rich_text.rs`. Mã phần tử và `use_keyed_state` trong bong bóng phải nằm trong `window.with_id(("bubble", place))`, nếu không các hàng dùng chung trạng thái.
 - S5.4: ảnh và tệp vẽ ở `views/message_media.rs`. Còn thiếu: dòng "Trên Drive" (S9.4). Các nút đã vẽ mới báo chưa có.
 - S5.5: bình chọn và thẻ OA tải thêm qua `app_core/model/cards.rs`; GPUI vẽ ở `views/message_place.rs`, `message_oa.rs`, `components/poll_card.rs`. Nhảy tới tin gốc nằm ở `views/chat.rs` (`open_message`, `follow_jump`, `center_target`). Worker chỉ đăng nhập nay nhận thêm `LoadAroundMessage`, `FetchPoll`, `VotePoll`, `FetchMapPreview`, `FetchZInstantCard`.
-- S5.5 còn thiếu trên GPUI: in ảnh (S9), dòng trạng thái "Đang tìm tin nhắn gốc trên máy…" (S7.5d2). Nút đã vẽ mới báo chưa có.
+- S5.5 còn thiếu trên GPUI: in ảnh (S9). Nút đã vẽ mới báo chưa có.
 - S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
 - S5.7: quy tắc chọn và ghép chữ ở `ui_core/text_selection.rs` (theo đúng egui), phần vẽ và chuột ở `views/selected_text.rs`. Chữ mới trong bong bóng phải vẽ qua `MessageTexts` (`written`, `linked` trong liên kết, `passed` trong khối trích dẫn) thì mới chọn được. Tên người gửi, nút, cảm xúc và chữ trong ô phương án bình chọn không chọn được, như egui. Vùng chọn mất khi một đầu cuộn khỏi màn hình, như egui, và cả khi tin ở một đầu bị sửa hay thu hồi. Hai dòng nhắc ở đầu danh sách ("tin nhắn cũ nhất đã lưu", "chưa có tin nhắn") chưa chọn được, để nguyên vì không phải nội dung tin. `Press` nay bỏ qua cú nhấp đã kéo quá 6 điểm.
 - S5.8: thanh tìm và danh sách tin cũ ở `views/chat_search.rs`, phần đọc tin trên máy ở `in_chat_db_search.rs` (dùng chung). Như egui, thanh tìm vẫn mở khi sang hội thoại khác và đóng khi nhảy tới một tin. Chữ gợi ý dài hơn ô ở cửa sổ rất hẹp bị cắt ngang thay vì có dấu "…" (ô nhập của gpui-component).

@@ -132,10 +132,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: lúc nạp danh sách đã lưu, nếu phần khác của ứng dụng đang ghi vào cùng cơ sở dữ liệu thì việc nạp báo lỗi "đang bị khoá" ngay thay vì chờ.
   - Vị trí: `persist_snapshot_thread` trong `src/store.rs`. Test: `tests/snapshot_import_regressions.rs`.
   - Trạng thái: **đã sửa** 25/12/2026, egui và GPUI dùng chung.
-- [ ] **Bản nháp đang trả lời mất phần trích dẫn khi mở lại** (ghi 25/12/2026, S6.2)
+- [x] **Bản nháp đang trả lời mất phần trích dẫn khi mở lại** (ghi 25/12/2026, S6.2)
   - Hiện tượng: đang trả lời một tin cũ rồi sang hội thoại khác hoặc thoát; quay lại thì chữ còn nhưng không còn là trả lời, nếu tin được trích chưa nạp lên màn hình. Phát hiện khi đọc mã.
   - Vị trí: `show_reply` trong `src/app_core/model/composer.rs`.
-  - Trạng thái: **chưa sửa**. Phải đọc riêng tin được trích từ máy. Sửa ở S7 cùng phần đọc tin theo mã.
+  - Trạng thái: **đã sửa** 26/12/2026 (S7.5d2) ở cả hai giao diện. Tin được trích chưa nạp thì đọc riêng từ máy.
 - [ ] **Tệp đang chờ gửi và bản ghi âm đi theo sang hội thoại khác** (ghi 25/12/2026, S6.2)
   - Hiện tượng: chọn ảnh hoặc ghi âm ở hội thoại A, chưa gửi mà mở hội thoại B rồi bấm gửi thì chúng được gửi cho B. Phát hiện khi đọc mã.
   - Vị trí: `Composer::switch` trong `src/app_core/model/composer.rs`, egui và GPUI giống nhau.
@@ -312,10 +312,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: lưu ảnh ở tài khoản A rồi chuyển sang B thì chỗ lưu bị ghi vào dữ liệu tệp trên Drive của B; tin thoại của A tải xong vẫn tự phát khi đang ở B.
   - Vị trí: `src/app_core/model/downloads.rs`, `src/app_core/drive_files.rs`, `src/gui.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
-- [ ] **Kết bạn và xác nhận đồng bộ: một số kết quả không hiện ra** (ghi 26/12/2026, S7.5a)
+- [x] **Kết bạn và xác nhận đồng bộ: một số kết quả không hiện ra** (ghi 26/12/2026, S7.5a)
   - Hiện tượng: ví dụ "Không thể gửi lời mời kết bạn…" chỉ ghi vào dòng trạng thái không ai thấy.
   - Vị trí: các chỗ gửi `SendProgress` trong `src/app_core/worker.rs`.
-  - Trạng thái: **chưa sửa**, làm ở S7.5d cùng khung thông tin và hồ sơ.
+  - Trạng thái: **đã sửa** 26/12/2026 (S7.5d2). Kết quả hiện thành thông báo ở cả hai giao diện.
 - [x] **Lăn chuột trên bản đồ phóng quá nhanh** (ghi 26/12/2026, S7.5b2)
   - Hiện tượng: một nấc lăn có thể phóng hoặc thu nhiều mức, tuỳ số khung hình được vẽ.
   - Vị trí: trình xem bản đồ cũ trong `src/gui/modals.rs`; nay ở `src/ui_core/map_viewer.rs`.
@@ -493,3 +493,47 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: chọn thời gian lúc đó thì áp dụng cho hội thoại mới mở.
   - Vị trí: `show_opened_thread` trong `src/gui.rs`.
   - Trạng thái: **đã sửa** 26/12/2026. Chuyển hội thoại thì bảng đóng lại.
+- [x] **Báo "Đã gửi lời mời kết bạn" khi máy chủ chưa trả lời** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: câu báo hiện ngay lúc bấm, nên vẫn hiện cả khi gửi thất bại; có chỗ hiện mã số thay cho tên.
+  - Vị trí: các nút kết bạn trong `src/gui/workspace.rs`, `src/gui/modals.rs`; câu chữ nay ở `src/app_core/model/friendship.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Lúc bấm báo đang gửi, có kết quả mới báo xong hoặc lỗi.
+- [x] **Nhắn tin riêng từ thẻ hồ sơ làm mất hẹn giờ tự xoá** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: mở hội thoại riêng mới từ thẻ hồ sơ thì thời gian tự xoá đã đặt trước đó bị bỏ qua và tắt đi.
+  - Vị trí: thẻ hồ sơ trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Đọc thiết lập đã lưu rồi mới tạo hội thoại.
+- [x] **Thẻ nhắc tên trong chú thích ảnh mở nhầm người trùng tên** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: nhóm có hai người cùng tên thì bấm tên trong chú thích ảnh có thể mở hồ sơ của người kia.
+  - Vị trí: `src/gui/messages.rs`; phần chung ở `src/app_core/model/profile_sheet.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Thẻ hồ sơ còn mở trên hội thoại khác** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: chuyển hội thoại thì thẻ vẫn nằm đó và "Nhắc tên trong nhóm" chèn tên vào hội thoại mới.
+  - Vị trí: `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Bấm trích dẫn có thể không phản ứng nữa** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: yêu cầu tìm tin gốc không gửi được thì vẫn bị coi là đang chờ, nên bấm lại không có tác dụng.
+  - Vị trí: `src/history_jump.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Trạng thái đồng bộ từ điện thoại đứng yên** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: có trường hợp lỗi mà dòng trạng thái vẫn ghi đang đồng bộ.
+  - Vị trí: `src/app_core/worker.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **Lệnh xác nhận đồng bộ không có nơi nào gọi** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: lệnh `ConfirmSyncMsg` còn trong mã nhưng không nút nào dùng. Người dùng không thấy gì khác.
+  - Vị trí: `src/app_core/worker.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: lệnh này gửi dữ liệu lên máy chủ, cần biết trước đây dự định dùng cho nút nào rồi mới bỏ hay nối lại. Xem ở S11 khi dọn mã.
+- [ ] **Hộp "Thêm bạn" của bản egui đọc máy trên luồng vẽ** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: mở hội thoại mới từ kết quả tìm số điện thoại có thể khựng rất ngắn. Bản GPUI không bị.
+  - Vị trí: `src/gui/modals.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: chỉ đọc một dòng nên gần như không thấy được, và cả hộp sẽ bị xoá cùng bản egui ở S11.
+- [x] **Bấm tên bị trùng trong một tin có thể mở nhầm người** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: tin nhắc hai người cùng tên và không xác định được tên nào vừa bấm thì thẻ mở người đầu tiên, nên nhắn tin hoặc gọi nhầm.
+  - Vị trí: `src/app_core/model/profile_sheet.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Trường hợp đó thẻ ghi "Có nhiều người trùng tên" và không hiện nút nào.
+- [x] **Thẻ hồ sơ hiện lại sau khi mở khoá** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: đang mở thẻ mà khoá ứng dụng, mở khoá xong thẻ vẫn còn, kể cả trên hội thoại ẩn đã khoá lại.
+  - Vị trí: `lock_now` trong `src/gui.rs`, `lock_hidden_threads` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **Gửi ngay lúc vừa mở bản nháp trả lời thì tin có thể mất trích dẫn** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: bản nháp trả lời một tin chưa nạp, bấm Enter trước khi máy đọc xong tin gốc thì chữ được gửi như tin thường.
+  - Vị trí: `Composer::submit` trong `src/app_core/model/composer.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: thường chỉ là vài phần nghìn giây; chặn nút gửi trong lúc chờ có thể làm người dùng không gửi được khi máy đang bận ghi dữ liệu.

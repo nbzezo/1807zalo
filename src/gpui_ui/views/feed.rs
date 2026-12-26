@@ -218,13 +218,21 @@ impl Workspace {
         self.ask_feed(|feed, reader| feed.pick(uid, name, avatar, reader), cx);
     }
 
-    /// Open the page of the feed with the posts of one person.
-    pub(super) fn open_feed_profile(&mut self, uid: &str, cx: &mut Context<Self>) {
-        self.open_page(Page::Feed, cx);
-        if self.page() == Page::Feed {
-            self.feed.side_open = false;
-            self.ask_feed(|feed, reader| feed.show_profile(uid, reader), cx);
+    /// Show the page with the profile and the posts of `uid`. Returns `false` while the page is
+    /// switched off.
+    pub fn open_profile(&mut self, uid: &str, cx: &mut Context<Self>) -> bool {
+        if uid.is_empty() || !self.shows_feed(cx) {
+            return false;
         }
+        self.feed.side_open = false;
+        self.ask_feed(|feed, reader| feed.show_profile(uid, reader), cx);
+        self.open_page(Page::Feed, cx);
+        true
+    }
+
+    /// Friends the page knows.
+    pub(super) fn known_friends(&self) -> &[SocialUserProfile] {
+        &self.feed.feed.friends
     }
 
     /// Drop the posts and the requests under way, and leave the page.

@@ -90,6 +90,23 @@ pub fn photo_caption(msg: &ChatMessage) -> Option<&str> {
     msg.link_desc.as_deref().map(str::trim).filter(written).or(Some(text).filter(written))
 }
 
+/// The text of `msg` as its sender wrote it, in which its tags have their places: without the marks
+/// that are added when it is stored.
+pub fn written_text(msg: &ChatMessage) -> &str {
+    let text = strip_recall_prefix(&msg.text);
+    text.strip_prefix("[Hình ảnh]").map_or(text, str::trim_start)
+}
+
+/// The text of `msg` that its photo caption is part of, in which its tags have their places.
+pub fn caption_source<'a>(msg: &'a ChatMessage, caption: &'a str) -> &'a str {
+    let whole = written_text(msg);
+    if whole.contains(caption) {
+        whole
+    } else {
+        caption
+    }
+}
+
 /// On-screen size of a single photo whose source is `src` pixels: at most 420 pt wide (never
 /// past `max_width`) and 340 pt tall, never upscaled and always in the source's own shape.
 /// [`photo_frame_size`] gives small or very narrow photos a box that is easy to click.

@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 
 use crate::account_manager::AccountStamp;
+use crate::app_core::model::phone_lookup::vanish_with;
+use crate::chat::{ChatMessage, SidebarMember, VanishSetting};
 use crate::scheduler::ScheduledMessage;
 use crate::store::{MessageEditRecord, MessageStore, ReminderItem, SavedItem};
 use crate::thread_draft::LoadedDrafts;
@@ -46,6 +48,10 @@ pub enum StoreReadKind {
     /// Messages still scheduled for a conversation the user asked to delete, for the confirm
     /// dialog. Carries the dialog's other fields back.
     DeleteThreadConfirm { thread_id: String, thread_name: String, is_group: bool, last_msg_id: String },
+    /// When messages with `person` delete themselves, to open a conversation that is not listed.
+    NewChat { person: SidebarMember },
+    /// The message a draft answers, when it is not loaded.
+    ReplyMessage { thread_id: String, msg_id: String },
 }
 
 /// The rows read for one [`StoreReadKind`].
@@ -61,6 +67,8 @@ pub enum StoreRead {
     GroupNote { thread_id: String, note: String, keywords: Vec<String> },
     ThreadScripts { thread_id: String, ticket: u64, scripts: Vec<ThreadScript>, logs: Vec<ScriptLog> },
     DeleteThreadConfirm { thread_id: String, thread_name: String, is_group: bool, last_msg_id: String, scheduled: usize },
+    NewChat { person: SidebarMember, vanish: Option<VanishSetting> },
+    ReplyMessage { thread_id: String, msg_id: String, message: Option<Box<ChatMessage>> },
 }
 
 /// Run `kind` against `store` for `account`.
@@ -101,6 +109,14 @@ pub fn run(kind: StoreReadKind, store: &MessageStore, account: &str) -> Result<S
         StoreReadKind::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id } => {
             let scheduled = crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)?;
             StoreRead::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id, scheduled }
+        }
+        StoreReadKind::NewChat { person } => {
+            let vanish = vanish_with(store, &person.id);
+            StoreRead::NewChat { person, vanish }
+        }
+        StoreReadKind::ReplyMessage { thread_id, msg_id } => {
+            let message = crate::history_jump::stored_message(store, &thread_id, &msg_id)?.map(Box::new);
+            StoreRead::ReplyMessage { thread_id, msg_id, message }
         }
         StoreReadKind::LabelUsage => {
             StoreRead::LabelUsage(crate::labels::Labels::new(&store.conn, account)?.usage()?)

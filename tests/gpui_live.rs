@@ -17,6 +17,7 @@ use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::feed_lifecycle::FeedPermit;
 use zalo_rust::app_core::model::hidden_pin::PinTask;
 use zalo_rust::app_core::model::lock::LockModel;
+use zalo_rust::app_core::model::profile_sheet::{ProfileSheet, SheetAction};
 use zalo_rust::app_core::model::removal::{DeleteQuestion, LeaveQuestion};
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::model::videos::VideoState;
@@ -36,6 +37,7 @@ use zalo_rust::gpui_ui::views::invite_dialog::InviteDialog;
 use zalo_rust::gpui_ui::views::login::LoginEvent;
 use zalo_rust::gpui_ui::views::message_ops::MessageAsk;
 use zalo_rust::gpui_ui::views::message_windows::{HistoryWindow, ReactorWindow};
+use zalo_rust::gpui_ui::views::profile_sheet::ProfileWindow;
 use zalo_rust::gpui_ui::views::reminder_windows::ReminderWindow;
 use zalo_rust::gpui_ui::views::schedule_window::ScheduleWindow;
 use zalo_rust::gpui_ui::views::settings::SettingsEvent;
@@ -43,13 +45,15 @@ use zalo_rust::gpui_ui::views::share_dialog::ShareDialog;
 use zalo_rust::gpui_ui::views::thread_removal::{RemovalWindow, ThreadAsk};
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::group_invite::InviteOutcome;
+use zalo_rust::history_jump::{JumpOutcome, MISSING_MESSAGE};
 use zalo_rust::location::LocationData;
 use zalo_rust::login::unix_now;
 use zalo_rust::message_edit::EditFailStage;
 use zalo_rust::message_model::MessageKind;
 use zalo_rust::scheduler::{list_pending_scheduled, schedule_message, ScheduledMessage};
 use zalo_rust::socket::LinkStatus;
-use zalo_rust::store::{db_path_for_account, MessageStore, ReminderItem};
+use zalo_rust::store::{db_path_for_account, DraftEntry, MessageStore, ReminderItem, StoredMessage};
+use zalo_rust::thread_draft::LoadedDrafts;
 use zalo_rust::ui_core::document_viewer::{Document, DocumentView};
 use zalo_rust::ui_core::map_viewer::is_large;
 use zalo_rust::ui_core::navigation::Page;
@@ -224,7 +228,7 @@ fn a_window_in_the_background_reports_when_the_user_is_back(cx: &mut TestAppCont
 #[gpui::test]
 fn someone_who_is_no_friend_can_be_added_above_the_messages(cx: &mut TestAppContext) {
     let mut commands = worker();
-    let (events, cx) = open(AppSettings::default(), cx);
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
     // Too narrow for one line, so that the button stands below the text.
     let checks = |command| match command {
         WorkerCmd::CheckFriendStatus { user_id, .. } => Some(user_id),
@@ -246,6 +250,7 @@ fn someone_who_is_no_friend_can_be_added_above_the_messages(cx: &mut TestAppCont
     take_events(cx);
     let added = click_until(&mut commands, cx, (600.0, 90.0, 200.0), adds);
     assert_eq!(added, Some(("101".to_owned(), "An".to_owned())));
+    assert_eq!(toasts(&shell, cx), ["Đang gửi lời mời kết bạn tới An…"], "the server has not answered yet");
     assert!(events.send(told(FriendshipStatus::Friend)).is_ok());
     take_events(cx);
     assert_eq!(click_until(&mut commands, cx, (960.0, 105.0, 160.0), adds), None, "the strip is gone");
@@ -2830,4 +2835,226 @@ fn a_message_starts_the_scripts_of_its_conversation(cx: &mut TestAppContext) {
     let told = toasts(&shell, cx);
     assert!(told.iter().any(|text| text == "đã trả lời") && !told.iter().any(|text| text == "sai chỗ"), "{told:?}");
     start_empty(&["101", "700"]);
+}
+
+/// The sheet of a person, while it is open.
+fn sheet(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<Entity<ProfileWindow>> {
+    shell.read_with(cx, |shell, _| shell.about_message::<ProfileWindow>())
+}
+
+/// Click over the messages at the left and collect whose sheets open.
+fn people_clicked(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut y = 150.0;
+    while y < 260.0 {
+        let mut x = 640.0;
+        while x < 770.0 {
+            cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+            cx.run_until_parked();
+            if let Some(open) = sheet(shell, cx) {
+                let uid = open.read_with(cx, |open, _| open.sheet().uid.clone());
+                if !found.contains(&uid) {
+                    found.push(uid);
+                }
+                press(cx, "escape");
+                assert!(sheet(shell, cx).is_none());
+            }
+            x += 14.0;
+        }
+        y += 8.0;
+    }
+    found
+}
+
+/// Show a group in which Bình tags two members of the same name.
+fn open_tagging_group(events: &GuiTx, view: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let raw = serde_json::json!({
+        "uidFrom": "302",
+        "mentions": [{ "uid": "303", "pos": 0, "len": 3 }, { "uid": "304", "pos": 7, "len": 3 }],
+    });
+    let mut message = ChatMessage { sender: "Bình".into(), text: "@An và @An".into(), ..incoming("3001") };
+    message.wire_ref = zalo_rust::message_model::WireMessageRef::from_raw(&raw);
+    let group =
+        Thread { id: "300".into(), name: "Nhóm".into(), is_group: true, messages: vec![message], ..Thread::default() };
+    let live = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads: vec![group] };
+    assert!(events.send(live).is_ok());
+    take_events(cx);
+    view.update(cx, |view, cx| view.open_by_id("300", cx));
+    take_events(cx);
+}
+
+#[gpui::test]
+fn names_in_the_messages_open_the_sheet_of_the_right_person(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    open_tagging_group(&events, &view, cx);
+    let mut found = people_clicked(&shell, cx);
+    found.sort();
+    assert_eq!(found, ["302", "303", "304"], "the sender and each of the two members called An");
+}
+
+fn person(uid: &str, name: &str, thread_id: &str, in_group: bool) -> MessageAsk {
+    MessageAsk::Person(Box::new(ProfileSheet {
+        uid: uid.into(),
+        name: name.into(),
+        avatar: None,
+        role_label: "Thành viên nhóm",
+        badge: None,
+        thread_id: thread_id.into(),
+        in_group,
+    }))
+}
+
+#[gpui::test]
+fn the_sheet_of_a_person_does_what_it_offers(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    open_tagging_group(&events, &view, cx);
+    let ask = |uid: &str, cx: &mut VisualTestContext| {
+        let ask = person(uid, "Hoà", "300", true);
+        view.update(cx, |_, cx| cx.emit(WorkspaceEvent::AskMessage(ask)));
+        cx.run_until_parked();
+        sheet(&shell, cx).expect("open")
+    };
+    let act = |action, cx: &mut VisualTestContext| {
+        let open = ask("777", cx);
+        open.update(cx, |open, cx| open.act(action, cx));
+        take_events(cx);
+        assert!(sheet(&shell, cx).is_none());
+    };
+    let own = ask(UIN, cx);
+    assert_eq!(own.read_with(cx, |own, cx| own.actions(cx)), [SheetAction::Profile, SheetAction::Tag]);
+    // Beside the card.
+    cx.simulate_click(point(px(100.0), px(400.0)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(sheet(&shell, cx).is_none());
+
+    act(SheetAction::Tag, cx);
+    assert_eq!(view.read_with(cx, |view, _| view.compose_text().to_owned()).trim(), "@Hoà");
+    cx.simulate_input("chào");
+    assert!(view.read_with(cx, |view, _| view.compose_text().ends_with("chào")), "the box has the keys");
+    act(SheetAction::Call, cx);
+    assert_eq!(toasts(&shell, cx).len(), 1, "calls come later");
+    feed_permits(&mut commands);
+    act(SheetAction::Profile, cx);
+    assert!(view.read_with(cx, |view, _| view.page() == Page::Feed));
+    let (posts, profiles) = feed_permits(&mut commands);
+    assert_eq!((posts.len(), profiles), (1, vec!["777".to_owned()]), "each is asked for once");
+
+    act(SheetAction::Chat, cx);
+    let open = |cx: &VisualTestContext| view.read_with(cx, |view, _| (view.page(), view.selected().map(str::to_owned)));
+    assert_eq!(open(cx), (Page::Messages, Some("Hoà".to_owned())));
+    assert!(saved(&mut commands).contains(&"777".to_owned()));
+    assert_eq!(toasts(&shell, cx).last().map(String::as_str), Some("Đã mở cuộc trò chuyện với Hoà"));
+}
+
+#[gpui::test]
+fn the_sheet_goes_with_its_conversation_and_the_feed_can_be_off(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let off: AppSettings =
+        serde_json::from_value(serde_json::json!({ "feed_enabled_by_uin": { UIN: false } })).unwrap();
+    let (shell, events, cx) = open_shell(off, cx);
+    let view = workspace(&shell, cx);
+    open_tagging_group(&events, &view, cx);
+    view.update(cx, |_, cx| cx.emit(WorkspaceEvent::AskMessage(person("777", "Hoà", "300", true))));
+    cx.run_until_parked();
+    let open = sheet(&shell, cx).expect("open");
+    assert!(!open.read_with(cx, |open, cx| open.actions(cx)).contains(&SheetAction::Profile));
+    assert!(!view.update(cx, |view, cx| view.open_profile("777", cx)));
+    assert!(feed_permits(&mut commands).0.is_empty());
+    view.update(cx, |view, cx| view.open_by_id("101", cx));
+    take_events(cx);
+    assert!(sheet(&shell, cx).is_none(), "its conversation is no longer open");
+}
+
+#[gpui::test]
+fn a_draft_shows_the_message_it_answers_although_it_is_not_loaded(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let mut store = MessageStore::open(&db_path_for_account(UIN)).unwrap();
+    let old = StoredMessage {
+        msg_id: "9001".into(),
+        thread_id: "101".into(),
+        sender_id: "101".into(),
+        sender_name: "An".into(),
+        text: "Tin cũ".into(),
+        msg_type: "webchat".into(),
+        ts: 5_000,
+        is_outgoing: false,
+        raw_json: String::new(),
+    };
+    store.upsert_message(&old).unwrap();
+    let (_shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let draft =
+        DraftEntry { text: "Trả lời".into(), reply_ref: "9001".into(), updated_at: 1, thread_id: "101".into() };
+    let list = StoredList {
+        account: Account { uin: UIN.into(), name: "Người dùng thử".into(), ..Account::default() },
+        epoch: account_epoch(),
+        threads: vec![an(vec![incoming("1001")])],
+        labels: Some(Default::default()),
+        drafts: LoadedDrafts { draft_threads: vec!["101".into()], drafts: vec![draft] },
+        ..Default::default()
+    };
+    assert!(events.send(GuiEvent::StoredListLoaded(Box::new(list))).is_ok());
+    take_events(cx);
+    cx.simulate_click(point(px(BOX.0), px(BOX.1)), Modifiers::none());
+    press(cx, "enter");
+    assert_eq!(texts(&mut commands), ["Trả lời > 9001"]);
+}
+
+#[gpui::test]
+fn a_long_search_for_a_quoted_message_is_told(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let numbered = |id: usize| ChatMessage { ts: id as i64 * 60_000, ..incoming(&id.to_string()) };
+    let answer = ChatMessage {
+        reply_to_id: Some("9100".into()),
+        reply_to_sender: Some("An".into()),
+        reply_to_text: Some("Tin cũ".into()),
+        ..incoming("9999")
+    };
+    let threads = vec![an((9200..9260).map(numbered).chain([answer]).collect())];
+    let live = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads };
+    assert!(events.send(live).is_ok());
+    take_events(cx);
+    let look = |command| match command {
+        WorkerCmd::LoadAroundMessage { request, .. } => Some(request),
+        _ => None,
+    };
+    let place = (665.0, 90.0, 600.0);
+    let request = click_until(&mut commands, cx, place, look).expect("the quote is there");
+    let says = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.says_it_looks());
+    assert!(!says(cx), "a quick answer shows nothing");
+    cx.executor().advance_clock(std::time::Duration::from_millis(350));
+    cx.run_until_parked();
+    assert!(says(cx));
+    assert!(events.send(GuiEvent::AroundMessageLoaded { request, outcome: JumpOutcome::Missing }).is_ok());
+    take_events(cx);
+    assert!(!says(cx));
+    assert_eq!(toasts(&shell, cx).last().map(String::as_str), Some(MISSING_MESSAGE));
+
+    let request = click_until(&mut commands, cx, place, look).expect("it can be tried again");
+    let found = || {
+        let thread = Box::new(an((9090..9120).map(numbered).collect()));
+        JumpOutcome::Loaded { thread, rows: 30 }
+    };
+    let reading = |cx: &mut VisualTestContext| cx.update(|window, cx| view.read(cx).reading_place(window));
+    let (_, before, _) = reading(cx);
+    let mut old = request.clone();
+    old.epoch = old.epoch.wrapping_add(1);
+    assert!(events.send(GuiEvent::AroundMessageLoaded { request: old, outcome: found() }).is_ok());
+    take_events(cx);
+    assert_eq!(reading(cx).1, before, "an answer for another turn changes nothing");
+    assert!(events.send(GuiEvent::AroundMessageLoaded { request, outcome: found() }).is_ok());
+    take_events(cx);
+    for _ in 0..40 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(16));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    let (below, rows, _) = reading(cx);
+    assert!(rows == before + 30 && below > 1000.0, "{below} points, {rows} rows");
+    assert!(!says(cx));
 }

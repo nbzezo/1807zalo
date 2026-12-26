@@ -1,4 +1,5 @@
 use super::corner_popup::{self, CardAction};
+use crate::app_core::model::friendship;
 use crate::app_core::model::planned;
 use crate::ui_core::schedule;
 use super::*;
@@ -8,6 +9,9 @@ use crate::app_core::model::hidden_pin::{self, PinTask};
 use crate::app_core::model::imports;
 use crate::app_core::model::message_actions::{ShareKind, SharePreview, ShareTab};
 use crate::app_core::model::phone_lookup;
+use crate::app_core::model::profile_sheet::{
+    card_width, chat_opened, chat_place, new_chat, LeaderBadge, SheetAction, CALLING, CANCEL,
+};
 use crate::app_core::model::phone_sync::{self, PhoneSync, SyncTone};
 use crate::ui_core::document_viewer::{self, found_label, page_label, pages_tab, ArchiveRow, Body, LineKind, ZOOM_STEP};
 use crate::ui_core::feed as feed_layout;
@@ -2464,7 +2468,7 @@ impl ZaloGuiApp {
         }
 
         if let Some(prof) = open_chat_user {
-            let told = format!("Đã mở cuộc trò chuyện với {}", prof.display_name);
+            let told = chat_opened(&prof.display_name);
             self.page = Page::Messages;
             let old_tid = self.selected_thread_id();
             if self.acct.thread_data.threads.iter().any(|t| t.id == prof.user_id) {
@@ -2491,7 +2495,7 @@ impl ZaloGuiApp {
                     user_name: uname.clone(),
                 });
             }
-            self.show_toast(format!("Đang gửi lời mời kết bạn tới {uname}…"));
+            self.show_toast(friendship::asking(&uname));
         }
 
         if !open {
@@ -6416,6 +6420,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         dialogs.share = None;
         dialogs.reactions_dialog = None;
         dialogs.edit_history_open = None;
+        dialogs.mention_profile_sheet = None;
         dialogs.image_viewer = None;
         dialogs.image_print_modal = None;
         dialogs.doc_viewer = None;
@@ -10870,6 +10875,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         };
 
 
+        if !sheet.belongs_to(Some(&self.selected_thread_id())) {
+            self.acct.dialogs.mention_profile_sheet = None;
+            return;
+        }
         let screen = ctx.content_rect();
         let scrim = egui::Area::new(Id::unique("mention_profile_sheet_backdrop"))
             .order(egui::Order::Foreground)
@@ -10887,15 +10896,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             });
 
         let mut close_sheet = false;
-        let mut action_view_profile = false;
-        let mut action_open_dm = false;
-        let mut action_call_free = false;
-        let mut action_insert_mention = false;
-        let card_w = 312.0_f32.min((screen.width() - 32.0).max(240.0));
-        let is_self_account = !sheet.uid.is_empty() && sheet.uid == self.user_uin;
-        let can_view_profile = self.feed_enabled() && !sheet.uid.is_empty();
-        let can_dm_or_call = !sheet.uid.is_empty() && !is_self_account;
-        let can_tag = sheet.is_group_context && !sheet.name.is_empty() && !sheet.uid.is_empty();
+        let mut picked = None;
+        let card_w = card_width(screen.width());
+        let actions = sheet.actions(&self.user_uin, self.feed_enabled());
 
         let sheet_shadow = egui::epaint::Shadow {
             offset: [0, 12],
@@ -10933,12 +10936,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 &self.sticker_textures,
                                 &mut self.loading_stickers,
                             );
-                            if matches!(sheet.role_kind.as_str(), "creator" | "admin") {
+                            if let Some(badge) = sheet.badge {
                                 let badge_c = av_rect.center() + Vec2::new(19.0, 19.0);
-                                let badge_col = if sheet.role_kind == "creator" {
-                                    pal.warning
-                                } else {
-                                    pal.text_muted
+                                let badge_col = match badge {
+                                    LeaderBadge::Creator => pal.warning,
+                                    LeaderBadge::Deputy => pal.text_muted,
                                 };
                                 ui.painter().circle_filled(badge_c, 10.0, pal.bg_elevated);
                                 ui.painter().circle_filled(badge_c, 8.5, pal.border);
@@ -10953,14 +10955,14 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             );
                             ui.add_space(3.0);
                             ui.label(
-                                RichText::new(&sheet.role_label)
+                                RichText::new(sheet.role_label)
                                     .role(TextRole::Label)
                                     .color(pal.text_secondary),
                             );
                             ui.add_space(16.0);
                         });
 
-                        let mut draw_row = |label: &str| -> bool {
+                        let mut draw_row = |label: &str, is_last: bool| -> bool {
                             let (r, resp) =
                                 ui.allocate_exact_size(Vec2::new(card_w, 44.0), Sense::click());
                             ui.painter().line_segment(
@@ -10968,7 +10970,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 Stroke::new(1.0_f32, pal.border),
                             );
                             if resp.hovered() {
-                                ui.painter().rect_filled(r, CornerRadius::ZERO, pal.bg_hover);
+                                let low = if is_last { 16 } else { 0 };
+                                let corners = CornerRadius { sw: low, se: low, ..CornerRadius::ZERO };
+                                ui.painter().rect_filled(r, corners, pal.bg_hover);
                             }
                             ui.painter().text(
                                 r.center(),
@@ -10980,17 +10984,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
                         };
 
-                        if can_view_profile && draw_row("Xem trang cá nhân") {
-                            action_view_profile = true;
-                        }
-                        if can_dm_or_call && draw_row("Nhắn tin riêng") {
-                            action_open_dm = true;
-                        }
-                        if can_dm_or_call && draw_row("Gọi Zalo miễn phí") {
-                            action_call_free = true;
-                        }
-                        if can_tag && draw_row("Nhắc tên trong nhóm") {
-                            action_insert_mention = true;
+                        let last = actions.last().copied();
+                        for action in actions {
+                            if draw_row(action.label(), last == Some(action)) {
+                                picked = Some(action);
+                            }
                         }
                     });
 
@@ -11012,7 +11010,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         ui.painter().text(
                             r.center(),
                             egui::Align2::CENTER_CENTER,
-                            "Hủy",
+                            CANCEL,
                             role_font(TextRole::Title),
                             pal.primary,
                         );
@@ -11023,54 +11021,52 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             });
         keep_card_above_scrim(ctx, &scrim.response, &card.response);
 
-        if action_view_profile && self.open_feed_profile(&sheet.uid) {
-            close_sheet = true;
-        } else if action_open_dm {
-            let uid = sheet.uid.clone();
-            let old_tid = self.selected_thread_id();
-            if let Some(idx) = self.acct.thread_data.threads.iter().position(|t| t.id == uid && !t.is_group) {
-                self.switch_thread_with_draft(idx);
-            } else {
-                self.acct.thread_data.threads.insert(
-                    0,
-                    Thread {
-                        presentation: Default::default(),
-                        unread: Default::default(),
-                        id: uid.clone(),
-                        name: sheet.name.clone(),
-                        preview: "Bắt đầu cuộc trò chuyện".to_string(),
-                        time: crate::ui::clock(),
-                        avatar: sheet.avatar.clone(),
-                        is_group: false,
-                        messages: Vec::new(),
-                        vanish: None,
-                    },
-                );
-                self.switch_to_thread_id(&old_tid, &uid);
-                self.persist_threads_async();
+        match picked {
+            Some(SheetAction::Profile) => close_sheet |= self.open_feed_profile(&sheet.uid),
+            Some(SheetAction::Chat) => self.chat_with(sheet.person()),
+            Some(SheetAction::Call) => {
+                self.start_outgoing_call(sheet.uid.clone(), sheet.name.clone(), false, false, CALLING.into());
             }
-            self.show_toast(format!("Đã mở cuộc trò chuyện với {}", sheet.name));
-            close_sheet = true;
-        } else if action_call_free {
-            self.start_outgoing_call(
-                sheet.uid.clone(),
-                sheet.name.clone(),
-                false,
-                false,
-                "Đang kết nối cuộc gọi thoại…".into(),
-            );
-            close_sheet = true;
-        } else if action_insert_mention {
-            let composer = &mut self.acct.composer;
-            composer.confirmed_mentions.tag_member(&mut composer.input_message, &sheet.name, &sheet.uid);
-            self.composer_focus_pending = true;
-            close_sheet = true;
+            Some(SheetAction::Tag) => {
+                let composer = &mut self.acct.composer;
+                composer.confirmed_mentions.tag_member(&mut composer.input_message, &sheet.name, &sheet.uid);
+                self.composer_focus_pending = true;
+            }
+            None => {}
         }
+        close_sheet |= picked.is_some_and(|action| action != SheetAction::Profile);
 
         if close_sheet {
             self.acct.dialogs.mention_profile_sheet = None;
             ctx.request_repaint();
         }
+    }
+
+    /// Open the conversation with `person` alone. A new one is made once the store says when its
+    /// messages delete themselves.
+    pub(super) fn chat_with(&mut self, person: crate::chat::SidebarMember) {
+        if let Some(place) = chat_place(&self.acct.thread_data.threads, &person.id) {
+            self.switch_thread_with_draft(place);
+            self.show_toast(chat_opened(&person.name));
+        } else {
+            self.request_store_read(crate::store_reads::StoreReadKind::NewChat { person });
+        }
+    }
+
+    /// The store answered [`Self::chat_with`].
+    pub(super) fn open_new_chat(&mut self, person: &crate::chat::SidebarMember, vanish: Option<crate::chat::VanishSetting>) {
+        let old_tid = self.selected_thread_id();
+        self.leave_page(Page::Cloud);
+        if chat_place(&self.acct.thread_data.threads, &person.id).is_none() {
+            let opened = new_chat(person, vanish);
+            arrivals::watch_new_conversation(&self.stamp(), &opened);
+            self.acct.thread_data.threads.insert(0, opened);
+            self.switch_to_thread_id(&old_tid, &person.id);
+            self.persist_threads_async();
+        } else {
+            self.switch_to_thread_id(&old_tid, &person.id);
+        }
+        self.show_toast(chat_opened(&person.name));
     }
 
     pub(super) fn render_image_viewer_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {

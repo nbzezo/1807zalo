@@ -46,7 +46,7 @@ pub(crate) struct AccountProfileState {
 pub(crate) struct OpenDialogsState {
     /// The message being shared.
     pub(super) share: Option<crate::app_core::model::message_actions::Share>,
-    pub(super) mention_profile_sheet: Option<MentionProfileSheet>,
+    pub(super) mention_profile_sheet: Option<crate::app_core::model::profile_sheet::ProfileSheet>,
     /// (thread id, message id) whose reaction list is open.
     pub(super) reactions_dialog: Option<(String, String)>,
     /// Selected reaction type tab in that dialog (None = all).
