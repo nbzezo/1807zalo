@@ -388,8 +388,19 @@ impl Workspace {
         change.queue(&self.account.uin, &mut self.compose.changes);
     }
 
+    /// Nothing is sent while another account is being opened, and the user is told so.
+    pub(super) fn is_switching(&self, cx: &mut Context<Self>) -> bool {
+        if self.switching {
+            cx.emit(WorkspaceEvent::Told("Đang chuyển tài khoản…".to_owned()));
+        }
+        self.switching
+    }
+
     /// Send what is in the box.
     pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.is_switching(cx) {
+            return;
+        }
         self.take_marked(cx);
         let Some((id, is_group)) = self.open_chat() else { return };
         let submitted = self.compose.model.submit(&self.account.uin, &self.data, &id);
@@ -448,6 +459,9 @@ impl Workspace {
     }
 
     pub(super) fn send_again(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        if self.is_switching(cx) {
+            return;
+        }
         let Some((id, _)) = self.open_chat() else { return };
         match self.data.take_for_resend(&id, message_id) {
             Ok(Some((message, failed))) => {
@@ -610,6 +624,9 @@ impl Workspace {
         if !at_once {
             return self.prepare_files(paths);
         }
+        if self.is_switching(cx) {
+            return;
+        }
         let (origin, original_hd) = (self.stamp(), self.compose.original_hd);
         let (caption, mentions) = (String::new(), Vec::new());
         send(WorkerCmd::SendAttachments { origin, to_id, is_group, paths, caption, mentions, original_hd });
@@ -689,6 +706,9 @@ impl Workspace {
     }
 
     pub(super) fn send_voice(&mut self, cx: &mut Context<Self>) {
+        if self.is_switching(cx) {
+            return;
+        }
         self.compose.voice_steps = None;
         let Some((to_id, is_group)) = self.open_chat() else { return };
         let Some(recorder) = self.compose.model.voice_recorder.take() else { return };

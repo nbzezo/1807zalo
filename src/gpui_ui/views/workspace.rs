@@ -16,6 +16,7 @@ use gpui_component::VirtualListScrollHandle;
 use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, DeleteMarks, Turn};
+use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
@@ -23,6 +24,7 @@ use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, S
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::model::translations::Translations;
 use crate::app_core::settings::AppSettings;
+use crate::app_core::worker::WorkerCmd;
 use crate::chat::{
     cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState, SplitPriorityOptimisticState,
     Thread,
@@ -44,12 +46,13 @@ use crate::ui_core::thread_row::window_title;
 use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_breakpoints, WorkspaceBreakpoints};
 use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
 
-use super::chat::Chat;
+use super::chat::{send, Chat};
 use super::chat_search::ChatSearch;
 use super::composer::ComposeBox;
 use super::inbox::ListContent;
-use super::incoming::{Alert, Seat};
+use super::incoming::{Alert, Changed, Seat};
 use super::stickers::StickerBox;
+use super::sync_work::SyncWork;
 
 /// Time the navigation takes to open at normal animation speed.
 const NAV_SLIDE_SECS: f32 = 0.16;
@@ -139,6 +142,10 @@ pub struct Workspace {
     /// Whether the list is split into "Ưu tiên" and "Khác", as the server knows it.
     pub(super) split_priority: SplitPriorityOptimisticState,
     /// Messages deleted here, which must not come back with a later batch.
+    /// Another account is being opened.
+    pub(super) switching: bool,
+    /// Reading messages over from elsewhere.
+    pub(super) sync: SyncWork,
     pub(super) delete_marks: DeleteMarks,
     /// What of the conversations was already written.
     pub(super) ledger: PersistLedger,
@@ -237,6 +244,8 @@ impl Workspace {
             friend_ids: HashSet::new(),
             archived: ArchivedMembershipState::default(),
             split_priority: SplitPriorityOptimisticState::default(),
+            sync: SyncWork::default(),
+            switching: false,
             delete_marks: DeleteMarks::default(),
             ledger: PersistLedger::default(),
             turn: account_epoch(),
@@ -511,6 +520,21 @@ impl Workspace {
         if threads.get(self.data.selected_thread_index).is_some_and(hidden) {
             if let Some(next) = threads.iter().position(|thread| !hidden(thread)) {
                 self.switch_chat(next, cx);
+            }
+        }
+        self.refresh(cx);
+    }
+
+    /// The PIN of the hidden conversations was set, changed or taken away.
+    pub fn pin_changed(&mut self, task: PinTask, cx: &mut Context<Self>) {
+        self.unlocked.clear();
+        self.pin_checked = Default::default();
+        self.list.pin_entered = false;
+        if task == PinTask::Forget {
+            let shown = self.change_settings(cx, |settings, threads| show_all(settings, threads));
+            self.save(Changed::All);
+            for (thread_id, is_group) in shown.into_iter().filter(|_| !self.stored_only) {
+                send(WorkerCmd::HideThread { origin: self.stamp(), thread_id, is_group, hide: false });
             }
         }
         self.refresh(cx);

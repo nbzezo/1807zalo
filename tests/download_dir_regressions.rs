@@ -5,11 +5,15 @@ use tempfile::tempdir;
 use zalo_rust::account_manager::os_downloads_dir;
 use zalo_rust::chat::resolve_attachment_file_name;
 use zalo_rust::storage_manager::{
-    cache_dir_for, copy_file_to_user_download_dir, create_unique_file_atomic,
+    cache_dir_for, clear_old_storage, copy_file_to_user_download_dir, create_unique_file_atomic,
     ensure_media_category_dir, ensure_user_download_dir, ensure_writable_download_dir,
+    relocate_storage_root, storage_root,
     resolve_user_download_dir_path, sanitize_media_file_name, set_storage_root,
     windows_explorer_select_arg, MediaCategory,
 };
+
+/// The storage root belongs to the whole process.
+static STORAGE_ROOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct StorageRootReset;
 
@@ -190,6 +194,7 @@ fn fails_without_creating_dest_when_cached_copy_target_is_file() {
 
 #[test]
 fn keeps_internal_storage_cache_separate_when_user_download_dir_changes() {
+    let _root = STORAGE_ROOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let storage_tmp = tempdir().unwrap();
     let dl_tmp = tempdir().unwrap();
     let _reset = StorageRootReset;
@@ -235,4 +240,37 @@ fn formats_explorer_select_arg_when_path_has_spaces_slashes_or_verbatim_prefix()
 fn rejects_explorer_select_arg_when_path_empty_or_contains_quote() {
     assert_eq!(windows_explorer_select_arg("   "), None);
     assert_eq!(windows_explorer_select_arg(r#"D:\bad"path\a.txt"#), None);
+}
+
+#[test]
+fn moving_the_storage_keeps_what_was_saved_meanwhile() {
+    let _root = STORAGE_ROOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (old, new) = (tempdir().unwrap(), tempdir().unwrap());
+    let _reset = StorageRootReset;
+    set_storage_root(&old.path().display().to_string());
+    let photos = ensure_media_category_dir("100001", MediaCategory::Photos);
+    let (moved, written) = (photos.join("a.jpg"), photos.join("b.jpg"));
+    std::fs::write(&moved, b"a").unwrap();
+    std::fs::write(&written, b"b").unwrap();
+
+    relocate_storage_root(new.path()).unwrap();
+    assert_eq!(storage_root(), new.path());
+    assert!(moved.exists(), "kept until the settings name the new folder");
+    std::fs::write(&written, b"written to the end").unwrap();
+    let late = photos.join("late.jpg");
+    std::fs::write(&late, b"late").unwrap();
+
+    clear_old_storage();
+    for _ in 0..500 {
+        if !moved.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!moved.exists());
+    let copy = new.path().join("media").join("100001").join("photos").join("a.jpg");
+    assert_eq!(std::fs::read(copy).unwrap(), b"a");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(std::fs::read(&written).unwrap(), b"written to the end");
+    assert_eq!(std::fs::read(&late).unwrap(), b"late");
 }

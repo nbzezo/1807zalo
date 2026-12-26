@@ -270,7 +270,7 @@ fn raw_control_poll_does_not_dispatch_file_done() {
 #[test]
 fn message_poll_and_refresh_drop_results_of_a_superseded_generation() {
     let w = worker();
-    let poll = between(&w, "WorkerCmd::PollMessages {\n            account_uin,", "WorkerCmd::SyncHistory { threads } => {");
+    let poll = between(&w, "WorkerCmd::PollMessages {\n            account_uin,", "WorkerCmd::SyncHistory { origin, threads } => {");
     assert!(poll.find("let (gen_id, gen) = POLL_STATE.current_with_id();").expect("gen") < poll.find("let s = {").expect("capture"));
     let capture = between(poll, "let s = {", "};");
     assert!(capture.contains("session_clone.lock().await") && capture.contains("if !POLL_STATE.is_current(&gen) {"), "the generation is still current where the session is cloned");

@@ -749,6 +749,7 @@ pub enum WorkerCmd {
     },
     /// Page group / Cloud history back from the server into SQLite: (id, name, is_group).
     SyncHistory {
+        origin: crate::account_manager::AccountStamp,
         threads: Vec<(String, String, bool)>,
     },
     /// Report sends of `origin` that were in flight when the app last stopped (E5): those
@@ -6532,23 +6533,17 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
             });
         }
-        WorkerCmd::SyncHistory { threads } => {
+        WorkerCmd::SyncHistory { origin, threads } => {
             use std::sync::atomic::Ordering;
             if crate::history_sync::RUNNING.swap(true, Ordering::SeqCst) {
                 return;
             }
             crate::history_sync::CANCEL.store(false, Ordering::Relaxed);
-            let sync_epoch = crate::account_manager::account_epoch();
             let session_clone = session.clone();
             let gui_tx_clone = gui_tx.clone();
             tokio::spawn(async move {
                 let s = session_clone.lock().await.clone();
-                let uin = s
-                    .login
-                    .as_ref()
-                    .map(|l| l.uin.as_str())
-                    .unwrap_or_default()
-                    .to_string();
+                let crate::account_manager::AccountStamp { uin, epoch: sync_epoch } = origin;
                 if !session_matches_activation(&s, &uin, sync_epoch) {
                     crate::history_sync::RUNNING.store(false, Ordering::SeqCst);
                     return;

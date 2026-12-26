@@ -26,20 +26,29 @@ use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::Seat;
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
+use super::views::logout;
+use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::workspace::{Workspace, WorkspaceEvent};
 use super::{fonts, main_window, pictures, shortcut_sheet};
 use crate::account_bind;
-use crate::account_manager::{account_epoch, has_any_saved_credentials, AccountStamp};
-use crate::app_core::desktop::{pick_native_folder_dialog_result, FolderPick};
+use crate::account_manager::{
+    account_epoch, has_any_saved_credentials, save_current_account_snapshot, set_active_uin, AccountStamp,
+};
+use crate::app_core::attachments::pick_single_file;
+use crate::app_core::desktop::{move_storage, pick_native_folder_dialog_result, FolderPick, PickPurpose, PICK_BUSY};
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
-use crate::app_core::model::lock::LockModel;
+use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, Turn};
+use crate::app_core::model::hidden_pin::PinTask;
+use crate::app_core::model::imports;
+use crate::app_core::model::lock::{LockModel, LockTask};
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
+use crate::event_budget::EVENT_BUDGET;
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
 use crate::thread_draft::LoadedDrafts;
@@ -94,9 +103,13 @@ pub struct Shell {
     overlays: OverlayStack,
     quick_switch: Option<Entity<QuickSwitch>>,
     hidden_pin: Option<Entity<HiddenPin>>,
+    lock_setup: Option<Entity<PasscodeForm>>,
     settings_window: Option<Entity<SettingsWindow>>,
-    /// The dialog for the folder of downloads is open.
-    picking_folder: bool,
+    /// A dialog for a file or folder is open.
+    picking: bool,
+    events: Rc<EventSource>,
+    /// History is being read from files.
+    importing: bool,
     scrolling: Entity<Scrolling>,
     toasts: Entity<Toasts>,
     /// The font choice in use.
@@ -145,6 +158,7 @@ impl Shell {
         });
         let font = settings.font_family.clone();
         let settings = cx.new(|_| settings);
+        let events = Rc::new(source);
         let mut shell = Self {
             scrolling: Scrolling::new(settings.clone(), cx),
             settings,
@@ -160,12 +174,15 @@ impl Shell {
             overlays: OverlayStack::default(),
             quick_switch: None,
             hidden_pin: None,
+            lock_setup: None,
             settings_window: None,
-            picking_folder: false,
+            picking: false,
+            events: events.clone(),
+            importing: false,
             toasts: cx.new(|cx| Toasts::new(slide, cx)),
             font,
             focus,
-            _tasks: [bridge::pump(source, Self::on_event, window, cx), clock],
+            _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
             _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits],
         };
         match account {
@@ -205,9 +222,11 @@ impl Shell {
     fn show_login(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<LoginView> {
         let speed = animation_speed(self.settings.read(cx));
         let login = cx.new(|cx| LoginView::new(speed, window, cx));
-        cx.subscribe_in(&login, window, |shell, _, event, _, cx| match event {
+        cx.subscribe_in(&login, window, |shell, _, event, window, cx| match event {
             LoginEvent::Toast(text, kind) => shell.toast(text.clone(), *kind, cx),
-            LoginEvent::OpenAccount(uin) => shell.open_account(uin.clone(), cx),
+            LoginEvent::OpenAccount(uin) => {
+                shell.open_account(uin.clone(), window, cx);
+            }
             LoginEvent::AccountDeleted(uin) => {
                 shell.has_accounts = has_any_saved_credentials();
                 if shell.expired.as_ref() == Some(uin) {
@@ -316,17 +335,44 @@ impl Shell {
         }
     }
 
-    fn open_account(&mut self, uin: String, cx: &mut Context<Self>) {
+    /// Take every event that waits, before the turn of the account on screen ends: messages that
+    /// came for it would be dropped after that, and the worker does not send them again.
+    fn take_waiting_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let events = self.events.clone();
+        while events.drain(EVENT_BUDGET, |event| self.on_event(event, window, cx)) {}
+    }
+
+    fn open_account(&mut self, uin: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_waiting_events(window, cx);
         if self.switching {
             return;
+        }
+        if let Some(settings) = &self.settings_window {
+            settings.update(cx, |settings, cx| settings.finish(cx));
         }
         let seq = account_bind::raise_switch();
         let command = WorkerCmd::SwitchAccount { target_uin: uin, seq };
         self.switching = WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok());
-        if !self.switching {
+        if self.switching {
+            if let Some(workspace) = &self.workspace {
+                workspace.update(cx, |workspace, _| workspace.begin_switch());
+            }
+        } else {
             account_bind::finish_switch(seq);
             self.toast("Không gửi được yêu cầu chuyển tài khoản. Vui lòng thử lại.", ToastKind::Error, cx);
         }
+    }
+
+    /// The account on screen stays, and what came for it meanwhile is taken now.
+    fn switch_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switching = false;
+        let seat = self.seat(window, cx);
+        self.on_loaded(cx, |view, cx| view.end_switch(seat, window, cx));
+    }
+
+    fn seat(&self, window: &Window, cx: &App) -> Seat {
+        let lock = self.lock.read(cx).model();
+        Seat { focused: window.is_window_active() && !lock.locked, masked: lock.masks_notifications() }
     }
 
     fn signed_in(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
@@ -357,6 +403,14 @@ impl Shell {
     fn signed_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlays(window, cx);
         self.switching = false;
+        self.put_workspace_away(window, cx);
+        let login = self.show_login(window, cx);
+        login.update(cx, |login, cx| login.restart(window, cx));
+        cx.notify();
+    }
+
+    /// Store what the main screen holds and close it.
+    fn put_workspace_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.is_some() {
             self.leave_workspace(cx);
             self.keep_preferences("", cx);
@@ -366,18 +420,61 @@ impl Shell {
         }
         self.early_list = None;
         self.expired = None;
+    }
+
+    /// Show the login screen for one more account. The current one stays signed in on this device.
+    fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_waiting_events(window, cx);
+        let Some(uin) = self.account(cx).map(str::to_owned).filter(|_| !self.switching) else { return };
+        if let Err(error) = save_current_account_snapshot(&uin) {
+            return self.toast(format!("⚠️ Không lưu được phiên hiện tại: {error}"), ToastKind::Error, cx);
+        }
+        self.close_overlays(window, cx);
+        self.put_workspace_away(window, cx);
+        set_active_uin("");
+        crate::socket::revoke_active_owner();
+        let nobody = Turn::new("", 0, false, false);
+        publish_known_threads(&nobody, &[]);
+        watch_vanishing(&nobody, &[]);
         let login = self.show_login(window, cx);
-        login.update(cx, |login, cx| login.restart(window, cx));
+        login.update(cx, |login, cx| {
+            login.add_to(uin, cx);
+            login.restart(window, cx);
+        });
+        self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    fn ask_to_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlay(Overlay::Settings, window, cx);
+        self.overlays.open(Overlay::LogoutConfirm);
+        cx.notify();
+    }
+
+    /// The worker answers with [`GuiEvent::LoggedOut`], which shows the login screen.
+    fn log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_waiting_events(window, cx);
+        self.close_overlay(Overlay::LogoutConfirm, window, cx);
+        if let Some(uin) = self.account(cx) {
+            // Without it the account needs a new code, but the user is out all the same.
+            if let Err(error) = save_current_account_snapshot(uin) {
+                crate::logger::log_error("gpui::log_out", &format!("login not kept: {error}"));
+            }
+        }
+        if !WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::Logout).is_ok()) {
+            self.toast("Không gửi được yêu cầu đăng xuất. Vui lòng thử lại.", ToastKind::Error, cx);
+        }
     }
 
     /// The server ended the login of the account: show the login screen, where the worker sends a new
     /// code, and keep the conversations for reading. The preferences of the account stay in use, or
     /// hidden conversations would open there without their PIN.
     fn session_expired(&mut self, reason: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switching {
+            self.switch_ended(window, cx);
+        }
         if let Some(workspace) = self.workspace.clone() {
             self.close_overlays(window, cx);
-            self.switching = false;
             let list = workspace.update(cx, |workspace, cx| workspace.take_list(cx));
             self.settings.update(cx, |settings, _| {
                 settings.save_account_preferences(&list.account.uin);
@@ -421,12 +518,16 @@ impl Shell {
                         let _ = tx.send(WorkerCmd::RefreshThreads);
                     }
                 } else {
-                    self.switching = false;
+                    self.switch_ended(window, cx);
                 }
             }
             GuiEvent::AccountSwitchFailed { message, current } => {
                 self.toast(message, ToastKind::Info, cx);
-                if current.uin.is_empty() {
+                if self.account(cx).is_some_and(|shown| shown == current.uin) {
+                    self.switch_ended(window, cx);
+                } else if current.uin.is_empty() && self.workspace.is_some() {
+                    self.signed_out(window, cx);
+                } else if current.uin.is_empty() {
                     self.switching = false;
                     self.on_login(cx, |login, cx| {
                         login.switch_failed(window, cx);
@@ -553,9 +654,7 @@ impl Shell {
             #[cfg(windows)]
             GuiEvent::SettingsSaveFailed => self.show_error("Không thể lưu cài đặt.", cx),
             event => {
-                let lock = self.lock.read(cx).model();
-                let seat =
-                    Seat { focused: window.is_window_active() && !lock.locked, masked: lock.masks_notifications() };
+                let seat = self.seat(window, cx);
                 if let Some(view) = &self.workspace {
                     view.update(cx, |view, cx| view.receive(event, seat, window, cx));
                 }
@@ -625,7 +724,7 @@ impl Shell {
         if self.lock.read(cx).model().config.enabled {
             self.close_lock(window, cx);
         } else if self.workspace.is_some() {
-            self.toast(MISSING, ToastKind::Info, cx);
+            self.set_up_lock(window, cx);
         } else {
             self.toast(LOCK_NEEDS_LOGIN, ToastKind::Info, cx);
         }
@@ -650,12 +749,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// A dialog waits for a PIN, a passcode or an answer.
+    fn is_asking(&self) -> bool {
+        self.hidden_pin.is_some() || self.lock_setup.is_some() || self.overlays.contains(Overlay::LogoutConfirm)
+    }
+
     fn toggle_quick_switch(&mut self, _: &ToggleQuickSwitch, window: &mut Window, cx: &mut Context<Self>) {
         let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
         if self.quick_switch.is_some() {
             return self.close_overlay(Overlay::QuickSwitch, window, cx);
         }
-        if self.hidden_pin.is_some() {
+        if self.is_asking() {
             return;
         }
         self.overlays.close(Overlay::ShortcutSheet);
@@ -682,7 +786,7 @@ impl Shell {
                 HiddenPinEvent::Unlocked(id) => {
                     shell.on_workspace(cx, |workspace, cx| workspace.unlock_thread(id.clone(), cx));
                 }
-                HiddenPinEvent::Forgotten => shell.toast(MISSING, ToastKind::Info, cx),
+                HiddenPinEvent::Managed(task) => shell.pin_changed(*task, cx),
                 HiddenPinEvent::Closed => {}
             }
         })
@@ -690,6 +794,35 @@ impl Shell {
         self.hidden_pin = Some(ask);
         self.overlays.open(Overlay::HiddenPin);
         cx.notify();
+    }
+
+    fn pin_changed(&mut self, task: PinTask, cx: &mut Context<Self>) {
+        self.settings.update(cx, |settings, _| settings.save());
+        self.on_workspace(cx, |workspace, cx| workspace.pin_changed(task, cx));
+        if let Some(view) = &self.settings_window {
+            view.update(cx, |view, cx| view.pin_changed(cx));
+        }
+        self.toast(task.told(), ToastKind::Info, cx);
+    }
+
+    /// Ask for a passcode that protects the app from now on.
+    fn set_up_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lock = self.lock.clone();
+        let form = cx.new(|cx| PasscodeForm::new(LockTask::Enable, lock, window, cx));
+        cx.subscribe_in(&form, window, |shell, _, event, window, cx| {
+            shell.close_overlay(Overlay::LockSetup, window, cx);
+            if let PasscodeFormEvent::Done(told) = event {
+                shell.toast(*told, ToastKind::Info, cx);
+            }
+        })
+        .detach();
+        self.lock_setup = Some(form);
+        self.overlays.open(Overlay::LockSetup);
+        cx.notify();
+    }
+
+    pub fn lock_setup(&self) -> Option<&Entity<PasscodeForm>> {
+        self.lock_setup.as_ref()
     }
 
     fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -700,7 +833,7 @@ impl Shell {
     }
 
     fn show_privacy(&mut self, _: &ShowPrivacy, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hidden_pin.is_some() {
+        if self.is_asking() {
             return;
         }
         self.overlays.close(Overlay::ShortcutSheet);
@@ -719,14 +852,13 @@ impl Shell {
             return self.settings_window.clone();
         }
         let uin = self.account(cx)?.to_owned();
-        let unlocked = self.workspace.as_ref().is_some_and(|workspace| {
-            workspace.update(cx, |view, cx| {
-                view.show_settings_open(true, cx);
-                view.has_unlocked()
-            })
+        let workspace = self.workspace.clone()?;
+        let unlocked = workspace.update(cx, |view, cx| {
+            view.show_settings_open(true, cx);
+            view.has_unlocked()
         });
-        let settings = self.settings.clone();
-        let view = cx.new(|cx| SettingsWindow::new(settings, uin, unlocked, window, cx));
+        let (settings, lock) = (self.settings.clone(), self.lock.clone());
+        let view = cx.new(|cx| SettingsWindow::new(settings, uin, unlocked, lock, workspace, window, cx));
         cx.subscribe_in(&view, window, Self::on_settings).detach();
         self.settings_window = Some(view.clone());
         self.overlays.open(Overlay::Settings);
@@ -753,7 +885,10 @@ impl Shell {
             }
             SettingsEvent::SplitInbox(on) => self.on_workspace(cx, |view, cx| view.ask_to_split(*on, cx)),
             SettingsEvent::PreviewsOn => self.on_workspace(cx, |view, cx| view.ask_links_again(cx)),
-            SettingsEvent::PickDownloads => self.pick_downloads(cx),
+            SettingsEvent::PickDownloads => self.pick(PickPurpose::DownloadDir, cx),
+            SettingsEvent::MoveStorage => self.pick(PickPurpose::StorageRoot, cx),
+            SettingsEvent::ImportFile => self.pick(PickPurpose::MigrateFile, cx),
+            SettingsEvent::ImportFolder => self.pick(PickPurpose::MigrateDir, cx),
             SettingsEvent::FeedOff => self.on_workspace(cx, |view, cx| view.leave_feed(cx)),
             SettingsEvent::ReloadStickers => {
                 let mut packs = 0;
@@ -765,40 +900,109 @@ impl Shell {
                 self.on_workspace(cx, |view, cx| view.lock_hidden(cx));
                 self.toast("Đã khoá lại các cuộc trò chuyện ẩn", ToastKind::Info, cx);
             }
-            SettingsEvent::Missing => self.toast(MISSING, ToastKind::Info, cx),
+            SettingsEvent::ManagePin(task) => self.ask_pin(String::new(), PinFor::Managing(*task), window, cx),
+            SettingsEvent::SetUpLock => self.set_up_lock(window, cx),
+            SettingsEvent::LockNow => self.close_lock(window, cx),
+            SettingsEvent::LogOut => self.ask_to_log_out(window, cx),
+            SettingsEvent::OpenAccount(uin) => {
+                self.close_overlay(Overlay::Settings, window, cx);
+                self.open_account(uin.clone(), window, cx);
+            }
+            SettingsEvent::AddAccount => self.add_account(window, cx),
+            SettingsEvent::Warned(text) => self.toast(text.clone(), ToastKind::Warning, cx),
             SettingsEvent::Told(text) => self.toast(text.clone(), ToastKind::Info, cx),
             SettingsEvent::Failed(text) => self.toast(text.clone(), ToastKind::Error, cx),
         }
     }
 
-    /// Ask for another folder for downloads. The answer counts even when the settings closed meanwhile.
-    fn pick_downloads(&mut self, cx: &mut Context<Self>) {
-        if self.picking_folder {
-            return;
+    /// Ask for a file or folder. Files that were moved stay so, whoever is signed in by then; any
+    /// other answer counts only for the account that asked, even when the settings closed meanwhile.
+    fn pick(&mut self, purpose: PickPurpose, cx: &mut Context<Self>) {
+        let is_import = matches!(purpose, PickPurpose::MigrateFile | PickPurpose::MigrateDir);
+        if self.picking || (is_import && self.importing) {
+            let told = if self.picking { PICK_BUSY } else { imports::BUSY };
+            return self.toast(told, ToastKind::Info, cx);
         }
-        self.picking_folder = true;
+        self.picking = true;
         let (account, epoch) = (self.account(cx).map(str::to_owned), account_epoch());
-        let picked =
-            cx.background_spawn(async { pick_native_folder_dialog_result("Chọn thư mục lưu file tải về") });
+        let picked = cx.background_spawn(async move {
+            match purpose {
+                PickPurpose::DownloadDir => pick_native_folder_dialog_result("Chọn thư mục lưu file tải về"),
+                PickPurpose::StorageRoot => move_storage(),
+                PickPurpose::MigrateFile => pick_single_file().map_or(FolderPick::Cancelled, FolderPick::Picked),
+                PickPurpose::MigrateDir => pick_native_folder_dialog_result("Chọn thư mục dữ liệu Zalo để nhập"),
+            }
+        });
         cx.spawn(async move |shell, cx| {
             let picked = picked.await;
             let _ = shell.update(cx, |shell, cx| {
-                shell.picking_folder = false;
-                if shell.account(cx) != account.as_deref() || account_epoch() != epoch {
-                    return;
+                shell.picking = false;
+                let ours = shell.account(cx) == account.as_deref() && account_epoch() == epoch;
+                if ours || purpose == PickPurpose::StorageRoot {
+                    shell.picked(purpose, picked, cx);
                 }
-                match picked {
-                    FolderPick::Picked(dir) => {
-                        let dir = dir.display().to_string();
-                        shell.toast(format!("Đã đổi thư mục lưu file: {dir}"), ToastKind::Info, cx);
-                        shell.settings.update(cx, |settings, cx| {
-                            settings.download_dir = dir;
-                            settings.save();
-                            cx.notify();
-                        });
+            });
+        })
+        .detach();
+    }
+
+    fn picked(&mut self, purpose: PickPurpose, picked: FolderPick, cx: &mut Context<Self>) {
+        let path = match picked {
+            FolderPick::Picked(path) => path,
+            FolderPick::LaunchFailed(error) => return self.toast(format!("⚠️ {error}"), ToastKind::Warning, cx),
+            FolderPick::Cancelled => return,
+        };
+        let dir = path.display().to_string();
+        let told = match purpose {
+            PickPurpose::DownloadDir => format!("Đã đổi thư mục lưu file: {dir}"),
+            PickPurpose::StorageRoot => format!("✅ Đã chuyển vị trí lưu trữ sang: {dir}"),
+            PickPurpose::MigrateFile | PickPurpose::MigrateDir => return self.import_history(path, cx),
+        };
+        self.toast(told, ToastKind::Info, cx);
+        self.settings.update(cx, |settings, cx| {
+            match purpose {
+                PickPurpose::StorageRoot => settings.storage_root = dir,
+                _ => settings.download_dir = dir,
+            }
+            settings.save();
+            cx.notify();
+        });
+        if purpose == PickPurpose::StorageRoot {
+            crate::storage_manager::clear_old_storage();
+        }
+    }
+
+    /// Read the messages in `from` into the conversations of the account.
+    pub fn import_history(&mut self, from: std::path::PathBuf, cx: &mut Context<Self>) {
+        if self.importing {
+            return self.toast(imports::BUSY, ToastKind::Info, cx);
+        }
+        let Some(uin) = self.account(cx).map(str::to_owned).filter(|uin| crate::account_manager::is_safe_uin(uin))
+        else {
+            return self.toast(imports::NO_ACCOUNT, ToastKind::Error, cx);
+        };
+        self.importing = true;
+        let epoch = account_epoch();
+        self.toast(imports::started(&from), ToastKind::Info, cx);
+        let (done, result) = tokio::sync::oneshot::channel();
+        crate::history_import::spawn(from, crate::store::db_path_for_account(&uin), move |result| {
+            let _ = done.send(result);
+        });
+        cx.spawn(async move |shell, cx| {
+            let result = result.await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.importing = false;
+                let outcome = match result {
+                    Ok(Ok(outcome)) => outcome,
+                    Ok(Err(error)) => {
+                        return shell.toast(format!("⚠️ Lỗi nhập lịch sử: {error}"), ToastKind::Error, cx);
                     }
-                    FolderPick::LaunchFailed(error) => shell.toast(format!("⚠️ {error}"), ToastKind::Warning, cx),
-                    FolderPick::Cancelled => {}
+                    Err(_) => return,
+                };
+                let current = shell.account(cx) == Some(uin.as_str()) && account_epoch() == epoch;
+                shell.toast(imports::finished(&outcome, current), ToastKind::Info, cx);
+                if let Some(workspace) = shell.workspace.as_ref().filter(|_| current) {
+                    workspace.update(cx, |workspace, cx| workspace.imported(outcome, cx));
                 }
             });
         })
@@ -827,6 +1031,7 @@ impl Shell {
         let held_focus = match overlay {
             Overlay::QuickSwitch => self.quick_switch.take().is_some(),
             Overlay::HiddenPin => self.hidden_pin.take().is_some(),
+            Overlay::LockSetup => self.lock_setup.take().is_some(),
             Overlay::Settings => {
                 let view = self.settings_window.take();
                 if let Some(workspace) = &self.workspace {
@@ -840,7 +1045,8 @@ impl Shell {
             _ => false,
         };
         if held_focus {
-            self.focus.focus(window, cx);
+            let settings = self.settings_window.as_ref().map(|view| view.read(cx).focus_handle());
+            settings.unwrap_or_else(|| self.focus.clone()).focus(window, cx);
         }
         self.overlays.close(overlay);
         cx.notify();
@@ -870,7 +1076,7 @@ impl Shell {
     }
 
     fn search_chat(&mut self, _: &SearchChat, window: &mut Window, cx: &mut Context<Self>) {
-        if self.quick_switch.is_none() && self.hidden_pin.is_none() && self.settings_window.is_none() {
+        if self.quick_switch.is_none() && !self.is_asking() && self.settings_window.is_none() {
             self.on_workspace(cx, |workspace, cx| workspace.toggle_chat_search(window, cx));
         }
     }
@@ -908,20 +1114,26 @@ impl Shell {
     }
 
     /// Each screen adds its overlays when it moves here from egui.
-    fn overlay(&self, overlay: Overlay, cx: &Context<Self>) -> Option<AnyElement> {
-        let close = cx.listener(move |shell, _, _, cx| {
-            shell.overlays.close(overlay);
-            cx.notify();
-        });
+    fn overlay(&self, overlay: Overlay, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let shell = cx.entity();
+        let close = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| shell.close_overlay(overlay, window, cx));
+        };
         match overlay {
             Overlay::ShortcutSheet => {
                 let sheet =
                     FloatingWindow::new("shortcut-sheet", CHEAT_SHEET_TITLE, shortcut_sheet::content(cx), close);
                 Some(sheet.into_any_element())
             }
+            Overlay::LogoutConfirm => {
+                let name = self.workspace.as_ref().map(|view| view.read(cx).account().name.as_str());
+                let leave = cx.listener(|shell, _, window, cx| shell.log_out(window, cx));
+                Some(logout::question(name.unwrap_or_default(), leave, close, window, cx).into_any_element())
+            }
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
             Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),
+            Overlay::LockSetup => self.lock_setup.clone().map(IntoElement::into_any_element),
             _ => None,
         }
     }
@@ -959,7 +1171,7 @@ impl Shell {
     }
 
     fn step(&self, direction: Direction, unread_only: bool, cx: &mut Context<Self>) {
-        if self.quick_switch.is_none() && self.hidden_pin.is_none() && self.settings_window.is_none() {
+        if self.quick_switch.is_none() && !self.is_asking() && self.settings_window.is_none() {
             self.on_workspace(cx, |workspace, cx| workspace.step(direction, unread_only, cx));
         }
     }
@@ -1016,7 +1228,7 @@ pub(super) fn is_dark(settings: &AppSettings, system: WindowAppearance) -> bool 
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locked = self.is_locked(cx);
         let signed_in = self.login.is_none() && self.workspace.is_some();
         self.toasts.update(cx, |toasts, _| toasts.signed_in = signed_in);
@@ -1045,7 +1257,7 @@ impl Render for Shell {
                 main_window::close(close_to_tray, window, cx);
             })),
         };
-        let overlays = self.overlays.order().iter().filter_map(|overlay| self.overlay(*overlay, cx));
+        let overlays = self.overlays.order().iter().filter_map(|overlay| self.overlay(*overlay, window, cx));
         div()
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_shortcut_sheet))

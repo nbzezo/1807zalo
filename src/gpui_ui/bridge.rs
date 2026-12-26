@@ -4,6 +4,7 @@
 //! on the interface thread, at most [`EVENT_BUDGET`] at a time so that a burst cannot freeze the
 //! window.
 
+use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -57,7 +58,7 @@ impl EventSource {
 
 /// Give `view` every event of `source`, and draw it again when woken without one, while its window is open and the returned task is kept.
 pub fn pump<V: 'static>(
-    source: EventSource,
+    source: Rc<EventSource>,
     handle: fn(&mut V, GuiEvent, &mut Window, &mut Context<V>),
     window: &Window,
     cx: &mut Context<V>,

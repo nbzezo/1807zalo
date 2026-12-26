@@ -187,3 +187,11 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: danh sách chọn, nút và thanh trượt đè lên chữ; ở trang Giao diện và Thông báo cả cửa sổ Cài đặt lệch ra ngoài màn hình.
   - Vị trí: các hàng trong `src/gui/modals.rs` xếp nút từ phải sang mà không chừa chỗ cho chữ.
   - Trạng thái: **chưa sửa** ở bản egui, vì phải viết lại từng hàng của phần sẽ bị gỡ. Bản GPUI đã đúng: hết chỗ thì nút xuống dòng dưới chữ.
+- [x] **Đổi vị trí lưu trữ làm ứng dụng đứng hình** (ghi 26/12/2026, S7.1b)
+  - Hiện tượng: Cài đặt, Quản lý dữ liệu, "Thay đổi vị trí": trong lúc chép dữ liệu sang chỗ mới, cửa sổ không phản hồi; dữ liệu càng nhiều càng lâu. Phát hiện khi đọc mã.
+  - Vị trí: xử lý thư mục đã chọn trong `src/gui.rs`, nay là `move_storage` trong `src/app_core/desktop.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Việc chép chạy ở luồng nền. Tệp nhận được trong lúc chép cũng được chuyển, dữ liệu ở chỗ cũ chỉ xoá sau khi cài đặt đã ghi chỗ mới, và chép lỗi giữa chừng thì thử lại được. Test: `tests/download_dir_regressions.rs`, `tests/data_sched_regressions.rs`.
+- [x] **Bấm "Đồng bộ Nhóm & Cloud" ngay lúc đang chuyển tài khoản có thể hỏi nhầm tài khoản** (ghi 26/12/2026, S7.1b)
+  - Hiện tượng: danh sách nhóm của tài khoản cũ được hỏi bằng phiên của tài khoản mới, nên nhóm chung lưu vào lịch sử tài khoản mới, nhóm khác báo lỗi. Phát hiện khi đọc mã.
+  - Vị trí: `WorkerCmd::SyncHistory` trong `src/app_core/worker.rs`, nay mang theo tài khoản đã bấm.
+  - Trạng thái: **đã sửa** 26/12/2026, ở cả egui và GPUI.

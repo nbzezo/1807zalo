@@ -1,17 +1,18 @@
 //! Floating surfaces: the shared card and popovers under a control.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    div, px, AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Styled, Window,
+    canvas, div, px, Anchor, AnyElement, App, Bounds, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Pixels, Styled, Window,
 };
 use gpui_component::popover::Popover;
 use gpui_component::{FocusTrapElement, Selectable};
 
 use crate::gpui_ui::shortcuts::OpenPage;
 use crate::gpui_ui::text::TextRoleExt;
-use crate::gpui_ui::theme::{palette, popup_shadow, pt};
+use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px};
 use crate::ui_core::type_scale::TextRole;
 
 /// Closest a floating surface gets to the window edge.
@@ -26,6 +27,29 @@ pub(super) const BORDER: f32 = 1.0;
 pub(super) const POPOVER_PAD: f32 = 5.0;
 /// The same for right-click menus, dropdown lists and tooltips.
 pub(super) const MENU_PAD: f32 = 6.0;
+
+/// Where a control that opens a popup was drawn last.
+pub(super) type Place = Rc<Cell<Bounds<Pixels>>>;
+
+/// The place of the control `id`, which has [`measure`] as a child.
+pub(super) fn place_of(id: &ElementId, window: &mut Window, cx: &mut App) -> Place {
+    window.use_keyed_state((id.clone(), "place"), cx, |_, _| Place::default()).read(cx).clone()
+}
+
+pub(super) fn measure(place: Place) -> impl IntoElement {
+    canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {}).absolute().inset_0()
+}
+
+/// A popup of this `height` opens below its control, or above where it fits only there.
+pub(super) fn popup_anchor(place: &Place, height: f32, window: &Window) -> Anchor {
+    let (control, height) = (place.get(), pt_px(height, window));
+    let below = control.bottom() + height <= window.viewport_size().height;
+    if below || control.top() < height {
+        Anchor::TopLeft
+    } else {
+        Anchor::BottomLeft
+    }
+}
 
 /// Closes the popup it was given to.
 pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;

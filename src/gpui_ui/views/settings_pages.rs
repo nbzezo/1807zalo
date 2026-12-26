@@ -11,6 +11,7 @@ use super::settings_rows::{
     ROW_GAP,
 };
 use crate::api_mcp::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
+use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::settings_page::{reset_quick_replies, Choice, Slider, Switch, MAX_QUICK_REPLIES};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::press::Press;
@@ -164,10 +165,10 @@ impl SettingsWindow {
             open_folder(dir, cx);
         }));
         let record = div().flex().flex_col().gap(pt(ROW_GAP)).child(self.switch(Switch::RecordCalls, cx));
-        let answers = button("to-quick-replies", "Mẫu tin nhắn từ chối cuộc gọi →").glyph(lucide::MESSAGE_SQUARE);
+        let answers = button("to-quick-replies", "Mẫu tin nhắn từ chối cuộc gọi →").letter(lucide::MESSAGE_SQUARE);
         let answers = answers.on_click(cx.listener(|view, _, _, cx| view.show(SettingsTab::Messages, cx)));
         let search = button("find-devices", if searching { "Đang quét…" } else { "Quét lại thiết bị" });
-        let search = search.glyph(lucide::REFRESH);
+        let search = search.letter(lucide::REFRESH);
         let search = search.on_click(cx.listener(|view, _, _, cx| view.look_for_devices(true, cx)));
         let rows_of_card = [
             line(device_name(lucide::MIC, "Microphone"), mic_list).into_any_element(),
@@ -213,11 +214,11 @@ impl SettingsWindow {
         card(cx).gap(pt(10.0)).child(name).child(line)
     }
 
-    pub(super) fn privacy(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn privacy(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let switches =
             |switches: &[Switch], cx: &Context<Self>| rows(switches.iter().map(|switch| self.switch(*switch, cx)), cx);
         let title = "Khoá bảo mật ứng dụng";
-        let lock = card(cx).child(caption("Phần này chưa có trên giao diện mới.", cx));
+        let lock = self.app_lock(window, cx);
         let own = rows([self.dropdown(Choice::Birthday, 180.0, cx), self.switch(Switch::OnlineStatus, cx)], cx);
         let hidden = [Switch::HideTyping, Switch::HideDelivered, Switch::HideSeen, Switch::OutsidePreviews];
         let hidden = div()
@@ -235,7 +236,8 @@ impl SettingsWindow {
         let friends = switches(&friends, cx);
         let about_friends = "Quản lý cách người khác tìm thấy và kết bạn với bạn";
         let sections = [
-            self.section(title, None, lock, cx),
+            // Closer to its title than the others, and further from the next one.
+            self.section(title, None, lock.mt(pt(-8.0)), cx).mt(pt(-4.0)).pb(pt(15.0)),
             self.section("Cá nhân", None, own, cx),
             hidden,
             self.section("Tin nhắn & Cuộc gọi", None, from, cx),
@@ -322,7 +324,7 @@ impl SettingsWindow {
         let writing = rows(writing.chain(speeds), cx);
         let about_hidden = "Bảo vệ các cuộc trò chuyện riêng tư bằng mã PIN 4 số riêng biệt";
         let about_excel = "Định dạng hiển thị khi dán dữ liệu bảng tính vào khung chat";
-        let hidden = self.hidden_chats(window, cx);
+        let hidden = self.hidden_chats(cx);
         let sections = [
             self.section("Tổ chức & Soạn thảo nhanh", None, organize, cx),
             self.quick_replies(window, cx),
@@ -380,16 +382,18 @@ impl SettingsWindow {
         div().flex().flex_col().gap(pt(12.0)).child(line(title, reset)).child(card)
     }
 
-    fn hidden_chats(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn hidden_chats(&self, cx: &mut Context<Self>) -> gpui::Div {
         let pal = palette(cx);
         let settings = self.settings.read(cx);
         let (has_pin, count) = (settings.has_hidden_chat_pin(), settings.hidden_threads.len());
-        let on_stop = cx.listener(|view, _, _, cx| view.missing(cx));
-        let stop = danger_button("stop-pin", "Tắt mã PIN", on_stop, window, cx);
-        let missing = || cx.listener(|view: &mut Self, _: &gpui::ClickEvent, _, cx| view.missing(cx));
+        let manage = |task: PinTask| {
+            cx.listener(move |_: &mut Self, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::ManagePin(task)))
+        };
+        let [set, change, remove, forget] =
+            [PinTask::Set, PinTask::Change, PinTask::Remove, PinTask::Forget].map(manage);
         if !has_pin {
             let text = label("Chưa thiết lập mã PIN ẩn trò chuyện").text_color(pal.text_secondary);
-            return card(cx).child(line(text, main_button("set-pin", "Thiết lập mã PIN 4 số").on_click(missing())));
+            return card(cx).child(line(text, main_button("set-pin", "Thiết lập mã PIN 4 số").on_click(set)));
         }
         let state = div().flex().items_center().gap(pt(8.0)).text_color(pal.accent_online);
         let state = state.child(icon(lucide::LOCK, 13.0)).child(body("Đang bật · Đã thiết lập mã PIN 4 số"));
@@ -404,11 +408,11 @@ impl SettingsWindow {
             .flex()
             .flex_wrap()
             .gap(pt(8.0))
-            .child(button("change-pin", "Đổi mã PIN").on_click(missing()))
+            .child(button("change-pin", "Đổi mã PIN").on_click(change))
             .children(lock)
-            .child(stop)
-            .child(button("forgot-pin", "Quên mã PIN").on_click(missing()));
-        card(cx).gap(pt(8.0)).child(state).child(caption(about, cx)).child(buttons.pt(pt(8.0)))
+            .child(danger_button("stop-pin", "Tắt mã PIN").on_click(remove))
+            .child(button("forgot-pin", "Quên mã PIN").on_click(forget));
+        card(cx).gap(pt(14.0)).child(state.pt(pt(6.0))).child(caption(about, cx)).child(buttons.pt(pt(4.0)))
     }
 
     pub(super) fn utilities(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

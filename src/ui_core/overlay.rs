@@ -15,6 +15,7 @@ pub enum Overlay {
     PhoneLookup,
     Settings,
     HiddenPin,
+    LockSetup,
     Schedule,
     DocViewer,
     LogoutConfirm,

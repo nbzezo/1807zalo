@@ -46,6 +46,25 @@ pub const CORRUPTED_NOTICE: &str = "Tệp cấu hình app_lock.json không đọ
 pub const FORGOT_WARNING: &str = "Thao tác này sẽ đăng xuất toàn bộ tài khoản đang lưu trên thiết bị để gỡ khoá. Lịch sử tin nhắn SQLite (accounts/*_history.db) vẫn được giữ nguyên.";
 pub const PIN_INCOMPLETE: &str = "Vui lòng nhập đủ 4 chữ số PIN";
 
+pub const DISABLE_NOTICE: &str = "Nhập mã khoá hiện tại để tắt Khoá bảo mật.";
+pub const CURRENT_FIELD: &str = "Mã khoá hiện tại";
+
+/// Hint of the field for the passcode in use.
+pub fn current_field_hint(mode: PasscodeMode) -> &'static str {
+    match mode {
+        PasscodeMode::Pin4 => "Nhập 4 chữ số PIN hiện tại",
+        PasscodeMode::Custom => "Nhập mật khẩu hiện tại",
+    }
+}
+
+/// Label and hint of the field for a new passcode, then of the one that repeats it.
+pub fn new_passcode_texts(mode: PasscodeMode) -> (&'static str, &'static str, &'static str, &'static str) {
+    match mode {
+        PasscodeMode::Pin4 => ("Mã PIN mới", "Nhập 4 chữ số (0-9)", "Xác nhận mã PIN", "Nhập lại 4 chữ số PIN"),
+        PasscodeMode::Custom => ("Mật khẩu mới", "Nhập 4–32 ký tự", "Xác nhận mật khẩu", "Nhập lại mật khẩu mới"),
+    }
+}
+
 /// Shown while wrong passcodes keep the lock from being tried again.
 pub fn lockout_notice(secs: i64) -> String {
     format!("Quá nhiều lần nhập sai — thử lại sau {secs} giây")

@@ -14,6 +14,7 @@ pub mod form_button;
 pub mod menu;
 pub mod notice;
 pub(super) mod paint;
+pub mod passcode;
 pub mod poll_card;
 pub mod popup;
 pub(super) mod press;

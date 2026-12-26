@@ -202,6 +202,9 @@ impl Workspace {
 
     /// Send `item` to the open conversation.
     pub(super) fn send_sticker(&mut self, item: &StickerItem, cx: &mut Context<Self>) {
+        if self.is_switching(cx) {
+            return;
+        }
         if let Some((id, is_group)) = self.open_chat().filter(|_| !self.stored_only) {
             send(send_command(self.stamp(), &id, is_group, item));
         }

@@ -5,12 +5,13 @@
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use gpui::{
-    point, px, AppContext, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, TestAppContext, VisualTestContext,
+    point, px, AppContext, Entity, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use tokio::sync::mpsc::UnboundedReceiver;
-use zalo_rust::account_manager::{account_epoch, AccountStamp};
+use zalo_rust::account_bind::finish_switch;
+use zalo_rust::account_manager::{account_epoch, active_uin, set_active_uin, AccountStamp};
 use zalo_rust::app_core::attachments::{PreparedAttachment, PreparedBatch};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::lock::LockModel;
@@ -23,6 +24,9 @@ use zalo_rust::connection_state::{board, ConnEvent};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
+use zalo_rust::gpui_ui::views::login::LoginEvent;
+use zalo_rust::gpui_ui::views::settings::SettingsEvent;
+use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::login::unix_now;
 use zalo_rust::message_edit::EditFailStage;
 use zalo_rust::socket::LinkStatus;
@@ -76,6 +80,11 @@ fn an(messages: Vec<ChatMessage>) -> Thread {
 }
 
 fn open(settings: AppSettings, cx: &mut TestAppContext) -> (GuiTx, &mut VisualTestContext) {
+    let (_, events, cx) = open_shell(settings, cx);
+    (events, cx)
+}
+
+fn open_shell(settings: AppSettings, cx: &mut TestAppContext) -> (Entity<Shell>, GuiTx, &mut VisualTestContext) {
     cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
     let (events, source) = event_channel();
     let account = Account { uin: UIN.into(), name: "Người dùng thử".into(), ..Account::default() };
@@ -86,9 +95,11 @@ fn open(settings: AppSettings, cx: &mut TestAppContext) -> (GuiTx, &mut VisualTe
         lock: LockModel::new(AppLockConfig::default(), false, false, unix_now()),
         has_accounts: true,
     };
+    let mut shell = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let shell = cx.new(|cx| Shell::new(start, source, window, cx));
-        Root::new(shell, window, cx)
+        let view = cx.new(|cx| Shell::new(start, source, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
     });
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(gpui::size(px(1020.0), px(700.0)));
@@ -102,7 +113,7 @@ fn open(settings: AppSettings, cx: &mut TestAppContext) -> (GuiTx, &mut VisualTe
     };
     assert!(events.send(GuiEvent::StoredListLoaded(Box::new(list))).is_ok());
     take_events(cx);
-    (events, cx)
+    (shell.unwrap(), events, cx)
 }
 
 /// Let the window handle what was sent. A slow computer spends its time for one pass on the first
@@ -533,4 +544,184 @@ fn splitting_the_list_from_the_settings_asks_the_server(cx: &mut TestAppContext)
         _ => None,
     });
     assert_eq!(asked, [(UIN.to_owned(), true, false)]);
+}
+
+fn workspace(shell: &Entity<Shell>, cx: &VisualTestContext) -> Entity<Workspace> {
+    cx.read(|cx| shell.read(cx).workspace().cloned()).expect("signed in")
+}
+
+/// Open the settings and act as if a control there was used.
+fn press_in_settings(shell: &Entity<Shell>, event: SettingsEvent, cx: &mut VisualTestContext) {
+    cx.simulate_click(point(px(24.0), px(680.0)), Modifiers::none());
+    cx.run_until_parked();
+    let view = cx.read(|cx| shell.read(cx).settings_window().cloned()).expect("open");
+    cx.update(|_, cx| view.update(cx, |_, cx| cx.emit(event)));
+    cx.run_until_parked();
+}
+
+fn backup_status(shell: &Entity<Shell>, cx: &VisualTestContext) -> (bool, bool, String) {
+    cx.read(|cx| {
+        let backup = &shell.read(cx).workspace().unwrap().read(cx).sync().backup;
+        (backup.is_busy(), backup.is_ready(), backup.status.clone())
+    })
+}
+
+#[gpui::test]
+fn a_backup_of_zalo_desktop_is_brought_in_step_by_step(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let tell = |event: GuiEvent, cx: &mut VisualTestContext| {
+        assert!(events.send(event).is_ok());
+        take_events(cx);
+    };
+    asked(&mut commands);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.pick_backup(cx);
+            view.pick_backup(cx);
+        })
+    });
+    let picked = sent(&mut commands, |command| match command {
+        WorkerCmd::PickDesktopBackup { operation } => Some(operation),
+        _ => None,
+    });
+    assert_eq!(picked.len(), 1, "one dialog at a time");
+    let path = std::path::PathBuf::from("sao-luu.zl.zip");
+    tell(GuiEvent::BackupFileSelected { operation: picked[0].clone(), path: Some(path.clone()) }, cx);
+    assert_eq!(backup_status(&shell, cx), (false, false, String::new()), "the key is missing");
+
+    cx.update(|_, cx| view.update(cx, |view, cx| view.find_backup_key(cx)));
+    let mut found = sent(&mut commands, |command| match command {
+        WorkerCmd::RecoverDesktopBackupKey { operation, .. } => Some(operation),
+        _ => None,
+    });
+    let operation = found.remove(0);
+    let key = "k".repeat(32);
+    let late = GuiEvent::BackupKeyRecovered { operation: picked[0].clone(), result: Err("Cũ".into()) };
+    tell(late, cx);
+    assert!(backup_status(&shell, cx).0, "an answer to something older ends nothing");
+    tell(GuiEvent::BackupKeyRecovered { operation, result: Ok(key.clone().into()) }, cx);
+    assert!(backup_status(&shell, cx).1);
+
+    cx.update(|_, cx| view.update(cx, |view, cx| view.import_backup(cx)));
+    let mut imports = sent(&mut commands, |command| match command {
+        WorkerCmd::ImportDesktopBackup { path, key, operation } => Some((path, key.to_string(), operation)),
+        _ => None,
+    });
+    let (from, used, operation) = imports.remove(0);
+    assert_eq!((from, used), (path, key));
+    assert!(cx.read(|cx| view.read(cx).sync().backup.key.is_empty()), "the key is not kept");
+    cx.update(|_, cx| view.update(cx, |view, cx| view.stop_backup(cx)));
+    assert!(!cx.read(|cx| view.read(cx).sync().backup.may_stop()));
+    tell(GuiEvent::BackupProgress { operation: operation.clone(), phase: "Đang đọc".into() }, cx);
+    assert_eq!(backup_status(&shell, cx).2, "Đang dừng tác vụ…");
+    tell(GuiEvent::BackupImportFinished { operation, result: Err("Đã dừng".into()) }, cx);
+    assert_eq!(backup_status(&shell, cx), (false, false, "Không thể nhập bản sao lưu: Đã dừng".to_owned()));
+}
+
+#[gpui::test]
+fn messages_are_asked_from_the_phone(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.sync_phone(false, cx)));
+    let asked = sent(&mut commands, |command| match command {
+        WorkerCmd::SyncPhoneMessages { origin, threads, send_phone_prompt } => {
+            Some((origin, threads.len(), send_phone_prompt))
+        }
+        _ => None,
+    });
+    assert_eq!(asked, [(stamp(), 1, true)]);
+    for (uin, progress) in [(UIN, 0.4), ("1000000000002", 0.9)] {
+        let news = GuiEvent::PhoneSyncProgress { uin: uin.into(), progress, status: "Đang nhận".into() };
+        assert!(events.send(news).is_ok());
+    }
+    take_events(cx);
+    assert_eq!(cx.read(|cx| view.read(cx).sync().phone.progress), 0.4, "the other account does not count");
+}
+
+fn texts_sent(commands: &mut UnboundedReceiver<WorkerCmd>) -> usize {
+    texts(commands).len()
+}
+
+#[gpui::test]
+fn nothing_is_sent_while_another_account_opens(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    press_in_settings(&shell, SettingsEvent::OpenAccount("1000000000002".into()), cx);
+    let switches = sent(&mut commands, |command| match command {
+        WorkerCmd::SwitchAccount { target_uin, seq } => Some((target_uin, seq)),
+        _ => None,
+    });
+    assert_eq!(switches.len(), 1);
+    assert_eq!(switches[0].0, "1000000000002");
+    type_text(cx, "Chào");
+    press(cx, "enter");
+    assert_eq!(texts_sent(&mut commands), 0);
+    finish_switch(switches[0].1);
+    let failed = GuiEvent::AccountSwitchFailed { message: "Không mở được".into(), current: stamp() };
+    assert!(events.send(failed).is_ok());
+    take_events(cx);
+    press(cx, "enter");
+    assert_eq!(texts_sent(&mut commands), 1, "the text waited in the box");
+}
+
+#[gpui::test]
+fn messages_that_wait_are_taken_before_another_account_opens(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    cx.simulate_click(point(px(24.0), px(680.0)), Modifiers::none());
+    cx.run_until_parked();
+    let settings = cx.read(|cx| shell.read(cx).settings_window().cloned()).expect("open");
+    let threads = vec![an(vec![incoming("1002")])];
+    let live = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads };
+    cx.update(|_, cx| {
+        assert!(events.send(live).is_ok());
+        settings.update(cx, |_, cx| cx.emit(SettingsEvent::OpenAccount("1000000000002".into())));
+    });
+    cx.run_until_parked();
+    let view = workspace(&shell, cx);
+    let has_it = |cx: &gpui::App| view.read(cx).thread("101").unwrap().messages.iter().any(|m| m.id == "1002");
+    assert!(cx.read(has_it), "it would be dropped once the other account is open");
+    let switches = sent(&mut commands, |command| match command {
+        WorkerCmd::SwitchAccount { seq, .. } => Some(seq),
+        _ => None,
+    });
+    finish_switch(switches[0]);
+}
+
+#[gpui::test]
+fn the_account_is_left_after_the_question(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    press_in_settings(&shell, SettingsEvent::LogOut, cx);
+    let is_logout = |command| matches!(command, WorkerCmd::Logout).then_some(());
+    assert!(sent(&mut commands, is_logout).is_empty(), "not before the answer");
+    assert!(click_until(&mut commands, cx, (391.0, 320.0, 440.0), is_logout).is_some());
+    assert!(events.send(GuiEvent::LoggedOut).is_ok());
+    take_events(cx);
+    assert!(cx.read(|cx| shell.read(cx).workspace().is_none() && shell.read(cx).login().is_some()));
+}
+
+#[gpui::test]
+fn one_more_account_is_added_and_the_way_back_opens_the_old_one(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    std::fs::write("session.json", "{}").unwrap();
+    set_active_uin(UIN);
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    press_in_settings(&shell, SettingsEvent::AddAccount, cx);
+    let login = cx.read(|cx| shell.read(cx).login().cloned()).expect("the login screen");
+    assert!(cx.read(|cx| shell.read(cx).workspace().is_none()));
+    assert_eq!(active_uin(), "", "nothing is written for the old account from now on");
+    asked(&mut commands);
+    cx.update(|_, cx| login.update(cx, |_, cx| cx.emit(LoginEvent::OpenAccount(UIN.into()))));
+    cx.run_until_parked();
+    let switches = sent(&mut commands, |command| match command {
+        WorkerCmd::SwitchAccount { target_uin, seq } => Some((target_uin, seq)),
+        _ => None,
+    });
+    assert_eq!(switches[0].0, UIN);
+    finish_switch(switches[0].1);
+    std::fs::remove_file("session.json").unwrap();
 }

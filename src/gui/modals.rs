@@ -1,5 +1,8 @@
 use super::corner_popup::{self, CardAction};
 use super::*;
+use crate::app_core::model::hidden_pin::{self, PinTask};
+use crate::app_core::model::imports;
+use crate::app_core::model::phone_sync::{self, PhoneSync, SyncTone};
 use crate::app_core::model::settings_page::{
     add_quick_reply, font_choice, font_choices, is_animation_speed, is_text_size, language_code, reset_appearance,
     reset_quick_replies, sample_inks, Choice, CustomColor, Slider, Switch, ANIMATION_SPEEDS, MAX_QUICK_REPLIES,
@@ -723,138 +726,32 @@ enum PhoneSyncUiAction {
     Cancel,
 }
 
-fn render_phone_sync_controls_ui(
-    ui: &mut egui::Ui,
-    pal: &ThemePalette,
-    phone_sync_progress: f32,
-    phone_sync_status: &str,
-    phone_sync_last_report: Option<&crate::history_sync::PhoneSyncReport>,
-) -> PhoneSyncUiAction {
+fn sync_tone_color(tone: SyncTone, plain: Color32, pal: &ThemePalette) -> Color32 {
+    match tone {
+        SyncTone::Plain => plain,
+        SyncTone::Working => pal.primary_hover,
+        SyncTone::Good => pal.accent_online,
+        SyncTone::Warning => pal.warning,
+        SyncTone::Failed => pal.danger_text,
+    }
+}
+
+fn render_phone_sync_controls_ui(ui: &mut egui::Ui, pal: &ThemePalette, sync: &PhoneSync) -> PhoneSyncUiAction {
     let mut action = PhoneSyncUiAction::None;
     if crate::history_sync::PHONE_SYNC_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-        let live_snapshot = crate::sync_state::SyncSessionRegistry::global()
-            .active_sync_id()
-            .and_then(|sid| crate::sync_state::SyncSessionRegistry::global().snapshot(&sid));
-        let safe_prog = if phone_sync_progress.is_finite() {
-            phone_sync_progress.clamp(0.05, 1.0)
-        } else {
-            0.05
-        };
-        let pct = (safe_prog * 100.0).round() as u32;
-        render_labeled_progress_bar(ui, safe_prog, &format!("Tiến độ đồng bộ: {pct}%"), pal);
-        if let Some(snap) = live_snapshot.as_ref() {
-            ui.add_space(6.0);
-            let (step_label, step_color) = match &snap.step {
-                crate::sync_state::SyncSessionStep::Idle
-                | crate::sync_state::SyncSessionStep::Requested => (
-                    "Đang gửi yêu cầu đồng bộ tới điện thoại…".to_string(),
-                    pal.primary_hover,
-                ),
-                crate::sync_state::SyncSessionStep::WaitingConfirm => (
-                    "Đang chờ xác nhận trên điện thoại — mở Zalo và bấm 'Đồng bộ ngay'"
-                        .to_string(),
-                    pal.warning,
-                ),
-                crate::sync_state::SyncSessionStep::Preparing => (
-                    "Điện thoại đã xác nhận — đang chuẩn bị dữ liệu đồng bộ…".to_string(),
-                    pal.primary_hover,
-                ),
-                crate::sync_state::SyncSessionStep::ReceivingBackup => (
-                    "Đang nhận và giải mã gói tin nhắn từ điện thoại…".to_string(),
-                    pal.accent_online,
-                ),
-                crate::sync_state::SyncSessionStep::Fulfilled => (
-                    "Đã nhận đủ gói dữ liệu từ điện thoại — đang lưu trữ…".to_string(),
-                    pal.accent_online,
-                ),
-                crate::sync_state::SyncSessionStep::FallbackV1 => (
-                    "Đang chuyển sang đồng bộ dự phòng Sync V1…".to_string(),
-                    pal.warning,
-                ),
-                crate::sync_state::SyncSessionStep::Cancelled => (
-                    "Đang hủy phiên đồng bộ…".to_string(),
-                    pal.text_secondary,
-                ),
-                crate::sync_state::SyncSessionStep::Rejected => (
-                    "Điện thoại đã từ chối yêu cầu đồng bộ.".to_string(),
-                    pal.danger_text,
-                ),
-                crate::sync_state::SyncSessionStep::Failed(reason) => {
-                    (crate::app_core::model::phone_sync::sync_failure_reason_label(reason), pal.danger_text)
-                }
-                crate::sync_state::SyncSessionStep::Released => (
-                    "Đang hoàn tất phiên đồng bộ…".to_string(),
-                    pal.text_secondary,
-                ),
-            };
-            ui.label(
-                RichText::new(step_label)
-                    .color(step_color)
-                    .role(TextRole::Label)
-                    .strong(),
-            );
-            if snap.mobile_idle {
-                ui.add_space(3.0);
-                ui.label(
-                    RichText::new(
-                        "⏸ Điện thoại đang tạm nghỉ — giữ kết nối và tự tiếp tục khi điện thoại hoạt động lại…",
-                    )
-                    .color(pal.warning)
-                    .role(TextRole::Label),
-                );
-            } else if matches!(
-                snap.step,
-                crate::sync_state::SyncSessionStep::Preparing
-                    | crate::sync_state::SyncSessionStep::ReceivingBackup
-            ) {
-                ui.add_space(3.0);
-                ui.label(
-                    RichText::new("▶ Điện thoại đang hoạt động")
-                        .color(pal.accent_online)
-                        .role(TextRole::Label),
-                );
-            }
-            if snap.received_batches > 0
-                || snap.total_batches.is_some()
-                || snap.imported_messages > 0
-            {
-                let batch_text = match snap.total_batches {
-                    Some(total) if total > 0 => {
-                        format!("Gói dữ liệu: {}/{}", snap.received_batches, total)
-                    }
-                    _ if snap.received_batches > 0 => {
-                        format!("Đã nhận {} gói dữ liệu", snap.received_batches)
-                    }
-                    _ => String::new(),
-                };
-                let msg_text = if snap.imported_messages > 0 {
-                    format!("Đã nhập {} tin nhắn", snap.imported_messages)
-                } else {
-                    String::new()
-                };
-                let detail = match (batch_text.is_empty(), msg_text.is_empty()) {
-                    (false, false) => format!("{batch_text} · {msg_text}"),
-                    (false, true) => batch_text,
-                    (true, false) => msg_text,
-                    (true, true) => String::new(),
-                };
-                if !detail.is_empty() {
-                    ui.add_space(3.0);
-                    ui.label(
-                        RichText::new(detail)
-                            .color(pal.text_secondary)
-                            .role(TextRole::Label),
-                    );
-                }
+        let done = sync.shown_progress();
+        let pct = (done * 100.0).round() as u32;
+        render_labeled_progress_bar(ui, done, &format!("Tiến độ đồng bộ: {pct}%"), pal);
+        if let Some(snapshot) = phone_sync::live_snapshot() {
+            for (index, (line, tone)) in phone_sync::step_lines(&snapshot).into_iter().enumerate() {
+                ui.add_space(if index == 0 { 6.0 } else { 3.0 });
+                let text = RichText::new(line).color(sync_tone_color(tone, pal.text_secondary, pal)).role(TextRole::Label);
+                ui.label(if index == 0 { text.strong() } else { text });
             }
         }
-        if !phone_sync_status.is_empty() {
+        if !sync.status.is_empty() {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(phone_sync_status)
-                    .color(pal.text_primary)
-                    .role(TextRole::Label),
-            );
+            ui.label(RichText::new(&sync.status).color(pal.text_primary).role(TextRole::Label));
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -871,29 +768,10 @@ fn render_phone_sync_controls_ui(
         if settings_btn_primary(ui, format!("{} Bắt đầu đồng bộ", lucide::REFRESH), pal).clicked() {
             action = PhoneSyncUiAction::Start;
         }
-        if !phone_sync_status.is_empty() {
+        if !sync.status.is_empty() {
             ui.add_space(6.0);
-            let status_color = match phone_sync_last_report {
-                Some(rep) if rep.failure_reason.is_some() || rep.error.is_some() => {
-                    pal.danger_text
-                }
-                Some(rep) if !rep.warnings.is_empty() => pal.warning,
-                Some(rep)
-                    if matches!(
-                        rep.protocol,
-                        crate::history_sync::PhoneSyncProtocol::V2
-                            | crate::history_sync::PhoneSyncProtocol::V1
-                    ) =>
-                {
-                    pal.accent_online
-                }
-                _ => pal.text_secondary,
-            };
-            ui.label(
-                RichText::new(phone_sync_status)
-                    .color(status_color)
-                    .role(TextRole::Label),
-            );
+            let color = sync_tone_color(sync.tone(), pal.text_secondary, pal);
+            ui.label(RichText::new(&sync.status).color(color).role(TextRole::Label));
         }
     }
     action
@@ -1381,13 +1259,11 @@ impl ZaloGuiApp {
 
     pub(super) fn trigger_phone_sync(&mut self, ctx: &egui::Context) {
         if crate::history_sync::PHONE_SYNC_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-            self.show_toast_kind("⚠️ Tiến trình đồng bộ điện thoại đang chạy", super::toast::ToastKind::Warning);
+            self.show_toast_kind(phone_sync::ALREADY_RUNNING, super::toast::ToastKind::Warning);
             ctx.request_repaint();
             return;
         }
-        self.phone_sync_progress = 0.05;
-        self.phone_sync_status = "📲 Đang gửi yêu cầu đồng bộ tin nhắn tới điện thoại…".into();
-        self.phone_sync_last_report = None;
+        let told = self.phone_sync.asked(false);
         let threads = self.acct.thread_data.threads.clone();
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::SyncPhoneMessages {
@@ -1396,7 +1272,7 @@ impl ZaloGuiApp {
                 send_phone_prompt: true,
             });
         }
-        self.show_toast("📲 Đang yêu cầu đồng bộ tin nhắn từ điện thoại…");
+        self.show_toast(told);
         ctx.request_repaint();
     }
 
@@ -1406,14 +1282,11 @@ impl ZaloGuiApp {
             .get()
             .is_some_and(|tx| tx.send(WorkerCmd::ResendPhoneSyncRequest { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), threads }).is_ok())
         {
-            self.phone_sync_progress = 0.05;
-            self.phone_sync_status =
-                "📲 Đang gửi lại yêu cầu đồng bộ tin nhắn tới điện thoại…".into();
-            self.phone_sync_last_report = None;
-            self.show_toast("📲 Đang gửi lại yêu cầu đồng bộ tới điện thoại…");
+            let told = self.phone_sync.asked(true);
+            self.show_toast(told);
         } else {
             self.show_toast_kind(
-                "⚠️ Tiến trình nền không khả dụng — không thể gửi lại yêu cầu đồng bộ",
+                phone_sync::CANNOT_RESEND,
                 super::toast::ToastKind::Warning,
             );
         }
@@ -1422,23 +1295,14 @@ impl ZaloGuiApp {
 
     pub(super) fn trigger_group_cloud_sync(&mut self, ctx: &egui::Context) {
         if crate::history_sync::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-            self.show_toast_kind("⚠️ Tiến trình đồng bộ Nhóm & Cloud đang chạy", super::toast::ToastKind::Warning);
+            self.show_toast_kind(phone_sync::CHATS_RUNNING, super::toast::ToastKind::Warning);
             ctx.request_repaint();
             return;
         }
-        let threads: Vec<(String, String, bool)> = self
-            .acct.thread_data.threads
-            .iter()
-            .filter(|t| {
-                t.is_group
-                    || crate::chat::is_cloud_thread(t, &self.acct.profile.send2me_id)
-                    || t.name.contains("Cloud của tôi")
-            })
-            .map(|t| (t.id.clone(), t.name.clone(), t.is_group))
-            .collect();
+        let threads = phone_sync::server_history(&self.acct.thread_data.threads, &self.acct.profile.send2me_id);
         let n = threads.len();
         if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::SyncHistory { threads });
+            let _ = tx.send(WorkerCmd::SyncHistory { origin: self.stamp(), threads });
         }
         self.show_toast(format!("Bắt đầu đồng bộ lịch sử {n} hội thoại nhóm/Cloud…"));
         ctx.request_repaint();
@@ -1462,9 +1326,9 @@ impl ZaloGuiApp {
         let total_threads = self.acct.thread_data.threads.len();
         let total_msgs: usize = self.acct.thread_data.threads.iter().map(|t| t.messages.len()).sum();
 
-        let (has_err, has_warn) = sync_report_has_issue(self.phone_sync_last_report.as_ref());
+        let (has_err, has_warn) = sync_report_has_issue(self.phone_sync.report.as_ref());
         let (badge_text, badge_color) = if phone_busy {
-            let pct = (clamp_progress_fraction(self.phone_sync_progress) * 100.0).round() as u32;
+            let pct = (clamp_progress_fraction(self.phone_sync.progress) * 100.0).round() as u32;
             (format!("Đang đồng bộ {pct}%"), pal.accent_online)
         } else if history_busy {
             ("Nhóm & Cloud".to_string(), pal.primary_hover)
@@ -1566,9 +1430,7 @@ impl ZaloGuiApp {
                                 phone_action = render_phone_sync_controls_ui(
                                     ui,
                                     pal,
-                                    self.phone_sync_progress,
-                                    &self.phone_sync_status,
-                                    self.phone_sync_last_report.as_ref(),
+                                    &self.phone_sync,
                                 );
 
                                 ui.add_space(10.0);
@@ -2697,18 +2559,11 @@ impl ZaloGuiApp {
                 ));
             }
             PickPurpose::StorageRoot => {
-                match crate::storage_manager::relocate_storage_root(&dir_path) {
-                    Ok(()) => {
-                        self.settings.storage_root = dir_path.display().to_string();
-                        self.settings.save();
-                        crate::storage_manager::trigger_scan();
-                        self.show_toast(format!(
-                            "✅ Đã chuyển vị trí lưu trữ sang: {}",
-                            dir_path.display()
-                        ));
-                    }
-                    Err(e) => self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning),
-                }
+                let dir = dir_path.display().to_string();
+                self.show_toast(format!("✅ Đã chuyển vị trí lưu trữ sang: {dir}"));
+                self.settings.storage_root = dir;
+                self.settings.save();
+                crate::storage_manager::clear_old_storage();
             }
             PickPurpose::MigrateDir | PickPurpose::MigrateFile => self.start_history_import(dir_path),
         }
@@ -2718,15 +2573,15 @@ impl ZaloGuiApp {
     /// `GuiEvent::HistoryImportFinished`. Only one import runs at a time.
     fn start_history_import(&mut self, src: std::path::PathBuf) {
         if self.history_import_in_flight {
-            self.show_toast("Đang nhập lịch sử, vui lòng chờ lần nhập trước xong");
+            self.show_toast(imports::BUSY);
             return;
         }
         if self.local_wipe_pending {
-            self.show_toast("Đang xoá dữ liệu cục bộ; hãy chờ xoá xong rồi nhập lịch sử.");
+            self.show_toast(imports::WIPING);
             return;
         }
         if !crate::account_manager::is_safe_uin(&self.user_uin) {
-            self.show_error_toast("⚠️ Lỗi nhập lịch sử: Thiếu mã tài khoản hiện tại".to_string(), None);
+            self.show_error_toast(imports::NO_ACCOUNT, None);
             return;
         }
         self.history_import_in_flight = true;
@@ -2735,10 +2590,7 @@ impl ZaloGuiApp {
         let epoch = crate::account_manager::account_epoch();
         let tx = self.event_tx.clone();
         let waker = UiWaker::from(&self.repaint_ctx);
-        self.show_toast(format!(
-            "Đang nhập lịch sử từ {}… Bạn vẫn có thể dùng ứng dụng trong lúc chờ.",
-            src.display()
-        ));
+        self.show_toast(imports::started(&src));
         crate::history_import::spawn(src, db_path, move |result| {
             let _ = GuiTx::new(tx, waker).send(GuiEvent::HistoryImportFinished { uin, epoch, result });
         });
@@ -2759,35 +2611,12 @@ impl ZaloGuiApp {
                 return;
             }
         };
-        let m_cnt = outcome.report.messages_imported;
-        let t_cnt = outcome.report.threads_imported;
-        if !current {
-            self.show_toast(format!(
-                "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại vào tài khoản đã chọn lúc bắt đầu nhập"
-            ));
-            return;
-        }
-        if outcome.refreshed {
-            for incoming in outcome.threads {
-                if let Some(existing) =
-                    self.acct.thread_data.threads.iter_mut().find(|t| t.id == incoming.id)
-                {
-                    crate::chat::merge_thread_into(existing, incoming, false);
-                } else {
-                    self.acct.thread_data.threads.push(incoming);
-                }
-            }
-            self.acct.thread_data.local_history_request = None;
-            self.acct.thread_data.local_history_failed = false;
-            self.acct.thread_data.hydrated_threads.clear();
-            self.acct.thread_data.history_reached_start.clear();
-            self.acct.thread_data.history_local_end.clear();
+        let told = imports::finished(&outcome, current);
+        if current && outcome.refreshed {
+            self.acct.thread_data.merge_imported(outcome.threads);
             self.persist_threads_async();
         }
-        self.show_toast(format!(
-            "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại{}",
-            if outcome.refreshed { "" } else { " · Chưa làm mới được danh sách, hãy mở lại ứng dụng" }
-        ));
+        self.show_toast(told);
     }
 
     /// Switch backed by the real Windows sign-in entry of this executable and data folder.
@@ -2845,7 +2674,7 @@ impl ZaloGuiApp {
     /// Close the Settings window from Esc (overlay stack) and write the settings file.
     pub(super) fn close_settings_on_escape(&mut self) {
         self.settings_modal_open = false;
-        self.app_lock_ui.reset_settings_drafts();
+        self.app_lock_ui.form = None;
         self.save_settings_now();
     }
 
@@ -2930,7 +2759,7 @@ impl ZaloGuiApp {
             {
                 self.autostart_enabled = None;
             }
-            self.app_lock_ui.reset_settings_drafts();
+            self.app_lock_ui.form = None;
             return;
         }
 
@@ -3364,7 +3193,7 @@ impl ZaloGuiApp {
             self.save_settings_now();
         }
         if !self.settings_modal_open || self.settings_tab != SettingsTab::Privacy {
-            self.app_lock_ui.reset_settings_drafts();
+            self.app_lock_ui.form = None;
         }
     }
 
@@ -4156,9 +3985,7 @@ self.retry_refused_previews();
             match render_phone_sync_controls_ui(
                 ui,
                 pal,
-                self.phone_sync_progress,
-                &self.phone_sync_status,
-                self.phone_sync_last_report.as_ref(),
+                &self.phone_sync,
             ) {
                 PhoneSyncUiAction::None => {}
                 PhoneSyncUiAction::Start => {
@@ -5727,7 +5554,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
                     if settings_btn_secondary(ui, "Đổi mã PIN", pal).clicked() {
-                        self.open_hidden_pin_modal(HiddenPinAction::Change);
+                        self.open_hidden_pin_modal(HiddenPinAction::Manage(PinTask::Change));
                     }
                     if !self.acct.dialogs.unlocked_hidden_threads.is_empty()
                         && settings_btn_secondary(ui, "Khoá lại ngay", pal).clicked()
@@ -5750,10 +5577,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         self.show_toast("Đã khoá lại các cuộc trò chuyện ẩn");
                     }
                     if settings_btn_danger(ui, "Tắt mã PIN", pal).clicked() {
-                        self.open_hidden_pin_modal(HiddenPinAction::Disable);
+                        self.open_hidden_pin_modal(HiddenPinAction::Manage(PinTask::Remove));
                     }
                     if settings_btn_secondary(ui, "Quên mã PIN", pal).clicked() {
-                        self.open_hidden_pin_modal(HiddenPinAction::ResetAll);
+                        self.open_hidden_pin_modal(HiddenPinAction::Manage(PinTask::Forget));
                     }
                 });
             } else {
@@ -5768,7 +5595,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if settings_btn_primary(ui, "Thiết lập mã PIN 4 số", pal).clicked() {
-                            self.open_hidden_pin_modal(HiddenPinAction::Setup);
+                            self.open_hidden_pin_modal(HiddenPinAction::Manage(PinTask::Set));
                         }
                     });
                 });
@@ -6466,25 +6293,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             }
         }
         if acts.spawn_multi_zalo {
-            let profile = self.settings.multi_profile_name.trim().to_string();
-            if profile.is_empty() {
-                self.show_toast_kind("⚠️ Vui lòng nhập tên Profile (ví dụ: acc2)", super::toast::ToastKind::Warning);
-            } else if let Ok(exe) = std::env::current_exe() {
-                let mut cmd = std::process::Command::new(exe);
-                cmd.arg("--gui").arg("--profile").arg(&profile);
-                if !self.settings.proxy_url.trim().is_empty() {
-                    cmd.arg("--proxy").arg(self.settings.proxy_url.trim());
+            match crate::app_core::desktop::open_second_window("--gui", &self.settings) {
+                Ok(told) => {
+                    self.settings.save();
+                    self.show_toast(told);
                 }
-                match cmd.spawn() {
-                    Ok(_) => {
-                        self.settings.save();
-                        self.show_toast(format!("🚀 Đã mở cửa sổ Zalo mới (Profile: {profile})"));
-                    }
-                    Err(e) => {
-                        self.show_error_toast(format!("⚠️ Không mở được cửa sổ mới: {e}"), None);
-                    }
-                }
+                Err(why) => self.show_toast_kind(why, super::toast::ToastKind::Warning),
             }
+        }
+        let picks = [acts.pick_dl_dir, acts.pick_storage_root, acts.pick_migrate_file, acts.pick_migrate_dir];
+        if self.settings_pick_in_flight && picks.contains(&true) {
+            self.show_toast(crate::app_core::desktop::PICK_BUSY);
         }
         if acts.pick_dl_dir && !self.settings_pick_in_flight {
             self.settings_pick_in_flight = true;
@@ -6515,7 +6334,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             let uin = self.user_uin.clone();
             let epoch = crate::account_manager::account_epoch();
             std::thread::spawn(move || {
-                let pick = pick_native_folder_dialog_result("Chọn vị trí lưu trữ dữ liệu Zalo (Media & Bộ nhớ đệm)");
+                let pick = crate::app_core::desktop::move_storage();
                 let _ = tx.send(GuiEvent::SettingsPathPicked {
                     uin,
                     epoch,
@@ -6614,6 +6433,29 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         }
     }
 
+    /// Lock the hidden conversations again after `task` changed their PIN, store that and tell the user.
+    fn finish_hidden_pin_task(&mut self, task: PinTask) {
+        self.acct.dialogs.unlocked_hidden_threads.clear();
+        self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
+        self.acct.thread_data.thread_list_cache = None;
+        let shown = if task == PinTask::Forget {
+            hidden_pin::show_all(&mut self.settings, &mut self.acct.thread_data.threads)
+        } else {
+            Vec::new()
+        };
+        self.settings.save();
+        if task == PinTask::Forget {
+            self.persist_threads_async();
+        }
+        if let Some(tx) = WORKER_TX.get() {
+            for (thread_id, is_group) in shown {
+                let origin = crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch);
+                let _ = tx.send(WorkerCmd::HideThread { origin, thread_id, is_group, hide: false });
+            }
+        }
+        self.show_toast(task.told());
+    }
+
     pub(super) fn render_hidden_pin_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(mut st) = self.acct.dialogs.hidden_pin_modal.take() else {
             return;
@@ -6644,10 +6486,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         };
 
         let title = match &st.action {
-            HiddenPinAction::Setup => "Thiết lập mã PIN ẩn trò chuyện",
-            HiddenPinAction::Change => "Đổi mã PIN ẩn trò chuyện",
-            HiddenPinAction::Disable => "Tắt mã PIN ẩn trò chuyện",
-            HiddenPinAction::ResetAll => "Quên mã PIN ẩn trò chuyện?",
+            HiddenPinAction::Manage(task) => task.title(),
             HiddenPinAction::UnlockThread { .. } => "Mở khoá cuộc trò chuyện ẩn",
             HiddenPinAction::UnhideThread { .. } => "Bỏ ẩn cuộc trò chuyện",
         };
@@ -6690,18 +6529,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 ui.add_space(6.0);
 
                 let subtitle = match &st.action {
-                    HiddenPinAction::Setup => {
-                        "Nhập mã PIN gồm 4 chữ số để khoá riêng các cuộc trò chuyện đã ẩn."
-                    }
-                    HiddenPinAction::Change => {
-                        "Xác nhận mã PIN hiện tại rồi nhập mã PIN 4 chữ số mới."
-                    }
-                    HiddenPinAction::Disable => {
-                        "Nhập mã PIN hiện tại để tắt bảo vệ mã PIN cho các cuộc trò chuyện ẩn."
-                    }
-                    HiddenPinAction::ResetAll => {
-                        "Thao tác này sẽ xoá mã PIN hiện tại và bỏ ẩn toàn bộ các cuộc trò chuyện đang ẩn trên thiết bị. Lịch sử tin nhắn vẫn được giữ nguyên."
-                    }
+                    HiddenPinAction::Manage(task) => task.detail(),
                     HiddenPinAction::UnlockThread { .. } => {
                         "Nhập mã PIN 4 số để xem nội dung cuộc trò chuyện này."
                     }
@@ -6713,14 +6541,12 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 ui.add_space(10.0);
 
                 let mut enter_pressed = false;
-                let need_current = matches!(
-                    st.action,
-                    HiddenPinAction::Change
-                        | HiddenPinAction::Disable
-                        | HiddenPinAction::UnlockThread { .. }
-                        | HiddenPinAction::UnhideThread { .. }
-                );
-                let need_new = matches!(st.action, HiddenPinAction::Setup | HiddenPinAction::Change);
+                let task = match st.action {
+                    HiddenPinAction::Manage(task) => Some(task),
+                    _ => None,
+                };
+                let need_current = task.is_none_or(PinTask::asks_current);
+                let need_new = task.is_some_and(PinTask::asks_new);
 
                 if need_current {
                     let cur_lbl = match st.action {
@@ -6732,7 +6558,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.label(RichText::new(cur_lbl).role(TextRole::Label).color(pal.text_primary));
                     let resp = ui.add_sized(
                         [iw, 30.0],
-                        egui::TextEdit::singleline(&mut st.current_pin)
+                        egui::TextEdit::singleline(&mut *st.typed.current)
                             .password(true)
                             .align(egui::Align2::LEFT_CENTER)
                             .hint_text("••••"),
@@ -6742,7 +6568,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         st.focus_pending = false;
                     }
                     if resp.changed() {
-                        sanitize_pin4(&mut st.current_pin);
+                        sanitize_pin4(&mut st.typed.current);
                         st.error = None;
                     }
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -6755,7 +6581,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.label(RichText::new("Mã PIN mới (4 chữ số)").role(TextRole::Label).color(pal.text_primary));
                     let resp_new = ui.add_sized(
                         [iw, 30.0],
-                        egui::TextEdit::singleline(&mut st.new_pin)
+                        egui::TextEdit::singleline(&mut *st.typed.new)
                             .password(true)
                             .align(egui::Align2::LEFT_CENTER)
                             .hint_text("••••"),
@@ -6765,7 +6591,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         st.focus_pending = false;
                     }
                     if resp_new.changed() {
-                        sanitize_pin4(&mut st.new_pin);
+                        sanitize_pin4(&mut st.typed.new);
                         st.error = None;
                     }
                     ui.add_space(8.0);
@@ -6773,13 +6599,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.label(RichText::new("Xác nhận mã PIN").role(TextRole::Label).color(pal.text_primary));
                     let resp_cfm = ui.add_sized(
                         [iw, 30.0],
-                        egui::TextEdit::singleline(&mut st.confirm_pin)
+                        egui::TextEdit::singleline(&mut *st.typed.confirm)
                             .password(true)
                             .align(egui::Align2::LEFT_CENTER)
                             .hint_text("••••"),
                     );
                     if resp_cfm.changed() {
-                        sanitize_pin4(&mut st.confirm_pin);
+                        sanitize_pin4(&mut st.typed.confirm);
                         st.error = None;
                     }
                     if resp_cfm.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -6796,12 +6622,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 let mut submit = enter_pressed;
                 ui.horizontal(|ui| {
                     let confirm_btn = match st.action {
-                        HiddenPinAction::Setup => settings_btn_primary(ui, "Lưu mã PIN", pal),
-                        HiddenPinAction::Change => settings_btn_primary(ui, "Đổi mã PIN", pal),
-                        HiddenPinAction::Disable => settings_btn_danger(ui, "Tắt mã PIN", pal),
-                        HiddenPinAction::ResetAll => {
-                            settings_btn_danger(ui, "Xoá PIN & bỏ ẩn tất cả", pal)
+                        HiddenPinAction::Manage(task @ (PinTask::Set | PinTask::Change)) => {
+                            settings_btn_primary(ui, task.button(), pal)
                         }
+                        HiddenPinAction::Manage(task) => settings_btn_danger(ui, task.button(), pal),
                         HiddenPinAction::UnlockThread { .. } => settings_btn_primary(ui, "Mở khoá", pal),
                         HiddenPinAction::UnhideThread { .. } => settings_btn_primary(ui, "Bỏ ẩn", pal),
                     };
@@ -6826,8 +6650,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                st.action = HiddenPinAction::ResetAll;
-                                st.current_pin.clear();
+                                st.action = HiddenPinAction::Manage(PinTask::Forget);
+                                st.typed.current.clear();
                                 st.error = None;
                             }
                         });
@@ -6836,120 +6660,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
                 if submit && !close {
                     match st.action.clone() {
-                        HiddenPinAction::Setup => {
-                            if let Err(msg) = crate::app_lock::validate_passcode(
-                                crate::app_lock::PasscodeMode::Pin4,
-                                &st.new_pin,
-                            ) {
-                                st.error = Some(msg.to_string());
-                            } else if st.new_pin != st.confirm_pin {
-                                st.error = Some("Mã PIN xác nhận không khớp".to_string());
-                            } else {
-                                match crate::app_lock::create_hidden_pin_digest(&st.new_pin) {
-                                    Ok((salt, hash)) => {
-                                        self.settings.hidden_chat_pin_enabled = true;
-                                        self.settings.hidden_chat_pin_salt = salt;
-                                        self.settings.hidden_chat_pin_hash = hash;
-                                        self.acct.dialogs.unlocked_hidden_threads.clear();
-                                        self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
-                                        self.acct.thread_data.thread_list_cache = None;
-                                        self.settings.save();
-                                        self.show_toast("🔒 Đã bật mã PIN bảo vệ cuộc trò chuyện ẩn");
-                                        close = true;
-                                    }
-                                    Err(e) => st.error = Some(e.to_string()),
-                                }
-                            }
-                        }
-                        HiddenPinAction::Change => {
-                            if !crate::app_lock::verify_hidden_pin_digest(
-                                &st.current_pin,
-                                &self.settings.hidden_chat_pin_salt,
-                                &self.settings.hidden_chat_pin_hash,
-                            ) {
-                                st.error = Some("Mã PIN hiện tại không đúng".to_string());
-                            } else if let Err(msg) = crate::app_lock::validate_passcode(
-                                crate::app_lock::PasscodeMode::Pin4,
-                                &st.new_pin,
-                            ) {
-                                st.error = Some(msg.to_string());
-                            } else if st.new_pin != st.confirm_pin {
-                                st.error = Some("Mã PIN mới xác nhận không khớp".to_string());
-                            } else {
-                                match crate::app_lock::create_hidden_pin_digest(&st.new_pin) {
-                                    Ok((salt, hash)) => {
-                                        self.settings.hidden_chat_pin_enabled = true;
-                                        self.settings.hidden_chat_pin_salt = salt;
-                                        self.settings.hidden_chat_pin_hash = hash;
-                                        self.acct.dialogs.unlocked_hidden_threads.clear();
-                                        self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
-                                        self.acct.thread_data.thread_list_cache = None;
-                                        self.settings.save();
-                                        self.show_toast("✅ Đã đổi mã PIN ẩn trò chuyện");
-                                        close = true;
-                                    }
-                                    Err(e) => st.error = Some(e.to_string()),
-                                }
-                            }
-                        }
-                        HiddenPinAction::Disable => {
-                            if !crate::app_lock::verify_hidden_pin_digest(
-                                &st.current_pin,
-                                &self.settings.hidden_chat_pin_salt,
-                                &self.settings.hidden_chat_pin_hash,
-                            ) {
-                                st.error = Some("Mã PIN hiện tại không đúng".to_string());
-                            } else {
-                                self.settings.hidden_chat_pin_enabled = false;
-                                self.settings.hidden_chat_pin_salt.clear();
-                                self.settings.hidden_chat_pin_hash.clear();
-                                self.acct.dialogs.unlocked_hidden_threads.clear();
-                                self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
-                                self.acct.thread_data.thread_list_cache = None;
-                                self.settings.save();
-                                self.show_toast("Đã tắt mã PIN bảo vệ trò chuyện ẩn");
+                        HiddenPinAction::Manage(task) => match hidden_pin::apply(task, &st.typed, &mut self.settings) {
+                            Ok(()) => {
+                                self.finish_hidden_pin_task(task);
                                 close = true;
                             }
-                        }
-                        HiddenPinAction::ResetAll => {
-                            let hidden_ids: Vec<(String, bool)> = self
-                                .acct.thread_data.threads
-                                .iter()
-                                .filter(|t| self.is_thread_hidden(&t.id, t.presentation.hidden))
-                                .map(|t| (t.id.clone(), t.is_group))
-                                .collect();
-                            self.settings.hidden_chat_pin_enabled = false;
-                            self.settings.hidden_chat_pin_salt.clear();
-                            self.settings.hidden_chat_pin_hash.clear();
-                            self.settings.hidden_threads.clear();
-                            self.acct.dialogs.unlocked_hidden_threads.clear();
-                            self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
-                            for t in &mut self.acct.thread_data.threads {
-                                t.presentation.hidden = false;
-                            }
-                            self.acct.thread_data.thread_list_cache = None;
-                            self.settings.save();
-                            self.persist_threads_async();
-                            if let Some(tx) = WORKER_TX.get() {
-                                for (tid, is_group) in hidden_ids {
-                                    let _ = tx.send(WorkerCmd::HideThread {
-                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                        thread_id: tid,
-                                        is_group,
-                                        hide: false,
-                                    });
-                                }
-                            }
-                            self.show_toast("Đã xoá mã PIN và bỏ ẩn tất cả cuộc trò chuyện");
-                            close = true;
-                        }
+                            Err(why) => st.error = Some(why),
+                        },
                         HiddenPinAction::UnlockThread {
                             idx,
                             thread_id,
                             is_group,
                         } => {
                             if !crate::app_lock::verify_hidden_pin_digest(
-                                &st.current_pin,
+                                &st.typed.current,
                                 &self.settings.hidden_chat_pin_salt,
                                 &self.settings.hidden_chat_pin_hash,
                             ) {
@@ -6989,7 +6713,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             is_group,
                         } => {
                             if !crate::app_lock::verify_hidden_pin_digest(
-                                &st.current_pin,
+                                &st.typed.current,
                                 &self.settings.hidden_chat_pin_salt,
                                 &self.settings.hidden_chat_pin_hash,
                             ) {

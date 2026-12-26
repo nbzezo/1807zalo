@@ -4,6 +4,8 @@ pub mod arrivals;
 pub mod cards;
 pub mod composer;
 pub mod delivery;
+pub mod hidden_pin;
+pub mod imports;
 pub mod inbox;
 pub mod lock;
 pub mod login;

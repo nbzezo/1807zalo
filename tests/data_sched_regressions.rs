@@ -90,6 +90,21 @@ fn issue233_relocate_preserves_source_and_dest_on_file_conflict() {
 }
 
 #[test]
+fn a_failed_relocation_takes_its_copies_away_again() {
+    let base = TempDirGuard::new("233-retry");
+    let (old_root, new_root) = (base.path().join("old"), base.path().join("new"));
+    let (photo, cached) = (old_root.join("media").join("pic.jpg"), old_root.join("cache").join("c.bin"));
+    let in_the_way = new_root.join("cache").join("c.bin");
+    write_bytes(&photo, b"photo");
+    write_bytes(&cached, b"cache");
+    write_bytes(&in_the_way, b"other");
+    relocate_storage_dirs(&old_root, &new_root).expect_err("the cache is in the way");
+    assert!(photo.exists() && !new_root.join("media").join("pic.jpg").exists());
+    std::fs::remove_file(&in_the_way).unwrap();
+    relocate_storage_dirs(&old_root, &new_root).expect("the next try succeeds");
+}
+
+#[test]
 fn issue233_relocate_moves_media_and_cache_cleanly() {
     let base = TempDirGuard::new("233-ok");
     let old_root = base.path().join("old");

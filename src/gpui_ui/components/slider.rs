@@ -20,8 +20,8 @@ const HEIGHT: f32 = 22.0;
 /// Room beside the track, for the knob at its ends.
 const END: f32 = 7.0;
 const TRACK: f32 = 4.0;
-const KNOB: f32 = 13.0;
-const KNOB_HOVERED: f32 = 15.0;
+const KNOB: f32 = 14.5;
+const KNOB_HOVERED: f32 = 16.5;
 const GROUP: &str = "slider";
 
 /// What is being dragged: the slider with this id.

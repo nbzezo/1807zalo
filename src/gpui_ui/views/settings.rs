@@ -14,7 +14,14 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::FocusTrapElement;
 
 use super::chat::send;
+use super::lock::LockView;
+use super::passcode_form::PasscodeForm;
 use super::settings_rows::{divider, label};
+use super::settings_sync::KEY_HINT;
+use super::sync_work::is_syncing;
+use super::workspace::Workspace;
+use crate::account_manager::AccountProfile;
+use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::settings_page::{
     language_code, Choice, Slider, Switch, MAX_QUICK_REPLIES, MAX_QUICK_REPLY_CHARS,
 };
@@ -27,6 +34,8 @@ use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, settings_shadow, soft_tint, view_size};
 use crate::gpui_ui::{pictures, scrolling};
 use crate::media::list_media_devices_nonblocking;
+use crate::saved_accounts_cache::SavedAccountsCache;
+use crate::storage_manager::{is_scanning, latest_snapshot, trigger_scan};
 use crate::ui_core::lucide;
 use crate::ui_core::settings_search::{
     page_title, search, tab_title, SaveDebouncer, SettingsTab, NO_MATCH_TEXT, SEARCH_HINT, SEARCH_LIMIT, TAB_GROUPS,
@@ -35,8 +44,8 @@ use crate::ui_core::type_scale::TextRole;
 
 const HEADER: f32 = 52.0;
 const FOOTER: f32 = 48.0;
-/// How often the search for microphones and cameras is looked at.
-const DEVICE_CHECK: Duration = Duration::from_millis(120);
+/// How often work in the background is looked at.
+const CHECK: Duration = Duration::from_millis(120);
 
 /// What the rest of the window has to do about a change.
 pub enum SettingsEvent {
@@ -55,9 +64,22 @@ pub enum SettingsEvent {
     /// The user wants another folder for downloads.
     PickDownloads,
     LockHiddenChats,
-    /// The user asked for something that only the egui frontend has.
-    Missing,
+    /// The PIN of the hidden conversations is to be set, changed or taken away.
+    ManagePin(PinTask),
+    SetUpLock,
+    LockNow,
+    /// The user wants to log out, which is asked once more.
+    LogOut,
+    /// Open the saved account with this id.
+    OpenAccount(String),
+    AddAccount,
+    /// Read messages from a file, or from the folder of another Zalo.
+    ImportFile,
+    ImportFolder,
+    /// The user wants another folder for everything the app keeps.
+    MoveStorage,
     Told(String),
+    Warned(String),
     Failed(String),
 }
 
@@ -69,10 +91,12 @@ pub(super) enum Field {
     AiAddress,
     AiKey,
     AiModel,
+    /// Name of the files that a second window works with.
+    Profile,
 }
 
 impl Field {
-    const ALL: [Self; 5] = [Self::Translate, Self::Proxy, Self::AiAddress, Self::AiKey, Self::AiModel];
+    const ALL: [Self; 6] = [Self::Translate, Self::Proxy, Self::AiAddress, Self::AiKey, Self::AiModel, Self::Profile];
 
     fn hint(self) -> &'static str {
         match self {
@@ -81,6 +105,7 @@ impl Field {
             Self::AiAddress => "https://.../v1 — trống = theo opencode.json",
             Self::AiKey => "sk-... (biến CTDOZ_API_KEY ưu tiên hơn)",
             Self::AiModel => "agnes-2.0-flash — trống = theo opencode.json",
+            Self::Profile => "acc2, work, shop…",
         }
     }
 
@@ -91,6 +116,7 @@ impl Field {
             Self::AiAddress => &mut settings.llm_base_url,
             Self::AiKey => &mut settings.llm_api_key,
             Self::AiModel => &mut settings.llm_model,
+            Self::Profile => &mut settings.multi_profile_name,
         }
     }
 }
@@ -133,6 +159,20 @@ pub struct SettingsWindow {
     pub(super) unlocked: bool,
     #[cfg(windows)]
     pub(super) autostart: Option<bool>,
+    pub(super) lock: Entity<LockView>,
+    /// Changes the passcode of the app or takes it away.
+    pub(super) lock_form: Option<Entity<PasscodeForm>>,
+    /// The main screen, which reads messages over.
+    pub(super) workspace: Entity<Workspace>,
+    pub(super) accounts: SavedAccountsCache<AccountProfile>,
+    /// Internal id that opens the chosen backup.
+    pub(super) backup_key: Entity<InputState>,
+    pub(super) key_steps_open: bool,
+    pub(super) media_open: bool,
+    /// Pictures and files kept for speed are being deleted.
+    pub(super) clearing: bool,
+    /// Draws a page again while something it shows goes on.
+    progress: Option<Task<()>>,
     unsaved: SaveDebouncer,
     epoch: Instant,
     saving: Option<Task<()>>,
@@ -150,6 +190,8 @@ impl SettingsWindow {
         settings: Entity<AppSettings>,
         uin: String,
         unlocked: bool,
+        lock: Entity<LockView>,
+        workspace: Entity<Workspace>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -190,6 +232,29 @@ impl SettingsWindow {
             _ => cx.notify(),
         }));
         subscriptions.push(cx.observe(&settings, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&lock, |_, _, cx| cx.notify()));
+        let backup_key = cx.new(|cx| InputState::new(window, cx).placeholder(KEY_HINT).masked(true));
+        subscriptions.push(cx.subscribe(&backup_key, |view, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let typed = input.read(cx).value();
+                view.workspace.update(cx, |workspace, _| workspace.type_backup_key(&typed));
+                cx.notify();
+            }
+        }));
+        // Text still being composed is not reported as typed.
+        subscriptions.push(cx.observe(&backup_key, |view, input, cx| {
+            let input = input.read(cx);
+            if input.is_composing() {
+                let typed = input.value();
+                view.workspace.update(cx, |workspace, _| workspace.type_backup_key(&typed));
+                cx.notify();
+            }
+        }));
+        subscriptions.push(cx.observe(&workspace, |view, _, cx| {
+            if view.tab == SettingsTab::Sync {
+                cx.notify();
+            }
+        }));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut view = Self {
@@ -206,6 +271,15 @@ impl SettingsWindow {
             card: 0.0,
             target: Rc::default(),
             unlocked,
+            lock,
+            lock_form: None,
+            workspace,
+            accounts: SavedAccountsCache::default(),
+            backup_key,
+            key_steps_open: false,
+            media_open: false,
+            clearing: false,
+            progress: None,
             #[cfg(windows)]
             autostart: None,
             unsaved: SaveDebouncer::default(),
@@ -230,16 +304,48 @@ impl SettingsWindow {
         self.fields.iter().find_map(|(field, input)| (*field == Field::Translate).then_some(input))
     }
 
+    /// The key may have been found, or taken away with another file.
+    fn show_backup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.workspace.read(cx).sync().backup.key.clone();
+        self.backup_key.update(cx, |input, cx| {
+            if input.value() != key.as_str() && !input.is_composing() {
+                input.set_value(key.as_str(), window, cx);
+            }
+        });
+    }
+
     pub fn tab(&self) -> SettingsTab {
         self.tab
     }
 
     pub fn show(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.tab = tab;
+        self.lock_form = None;
         self.target.set(None);
         self.scroll = ScrollHandle::new();
         self.helpers = (tab == SettingsTab::Utilities).then(Helpers::read);
+        self.progress = matches!(tab, SettingsTab::Sync | SettingsTab::DataStorage).then(|| Self::follow_progress(cx));
+        match tab {
+            SettingsTab::Account => self.load_accounts(cx),
+            SettingsTab::DataStorage if latest_snapshot().is_none() && !is_scanning() => trigger_scan(),
+            _ => {}
+        }
         cx.notify();
+    }
+
+    /// Draw the page again and again while messages are read over or files are counted, and once after.
+    fn follow_progress(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |view, cx| {
+            let mut was_busy = false;
+            loop {
+                cx.background_executor().timer(CHECK).await;
+                let busy = is_syncing() || is_scanning();
+                if (busy || was_busy) && view.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+                was_busy = busy;
+            }
+        })
     }
 
     /// Open the page with the row called `title` and scroll there.
@@ -295,6 +401,16 @@ impl SettingsWindow {
                 let _ = view.update(cx, |view, cx| view.save(cx));
             })
         });
+    }
+
+    /// The PIN of the hidden conversations changed, which locks them.
+    pub fn pin_changed(&mut self, cx: &mut Context<Self>) {
+        self.unlocked = false;
+        cx.notify();
+    }
+
+    pub fn lock_form(&self) -> Option<&Entity<PasscodeForm>> {
+        self.lock_form.as_ref()
     }
 
     /// Nothing waits to be stored.
@@ -383,10 +499,6 @@ impl SettingsWindow {
         cx.emit(SettingsEvent::Told(text.into()));
     }
 
-    pub(super) fn missing(&self, cx: &mut Context<Self>) {
-        cx.emit(SettingsEvent::Missing);
-    }
-
     /// Fields for the ready answers as they are stored.
     pub(super) fn show_replies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let stored = self.settings.read(cx).quick_reply_items.clone();
@@ -430,7 +542,7 @@ impl SettingsWindow {
             return;
         }
         self.devices = Some(cx.spawn(async move |view, cx| loop {
-            cx.background_executor().timer(DEVICE_CHECK).await;
+            cx.background_executor().timer(CHECK).await;
             let searching = list_media_devices_nonblocking(false).2;
             if view.update(cx, |_, cx| cx.notify()).is_err() || !searching {
                 break;
@@ -532,7 +644,7 @@ impl SettingsWindow {
         let leave = Press::new("settings-logout", "Đăng xuất")
             .tooltip(Some("Đăng xuất khỏi tài khoản Zalo hiện tại".into()))
             .radius(8.0)
-            .on_click(Some(Rc::new(cx.listener(|view, _, _, cx| view.missing(cx)))))
+            .on_click(Some(Rc::new(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::LogOut)))))
             .render(window, cx)
             .w_full()
             .h(pt(34.0))
@@ -570,16 +682,15 @@ impl SettingsWindow {
     fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.tab {
             SettingsTab::General => self.general(window, cx),
-            SettingsTab::Privacy => self.privacy(cx),
+            SettingsTab::Privacy => self.privacy(window, cx),
             SettingsTab::Appearance => self.appearance(window, cx),
             SettingsTab::Notifications => self.notifications(window, cx),
             SettingsTab::Messages => self.messages(window, cx),
             SettingsTab::Utilities => self.utilities(cx),
-            SettingsTab::Account
-            | SettingsTab::Sync
-            | SettingsTab::Backup
-            | SettingsTab::DataStorage
-            | SettingsTab::Update => {
+            SettingsTab::Account => self.account(window, cx),
+            SettingsTab::Sync => self.sync(window, cx),
+            SettingsTab::DataStorage => self.storage(window, cx),
+            SettingsTab::Backup | SettingsTab::Update => {
                 let missing = empty_state(
                     lucide::INFO,
                     "Trang này chưa có trên giao diện mới",
@@ -606,6 +717,9 @@ fn keep_short(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tab == SettingsTab::Sync {
+            self.show_backup_key(window, cx);
+        }
         let pal = palette(cx);
         let (view_width, view_height) = view_size(window);
         let width = (view_width * 0.90).min(view_width - 16.0).clamp(280.0, 860.0);

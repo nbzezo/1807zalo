@@ -1010,48 +1010,10 @@ pub fn show_main_window(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-/// Active passcode management workflow inside the Settings -> Security panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum AppLockSettingsAction {
-    #[default]
-    Idle,
-    Enabling,
-    Changing,
-    Disabling,
-}
-
 /// Passcode form of the Settings page.
+#[derive(Default)]
 pub(super) struct AppLockUiState {
-    pub(super) settings_action: AppLockSettingsAction,
-    pub(super) draft_mode: crate::app_lock::PasscodeMode,
-    pub(super) draft_current: String,
-    pub(super) draft_new: String,
-    pub(super) draft_confirm: String,
-    pub(super) settings_error: Option<String>,
-}
-
-impl Default for AppLockUiState {
-    fn default() -> Self {
-        Self {
-            settings_action: AppLockSettingsAction::Idle,
-            draft_mode: crate::app_lock::PasscodeMode::Pin4,
-            draft_current: String::new(),
-            draft_new: String::new(),
-            draft_confirm: String::new(),
-            settings_error: None,
-        }
-    }
-}
-
-impl AppLockUiState {
-    /// Reset Settings -> Privacy passcode form drafts and inline validation error.
-    pub(super) fn reset_settings_drafts(&mut self) {
-        self.settings_action = AppLockSettingsAction::Idle;
-        self.draft_current.clear();
-        self.draft_new.clear();
-        self.draft_confirm.clear();
-        self.settings_error = None;
-    }
+    pub(super) form: Option<crate::app_core::model::lock::LockForm>,
 }
 
 /// Compute effective window focus, always treating a locked window as unfocused.
@@ -1474,9 +1436,7 @@ pub struct ZaloGuiApp {
     contacts_sub_tab: ContactsSubTab,
     contacts_search_query: String,
     schedule_custom_input: String,
-    phone_sync_progress: f32,
-    phone_sync_status: String,
-    phone_sync_last_report: Option<crate::history_sync::PhoneSyncReport>,
+    phone_sync: crate::app_core::model::phone_sync::PhoneSync,
     /// Hộp "Đã lưu" toàn cục (WaveA2): modal + cache + draft ghi chú/hạn.
     pub(crate) saved_modal_open: bool,
     /// Modal quản lý reminder + cache list (WaveA1).
@@ -1550,10 +1510,7 @@ pub struct ZaloGuiApp {
 
 #[derive(Clone, Debug)]
 pub(super) enum HiddenPinAction {
-    Setup,
-    Change,
-    Disable,
-    ResetAll,
+    Manage(crate::app_core::model::hidden_pin::PinTask),
     UnlockThread {
         idx: usize,
         thread_id: String,
@@ -1565,12 +1522,10 @@ pub(super) enum HiddenPinAction {
     },
 }
 
-#[derive(Clone, Debug)]
+/// Not `Debug`: it holds the PIN being typed.
 pub(super) struct HiddenPinModalState {
     pub(super) action: HiddenPinAction,
-    pub(super) current_pin: String,
-    pub(super) new_pin: String,
-    pub(super) confirm_pin: String,
+    pub(super) typed: crate::app_core::model::hidden_pin::TypedPins,
     pub(super) error: Option<String>,
     pub(super) focus_pending: bool,
 }
@@ -1839,9 +1794,7 @@ impl ZaloGuiApp {
             contacts_sub_tab: ContactsSubTab::Friends,
             contacts_search_query: String::new(),
             schedule_custom_input: String::new(),
-            phone_sync_progress: 0.0,
-            phone_sync_status: String::new(),
-            phone_sync_last_report: None,
+            phone_sync: Default::default(),
             saved_modal_open: false,
             reminder_modal_open: false,
             folder_modal_open: false,
@@ -3584,7 +3537,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.unlocked_hidden_threads.clear();
         self.acct.dialogs.hidden_pin_modal = None;
         self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
-        self.app_lock_ui.reset_settings_drafts();
+        self.app_lock_ui.form = None;
         self.compact_session_memory();
         self.release_idle_memory();
         ctx.request_repaint();
@@ -3700,9 +3653,7 @@ impl ZaloGuiApp {
     pub(super) fn open_hidden_pin_modal(&mut self, action: HiddenPinAction) {
         self.acct.dialogs.hidden_pin_modal = Some(HiddenPinModalState {
             action,
-            current_pin: String::new(),
-            new_pin: String::new(),
-            confirm_pin: String::new(),
+            typed: Default::default(),
             error: None,
             focus_pending: true,
         });
@@ -3871,9 +3822,7 @@ impl ZaloGuiApp {
         self.put_draft_aside();
         let prev_uin = self.user_uin.clone();
         self.reset_backup_ui();
-        self.phone_sync_progress = 0.0;
-        self.phone_sync_status.clear();
-        self.phone_sync_last_report = None;
+        self.phone_sync = Default::default();
         set_backup_media_scope("");
         self.reset_account_scoped_state(crate::account_reset::ResetKind::SignedOut);
         self.is_logged_in = false;
@@ -4542,12 +4491,14 @@ impl ZaloGuiApp {
                 pick,
             } => {
                 self.settings_pick_in_flight = false;
-                if crate::chat::matches_account_activation(
+                let ours = crate::chat::matches_account_activation(
                     &uin,
                     epoch,
                     &self.user_uin,
                     crate::account_manager::account_epoch(),
-                ) {
+                );
+                // The files have moved already, whoever is signed in by now.
+                if ours || purpose == PickPurpose::StorageRoot {
                     self.apply_settings_pick(purpose, pick);
                 }
             }
@@ -4579,21 +4530,8 @@ impl ZaloGuiApp {
                 self.backup_operation = None;
                 self.backup_status = match result {
                     Ok((report, updates, refreshed)) => {
-                        for incoming in updates {
-                            if let Some(existing) =
-                                self.acct.thread_data.threads.iter_mut().find(|t| t.id == incoming.id)
-                            {
-                                crate::chat::merge_thread_into(existing, incoming, false);
-                            } else {
-                                self.acct.thread_data.threads.push(incoming);
-                            }
-                        }
-                        self.acct.thread_data.local_history_request = None;
-                        self.acct.thread_data.local_history_failed = false;
-                        self.acct.thread_data.hydrated_threads.clear();
-                        self.acct.thread_data.history_reached_start.clear();
-                        self.acct.thread_data.history_local_end.clear();
-                        format!("Đã nhập {} tin nhắn · {} tệp · {} loại chưa hỗ trợ · {} tệp không có trong sao lưu{}", report.messages_added, report.media_added, report.unsupported_records, report.missing_media, if refreshed { "" } else { " · Không thể làm mới hội thoại, hãy mở lại ứng dụng" })
+                        self.acct.thread_data.merge_imported(updates);
+                        crate::app_core::model::imports::backup_finished(&report, refreshed)
                     }
                     Err(error) => format!("Không thể nhập bản sao lưu: {error}"),
                 };
@@ -4639,9 +4577,7 @@ impl ZaloGuiApp {
                 if self.user_uin != uin {
                     self.flush_personal_note();
                     self.reset_backup_ui();
-                    self.phone_sync_progress = 0.0;
-                    self.phone_sync_status.clear();
-                    self.phone_sync_last_report = None;
+                    self.phone_sync = Default::default();
                     set_backup_media_scope(&uin);
                     self.flush_group_note_pending();
                     self.reset_archived_chat_state(Some(&uin));
@@ -4763,9 +4699,7 @@ impl ZaloGuiApp {
                 self.flush_personal_note();
                 self.close_notes_for_identity_change();
                 self.reset_backup_ui();
-                self.phone_sync_progress = 0.0;
-                self.phone_sync_status.clear();
-                self.phone_sync_last_report = None;
+                self.phone_sync = Default::default();
                 let was_logged_in = self.is_logged_in;
                 self.clear_feed_state();
                 self.is_logged_in = false;
@@ -4800,9 +4734,7 @@ impl ZaloGuiApp {
                 self.local_wipe_pending = false;
                 self.login.in_progress = false;
                 self.reset_backup_ui();
-                self.phone_sync_progress = 0.0;
-                self.phone_sync_status.clear();
-                self.phone_sync_last_report = None;
+                self.phone_sync = Default::default();
                 set_backup_media_scope(&self.user_uin);
                 self.reset_account_scoped_state(crate::account_reset::ResetKind::LocalDataWiped);
                 if let Ok(mut watch) = VANISH_THREADS.lock() {
@@ -4862,9 +4794,7 @@ impl ZaloGuiApp {
                 self.put_draft_aside();
                 self.reset_account_scoped_state(crate::account_reset::ResetKind::IdentityChanged);
                 self.reset_backup_ui();
-                self.phone_sync_progress = 0.0;
-                self.phone_sync_status.clear();
-                self.phone_sync_last_report = None;
+                self.phone_sync = Default::default();
                 set_backup_media_scope(&uin);
                 self.is_logged_in = true;
                 self.has_saved_credentials_cached = true;
@@ -5812,27 +5742,8 @@ impl ZaloGuiApp {
                 if added > 0 {
                     self.acct.thread_data.forget_history();
                 }
-                let mut msg = if !cancelled && added == 0 && errors.is_empty() {
-                    let total_have: usize = self
-                        .acct.thread_data.threads
-                        .iter()
-                        .filter(|t| t.is_group || t.name.contains("Cloud của tôi"))
-                        .map(|t| t.messages.len())
-                        .sum();
-                    format!(
-                        "Đồng bộ xong: đã có đầy đủ {total_have} tin nhắn Nhóm/Cloud mới nhất (0 tin cũ hơn trên máy chủ)"
-                    )
-                } else {
-                    let head = if cancelled {
-                        "Đã dừng đồng bộ"
-                    } else {
-                        "Đồng bộ xong"
-                    };
-                    format!("{head}: lưu thêm {added} tin cũ")
-                };
-                if let Some(first) = errors.first() {
-                    msg.push_str(&format!(" · {} lỗi (vd. {first})", errors.len()));
-                }
+                let threads = &self.acct.thread_data.threads;
+                let msg = crate::app_core::model::phone_sync::chats_finished(threads, added, &errors, cancelled);
                 self.status_msg = msg.clone();
                 self.show_toast(msg);
             }
@@ -6103,8 +6014,8 @@ impl ZaloGuiApp {
                 if !uin.is_empty() && self.user_uin != uin {
                     return EventFlow::Next;
                 }
-                self.phone_sync_progress = progress;
-                self.phone_sync_status = status.clone();
+                self.phone_sync.progress = progress;
+                self.phone_sync.status = status.clone();
                 self.status_msg = status;
             }
             GuiEvent::PhoneSyncFinished {
@@ -6125,7 +6036,7 @@ impl ZaloGuiApp {
                 if !uin.is_empty() && self.user_uin != uin {
                     return EventFlow::Next;
                 }
-                self.phone_sync_progress = 0.0;
+                self.phone_sync.progress = 0.0;
                 if added > 0 || phone_added > 0 || cloud_added > 0 || !threads.is_empty() {
                     self.acct.thread_data.forget_history();
                 }
@@ -6152,8 +6063,8 @@ impl ZaloGuiApp {
                     cancelled,
                     phone_error.as_deref(),
                 );
-                self.phone_sync_last_report = Some(report);
-                self.phone_sync_status = msg.clone();
+                self.phone_sync.report = Some(report);
+                self.phone_sync.status = msg.clone();
                 self.status_msg = msg.clone();
                 self.show_toast(msg);
             }

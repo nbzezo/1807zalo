@@ -14,7 +14,7 @@ use gpui_component::input::{InputEvent, InputState};
 use crate::account_manager::{self, AccountProfile};
 use crate::app_core::app_icon::APP_ICON_PNG;
 use crate::app_core::model::login::{LoginModel, LoginTab, QrVisualState};
-use crate::gpui_ui::components::avatar::avatar;
+use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::press::Press;
@@ -39,6 +39,7 @@ const BRAND_HEIGHT: f32 = 340.0;
 /// Saved accounts scroll in a box this high when there are more than [`ACCOUNTS_SHOWN`].
 const ACCOUNTS_HEIGHT: f32 = 216.0;
 const ACCOUNTS_SHOWN: usize = 3;
+const ADD_TITLE: &str = "Thêm tài khoản Zalo";
 const SECOND: Duration = Duration::from_secs(1);
 
 static LOGO: LazyLock<Arc<Image>> =
@@ -96,6 +97,8 @@ pub struct LoginView {
     phone: Entity<InputState>,
     password: Entity<InputState>,
     saved: SavedAccountsCache<AccountProfile>,
+    /// Account to go back to, while one more is being added.
+    adding_to: Option<String>,
     epoch: Instant,
     /// How long the tab marker slides; `None` without animations.
     slide: Option<Duration>,
@@ -126,6 +129,7 @@ impl LoginView {
             phone,
             password,
             saved: SavedAccountsCache::default(),
+            adding_to: None,
             epoch: cx.background_executor().now(),
             slide: speed.map(|speed| Duration::from_secs_f32((TAB_SLIDE / speed).max(0.02))),
             tab_changed: false,
@@ -138,6 +142,24 @@ impl LoginView {
 
     pub fn model(&self) -> &LoginModel {
         &self.model
+    }
+
+    /// Sign in one more account; `uin` is the one used until now.
+    pub fn add_to(&mut self, uin: String, cx: &mut Context<Self>) {
+        self.adding_to = Some(uin);
+        cx.notify();
+    }
+
+    fn back_button(&self, cx: &mut Context<Self>) -> Option<FormButton> {
+        let uin = self.adding_to.clone()?;
+        let button = FormButton::raised("login-back", "Quay lại tài khoản hiện tại")
+            .glyph(lucide::CHEVRON_LEFT)
+            .role(TextRole::Label)
+            .full_width()
+            .height(34.0)
+            .tooltip("Thoát thêm tài khoản và quay lại phiên đang dùng")
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::OpenAccount(uin.clone()))));
+        Some(button)
     }
 
     pub fn accounts(&self) -> &[AccountProfile] {
@@ -296,20 +318,21 @@ impl LoginView {
         } else {
             self.saved_accounts(inner, pal, window, cx)
         };
+        let (title, about) = if self.adding_to.is_some() {
+            (ADD_TITLE, "Tài khoản hiện tại vẫn được giữ nguyên phiên hoạt động.")
+        } else {
+            ("Đăng nhập", "Nhẹ, bảo mật và đồng bộ tin nhắn thời gian thực.")
+        };
+        let back = self.back_button(cx).map(|back| div().pt(pt(16.0 + ROW)).child(back));
         let top = div()
             .min_h(pt(BRAND_HEIGHT))
             .pb(pt(22.0 + ROW))
             .child(div().flex().gap(pt(18.0)).child(logo).child(names))
-            .child(heading("Đăng nhập", pal).pt(pt(18.0 + ROW)))
-            .child(
-                div()
-                    .pt(pt(5.0 + ROW))
-                    .role_text(TextRole::Body)
-                    .text_color(pal.text_secondary)
-                    .child("Nhẹ, bảo mật và đồng bộ tin nhắn thời gian thực."),
-            )
+            .child(heading(title, pal).pt(pt(18.0 + ROW)))
+            .child(div().pt(pt(5.0 + ROW)).role_text(TextRole::Body).text_color(pal.text_secondary).child(about))
             .child(divider(pal).my(pt(16.0 + ROW)))
-            .child(details);
+            .child(details)
+            .children(back);
         let footer = div()
             .flex()
             .items_center()
@@ -442,7 +465,7 @@ impl LoginView {
             .border(pt(1.0))
             .border_color(pal.border)
             .bg(pal.bg_input)
-            .child(avatar(&account.display_name, false, 34.0))
+            .child(photo(&account.display_name, false, account.avatar.as_deref(), 34.0, cx))
             .child(texts.pl(pt(10.0)))
             .child(open)
             .child(div().pl(pt(8.0)).child(delete))
@@ -717,15 +740,17 @@ impl LoginView {
         cx: &mut Context<Self>,
     ) -> Div {
         let inner = (metrics.shell_w - metrics.pane_pad_x * 2.0).max(140.0);
-        let names = div().child(heading("1807zalo", pal)).child(
-            div()
-                .pt(pt(ROW))
-                .role_text(TextRole::Label)
-                .text_color(pal.text_secondary)
-                .child("Nhẹ, bảo mật và đồng bộ thời gian thực"),
-        );
+        let (title, about) = if self.adding_to.is_some() {
+            (ADD_TITLE, "Tài khoản hiện tại vẫn được giữ nguyên")
+        } else {
+            ("1807zalo", "Nhẹ, bảo mật và đồng bộ thời gian thực")
+        };
+        let names = div()
+            .child(heading(title, pal))
+            .child(div().pt(pt(ROW)).role_text(TextRole::Label).text_color(pal.text_secondary).child(about));
         let logo = img(LOGO.clone()).flex_none().size(pt(36.0));
         let auth = self.auth_pane(metrics, inner, pal, window, cx);
+        let back = self.back_button(cx).map(|back| div().pt(pt(14.0 + ROW)).child(back));
         let accounts = (!self.saved.list().is_empty()).then(|| {
             let accounts = self.saved_accounts(inner, pal, window, cx);
             div().pt(pt(14.0 + ROW)).child(divider(pal)).child(accounts.pt(pt(12.0 + ROW)))
@@ -740,6 +765,7 @@ impl LoginView {
             .child(div().flex().gap(pt(18.0)).child(logo).child(names))
             .child(divider(pal).mt(pt(12.0 + ROW)).mb(pt(14.0 + ROW)))
             .child(auth)
+            .children(back)
             .children(accounts)
     }
 }

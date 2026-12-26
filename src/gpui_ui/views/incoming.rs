@@ -16,7 +16,7 @@ use crate::app_core::model::composer::FailedEdit;
 use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::inbox::ThreadFilter;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, ReactionNotice};
-use crate::app_core::model::phone_sync::phone_sync_completion_message;
+use crate::app_core::model::phone_sync::{phone_sync_completion_message, PhoneSync};
 use crate::app_core::model::sending::{sent_sticker, Unsent};
 use crate::app_core::model::threads::save_read_point;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
@@ -87,9 +87,14 @@ impl Workspace {
         if !self.loaded {
             return self.early.push((event, seat));
         }
+        let Some(event) = self.sync_event(event, cx) else { return };
         let delivery = Delivery::of(&event);
-        let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
-        let Admitted::Take(mut event) = admit(event, &turn) else { return };
+        let turn = Turn::new(&self.account.uin, account_epoch(), self.switching, true);
+        let mut event = match admit(event, &turn) {
+            Admitted::Take(event) => event,
+            Admitted::Hold(event) => return self.data.switch_held.push(event),
+            Admitted::Drop => return,
+        };
         if let Some(batch) = batch_mut(&mut event) {
             self.delete_marks.load(&self.account.uin, account_epoch());
             self.delete_marks.drop_deleted(batch, &self.data.threads);
@@ -98,6 +103,23 @@ impl Workspace {
         self.save(changed);
         self.show_unread(window);
         self.refresh(cx);
+    }
+
+    /// Another account is being opened: hold back conversations that come until that worked or failed.
+    pub fn begin_switch(&mut self) {
+        self.switching = true;
+    }
+
+    /// The other account could not be opened: take what came meanwhile.
+    pub fn end_switch(&mut self, seat: Seat, window: &mut Window, cx: &mut Context<Self>) {
+        self.switching = false;
+        let (held, dropped) = self.data.switch_held.take();
+        if dropped > 0 {
+            crate::logger::log_error("gpui::account_switch", &format!("{dropped} held batches dropped for space"));
+        }
+        for event in held {
+            self.receive(event, seat, window, cx);
+        }
     }
 
     /// Returns what has to be written, or `None` when the event is of no concern here.
@@ -241,6 +263,7 @@ impl Workspace {
                     warnings,
                 };
                 let told = phone_sync_completion_message(&report, cancelled, phone_error.as_deref());
+                self.sync.phone = PhoneSync { progress: 0.0, status: told.clone(), report: Some(report) };
                 cx.emit(WorkspaceEvent::Told(told));
                 changed
             }
@@ -250,7 +273,7 @@ impl Workspace {
             }
             GuiEvent::VanishSettingChanged { origin, thread_id, duration_sec, started_at_sec } if ours(&origin) => {
                 self.data.set_vanish(&thread_id, duration_sec, started_at_sec);
-                watch_vanishing(&Turn::new(&uin, epoch, false, true), &self.data.threads);
+                watch_vanishing(&Turn::new(&uin, epoch, self.switching, true), &self.data.threads);
                 Changed::Nothing
             }
             GuiEvent::TypingEventsReceived { origin, events } if ours(&origin) => {
@@ -382,7 +405,7 @@ impl Workspace {
         if let Some((thread_id, message_id)) = merged.read_point {
             save_read_point(&self.account.uin, &thread_id, message_id);
         }
-        watch_vanishing(&Turn::new(&self.account.uin, account_epoch(), false, true), &self.data.threads);
+        watch_vanishing(&Turn::new(&self.account.uin, account_epoch(), self.switching, true), &self.data.threads);
         if seat.masked && !merged.watch_toasts.is_empty() {
             cx.emit(WorkspaceEvent::Told("🔔 Bạn có thông báo mới".to_owned()));
         } else {
@@ -497,7 +520,7 @@ impl Workspace {
             Changed::These(ids) => Some(ids),
             Changed::All => None,
         };
-        let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
+        let turn = Turn::new(&self.account.uin, account_epoch(), self.switching, true);
         save_threads(&mut self.ledger, &turn, &mut self.data.threads, changed.as_ref());
     }
 }

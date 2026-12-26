@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     div, AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window,
@@ -26,6 +27,8 @@ pub struct FloatingWindow {
     id: ElementId,
     title: SharedString,
     content: AnyElement,
+    /// Width and height of the card, when they do not follow its content.
+    size: Option<(f32, f32)>,
     on_close: ClickHandler,
 }
 
@@ -36,13 +39,20 @@ impl FloatingWindow {
         content: impl IntoElement,
         on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), title: title.into(), content: content.into_any_element(), on_close: Rc::new(on_close) }
+        Self { id: id.into(), title: title.into(), content: content.into_any_element(), size: None, on_close: Rc::new(on_close) }
+    }
+
+    /// Card for a question: as large as given, with less room around its content.
+    pub fn sized(mut self, width: f32, height: f32) -> Self {
+        self.size = Some((width, height));
+        self
     }
 }
 
 impl RenderOnce for FloatingWindow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
+        let (pad, header) = if self.size.is_some() { (5.0, 36.0) } else { (PAD, HEADER) };
         let close = Press::new((self.id.clone(), "close"), CLOSE_HINT)
             .on_click(Some(self.on_close))
             .render(window, cx)
@@ -53,8 +63,9 @@ impl RenderOnce for FloatingWindow {
         let header = div()
             .flex()
             .items_center()
-            .h(pt(HEADER))
-            .px(pt(PAD))
+            .flex_none()
+            .h(pt(header))
+            .px(pt(pad))
             .gap(pt(8.0))
             .bg(pal.bg_hover)
             .rounded_t(pt(11.0))
@@ -76,8 +87,9 @@ impl RenderOnce for FloatingWindow {
             .shadow(window_shadow(&pal, window))
             .text_color(pal.text_primary)
             .occlude()
+            .when_some(self.size, |el, (width, height)| el.w(pt(width)).h(pt(height)))
             .child(header)
-            .child(div().p(pt(PAD)).child(self.content));
+            .child(div().p(pt(pad)).child(self.content));
         div().absolute().inset_0().flex().items_center().justify_center().child(card)
     }
 }

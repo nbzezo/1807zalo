@@ -170,6 +170,41 @@ pub enum PickPurpose {
     MigrateFile,
 }
 
+/// What the user is told while a folder is being chosen or files are being moved.
+pub(crate) const PICK_BUSY: &str = "Đang chọn thư mục hoặc chuyển dữ liệu, vui lòng đợi xong đã.";
+
+/// Ask for another folder for pictures, files and the cache, and copy them there. This takes long,
+/// so it never runs on the thread of the interface. Call `storage_manager::clear_old_storage` once
+/// the new folder is stored in the settings.
+pub(crate) fn move_storage() -> FolderPick {
+    match pick_native_folder_dialog_result("Chọn vị trí lưu trữ dữ liệu Zalo (Media & Bộ nhớ đệm)") {
+        FolderPick::Picked(dir) => match crate::storage_manager::relocate_storage_root(&dir) {
+            Ok(()) => FolderPick::Picked(dir),
+            Err(error) => FolderPick::LaunchFailed(error),
+        },
+        other => other,
+    }
+}
+
+/// Start the app once more with the profile named in the settings. Returns what the user is told.
+pub(crate) fn open_second_window(
+    frontend: &str,
+    settings: &crate::app_core::settings::AppSettings,
+) -> Result<String, String> {
+    let (profile, proxy) = (settings.multi_profile_name.trim(), settings.proxy_url.trim());
+    if profile.is_empty() {
+        return Err("⚠️ Vui lòng nhập tên Profile (ví dụ: acc2)".into());
+    }
+    let failed = |error: std::io::Error| format!("⚠️ Không mở được cửa sổ mới: {error}");
+    let mut command = std::process::Command::new(std::env::current_exe().map_err(failed)?);
+    command.args([frontend, "--profile", profile]);
+    if !proxy.is_empty() {
+        command.args(["--proxy", proxy]);
+    }
+    command.spawn().map_err(failed)?;
+    Ok(format!("🚀 Đã mở cửa sổ Zalo mới (Profile: {profile})"))
+}
+
 pub(crate) fn pick_native_folder_dialog_result(title: &str) -> FolderPick {
     match pick_native_folder_dialog(title) {
         Some(p) => FolderPick::Picked(p),

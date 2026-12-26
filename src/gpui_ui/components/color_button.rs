@@ -3,18 +3,23 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui::accesskit::Role;
 use gpui::{
-    canvas, div, fill, linear_color_stop, linear_gradient, point, size, App, AppContext, Bounds, Context,
-    DragMoveEvent, ElementId, Empty, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, Render, RenderOnce, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, size, Anchor, App, AppContext, Bounds, ClipboardItem,
+    Context, DragMoveEvent, ElementId, Empty, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, Render, RenderOnce, Rgba, SharedString, StatefulInteractiveElement,
+    Styled, Window,
 };
 use gpui_component::popover::Popover;
 use gpui_component::Selectable;
 
-use super::popup::surface;
+use super::popup::{measure, place_of, popup_anchor, surface, Place};
 use super::press::Press;
+use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, solid, white};
+use crate::ui_core::lucide;
 use crate::ui_core::tokens::Rgb;
+use crate::ui_core::type_scale::TextRole;
 
 /// A color as hue, saturation and value, each from 0 to 1: a dark or gray one keeps its hue while
 /// the picker is open.
@@ -24,10 +29,18 @@ type ChangeHandler = Rc<dyn Fn(Rgb, &mut Window, &mut App)>;
 /// Told the place of the pointer in an area.
 type PickHandler = Rc<dyn Fn(f32, f32, &mut Window, &mut App)>;
 
-const BUTTON: (f32, f32) = (40.0, 30.0);
-const SIDE: f32 = 220.0;
-const STRIP: f32 = 18.0;
+type NumberHandler = Rc<dyn Fn(u8, &mut Window, &mut App)>;
+
+const BUTTON: (f32, f32) = (38.0, 28.0);
+const SIDE: f32 = 275.0;
+const STRIP: f32 = 20.0;
 const PAD: f32 = 6.0;
+/// Row of the numbers.
+const NUMBERS: f32 = 24.0;
+const GAP: f32 = 6.0;
+/// Steps of a number for each point the pointer is dragged.
+const DRAG_SPEED: f32 = 0.5;
+const COPY: &str = "Chép mã màu";
 /// Columns the shades are painted in.
 const COLUMNS: usize = 44;
 const HUES: usize = 6;
@@ -60,9 +73,17 @@ fn ink(color: Hsv) -> Hsla {
     solid(from_hsv(color))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Hue,
+    Shade,
+    /// Red, green or blue as a number.
+    Number(usize),
+}
+
 /// Which part of a picker is being dragged.
 #[derive(Clone, PartialEq)]
-struct Grip(ElementId, bool);
+struct Grip(ElementId, Part);
 
 impl Render for Grip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -95,6 +116,7 @@ struct Swatch {
     name: SharedString,
     color: Hsla,
     open: bool,
+    place: Place,
 }
 
 impl Selectable for Swatch {
@@ -115,10 +137,12 @@ impl RenderOnce for Swatch {
         button
             .w(pt(BUTTON.0))
             .h(pt(BUTTON.1))
+            .m(pt(1.0))
             .bg(self.color)
             .border(pt(1.0))
             .border_color(if self.open { pal.primary } else { pal.border })
             .hover(|style| style.border_color(pal.primary))
+            .child(measure(self.place))
     }
 }
 
@@ -137,7 +161,7 @@ fn pad(
     let (measured, pressed) = (place.clone(), on_pick.clone());
     let picture = canvas(move |bounds, _, _| measured.set(bounds), move |bounds, (), window, _| paint(bounds, window));
     div()
-        .id((grip.0.clone(), if grip.1 { "hue" } else { "shade" }))
+        .id((grip.0.clone(), if grip.1 == Part::Hue { "hue" } else { "shade" }))
         .w(pt(SIDE))
         .h(pt(height))
         .cursor_pointer()
@@ -151,6 +175,54 @@ fn pad(
             if *event.drag(cx) == grip {
                 let (x, y) = part(event.event.position, event.bounds);
                 on_pick(x, y, window, cx);
+            }
+        })
+}
+
+/// One of the three numbers of a color, changed by dragging it or with the arrow keys.
+fn number(
+    grip: Grip,
+    name: &'static str,
+    value: u8,
+    on_pick: NumberHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let pal = palette(cx);
+    let id: ElementId = (grip.0.clone(), name).into();
+    let start = window.use_keyed_state((id.clone(), "start"), cx, |_, _| Rc::new(Cell::new((Pixels::ZERO, 0))));
+    let start = start.read(cx).clone();
+    let (pressed, typed) = (start.clone(), on_pick.clone());
+    let unit = pt_px(1.0, window);
+    Press::new(id, format!("{name} {value}"))
+        .role(Role::SpinButton)
+        .radius(8.0)
+        .render(window, cx)
+        .justify_center()
+        .flex_1()
+        .h_full()
+        .cursor_ew_resize()
+        .bg(pal.bg_hover)
+        .hover(|style| style.border_color(pal.primary))
+        .border(pt(1.0))
+        .border_color(pal.border)
+        .child(format!("{name} {value}"))
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, _| pressed.set((event.position.x, value)))
+        .on_key_down(move |event, window, cx| {
+            let next = match event.keystroke.key.as_str() {
+                "up" => value.saturating_add(1),
+                "down" => value.saturating_sub(1),
+                _ => return,
+            };
+            cx.stop_propagation();
+            typed(next, window, cx);
+        })
+        .on_drag(grip.clone(), |grip, _, _, cx| cx.new(|_| grip.clone()))
+        .on_drag_move(move |event: &DragMoveEvent<Grip>, window, cx| {
+            if *event.drag(cx) == grip {
+                let (from, value) = start.get();
+                let moved = (event.event.position.x - from) / unit * DRAG_SPEED;
+                on_pick((f32::from(value) + moved).round().clamp(0.0, 255.0) as u8, window, cx);
             }
         })
 }
@@ -203,8 +275,14 @@ impl RenderOnce for ColorButton {
         if kept.into_iter().zip([r, g, b]).any(|(kept, shown)| (kept - shown).abs() > 1.5 / 255.0) {
             chosen.update(cx, |chosen, _| *chosen = to_hsv([r, g, b]));
         }
-        let trigger = Swatch { id: (id.clone(), "swatch").into(), name, color, open: false };
-        let popover = Popover::new(id.clone()).appearance(false).trigger(trigger);
+        let place = place_of(&id, window, cx);
+        let trigger = Swatch { id: (id.clone(), "swatch").into(), name, color, open: false, place: place.clone() };
+        let height = 2.0 * (PAD + 1.0) + NUMBERS + 2.0 * STRIP + SIDE + 3.0 * GAP;
+        let anchor = match popup_anchor(&place, height, window) {
+            Anchor::BottomLeft => Anchor::BottomRight,
+            _ => Anchor::TopRight,
+        };
+        let popover = Popover::new(id.clone()).appearance(false).offset(gpui::px(0.0)).anchor(anchor).trigger(trigger);
         popover.content(move |_, window, cx| {
             let now = *chosen.read(cx);
             let set = |change: fn(&mut Hsv, f32, f32)| -> PickHandler {
@@ -220,12 +298,54 @@ impl RenderOnce for ColorButton {
             };
             let hue = set(|color, x, _| color[0] = x.min(0.9999));
             let shade = set(|color, x, y| [color[1], color[2]] = [x, 1.0 - y]);
+            let [r, g, b] = from_hsv(now);
+            let copy = Press::new((id.clone(), "copy"), COPY)
+                .tooltip(Some(COPY.into()))
+                .radius(8.0)
+                .on_click(Some(Rc::new(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(format!("{r}, {g}, {b}")));
+                })))
+                .render(window, cx)
+                .justify_center()
+                .size(pt(NUMBERS))
+                .bg(palette(cx).bg_hover)
+                .child(icon(lucide::COPY, 12.5));
+            let numbers = [("R", r), ("G", g), ("B", b)].into_iter().enumerate().map(|(index, (name, value))| {
+                let (chosen, on_change) = (chosen.clone(), on_change.clone());
+                let pick = Rc::new(move |value: u8, window: &mut Window, cx: &mut App| {
+                    let color = chosen.update(cx, |color, cx| {
+                        let mut parts = from_hsv(*color);
+                        parts[index] = value;
+                        let [hue, saturation, light] = to_hsv(parts.map(|part| f32::from(part) / 255.0));
+                        // Gray has no hue and black no saturation of its own.
+                        *color = match (light > 0.0, saturation > 0.0) {
+                            (true, true) => [hue, saturation, light],
+                            (true, false) => [color[0], saturation, light],
+                            (false, _) => [color[0], color[1], light],
+                        };
+                        cx.notify();
+                        parts
+                    });
+                    on_change(color, window, cx);
+                });
+                number(Grip(id.clone(), Part::Number(index)), name, value, pick, window, cx).into_any_element()
+            });
+            let numbers: Vec<_> = numbers.collect();
+            let numbers = div()
+                .flex()
+                .gap(pt(GAP))
+                .h(pt(NUMBERS))
+                .w(pt(SIDE))
+                .role_text(TextRole::Label)
+                .child(copy)
+                .children(numbers);
             surface(PAD, window, cx)
                 .occlude()
-                .gap(pt(6.0))
+                .gap(pt(GAP))
+                .child(numbers)
                 .child(div().h(pt(STRIP)).w(pt(SIDE)).rounded(pt(4.0)).bg(ink(now)))
-                .child(pad(Grip(id.clone(), true), STRIP, hue, hues(now)))
-                .child(pad(Grip(id.clone(), false), SIDE, shade, shades(now)))
+                .child(pad(Grip(id.clone(), Part::Shade), SIDE, shade, shades(now)))
+                .child(pad(Grip(id.clone(), Part::Hue), STRIP, hue, hues(now)))
         })
     }
 }

@@ -1,7 +1,15 @@
 //! The application lock: when it closes, and the passcode entry that opens it.
 
-use crate::app_lock::{is_idle_expired, should_lock_on_startup, AppLockConfig, VerifyOutcome, SLEEP_JUMP_THRESHOLD_SECS};
-use crate::ui_core::passcode::format_verify_error;
+use zeroize::Zeroizing;
+
+use crate::app_lock::{
+    is_idle_expired, should_lock_on_startup, AppLockConfig, ChangePasscodeOutcome, PasscodeMode, VerifyOutcome,
+    SLEEP_JUMP_THRESHOLD_SECS,
+};
+use crate::ui_core::passcode::{
+    change_readiness_hint, disable_readiness_hint, format_verify_error, setup_readiness_hint, validate_change_submit,
+    validate_disable_submit, validate_setup_submit,
+};
 
 /// Least time the frontend's clock must fall behind the wall clock to call it sleep.
 const SLEEP_CLOCK_GAP: f64 = 30.0;
@@ -119,6 +127,132 @@ impl LockModel {
         self.last_activity = now;
         self.last_tick = now;
     }
+}
+
+/// What a form of the lock does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockTask {
+    Enable,
+    Change,
+    Disable,
+}
+
+/// What is typed to set, change or take away the passcode. Not `Debug`: it holds passcodes.
+pub struct LockForm {
+    pub task: LockTask,
+    /// Kind of the new passcode.
+    pub mode: PasscodeMode,
+    pub current: Zeroizing<String>,
+    pub new: Zeroizing<String>,
+    pub confirm: Zeroizing<String>,
+    pub error: Option<String>,
+}
+
+impl LockForm {
+    pub fn new(task: LockTask, mode: PasscodeMode) -> Self {
+        let empty = Zeroizing::default;
+        Self { task, mode, current: empty(), new: empty(), confirm: empty(), error: None }
+    }
+
+    /// Ask for a passcode of another kind.
+    pub fn set_mode(&mut self, mode: PasscodeMode) {
+        self.mode = mode;
+        self.new.clear();
+        self.confirm.clear();
+        self.error = None;
+    }
+
+    /// What is still missing, or `None` once the form can be sent.
+    pub fn missing(&self, config: &AppLockConfig) -> Option<&'static str> {
+        match self.task {
+            LockTask::Enable => setup_readiness_hint(self.mode, &self.new, &self.confirm),
+            LockTask::Change => {
+                change_readiness_hint(config.mode, &self.current, self.mode, &self.new, &self.confirm)
+            }
+            LockTask::Disable => disable_readiness_hint(config.mode, &self.current),
+        }
+    }
+
+    /// Send the form. Returns what the user is told, or keeps the reason in `error` and returns
+    /// the place of the field to correct, counted from the top.
+    pub fn submit(
+        &mut self,
+        lock: &mut LockModel,
+        options: &AppLockConfig,
+        now_unix: i64,
+    ) -> Result<&'static str, Option<u8>> {
+        let done = match self.task {
+            LockTask::Enable => self.enable(lock, options),
+            LockTask::Change => self.change(lock, now_unix),
+            LockTask::Disable => self.disable(lock, now_unix),
+        };
+        done.map_err(|(step, text)| {
+            self.error = Some(text);
+            step
+        })
+    }
+
+    fn enable(&mut self, lock: &mut LockModel, options: &AppLockConfig) -> Result<&'static str, (Option<u8>, String)> {
+        validate_setup_submit(self.mode, &self.new, &self.confirm).map_err(refused)?;
+        let config = AppLockConfig::create_enabled(self.mode, &self.new);
+        let mut config = config.map_err(|err| (None, format!("Không thể tạo mã khoá: {err}")))?;
+        config.lock_on_sleep = options.lock_on_sleep;
+        config.idle_timeout_secs = options.idle_timeout_secs;
+        config.hide_notifications_when_locked = options.hide_notifications_when_locked;
+        persist(&config).map_err(not_stored)?;
+        lock.config = config;
+        lock.corrupted = false;
+        Ok("Đã bật khoá bảo mật ứng dụng")
+    }
+
+    fn change(&mut self, lock: &mut LockModel, now_unix: i64) -> Result<&'static str, (Option<u8>, String)> {
+        let old_mode = lock.config.mode;
+        validate_change_submit(old_mode, &self.current, self.mode, &self.new, &self.confirm).map_err(refused)?;
+        let mut config = lock.config.clone();
+        match config.change_passcode(&self.current, self.mode, &self.new, now_unix) {
+            Ok(ChangePasscodeOutcome::Changed) => {
+                persist(&config).map_err(not_stored)?;
+                lock.config = config;
+                Ok("Đã đổi mã khoá ứng dụng")
+            }
+            Ok(ChangePasscodeOutcome::InvalidNew(text)) => Err((Some(1), text.to_owned())),
+            Ok(ChangePasscodeOutcome::VerifyFailed(outcome)) => Err(self.wrong(lock, config, outcome)),
+            Err(err) => Err((None, format!("Không thể đổi mã khoá: {err}"))),
+        }
+    }
+
+    fn disable(&mut self, lock: &mut LockModel, now_unix: i64) -> Result<&'static str, (Option<u8>, String)> {
+        validate_disable_submit(lock.config.mode, &self.current).map_err(|text| (Some(0), text.to_owned()))?;
+        let mut config = lock.config.clone();
+        match config.verify_attempt(&self.current, now_unix) {
+            VerifyOutcome::Unlocked => {
+                AppLockConfig::remove_default().map_err(|err| {
+                    crate::logger::log_error("app_lock", &err.to_string());
+                    (Some(0), format!("Không thể xoá app_lock.json: {err}"))
+                })?;
+                lock.config = AppLockConfig::default();
+                lock.corrupted = false;
+                Ok("Đã tắt khoá bảo mật")
+            }
+            outcome => Err(self.wrong(lock, config, outcome)),
+        }
+    }
+
+    /// The current passcode was wrong: keep the count of wrong ones and ask for it again.
+    fn wrong(&mut self, lock: &mut LockModel, config: AppLockConfig, outcome: VerifyOutcome) -> (Option<u8>, String) {
+        lock.config = config;
+        let _ = persist(&lock.config);
+        self.current.clear();
+        (Some(0), format_verify_error(outcome))
+    }
+}
+
+fn refused((step, text): (u8, &'static str)) -> (Option<u8>, String) {
+    (Some(step), text.to_owned())
+}
+
+fn not_stored(err: String) -> (Option<u8>, String) {
+    (None, format!("Không thể lưu app_lock.json: {err}"))
 }
 
 /// Write `app_lock.json` atomically and log a failure to do so.

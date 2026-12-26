@@ -243,3 +243,57 @@ pub(in crate::gpui_ui) fn dots_icon(size: f32) -> Div {
         }
     })
 }
+
+/// Mark before a part that folds away, in the text color around it: down while open, else right.
+pub(in crate::gpui_ui) fn fold_mark(open: bool) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let color = window.text_style().color;
+        let (center, half) = (bounds.center(), pt_px(3.0, window));
+        let corners = if open {
+            [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)]
+        } else {
+            [(-1.0, -1.0), (1.0, 0.0), (-1.0, 1.0)]
+        };
+        let [first, second, third] = corners.map(|(x, y)| center + point(half * x, half * y));
+        let mut path = PathBuilder::fill();
+        path.move_to(first);
+        path.line_to(second);
+        path.line_to(third);
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    canvas(|_, _, _| (), paint).flex_none().size(pt(14.0))
+}
+
+/// Drum that stands for stored data, with a small ring over its corner when `behind`, the color of
+/// the card, is given.
+pub(in crate::gpui_ui) fn cylinder(color: Hsla, behind: Option<Hsla>) -> impl IntoElement {
+    const WIDE: f32 = 7.5;
+    const FLAT: f32 = 2.6;
+    const HALF: f32 = 5.5;
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let unit = pt_px(1.0, window);
+        let at = |x: f32, y: f32| bounds.center() + point(unit * x, unit * y);
+        let oval = |middle: f32, turn: f32, steps: u8| -> Vec<Point<Pixels>> {
+            let angles = (0..=steps).map(|step| f32::from(step) / f32::from(steps) * turn);
+            angles.map(|angle| at(WIDE * angle.cos(), middle + FLAT * angle.sin())).collect()
+        };
+        let width = unit * 1.4;
+        line(&oval(-HALF, TAU, 20), width, color, window);
+        for side in [-WIDE, WIDE] {
+            line(&[at(side, -HALF), at(side, HALF)], width, color, window);
+        }
+        for middle in [0.0, HALF] {
+            line(&oval(middle, TAU * 0.5, 12), width, color, window);
+        }
+        if let Some(behind) = behind {
+            let disc = |radius: f32| Bounds::centered_at(at(HALF, HALF), size(unit * radius * 2.0, unit * radius * 2.0));
+            window.paint_quad(gpui::fill(disc(4.2), behind).corner_radii(unit * 4.2));
+            let ring = outline(disc(4.05), color, BorderStyle::Solid);
+            window.paint_quad(ring.corner_radii(unit * 4.05).border_widths(unit * 1.3));
+        }
+    };
+    canvas(|_, _, _| (), paint).flex_none().size(pt(20.0))
+}

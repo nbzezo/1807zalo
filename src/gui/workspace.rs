@@ -642,7 +642,7 @@ impl ZaloGuiApp {
                             ring_radius,
                             Stroke::new(2.0_f32, pal.border),
                         );
-                        let prog = clamp_progress_fraction(self.phone_sync_progress).max(0.05);
+                        let prog = clamp_progress_fraction(self.phone_sync.progress).max(0.05);
                         const RING_SEGMENTS: usize = 24;
                         let active_segs =
                             ((prog * RING_SEGMENTS as f32).ceil() as usize).clamp(1, 24);
@@ -672,7 +672,7 @@ impl ZaloGuiApp {
                         },
                     );
                     let (has_sync_err, has_sync_warn) =
-                        sync_report_has_issue(self.phone_sync_last_report.as_ref());
+                        sync_report_has_issue(self.phone_sync.report.as_ref());
                     let badge_col = if sync_busy {
                         Some(pal.accent_online)
                     } else if has_sync_err {
@@ -701,10 +701,10 @@ impl ZaloGuiApp {
                     let sync_tip = sync_sidebar_tooltip(
                         phone_busy,
                         history_busy,
-                        self.phone_sync_progress,
-                        &self.phone_sync_status,
+                        self.phone_sync.progress,
+                        &self.phone_sync.status,
                         live_snap.as_ref(),
-                        self.phone_sync_last_report.as_ref(),
+                        self.phone_sync.report.as_ref(),
                     );
                     if sync_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -12630,7 +12630,7 @@ impl ZaloGuiApp {
         let sync_label = if phone_busy {
             format!(
                 "Đang đồng bộ {}%",
-                (clamp_progress_fraction(self.phone_sync_progress) * 100.0).round() as u32
+                (clamp_progress_fraction(self.phone_sync.progress) * 100.0).round() as u32
             )
         } else if history_busy {
             "Đang đồng bộ…".to_string()
@@ -12641,7 +12641,7 @@ impl ZaloGuiApp {
             nav_source_row(ui, pal, self.sync_popover_open, &sync_label, "", draw_icon_refresh);
         self.sync_btn_rect = Some(sync_resp.rect);
         let (has_sync_err, has_sync_warn) =
-            sync_report_has_issue(self.phone_sync_last_report.as_ref());
+            sync_report_has_issue(self.phone_sync.report.as_ref());
         let dot_col = if sync_busy {
             Some(pal.accent_online)
         } else if has_sync_err {
@@ -12668,10 +12668,10 @@ impl ZaloGuiApp {
         let sync_tip = sync_sidebar_tooltip(
             phone_busy,
             history_busy,
-            self.phone_sync_progress,
-            &self.phone_sync_status,
+            self.phone_sync.progress,
+            &self.phone_sync.status,
             live_snap.as_ref(),
-            self.phone_sync_last_report.as_ref(),
+            self.phone_sync.report.as_ref(),
         );
         if sync_resp.on_hover_text_named(sync_tip).clicked() {
             self.nav_toggle_sync_popover(ctx);
@@ -12902,6 +12902,7 @@ impl ZaloGuiApp {
                 }
             }
             Overlay::HiddenPin => self.acct.dialogs.hidden_pin_modal = None,
+            Overlay::LockSetup => {}
             Overlay::LogoutConfirm => self.acct.dialogs.logout_confirm_open = false,
             Overlay::CloudFolder => self.close_cloud_folder_dialog(),
             Overlay::LabelManager => self.close_label_manager(ctx),

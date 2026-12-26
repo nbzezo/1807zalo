@@ -12,11 +12,15 @@ use gpui_component::popover::Popover;
 use gpui_component::Selectable;
 
 use super::paint::drop_arrow;
-use super::popup::{padded_popover, Close, MENU_PAD};
+use super::popup::{measure, padded_popover, place_of, popup_anchor, Close, Place, MENU_PAD};
 use super::press::Press;
+use crate::gpui_ui::fonts::line_ratio;
 use crate::gpui_ui::text::TextRoleExt;
 use crate::gpui_ui::theme::{palette, pt, transparent};
-use crate::ui_core::type_scale::TextRole;
+use crate::ui_core::type_scale::{size, TextRole};
+
+/// Between two values of the list.
+const ROW_GAP: f32 = 6.0;
 
 type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -62,7 +66,7 @@ pub fn drop_down(
 ) -> Popover {
     let id = id.into();
     let trigger =
-        Trigger { id: (id.clone(), "value").into(), name: name.into(), text: text.into(), width, filled: false, open: false };
+        Trigger { id: (id.clone(), "value").into(), name: name.into(), text: text.into(), width, filled: false, open: false, place: None };
     padded_popover(id, trigger, MENU_PAD, width - 14.0, rows)
 }
 
@@ -107,6 +111,7 @@ struct Trigger {
     width: f32,
     filled: bool,
     open: bool,
+    place: Option<Place>,
 }
 
 impl Selectable for Trigger {
@@ -143,16 +148,22 @@ impl RenderOnce for Trigger {
             .bg(fill)
             .border_color(if self.open { pal.primary } else { pal.border })
             .hover(highlight(pal.bg_hover, pal.primary))
+            .children(self.place.map(measure))
             .child(div().flex_1().min_w_0().truncate().child(self.text))
             .child(div().px(pt(2.1)).child(drop_arrow(pal.text_primary)))
     }
 }
 
 impl RenderOnce for Select {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { id, name, options, chosen, width, filled, on_change } = self;
         let text = options.get(chosen).cloned().unwrap_or_default();
-        let trigger = Trigger { id: (id.clone(), "value").into(), name, text, width, filled, open: false };
+        let place = place_of(&id, window, cx);
+        let row = size(TextRole::Body) * line_ratio() + 12.0;
+        let height = options.len() as f32 * (row + ROW_GAP) - ROW_GAP + 2.0 * (MENU_PAD + 1.0);
+        let anchor = popup_anchor(&place, height, window);
+        let value = (id.clone(), "value").into();
+        let trigger = Trigger { id: value, name, text, width, filled, open: false, place: Some(place) };
         let row_id = id.clone();
         padded_popover(id, trigger, MENU_PAD, width - 14.0, move |close, window, cx| {
             let rows = options.iter().enumerate().map(|(index, option)| {
@@ -164,10 +175,11 @@ impl RenderOnce for Select {
                     close(window, cx);
                 };
                 option_row((row_id.clone(), index.to_string()), option.clone(), index == chosen, pick, window, cx)
-                    .when(index > 0, |el| el.mt(pt(6.0)))
+                    .when(index > 0, |el| el.mt(pt(ROW_GAP)))
                     .into_any_element()
             });
             rows.collect()
         })
+        .anchor(anchor)
     }
 }

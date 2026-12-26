@@ -315,7 +315,26 @@ pub fn cache_dir_for(uin: &str) -> PathBuf {
     cache_root().join(bucket)
 }
 
-/// Move `media/` and `cache/` from the previous storage root into `new_root`, then activate `new_root`.
+/// A file copied to the new storage root, as it was then.
+struct Copied {
+    from: PathBuf,
+    size: u64,
+    changed: Option<std::time::SystemTime>,
+}
+
+impl Copied {
+    fn is_unchanged(&self) -> bool {
+        std::fs::metadata(&self.from)
+            .is_ok_and(|now| now.len() == self.size && now.modified().ok() == self.changed)
+    }
+}
+
+/// What [`relocate_storage_root`] left in the old folders, for [`clear_old_storage`].
+static MOVED: Mutex<Vec<(PathBuf, Vec<Copied>)>> = Mutex::new(Vec::new());
+
+/// Copy `media/` and `cache/` from the previous storage root into `new_root`, then activate
+/// `new_root`. The app goes on saving files meanwhile, so the previous folders are read once more
+/// afterwards, and are kept until [`clear_old_storage`].
 pub fn relocate_storage_root(new_root: &Path) -> Result<(), String> {
     std::fs::create_dir_all(new_root)
         .map_err(|e| format!("Không thể tạo thư mục lưu trữ mới: {e}"))?;
@@ -325,9 +344,100 @@ pub fn relocate_storage_root(new_root: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(&probe);
 
     let old_root = storage_root();
-    relocate_storage_dirs(&old_root, new_root)?;
+    let mut copied = copy_storage_dirs(&old_root, new_root)?;
     set_storage_root(&new_root.display().to_string());
+    for sub in ["media", "cache"] {
+        copy_late_files(&old_root.join(sub), &new_root.join(sub), &mut copied);
+    }
+    if !copied.is_empty() {
+        if let Ok(mut moved) = MOVED.lock() {
+            moved.push((old_root, copied));
+        }
+    }
     Ok(())
+}
+
+/// Delete what [`relocate_storage_root`] copied from the previous folders, then count the files
+/// again. Call it once the new root is stored in the settings: until then the next start of the
+/// app looks in the previous one.
+pub fn clear_old_storage() {
+    std::thread::spawn(|| {
+        let moved = MOVED.lock().map(|mut moved| std::mem::take(&mut *moved)).unwrap_or_default();
+        for (old_root, copied) in moved {
+            delete_copied(&old_root, copied);
+        }
+        trigger_scan();
+    });
+}
+
+/// Files that were not copied, or changed since, stay.
+fn delete_copied(old_root: &Path, copied: Vec<Copied>) {
+    for file in copied {
+        if file.is_unchanged() {
+            let _ = std::fs::remove_file(&file.from);
+        }
+    }
+    for sub in ["media", "cache"] {
+        remove_empty_dirs(&old_root.join(sub));
+    }
+}
+
+fn remove_empty_dirs(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+            remove_empty_dirs(&entry.path());
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// Copy what was saved in `src` after it was read for `copied`. A file the new folder has in a
+/// later version stays where it is.
+fn copy_late_files(src: &Path, dst: &Path, copied: &mut Vec<Copied>) {
+    let known: std::collections::HashMap<PathBuf, usize> =
+        copied.iter().enumerate().map(|(at, file)| (file.from.clone(), at)).collect();
+    let mut dirs = vec![(src.to_path_buf(), dst.to_path_buf())];
+    while let Some((src, dst)) = dirs.pop() {
+        for entry in std::fs::read_dir(&src).into_iter().flatten().flatten() {
+            let (from, to) = (entry.path(), dst.join(entry.file_name()));
+            let Ok(ty) = entry.file_type() else { continue };
+            if ty.is_dir() {
+                dirs.push((from, to));
+                continue;
+            }
+            let before = known.get(&from).copied();
+            let is_newer = || {
+                let time = |path: &Path| std::fs::metadata(path).and_then(|file| file.modified()).ok();
+                time(&from) > time(&to)
+            };
+            let wanted = match before {
+                Some(at) => !copied[at].is_unchanged() && is_newer(),
+                None => ty.is_file() && !to.exists(),
+            };
+            if !wanted {
+                continue;
+            }
+            let _ = std::fs::create_dir_all(&dst);
+            match copy_file(&from, &to) {
+                Ok(Some(file)) => match before {
+                    Some(at) => copied[at] = file,
+                    None => copied.push(file),
+                },
+                Ok(None) => {}
+                Err(error) => crate::logger::log_error("storage::relocate", &format!("late file not copied: {error}")),
+            }
+        }
+    }
+}
+
+/// `None` when the file is gone.
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<Option<Copied>> {
+    let Ok(file) = std::fs::metadata(from) else { return Ok(None) };
+    match std::fs::copy(from, to) {
+        Ok(_) => Ok(Some(Copied { from: from.to_path_buf(), size: file.len(), changed: file.modified().ok() })),
+        Err(_) if !from.exists() => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn canonicalize_for_compare(path: &Path) -> PathBuf {
@@ -354,69 +464,75 @@ fn canonicalize_for_compare(path: &Path) -> PathBuf {
 /// Move `media/` and `cache/` from `old_root` into `new_root`, rejecting nested paths and
 /// preserving all source data if any copy fails or encounters an existing destination file.
 pub fn relocate_storage_dirs(old_root: &Path, new_root: &Path) -> Result<(), String> {
-    let old_canon = canonicalize_for_compare(old_root);
-    let new_canon = canonicalize_for_compare(new_root);
-
-    if old_canon != new_canon {
-        if new_canon.starts_with(&old_canon) || old_canon.starts_with(&new_canon) {
-            return Err(
-                "Thư mục lưu trữ mới không được lồng bên trong hoặc chứa thư mục hiện tại."
-                    .to_string(),
-            );
-        }
-        let mut copied_sources = Vec::new();
-        for sub in ["media", "cache"] {
-            let src = old_root.join(sub);
-            let dst = new_root.join(sub);
-            if src.is_dir() {
-                copy_dir_recursive(&src, &dst)
-                    .map_err(|e| format!("Không thể sao chép thư mục {sub}: {e}"))?;
-                copied_sources.push(src);
-            } else {
-                std::fs::create_dir_all(&dst)
-                    .map_err(|e| format!("Không thể tạo thư mục {sub}: {e}"))?;
-            }
-        }
-        for src in copied_sources {
-            let _ = std::fs::remove_dir_all(&src);
-        }
-    } else {
-        std::fs::create_dir_all(new_root.join("media"))
-            .map_err(|e| format!("Không thể tạo thư mục media: {e}"))?;
-        std::fs::create_dir_all(new_root.join("cache"))
-            .map_err(|e| format!("Không thể tạo thư mục cache: {e}"))?;
+    let copied = copy_storage_dirs(old_root, new_root)?;
+    if !copied.is_empty() {
+        delete_copied(old_root, copied);
     }
     Ok(())
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+/// Empty when both are the same folder. After an error, what was copied is taken away again.
+fn copy_storage_dirs(old_root: &Path, new_root: &Path) -> Result<Vec<Copied>, String> {
+    let old_canon = canonicalize_for_compare(old_root);
+    let new_canon = canonicalize_for_compare(new_root);
+    let is_same = old_canon == new_canon;
+    if !is_same && (new_canon.starts_with(&old_canon) || old_canon.starts_with(&new_canon)) {
+        return Err("Thư mục lưu trữ mới không được lồng bên trong hoặc chứa thư mục hiện tại.".to_string());
+    }
+    let mut copied = Vec::new();
+    for sub in ["media", "cache"] {
+        let (src, dst) = (old_root.join(sub), new_root.join(sub));
+        std::fs::create_dir_all(&dst).map_err(|e| format!("Không thể tạo thư mục {sub}: {e}"))?;
+        if is_same || !src.is_dir() {
+            continue;
+        }
+        if let Err(error) = copy_dir_recursive(&src, &dst, &mut copied) {
+            for file in &copied {
+                if let Ok(inside) = file.from.strip_prefix(old_root) {
+                    let _ = std::fs::remove_file(new_root.join(inside));
+                }
+            }
+            return Err(format!("Không thể sao chép thư mục {sub}: {error}"));
+        }
+    }
+    Ok(copied)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path, copied: &mut Vec<Copied>) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
     std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)? {
+    let entries = match std::fs::read_dir(src) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
         let entry = entry?;
-        let ty = entry.file_type()?;
+        let ty = match entry.file_type() {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            ty => ty?,
+        };
         let src_path = entry.path();
         let dest_path = dst.join(entry.file_name());
         if ty.is_symlink() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                format!("Không hỗ trợ liên kết tượng trưng: {}", src_path.display()),
-            ));
+            let told = format!("Không hỗ trợ liên kết tượng trưng: {}", src_path.display());
+            return Err(Error::new(ErrorKind::Unsupported, told));
         }
         if ty.is_dir() {
-            copy_dir_recursive(&src_path, &dest_path)?;
+            copy_dir_recursive(&src_path, &dest_path, copied)?;
         } else if ty.is_file() {
-            if dest_path.exists() || dest_path.symlink_metadata().is_ok() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("Tập tin đích đã tồn tại: {}", dest_path.display()),
-                ));
+            if dest_path.symlink_metadata().is_ok() {
+                let told = format!("Tập tin đích đã tồn tại: {}", dest_path.display());
+                return Err(Error::new(ErrorKind::AlreadyExists, told));
             }
-            std::fs::copy(&src_path, &dest_path)?;
+            match copy_file(&src_path, &dest_path) {
+                Ok(file) => copied.extend(file),
+                Err(error) => {
+                    let _ = std::fs::remove_file(&dest_path);
+                    return Err(error);
+                }
+            }
         } else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                format!("Không hỗ trợ mục: {}", src_path.display()),
-            ));
+            return Err(Error::new(ErrorKind::Unsupported, format!("Không hỗ trợ mục: {}", src_path.display())));
         }
     }
     Ok(())

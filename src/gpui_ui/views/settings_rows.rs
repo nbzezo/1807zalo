@@ -16,7 +16,7 @@ use crate::gpui_ui::components::select::Select;
 use crate::gpui_ui::components::slider::Slider;
 use crate::gpui_ui::components::toggle::Toggle;
 use crate::gpui_ui::text::TextRoleExt;
-use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint};
+use crate::gpui_ui::theme::{palette, pt};
 use crate::ui_core::type_scale::TextRole;
 
 /// Least height of a line with a control in it.
@@ -96,25 +96,13 @@ pub(super) fn main_button(id: &'static str, text: impl Into<SharedString>) -> Fo
 }
 
 /// Button for something that takes data or a protection away.
-pub(super) fn danger_button(
-    id: &'static str,
-    text: &'static str,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    let pal = palette(cx);
-    Press::new(id, text)
-        .radius(8.0)
-        .on_click(Some(std::rc::Rc::new(on_click)))
-        .render(window, cx)
-        .h(pt(LINE))
-        .px(pt(9.0))
-        .bg(soft_tint(&pal, pal.danger))
-        .border(pt(1.0))
-        .border_color(soft_stroke(&pal, pal.danger))
-        .text_color(pal.danger_text)
-        .child(label(text))
+pub(super) fn danger_button(id: &'static str, text: &'static str) -> FormButton {
+    FormButton::soft_danger(id, text).role(TextRole::Label).height(LINE)
+}
+
+/// Button that stands out less than [`main_button`].
+pub(super) fn accent_button(id: impl Into<gpui::ElementId>, text: &'static str) -> FormButton {
+    FormButton::accent(id, text).role(TextRole::Label).height(LINE)
 }
 
 /// Button that is one of a few values, tinted while it is the one in use.

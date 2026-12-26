@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::Root;
 use zalo_rust::account_manager::{account_epoch, AccountStamp};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
+use zalo_rust::app_core::model::hidden_pin::PinTask;
 use zalo_rust::app_core::model::inbox::ThreadFilter;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stickers::StickerTab;
@@ -28,7 +29,7 @@ use zalo_rust::gpui_ui::shortcuts::{
     QUICK_SWITCH_KEYS, SEARCH_CHAT_KEYS, SHORTCUT_SHEET_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
-use zalo_rust::gpui_ui::views::settings::SettingsWindow;
+use zalo_rust::gpui_ui::views::settings::{SettingsEvent, SettingsWindow};
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::login::unix_now;
 use zalo_rust::message_model::DeliveryState;
@@ -533,8 +534,10 @@ fn a_hidden_conversation_opens_with_its_pin(cx: &mut TestAppContext) {
     assert_eq!(app.top(), Some(Overlay::HiddenPin), "nothing opens over it");
     app.type_text("12a34");
     app.keys("enter");
-    let error = |app: &App| app.cx.read(|cx| app.shell.read(cx).hidden_pin().and_then(|pin| pin.read(cx).error()));
-    assert_eq!(error(&app), Some("Mã PIN không đúng"));
+    let error = |app: &App| {
+        app.cx.read(|cx| app.shell.read(cx).hidden_pin().and_then(|pin| pin.read(cx).error().map(str::to_owned)))
+    };
+    assert_eq!(error(&app).as_deref(), Some("Mã PIN không đúng"));
     app.keys("backspace backspace backspace backspace");
     assert_eq!(error(&app), None);
     app.type_text("1357");
@@ -2050,4 +2053,136 @@ fn changes_not_stored_yet_are_stored_when_the_window_closes(cx: &mut TestAppCont
     app.keys("escape");
     assert_eq!(app.setting("close_to_tray"), false);
     assert!(app.cx.read(|cx| view.read(cx).is_saved()));
+}
+
+impl App<'_> {
+    /// Open the settings and act as if a control there was used.
+    fn press_in_settings(&mut self, event: SettingsEvent) {
+        if self.settings_window().is_none() {
+            self.click(24.0, 680.0);
+        }
+        let view = self.settings_window().unwrap();
+        self.cx.update(|_, cx| view.update(cx, |_, cx| cx.emit(event)));
+        self.cx.run_until_parked();
+    }
+
+    fn has_lock(&self) -> bool {
+        self.cx.read(|cx| self.shell.read(cx).lock().read(cx).model().config.enabled)
+    }
+}
+
+#[gpui::test]
+fn the_lock_is_set_up_from_the_settings(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.keys(LOCK_KEYS);
+    assert_eq!(app.top(), None, "the keys need a passcode");
+    app.press_in_settings(SettingsEvent::SetUpLock);
+    assert_eq!(app.top(), Some(Overlay::LockSetup));
+    for keys in [SEARCH_CHAT_KEYS, QUICK_SWITCH_KEYS] {
+        app.keys(keys);
+        assert_eq!(app.top(), Some(Overlay::LockSetup), "{keys}");
+    }
+    app.type_text("13a57");
+    app.type_text("1358");
+    app.keys("enter");
+    let error = |app: &App| {
+        app.cx.read(|cx| app.shell.read(cx).lock_setup().and_then(|form| form.read(cx).error().map(str::to_owned)))
+    };
+    assert!(error(&app).is_some() && !app.has_lock());
+    app.keys("backspace");
+    assert_eq!(error(&app), None);
+    app.type_text("7");
+    app.keys("enter");
+    assert_eq!((app.top(), app.has_lock()), (Some(Overlay::Settings), true));
+    assert_eq!(app.toasts(), ["Đã bật khoá bảo mật ứng dụng"]);
+    app.keys(LOCK_KEYS);
+    assert!(app.cx.read(|cx| app.shell.read(cx).lock().read(cx).model().locked), "the keys lock from now on");
+}
+
+#[gpui::test]
+fn the_pin_of_hidden_conversations_is_managed_from_the_settings(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.press_in_settings(SettingsEvent::ManagePin(PinTask::Set));
+    assert_eq!(app.top(), Some(Overlay::HiddenPin));
+    app.type_text("1357");
+    app.keys("tab");
+    app.type_text("1357");
+    app.keys("enter");
+    assert_eq!(app.top(), Some(Overlay::Settings), "back in the settings");
+    assert_eq!(app.setting("hidden_chat_pin_enabled"), true);
+    let inside = app.settings_window().unwrap();
+    let inside = app.cx.update(|window, cx| inside.read(cx).focus_handle().contains_focused(window, cx));
+    assert!(inside, "the keys go on in the settings");
+
+    app.press_in_settings(SettingsEvent::ManagePin(PinTask::Remove));
+    app.type_text("0000");
+    app.keys("enter");
+    assert_eq!((app.top(), app.setting("hidden_chat_pin_enabled")), (Some(Overlay::HiddenPin), true.into()));
+    app.keys("backspace backspace backspace backspace");
+    app.type_text("1357");
+    app.keys("enter");
+    assert_eq!((app.top(), app.setting("hidden_chat_pin_enabled")), (Some(Overlay::Settings), false.into()));
+}
+
+#[gpui::test]
+fn a_forgotten_pin_brings_hidden_conversations_back(cx: &mut TestAppContext) {
+    let mut app = open_with_list(with_hidden_thread(), cx);
+    assert!(!app.listed().contains(&"Bình".to_owned()));
+    app.press_in_settings(SettingsEvent::ManagePin(PinTask::Forget));
+    app.keys("enter");
+    assert_eq!(app.setting("hidden_chat_pin_enabled"), true, "nothing is done without the button");
+    app.click(422.0, 401.0);
+    assert_eq!((app.top(), app.setting("hidden_chat_pin_enabled")), (Some(Overlay::Settings), false.into()));
+    assert!(app.listed().contains(&"Bình".to_owned()));
+}
+
+#[gpui::test]
+fn leaving_the_account_is_asked_first(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(24.0, 680.0);
+    app.click(150.0, 634.0);
+    assert_eq!((app.top(), app.settings_tab()), (Some(Overlay::LogoutConfirm), None));
+    app.keys("escape");
+    assert_eq!(app.top(), None);
+    assert!(app.workspace().is_some());
+}
+
+#[gpui::test]
+fn conversations_that_come_while_another_account_opens_are_taken_when_it_fails(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    let count = |app: &App| app.read(|workspace, _| workspace.stored_counts().1);
+    let before = count(&app);
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |workspace, _| workspace.begin_switch()));
+    app.send(live("101", "An", vec![arriving("9001")]));
+    assert_eq!(count(&app), before, "held back");
+    app.send(GuiEvent::AccountSwitchFailed { message: "Không mở được".into(), current: origin() });
+    assert_eq!(count(&app), before + 1);
+    app.send(live("101", "An", vec![arriving("9002")]));
+    assert_eq!(count(&app), before + 2, "and later ones come as always");
+}
+
+/// The popup is as high as it is drawn above the button, so its numbers are this far up.
+const COLOR_NUMBERS: f32 = 367.0;
+
+#[gpui::test]
+fn a_color_low_in_the_window_opens_above_and_its_numbers_can_be_dragged(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(24.0, 680.0);
+    app.click(150.0, 275.0);
+    app.scroll_messages(-400.0);
+    let settings = |app: &App| app.read(|view, cx| serde_json::to_value(view.settings().read(cx)).unwrap());
+    let before = settings(&app);
+    let changed = (70..108).map(|step| step as f32 * 6.0).any(|y| {
+        app.click(809.0, y);
+        let red = point(px(617.0), px(y - COLOR_NUMBERS));
+        app.cx.simulate_mouse_down(red, MouseButton::Left, Modifiers::none());
+        for step in [10.0, 40.0] {
+            app.cx.simulate_mouse_move(red + point(px(step), px(0.0)), MouseButton::Left, Modifiers::none());
+        }
+        app.cx.simulate_mouse_up(red + point(px(40.0), px(0.0)), MouseButton::Left, Modifiers::none());
+        app.cx.run_until_parked();
+        ["custom_primary_color", "custom_accent_color"].iter().any(|key| settings(&app)[key] != before[key])
+    });
+    assert!(changed);
 }

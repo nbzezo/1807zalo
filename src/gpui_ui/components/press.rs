@@ -31,6 +31,7 @@ pub(in crate::gpui_ui) struct Press {
     name: SharedString,
     role: Role,
     toggled: Option<bool>,
+    expanded: Option<bool>,
     enabled: bool,
     faded: bool,
     radius: f32,
@@ -48,6 +49,7 @@ impl Press {
             name: name.into(),
             role: Role::Button,
             toggled: None,
+            expanded: None,
             enabled: true,
             faded: false,
             radius: 6.0,
@@ -61,6 +63,12 @@ impl Press {
     pub fn toggle(mut self, role: Role, on: bool) -> Self {
         self.role = role;
         self.toggled = Some(on);
+        self
+    }
+
+    /// A control that shows or hides more below it.
+    pub fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
         self
     }
 
@@ -123,6 +131,7 @@ impl Press {
             .role(self.role)
             .aria_label(self.name)
             .when_some(toggled, |el, toggled| el.aria_toggled(toggled))
+            .when_some(self.expanded, |el, open| el.aria_expanded(open))
             // A click must not take the focus from the text field in use.
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 window.prevent_default();

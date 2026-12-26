@@ -11,7 +11,7 @@ use gpui::{
 use super::press::{ClickHandler, Press};
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt};
+use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint};
 use crate::ui_core::type_scale::{self, TextRole};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,10 @@ enum Look {
     /// The main action, in the accent color.
     Primary,
     Danger,
+    /// Another action worth noticing, tinted in the accent color.
+    Accent,
+    /// An action that takes something away, tinted.
+    SoftDanger,
     /// Any other action.
     Plain,
     /// Any other action, on a panel in the color of [`Self::Plain`].
@@ -34,6 +38,8 @@ pub struct FormButton {
     id: ElementId,
     look: Look,
     glyph: Option<&'static str>,
+    /// The icon is a letter of the text.
+    letter: bool,
     text: SharedString,
     role: TextRole,
     ink: Option<Hsla>,
@@ -54,6 +60,7 @@ impl FormButton {
             id: id.into(),
             look,
             glyph: None,
+            letter: false,
             text: text.into(),
             role: TextRole::Body,
             ink: None,
@@ -78,6 +85,14 @@ impl FormButton {
         Self::new(id, Look::Danger, text)
     }
 
+    pub fn accent(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Look::Accent, text)
+    }
+
+    pub fn soft_danger(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Look::SoftDanger, text)
+    }
+
     pub fn plain(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self::new(id, Look::Plain, text)
     }
@@ -93,12 +108,19 @@ impl FormButton {
     /// As low as its text.
     pub fn small(mut self) -> Self {
         self.pad_y = 0.0;
+        self.letter = true;
         self
     }
 
     pub fn glyph(mut self, glyph: &'static str) -> Self {
         self.glyph = Some(glyph);
         self
+    }
+
+    /// An icon as close to the text as another word.
+    pub fn letter(mut self, glyph: &'static str) -> Self {
+        self.letter = true;
+        self.glyph(glyph)
     }
 
     pub fn role(mut self, role: TextRole) -> Self {
@@ -161,14 +183,21 @@ impl RenderOnce for FormButton {
         let (fill, ink): (Hsla, Hsla) = match self.look {
             Look::Primary => (pal.primary, pal.primary_fg),
             Look::Danger => (pal.danger, pal.primary_fg),
+            Look::Accent => {
+                (soft_tint(&pal, pal.primary), if pal.is_dark { pal.primary_hover } else { pal.primary })
+            }
+            Look::SoftDanger => (soft_tint(&pal, pal.danger), pal.danger_text),
             Look::Plain => (pal.bg_input, pal.text_primary),
             Look::Raised => (pal.bg_elevated, pal.text_primary),
             Look::Filled => (if pal.is_dark { pal.bg_hover } else { pal.bg_input_track }, pal.text_primary),
             Look::Unready => (pal.bg_hover, pal.text_secondary),
         };
+        let edge = match self.look {
+            Look::Accent => soft_stroke(&pal, pal.primary),
+            Look::SoftDanger => soft_stroke(&pal, pal.danger),
+            _ => pal.border,
+        };
         let size = type_scale::size(self.role);
-        // There the icon is a letter of the text.
-        let low = self.pad_y == 0.0;
         let height = self.height.unwrap_or(size * fonts::line_ratio() + self.pad_y * 2.0);
         Press::new(self.id, self.text.clone())
             .enabled(self.enabled)
@@ -184,20 +213,20 @@ impl RenderOnce for FormButton {
                 None if self.full => el.w_full(),
                 None => el.px(pt(9.0)),
             })
-            .gap(pt(size * if low { 0.28 } else { 0.5 }))
+            .gap(pt(size * if self.letter { 0.28 } else { 0.5 }))
             .whitespace_nowrap()
             .role_text(self.role)
             .text_color(self.ink.unwrap_or(ink))
             .bg(fill)
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(edge)
             .when(self.enabled && matches!(self.look, Look::Primary | Look::Danger), |el| {
                 el.hover(|style| style.border_color(pal.primary))
             })
             .when(self.enabled && self.look == Look::Raised, |el| {
                 el.hover(|style| style.border_color(pal.primary).bg(pal.bg_hover))
             })
-            .children(self.glyph.map(|glyph| icon(glyph, size).when(low, |el| el.mt(pt(2.0)))))
+            .children(self.glyph.map(|glyph| icon(glyph, size).when(self.letter, |el| el.mt(pt(2.0)))))
             .child(div().child(self.text))
     }
 }

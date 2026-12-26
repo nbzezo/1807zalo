@@ -347,6 +347,19 @@ impl ThreadDataState {
         self.hydrating_threads.clear();
     }
 
+    /// Add the conversations brought in from a file, and read the open one from the store again.
+    pub fn merge_imported(&mut self, threads: Vec<Thread>) {
+        for incoming in threads {
+            match self.threads.iter_mut().find(|thread| thread.id == incoming.id) {
+                Some(known) => crate::chat::merge_thread_into(known, incoming, false),
+                None => self.threads.push(incoming),
+            }
+        }
+        self.local_history_request = None;
+        self.local_history_failed = false;
+        self.forget_history();
+    }
+
     /// Add the conversations read over from the phone.
     pub fn merge_synced(&mut self, threads: Vec<Thread>, pins: &[String]) {
         for mut update in threads {

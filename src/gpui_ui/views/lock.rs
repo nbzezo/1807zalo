@@ -3,25 +3,25 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, App, AppContext, Context, Div, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 
-use crate::app_core::model::lock::LockModel;
-use crate::app_core::worker::{WorkerCmd, WORKER_TX};
-use crate::app_lock::{classify_sleep_jump, PasscodeMode};
+use crate::app_core::model::lock::{self, LockForm, LockModel};
+use crate::app_core::worker::{set_idle_lock_timeout_secs, WorkerCmd, WORKER_TX};
+use crate::app_lock::{classify_sleep_jump, AppLockConfig, PasscodeMode};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::form_button::FormButton;
+use crate::gpui_ui::components::passcode::{pin_boxes, show_button, show_toggle, PinSize, DIGITS};
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, view_size, Palette};
 use crate::login::unix_now;
 use crate::ui_core::passcode::{
-    active_pin4_box_index, classify_pin4_submit, lockout_notice, pin_helper, sanitize_passcode_draft, Pin4SubmitAction,
-    CORRUPTED_NOTICE, FORGOT_WARNING, PIN_INCOMPLETE,
+    classify_pin4_submit, lockout_notice, pin_helper, sanitize_passcode_draft, Pin4SubmitAction, CORRUPTED_NOTICE,
+    FORGOT_WARNING, PIN_INCOMPLETE,
 };
 use crate::ui_core::type_scale::TextRole;
 use crate::ui_core::{lucide, title_bar};
@@ -30,7 +30,7 @@ use crate::ui_core::{lucide, title_bar};
 const ROW: f32 = 6.0;
 /// How often the wait after wrong passcodes is counted down.
 const COUNTDOWN: Duration = Duration::from_millis(500);
-const DIGITS: usize = 4;
+const SIZE: PinSize = PinSize::LARGE;
 
 pub enum LockEvent {
     Opened,
@@ -66,6 +66,31 @@ impl LockView {
 
     pub fn model(&self) -> &LockModel {
         &self.model
+    }
+
+    /// Set, change or take away the passcode. Fails like [`LockForm::submit`].
+    pub fn send_form(
+        &mut self,
+        form: &mut LockForm,
+        options: &AppLockConfig,
+        cx: &mut Context<Self>,
+    ) -> Result<&'static str, Option<u8>> {
+        let sent = form.submit(&mut self.model, options, unix_now());
+        self.follow_config(cx);
+        sent
+    }
+
+    /// Change when the lock closes and what it hides.
+    pub fn change_options(&mut self, change: impl FnOnce(&mut AppLockConfig), cx: &mut Context<Self>) {
+        change(&mut self.model.config);
+        let _ = lock::persist(&self.model.config);
+        self.follow_config(cx);
+    }
+
+    fn follow_config(&mut self, cx: &mut Context<Self>) {
+        let config = &self.model.config;
+        set_idle_lock_timeout_secs(if config.enabled { config.idle_timeout_secs } else { 0 });
+        cx.notify();
     }
 
     fn now(&self, cx: &App) -> f64 {
@@ -215,58 +240,18 @@ impl LockView {
         div().w_full().child(entry).children(error)
     }
 
-    fn toggle(&self, pal: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (text, hint) =
-            if self.shown { ("Ẩn", "Ẩn mã khoá") } else { ("Hiện", "Hiện mã khoá để kiểm tra") };
-        let press = Press::new("lock-show", hint)
-            .tooltip(Some(hint.into()))
-            .on_click(Some(Rc::new(cx.listener(|view, _, window, cx| view.toggle_shown(window, cx)))))
-            .render(window, cx);
-        show_button(press, text, self.shown, pal).into_any_element()
+    fn toggle(&self, pal: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let click = Rc::new(cx.listener(|view, _: &gpui::ClickEvent, window, cx| view.toggle_shown(window, cx)));
+        show_toggle("lock-show", self.shown, click, pal, window, cx)
     }
 
-    /// Four boxes over an invisible text field, which takes the keys and the clipboard.
     fn pin(&self, pal: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let focused = self.field.focus_handle(cx).is_focused(window) || self.model.focus_requested;
-        let digits: Vec<char> = self.model.input.chars().take(DIGITS).collect();
-        let active = active_pin4_box_index(digits.len(), focused);
-        let boxes = (0..DIGITS).map(|index| {
-            let digit = digits.get(index).copied();
-            let is_active = active == Some(index);
-            let (width, color) = match digit {
-                _ if is_active => (1.6, pal.primary),
-                Some(_) if focused => (1.3, pal.primary.opacity(0.75)),
-                Some(_) => (1.3, pal.border),
-                None => (1.0, pal.border),
-            };
-            let content = match digit {
-                Some(digit) if self.shown => {
-                    div().role_text(TextRole::Heading).strong().text_color(pal.text_primary).child(digit.to_string())
-                }
-                Some(_) => icon("●", 17.0).text_color(pal.primary),
-                None if is_active => div().w(pt(1.8)).h(pt(16.0)).bg(pal.primary),
-                None => icon("○", 16.0).text_color(pal.text_muted.opacity(0.55)),
-            };
-            let tint = pal.primary.opacity(if pal.is_dark { 0.14 } else { 0.08 });
-            pin_box(pal.bg_input)
-                .id(("lock-pin", index))
-                .cursor_text()
-                .border(pt(width))
-                .border_color(color)
-                .when(is_active, |el| el.bg(pal.bg_input.blend(tint)))
-                .when(digit.is_none() && !is_active, |el| el.hover(|style| style.border_color(pal.primary_hover)))
-                .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| view.focus_field(window, cx)))
-                .child(content)
-        });
-        let boxes: Vec<_> = boxes.collect();
-        let hidden = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size(pt(2.0))
-            .overflow_hidden()
-            .opacity(0.0)
-            .child(Input::new(&self.field).appearance(false).aria_label("Nhấn để nhập 4 chữ số PIN"));
+        let view = cx.entity();
+        let press = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+            view.update(cx, |view, cx| view.focus_field(window, cx));
+        };
+        let boxes = pin_boxes("lock-pin", &self.model.input, (SIZE, focused, self.shown), &self.field, press, pal);
         let helper = div()
             .id("lock-helper")
             .flex()
@@ -285,7 +270,7 @@ impl LockView {
             .gap(pt(8.0))
             .child(helper)
             .child(self.toggle(pal, window, cx));
-        div().child(pin_row().relative().children(boxes).child(hidden)).child(strip)
+        div().child(boxes.justify_center()).child(strip)
     }
 
     fn focus_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,8 +307,9 @@ impl LockView {
     /// Wrong passcodes hold the lock for `secs` more seconds.
     fn held(&self, secs: i64, pal: &Palette) -> Div {
         let entry = match self.model.config.mode {
-            PasscodeMode::Pin4 => pin_row().children((0..DIGITS).map(|_| {
-                pin_box(pal.bg_input.opacity(0.75))
+            PasscodeMode::Pin4 => SIZE.row().justify_center().children((0..DIGITS).map(|_| {
+                SIZE.empty_box()
+                    .bg(pal.bg_input.opacity(0.75))
                     .border(pt(1.0))
                     .border_color(pal.border.opacity(0.7))
                     .child(icon("○", 16.0).text_color(pal.text_muted.opacity(0.5)))
@@ -445,33 +431,6 @@ impl Render for LockView {
             .bg(pal.bg_chat_canvas)
             .child(card)
     }
-}
-
-fn show_button<E: Styled + ParentElement>(button: E, text: &'static str, on: bool, pal: &Palette) -> E {
-    let accent = if pal.is_dark { pal.primary_hover } else { pal.primary };
-    button
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .h(pt(27.0))
-        .min_w(pt(42.0))
-        .px(pt(9.0))
-        .rounded(pt(6.0))
-        .border(pt(1.0))
-        .border_color(pal.border.opacity(0.75))
-        .bg(if on { pal.primary.opacity(0.14) } else { pal.bg_hover.opacity(0.8) })
-        .role_text(TextRole::Label)
-        .text_color(if on { accent } else { pal.text_secondary })
-        .child(text)
-}
-
-fn pin_row() -> Div {
-    div().flex().justify_center().gap(pt(10.0))
-}
-
-fn pin_box(fill: gpui::Hsla) -> Div {
-    div().flex().flex_none().items_center().justify_center().w(pt(44.0)).h(pt(48.0)).rounded(pt(9.0)).bg(fill)
 }
 
 /// Why the passcode cannot be entered now.
