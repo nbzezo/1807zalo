@@ -300,11 +300,16 @@ pub(super) fn drawable(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
 }
 
 pub(super) fn loaded(key: String, pixels: image::RgbaImage, cx: &mut App) {
+    replace(key, pixels, cx);
+    cx.refresh_windows();
+}
+
+/// The same for a picture of a video: the caller has only the window drawn that shows it.
+pub(super) fn replace(key: String, pixels: image::RgbaImage, cx: &mut App) {
     let bytes = pixels.as_raw().len() as u64;
     for old in keep(key, drawable(pixels), bytes, cx) {
         cx.drop_image(old, None);
     }
-    cx.refresh_windows();
 }
 
 /// Keep `image` as `key`. Returns the pictures that had to go for it.

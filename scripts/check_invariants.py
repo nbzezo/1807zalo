@@ -104,7 +104,7 @@ LEGACY_HARDCODED_HOST_RATCHET: dict[str, int] = {
 MAX_LINT_SUPPRESSIONS: dict[str, int] = {
     "unused_variables": 1,
     "clippy::result_large_err": 1,
-    "clippy::too_many_arguments": 21,
+    "clippy::too_many_arguments": 20,
 }
 
 # Ratchets: these technical-debt ceilings may only shrink, never grow.

@@ -3172,7 +3172,7 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, false);
 }
 
-/// The worker for a frontend that has no calls, backups by themselves, search for updates, files on
+/// The worker for a frontend that has no backups by themselves, search for updates, files on
 /// Drive or note reminders. It leaves those alone, because taking something due that nobody sees
 /// loses it. That frontend also follows the clock for its lock by itself.
 #[cfg(feature = "ui-gpui")]
@@ -4173,7 +4173,7 @@ async fn start_background_work(
                                                 .get("data")
                                                 .unwrap_or(&ev.payload);
                                             for voip_ev in
-                                                crate::call::extract_voip_controls(data_node).into_iter().filter(|_| !messages_only)
+                                                crate::call::extract_voip_controls(data_node)
                                             {
                                                 cb.handle_control_event(
                                                     crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),
@@ -4469,7 +4469,7 @@ async fn start_background_work(
                                         continue;
                                     }
                                     let batch = raw.apply(&poll_stamp);
-                                    for ev in batch.voip.into_iter().filter(|_| !messages_only) {
+                                    for ev in batch.voip {
                                         cb.handle_control_event(
                                             crate::account_manager::AccountStamp::new(cur_uin.clone(), poll_gen),
                                             ctrl_turn,
@@ -5229,6 +5229,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             }
         }
         WorkerCmd::Logout => {
+            call_bridge.end_call();
             if let Some(operation) = backup_operation.take() {
                 operation.cancel();
             }
@@ -8519,7 +8520,6 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
         }
         WorkerCmd::EndCall => {
             call_bridge.end_call();
-            let _ = gui_tx.send(GuiEvent::CallStateChanged("free".into()));
             let _ = gui_tx.send(GuiEvent::StatusUpdate(
                 "Đã kết thúc cuộc gọi".into(),
             ));

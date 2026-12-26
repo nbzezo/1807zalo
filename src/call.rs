@@ -3667,8 +3667,6 @@ impl CallBridge {
                                     let was_video = st.is_video;
                                     let notice_origin = st.origin.clone();
                                     *guard = None;
-                                    let _ = gui_tx_clone
-                                        .send(GuiEvent::CallStateChanged("free".into()));
                                     let _ = gui_tx_clone.send(GuiEvent::CallNotice {
                                         origin: notice_origin,
                                         thread_id: partner_id,
@@ -4045,8 +4043,6 @@ impl CallBridge {
                                     msg_id: format!("call_{}", crate::login::unix_now()),
                                 });
                             }
-                            let _ = gui_tx.send(GuiEvent::CallStateChanged("free".into()));
-
                             tokio::spawn(async move {
                                 if is_group {
                                     let clean_gid = thread_id

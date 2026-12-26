@@ -9,6 +9,8 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
+use super::calls::Calls;
+use crate::app_core::model::calls;
 use crate::app_core::model::lock::{self, LockForm, LockModel};
 use crate::app_core::worker::{set_idle_lock_timeout_secs, WorkerCmd, WORKER_TX};
 use crate::app_lock::{classify_sleep_jump, AppLockConfig, PasscodeMode};
@@ -16,7 +18,7 @@ use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::passcode::{pin_boxes, show_button, show_toggle, PinSize, DIGITS};
 use crate::gpui_ui::components::press::Press;
-use crate::gpui_ui::text::{icon, TextRoleExt};
+use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, view_size, Palette};
 use crate::login::unix_now;
 use crate::ui_core::passcode::{
@@ -47,21 +49,32 @@ pub struct LockView {
     /// When the wall clock was last looked at, in Unix seconds.
     last_wall: i64,
     countdown: Option<Task<()>>,
-    _subscription: Subscription,
+    calls: Entity<Calls>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<LockEvent> for LockView {}
 
 impl LockView {
-    pub fn new(model: LockModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(model: LockModel, calls: Entity<Calls>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("Nhập mật khẩu mở khoá").masked(true));
         let typed = cx.subscribe_in(&field, window, |view, _, event, window, cx| match event {
             InputEvent::Change => view.typed(window, cx),
             InputEvent::PressEnter { .. } => view.enter(window, cx),
             InputEvent::Focus | InputEvent::Blur => cx.notify(),
         });
+        let followed = cx.observe(&calls, |_, _, cx| cx.notify());
         let epoch = cx.background_executor().now();
-        Self { model, field, shown: false, epoch, last_wall: unix_now(), countdown: None, _subscription: typed }
+        Self {
+            model,
+            field,
+            shown: false,
+            epoch,
+            last_wall: unix_now(),
+            countdown: None,
+            calls,
+            _subscriptions: [typed, followed],
+        }
     }
 
     pub fn model(&self) -> &LockModel {
@@ -113,11 +126,11 @@ impl LockView {
         self.model.note_activity(now);
     }
 
-    /// Follow the clocks. Returns whether the lock is due.
-    pub fn tick(&mut self, cx: &App) -> bool {
+    /// Follow the clocks. Returns whether the lock is due. Nobody touches the app during a call.
+    pub fn tick(&mut self, in_call: bool, cx: &App) -> bool {
         let now = self.now(cx);
         let slept = self.slept(unix_now());
-        self.model.tick(now, unix_now(), false) || slept
+        self.model.tick(now, unix_now(), in_call) || slept
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -333,6 +346,35 @@ impl LockView {
         div().w_full().child(alert(lockout_notice(secs), pal)).child(entry.mt(pt(12.0 + ROW)))
     }
 
+    /// The call that rings or goes on, with a button that ends it.
+    fn call_strip(&self, pal: &Palette, width: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let rings = self.calls.read(cx).active()?.is_incoming_ringing;
+        let (text, action) = calls::lock_strip(rings);
+        let calls = self.calls.clone();
+        let button = FormButton::danger("lock-call", action)
+            .role(TextRole::Label)
+            .radius(6.0)
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop(cx)));
+        let button = div().flex().flex_none().child(button);
+        let text = div().min_w_0().role_text(TextRole::Label).text_color(pal.text_primary).child(written(text));
+        let strip = div()
+            .flex()
+            .w_full()
+            .mb(pt(12.0 + ROW))
+            .px(pt(11.0))
+            .py(pt(8.0))
+            .rounded(pt(8.0))
+            .border(pt(1.0))
+            .border_color(pal.border)
+            .bg(pal.bg_chat_canvas);
+        let inside = (width - 32.0).clamp(240.0, 380.0) - 24.0;
+        Some(if inside < 320.0 {
+            strip.flex_col().gap(pt(6.0 + ROW)).child(text).child(button)
+        } else {
+            strip.items_center().gap(pt(8.0)).child(text.flex_1()).child(button)
+        })
+    }
+
     fn forgot(&self, pal: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
         const TEXT: &str = "Quên mã khoá? Đăng xuất";
         let toggle = |view: &mut Self, cx: &mut Context<Self>| {
@@ -420,6 +462,7 @@ impl Render for LockView {
             .child(heading.pt(pt(10.0 + ROW)).child("Ứng dụng đang khoá"))
             .child(hint.pt(pt(4.0 + ROW)).child(format!("Nhập mã khoá để tiếp tục ({keys} để khoá nhanh)")))
             .child(body.mt(pt(16.0 + ROW)).mb(pt(15.0 + ROW)))
+            .children(self.call_strip(&pal, width, cx))
             .child(self.forgot(&pal, window, cx));
         div()
             .id("lock-screen")

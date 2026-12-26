@@ -1,5 +1,6 @@
 //! Root view of the main window: owns the settings, the event stream and what is on screen.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +9,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, AnyElement, AnyView, App, AppContext, Context, DispatchPhase, Empty, Entity, EventEmitter,
     FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseEvent, MouseMoveEvent,
-    ParentElement, Render, ScrollEvent, Styled, Subscription, Task, Window, WindowAppearance,
+    ParentElement, Render, ScrollEvent, Styled, Subscription, Task, WeakEntity, Window, WindowAppearance,
 };
 
 use super::bridge::{self, EventSource};
@@ -16,6 +17,7 @@ use super::components::floating_window::FloatingWindow;
 use super::components::press::ClickHandler;
 use super::files::FileAsk;
 use super::files::Files;
+use super::main_window::Closing;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
     CopySelection, DuplicateTask, FindOnPage, Lock, NewOnPage, NextThread, NextUnread, OpenPage, PasteFiles,
@@ -26,6 +28,7 @@ use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::{ToastAction, Toasts};
 use super::views::account_menu::{AccountMenu, AccountMenuEvent};
+use super::views::calls::{Calls, CallsEvent};
 use super::views::composer::PastedBy;
 use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
@@ -66,6 +69,7 @@ use crate::app_core::desktop::{
 };
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
 use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, Turn};
+use crate::app_core::model::calls::{is_video_key, BUSY};
 use crate::app_core::model::downloads::Told;
 use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::imports;
@@ -101,6 +105,27 @@ const TOAST_SLIDE_MIN: f32 = 0.05;
 /// How often the lock looks at the clocks.
 const LOCK_CLOCK: Duration = Duration::from_secs(5);
 
+/// Time to tell the server that a call ended because the app does.
+const HANG_UP: Duration = Duration::from_millis(80);
+
+/// Finish the work of the main screen and its call before the app ends. The shell may be gone by
+/// then, with its window; it tells in `ended` whether it ended a call.
+fn end_call_on_quit(shell: WeakEntity<Shell>, ended: Rc<Cell<bool>>, cx: &App) {
+    cx.on_app_quit(move |cx| {
+        let _ = shell.update(cx, |shell, cx| {
+            shell.leave_workspace(cx);
+            ended.set(ended.get() || shell.end_call(cx));
+        });
+        let told = ended.get().then(|| cx.background_executor().timer(HANG_UP));
+        async move {
+            if let Some(told) = told {
+                told.await;
+            }
+        }
+    })
+    .detach();
+}
+
 /// Said instead of doing what only the egui frontend can.
 const MISSING: &str = "Màn hình này chưa có trên giao diện mới";
 
@@ -132,6 +157,7 @@ pub struct Shell {
     /// Shown while nobody is signed in.
     login: Option<Entity<LoginView>>,
     lock: Entity<LockView>,
+    calls: Entity<Calls>,
     /// Whether this device keeps an account the lock could protect.
     has_accounts: bool,
     /// A saved account is being opened.
@@ -182,6 +208,7 @@ impl Shell {
         });
         apply_theme(&settings, window.appearance(), cx);
         let slide = toast_slide(&settings);
+        let font = settings.font_family.clone();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let focus_lost = cx.on_focus_lost(window, |shell, window, cx| match &shell.settings_window {
@@ -190,18 +217,23 @@ impl Shell {
             }
             _ => shell.focus.focus(window, cx),
         });
-        let lock = cx.new(|cx| LockView::new(lock, window, cx));
+        let settings = cx.new(|_| settings);
+        let calls = cx.new(|_| Calls::new(settings.clone(), lock.locked));
+        let called = cx.subscribe(&calls, |shell, _, event, cx| match event {
+            CallsEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
+            CallsEvent::Rings => main_window::ring(cx),
+        });
+        let lock = cx.new(|cx| LockView::new(lock, calls.clone(), window, cx));
         let unlocked = cx.subscribe_in(&lock, window, |shell, _, event, window, cx| match event {
             LockEvent::Opened => shell.unlocked(window, cx),
             LockEvent::Due => shell.close_lock(window, cx),
         });
         let lock_changed = cx.observe(&lock, |_, _, cx| cx.notify());
-        let quits = cx.on_app_quit(|shell, cx| {
+        let ended = Rc::new(Cell::new(false));
+        end_call_on_quit(cx.weak_entity(), ended.clone(), cx);
+        cx.on_release(move |shell, cx| {
             shell.leave_workspace(cx);
-            async {}
-        });
-        cx.on_release(|shell, cx| {
-            shell.leave_workspace(cx);
+            ended.set(ended.get() || shell.end_call(cx));
         })
         .detach();
         let clock = cx.spawn_in(window, async move |shell, cx| loop {
@@ -210,8 +242,6 @@ impl Shell {
                 break;
             }
         });
-        let font = settings.font_family.clone();
-        let settings = cx.new(|_| settings);
         let events = Rc::new(source);
         let toasts = cx.new(|cx| Toasts::new(slide, cx));
         let clicked = cx.subscribe(&toasts, |shell, _, action, cx| shell.toast_clicked(action, cx));
@@ -228,6 +258,7 @@ impl Shell {
             notes: None,
             login: None,
             lock,
+            calls,
             has_accounts,
             switching: false,
             held: Vec::new(),
@@ -255,7 +286,7 @@ impl Shell {
             font,
             focus,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
-            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits, clicked, told],
+            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, clicked, told, called],
         };
         match account {
             Some(account) => shell.show_workspace(account, window, cx),
@@ -272,6 +303,10 @@ impl Shell {
 
     pub fn lock(&self) -> &Entity<LockView> {
         &self.lock
+    }
+
+    pub fn calls(&self) -> &Entity<Calls> {
+        &self.calls
     }
 
     pub fn toasts(&self) -> &Entity<Toasts> {
@@ -332,6 +367,9 @@ impl Shell {
                 let undo = ToastAction::DeleteTask { account: account.clone(), id: *id, revision: *revision };
                 shell.toast_with(text.clone(), ToastKind::Info, Some(undo), cx);
             }
+            WorkspaceEvent::Call(callee, label) => {
+                shell.calls.update(cx, |calls, cx| calls.start(callee.clone(), label, cx));
+            }
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(text.clone(), ToastKind::Warning, cx),
@@ -370,6 +408,7 @@ impl Shell {
             let origin = AccountStamp::new(workspace.read(cx).account().uin.clone(), account_epoch());
             let _ = tx.send(WorkerCmd::ReconcileOutbox { origin });
         }
+        self.calls.update(cx, |calls, _| calls.follow(&workspace));
         self.workspace = Some(workspace);
         self.files.update(cx, |files, _| files.leave_account());
         self.phone = None;
@@ -645,7 +684,21 @@ impl Shell {
         quits
     }
 
+    /// Whether there is a call, which belongs to the account on screen. The user is told so.
+    fn call_goes_on(&mut self, cx: &mut Context<Self>) -> bool {
+        let live = self.calls.read(cx).is_live();
+        if live {
+            self.toast(BUSY, ToastKind::Info, cx);
+        } else {
+            self.calls.update(cx, |calls, cx| calls.drop_call(cx));
+        }
+        live
+    }
+
     fn open_account(&mut self, uin: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.call_goes_on(cx) {
+            return;
+        }
         let again = uin.clone();
         if !self.note_is_stored(move |shell, window, cx| shell.open_account(again, window, cx), window, cx) {
             return;
@@ -673,6 +726,7 @@ impl Shell {
     /// The account on screen stays, and what came for it meanwhile is taken now.
     fn switch_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switching = false;
+        self.calls.update(cx, |calls, _| _ = calls.take_early());
         let seat = self.seat(window, cx);
         self.on_loaded(cx, |view, cx| view.end_switch(seat, window, cx));
     }
@@ -691,11 +745,32 @@ impl Shell {
         self.others.update(cx, |others, _| others.opened(&account.uin));
         self.keep_preferences(&account.uin, cx);
         self.show_workspace(account, window, cx);
+        let early = self.calls.update(cx, |calls, cx| {
+            calls.drop_call(cx);
+            calls.take_early()
+        });
+        if let Some(call) = early {
+            self.call_event(call, cx);
+        }
         if !self.is_locked(cx) {
             self.lock.update(cx, |lock, cx| lock.note_activity(cx));
             self.focus.focus(window, cx);
         }
         cx.notify();
+    }
+
+    /// End the call because the app does. Returns whether there was one.
+    fn end_call(&self, cx: &mut App) -> bool {
+        self.calls.update(cx, |calls, cx| {
+            let ends = calls.active().is_some();
+            calls.hang_up(cx);
+            ends
+        })
+    }
+
+    fn call_event(&mut self, event: GuiEvent, cx: &mut Context<Self>) {
+        let switching = self.switching;
+        self.calls.update(cx, |calls, cx| calls.came(event, switching, cx));
     }
 
     /// Put away the settings of the account shown until now and take those of `uin`.
@@ -720,6 +795,7 @@ impl Shell {
 
     /// Store what the main screen holds and close it.
     fn put_workspace_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.calls.update(cx, |calls, cx| calls.leave(cx));
         if self.workspace.is_some() {
             self.leave_workspace(cx);
             self.keep_preferences("", cx);
@@ -737,6 +813,9 @@ impl Shell {
 
     /// Show the login screen for one more account. The current one stays signed in on this device.
     fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.call_goes_on(cx) {
+            return;
+        }
         if !self.note_is_stored(Self::add_account, window, cx) {
             return;
         }
@@ -798,6 +877,7 @@ impl Shell {
         if self.switching {
             self.switch_ended(window, cx);
         }
+        self.calls.update(cx, |calls, cx| calls.leave(cx));
         if let Some(workspace) = self.workspace.clone() {
             self.close_overlays(window, cx);
             self.task_drafts = workspace.update(cx, |workspace, cx| workspace.take_task_recovery(cx));
@@ -872,6 +952,7 @@ impl Shell {
             GuiEvent::ForgotLockSignedOut => {
                 self.has_accounts = false;
                 self.lock.update(cx, |lock, cx| lock.forget(window, cx));
+                self.calls.update(cx, |calls, cx| calls.set_locked(false, cx));
                 self.signed_out(window, cx);
                 self.show_held_toasts(cx);
             }
@@ -928,6 +1009,14 @@ impl Shell {
             event @ (GuiEvent::SocialProfileLoaded(..)
             | GuiEvent::SocialAvatarsLoaded(..)
             | GuiEvent::SocialTimelineLoaded(..)) => self.on_loaded(cx, |view, cx| view.feed_came(event, cx)),
+            GuiEvent::StickerImageReady { key, image } if is_video_key(&key) => {
+                if self.calls.read(cx).is_live() {
+                    pictures::replace(key, image, cx);
+                }
+            }
+            event @ (GuiEvent::CallStateChanged(_) | GuiEvent::IncomingCall { .. } | GuiEvent::CallRejected { .. }) => {
+                self.call_event(event, cx);
+            }
             GuiEvent::StickerImageReady { key, image } => pictures::loaded(key, image, cx),
             GuiEvent::StickerImageFailed { key, permanent } => pictures::failed(&key, permanent, cx),
             GuiEvent::BackupImageFetched { scope, key, result } if scope.is_current() => match result {
@@ -1074,25 +1163,27 @@ impl Shell {
 
     /// Lock after sleep, or when nobody used the app for the time set.
     fn follow_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lock.update(cx, |lock, cx| lock.tick(cx)) {
+        let in_call = self.calls.read(cx).is_live();
+        if self.lock.update(cx, |lock, cx| lock.tick(in_call, cx)) {
             self.close_lock(window, cx);
         }
     }
 
-    /// Lock when closing the window only hides it. Returns the setting for that.
-    pub(super) fn lock_before_hiding(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Lock when closing the window only hides it.
+    pub(super) fn lock_before_hiding(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Closing {
+        let in_call = self.calls.read(cx).active().is_some();
         let close_to_tray = self.settings.read(cx).close_to_tray;
         if !main_window::is_quitting(cx) && main_window::hides_to_tray(close_to_tray, cx) {
             self.close_lock(window, cx);
         }
-        close_to_tray
+        Closing { to_tray: close_to_tray, in_call }
     }
 
     /// The close button of the window.
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closes_now(window, cx) {
-            let close_to_tray = self.lock_before_hiding(window, cx);
-            main_window::close(close_to_tray, window, cx);
+            let how = self.lock_before_hiding(window, cx);
+            main_window::close(how, window, cx);
         }
     }
 
@@ -1132,6 +1223,7 @@ impl Shell {
             workspace.update(cx, |workspace, cx| workspace.lock(cx));
         }
         self.lock.update(cx, |lock, cx| lock.close(window, cx));
+        self.calls.update(cx, |calls, cx| calls.set_locked(true, cx));
         cx.notify();
     }
 
@@ -1139,6 +1231,7 @@ impl Shell {
     fn unlocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.show_held_toasts(cx);
+        self.calls.update(cx, |calls, cx| calls.set_locked(false, cx));
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, _| workspace.set_notes_locked(false));
         }
@@ -2247,11 +2340,12 @@ impl Render for Shell {
             let click: ClickHandler = Rc::new(cx.listener(|shell, _, window, cx| shell.lock_clicked(window, cx)));
             (self.lock.read(cx).model().config.enabled, click)
         });
-        let close_to_tray = self.settings.read(cx).close_to_tray;
+        let hides = main_window::hides_to_tray(self.settings.read(cx).close_to_tray, cx);
+        let in_call = !cfg!(target_os = "linux") && self.calls.read(cx).active().is_some();
         let account = self.workspace.as_ref().filter(|_| !locked).map(|w| w.read(cx).account().name.clone());
         let bar = TitleBar {
             account,
-            to_tray: main_window::hides_to_tray(close_to_tray, cx),
+            to_tray: hides && !in_call,
             on_theme: Rc::new(cx.listener(|shell, _, window, cx| shell.toggle_theme(window, cx))),
             lock: lock_button,
             on_history: (!locked && self.has_history()).then(|| {

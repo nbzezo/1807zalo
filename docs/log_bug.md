@@ -655,3 +655,24 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [ ] **GPUI: mở ghi chú khác đúng lúc đang ghim hoặc đổi màu nó thì có thể báo xung đột khi lưu** (ghi 26/12/2026, kiểm lại S8)
   - Phát hiện khi đọc mã, chưa tái hiện.
   - Trạng thái: **chưa sửa**. Lý do: chỉ xảy ra trong vài mili giây, cần tái hiện trước khi sửa. Dự kiến trước β4.
+- [x] **Bấm Enter trên nút "Từ chối" hoặc "Chỉ thoại" của cuộc gọi đến thì vừa chạy nút đó vừa nghe máy** (ghi 26/12/2026, S9.1)
+  - Hiện tượng: chỉ gặp khi chọn nút bằng bàn phím. Có thể nghe máy và bật camera ngoài ý muốn. Phát hiện khi đọc mã.
+  - Vị trí: `render_call_overlay` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Enter chỉ nghe máy khi chưa chọn nút nào.
+- [x] **Cuộc gọi nhóm trên cửa sổ rất rộng bỏ sót người** (ghi 26/12/2026, S9.1)
+  - Hiện tượng: mỗi trang tính 8 người nhưng chỉ vẽ 6, nên 2 người không hiện ở trang nào.
+  - Trạng thái: **đã sửa** 26/12/2026. Mỗi trang tối đa 6 người, tính chung ở `src/ui_core/call_layout.rs`.
+- [x] **Khung báo cuộc gọi trên màn hình khoá bị kéo cao, đẩy "Quên mã khoá? Đăng xuất" khỏi màn hình** (ghi 26/12/2026, S9.1)
+  - Vị trí: `src/gui/app_lock_ui.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Khung chỉ cao một dòng.
+- [x] **Danh sách micro và camera trong cuộc gọi dùng trùng mã với nút mở nó** (ghi 26/12/2026, S9.1)
+  - Hiện tượng: bấm mở danh sách thì bản dựng thử nghiệm (debug) dừng hẳn. Bản phát hành không có bước kiểm này nên không dừng.
+  - Trạng thái: **đã sửa** 26/12/2026. Nút và danh sách có mã riêng.
+- [x] **Giao diện sáng: chữ trạng thái camera và chấm màu cạnh tên trong cuộc gọi gần như không đọc được** (ghi 26/12/2026, S9.1)
+  - Nguyên nhân: nền nhãn luôn đen nhưng chữ lấy màu của giao diện sáng.
+  - Trạng thái: **đã sửa** 26/12/2026. Cả hai giao diện dùng màu của nền tối.
+- [x] **Gọi lại ngay sau khi cúp máy hoặc từ chối thì cửa sổ cuộc gọi mới có thể biến mất trong khi cuộc gọi vẫn chạy** (ghi 26/12/2026, S9.1)
+  - Nguyên nhân: tin "đã kết thúc" của cuộc gọi trước đến muộn và xoá cuộc gọi mới. Phát hiện khi đọc mã.
+  - Trạng thái: **đã sửa** 26/12/2026. Người dùng tự kết thúc thì giao diện đã biết, nên không báo lại lần nữa.
+- [x] **Đăng xuất khi đang gọi thì đầu bên kia không được báo, và cửa sổ cuộc gọi còn lại** (ghi 26/12/2026, S9.1)
+  - Trạng thái: **đã sửa** 26/12/2026. Kết thúc cuộc gọi trước rồi mới bỏ phiên đăng nhập. Chưa thử với cuộc gọi thật.

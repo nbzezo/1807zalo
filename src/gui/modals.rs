@@ -14,6 +14,7 @@ use crate::app_core::model::profile_sheet::{
 };
 use crate::app_core::model::phone_sync::{self, PhoneSync, SyncTone};
 use crate::ui_core::document_viewer::{self, found_label, page_label, pages_tab, ArchiveRow, Body, LineKind, ZOOM_STEP};
+use crate::ui_core::call_layout::{self, Tile};
 use crate::ui_core::feed as feed_layout;
 use crate::app_core::model::settings_page::{
     add_quick_reply, font_choice, font_choices, is_animation_speed, is_text_size, language_code, reset_appearance,
@@ -453,250 +454,9 @@ fn settings_slider_row(
     changed
 }
 
-/// Compute optimal Zoom-style gallery tile rectangles so each tile (`aspect` width/height)
-/// has maximum area and the bottom row is horizontally centered.
-pub(crate) fn compute_call_gallery_tiles(
-    count: usize,
-    rect: Rect,
-    gap: f32,
-    aspect: f32,
-) -> Vec<Rect> {
-    let total_w = rect.width();
-    let total_h = rect.height();
-    if count == 0 || total_w <= 0.0 || total_h <= 0.0 {
-        return Vec::new();
-    }
-    let aspect = if aspect > 0.05 { aspect } else { 16.0 / 9.0 };
-    let mut best: Option<(usize, usize, f32, f32, f32, usize)> = None;
-    for cols in 1..=count {
-        let rows = count.div_ceil(cols);
-        let cell_w = (total_w - ((cols - 1) as f32) * gap) / (cols as f32);
-        let cell_h = (total_h - ((rows - 1) as f32) * gap) / (rows as f32);
-        if cell_w <= 0.0 || cell_h <= 0.0 {
-            continue;
-        }
-        let w = cell_w.min(cell_h * aspect);
-        let h = w / aspect;
-        let area = w * h;
-        let waste = rows * cols - count;
-        let take = match best {
-            None => true,
-            Some((_, _, _, _, best_area, best_waste)) => {
-                area > best_area + 0.5 || ((area - best_area).abs() <= 0.5 && waste < best_waste)
-            }
-        };
-        if take {
-            best = Some((cols, rows, w.floor(), h.floor(), area, waste));
-        }
-    }
-    let Some((cols, rows, tw, th, _, _)) = best else {
-        return Vec::new();
-    };
-    let grid_h = (rows as f32) * th + ((rows - 1) as f32) * gap;
-    let y0 = rect.top() + ((total_h - grid_h) * 0.5).max(0.0).floor();
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let row = i / cols;
-        let col = i % cols;
-        let in_row = if row + 1 == rows {
-            count - cols * (rows - 1)
-        } else {
-            cols
-        };
-        let row_w = (in_row as f32) * tw + ((in_row - 1) as f32) * gap;
-        let x0 = rect.left() + ((total_w - row_w) * 0.5).max(0.0).floor();
-        out.push(Rect::from_min_size(
-            Pos2::new(
-                x0 + (col as f32) * (tw + gap),
-                y0 + (row as f32) * (th + gap),
-            ),
-            Vec2::new(tw, th),
-        ));
-    }
-    out
-}
-
-/// Compute per-stream aspect-preserving tile rectangles (e.g. mobile portrait `9:16` next to PC landscape `16:9`).
-pub(crate) fn compute_call_fit_aspects(aspects: &[f32], rect: Rect, gap: f32) -> Vec<Rect> {
-    let box_w = rect.width();
-    let box_h = rect.height();
-    if aspects.is_empty() || box_w <= 0.0 || box_h <= 0.0 {
-        return Vec::new();
-    }
-    let clean: Vec<f32> = aspects
-        .iter()
-        .map(|&a| if a > 0.05 { a } else { 16.0 / 9.0 })
-        .collect();
-    if clean.len() == 1 {
-        let a = clean[0];
-        let mut w = box_w.min(box_h * a);
-        let mut h = w / a;
-        if h > box_h {
-            h = box_h;
-            w = h * a;
-        }
-        return vec![Rect::from_center_size(
-            rect.center(),
-            Vec2::new(w.floor(), h.floor()),
-        )];
-    }
-    if clean.len() == 2 {
-        let (a0, a1) = (clean[0], clean[1]);
-        if box_h * (a0 + a1) + gap <= box_w {
-            let w0 = (box_h * a0).floor();
-            let w1 = (box_h * a1).floor();
-            let total_w = w0 + w1 + gap;
-            let x0 = rect.left() + ((box_w - total_w) * 0.5).floor();
-            return vec![
-                Rect::from_min_size(Pos2::new(x0, rect.top()), Vec2::new(w0, box_h)),
-                Rect::from_min_size(Pos2::new(x0 + w0 + gap, rect.top()), Vec2::new(w1, box_h)),
-            ];
-        }
-        if box_w / a0 + box_w / a1 + gap <= box_h {
-            let h0 = (box_w / a0).floor();
-            let h1 = (box_w / a1).floor();
-            let total_h = h0 + h1 + gap;
-            let y0 = rect.top() + ((box_h - total_h) * 0.5).floor();
-            return vec![
-                Rect::from_min_size(Pos2::new(rect.left(), y0), Vec2::new(box_w, h0)),
-                Rect::from_min_size(Pos2::new(rect.left(), y0 + h0 + gap), Vec2::new(box_w, h1)),
-            ];
-        }
-        let sum_a = a0 + a1;
-        let hh = ((box_w - gap) / sum_a).floor();
-        let ww0 = (hh * a0).floor();
-        let ww1 = (hh * a1).floor();
-        let tw = ww0 + ww1 + gap;
-        let xx = rect.left() + ((box_w - tw) * 0.5).max(0.0).floor();
-        let yy = rect.top() + ((box_h - hh) * 0.5).max(0.0).floor();
-        return vec![
-            Rect::from_min_size(Pos2::new(xx, yy), Vec2::new(ww0, hh)),
-            Rect::from_min_size(Pos2::new(xx + ww0 + gap, yy), Vec2::new(ww1, hh)),
-        ];
-    }
-    let avg = clean.iter().sum::<f32>() / (clean.len() as f32);
-    compute_call_gallery_tiles(clean.len(), rect, gap, avg)
-}
-
-/// Compute Speaker View layout: `(main_stage_rect, thumbnail_strip_rects)`.
-pub(crate) fn compute_call_speaker_layout(
-    strip_count: usize,
-    rect: Rect,
-    gap: f32,
-    aspect: f32,
-) -> (Rect, Vec<Rect>) {
-    let box_w = rect.width();
-    let box_h = rect.height();
-    if strip_count == 0 || box_w <= 0.0 || box_h <= 0.0 {
-        return (rect, Vec::new());
-    }
-    let aspect = if aspect > 0.05 { aspect } else { 16.0 / 9.0 };
-    let wide = box_w >= box_h * 1.15;
-    if wide {
-        let strip_w = (box_w * 0.22).floor().clamp(140.0, 210.0);
-        let tile_w = strip_w;
-        let tile_h = (tile_w / aspect).floor();
-        let fit = (((box_h + gap) / (tile_h + gap)).floor() as usize).max(1);
-        let vis = strip_count.min(fit);
-        let total_h = (vis as f32) * tile_h + ((vis.saturating_sub(1)) as f32) * gap;
-        let y0 = rect.top() + ((box_h - total_h) * 0.5).max(0.0).floor();
-        let mut strip = Vec::with_capacity(vis);
-        for i in 0..vis {
-            strip.push(Rect::from_min_size(
-                Pos2::new(rect.right() - strip_w, y0 + (i as f32) * (tile_h + gap)),
-                Vec2::new(tile_w, tile_h),
-            ));
-        }
-        let main = Rect::from_min_size(
-            rect.min,
-            Vec2::new((box_w - strip_w - gap).max(120.0), box_h),
-        );
-        (main, strip)
-    } else {
-        let strip_h = (box_h * 0.20).floor().clamp(84.0, 128.0);
-        let tile_h = strip_h;
-        let tile_w = (tile_h * aspect).floor();
-        let fit = (((box_w + gap) / (tile_w + gap)).floor() as usize).max(1);
-        let vis = strip_count.min(fit);
-        let total_w = (vis as f32) * tile_w + ((vis.saturating_sub(1)) as f32) * gap;
-        let x0 = rect.left() + ((box_w - total_w) * 0.5).max(0.0).floor();
-        let mut strip = Vec::with_capacity(vis);
-        for i in 0..vis {
-            strip.push(Rect::from_min_size(
-                Pos2::new(x0 + (i as f32) * (tile_w + gap), rect.bottom() - strip_h),
-                Vec2::new(tile_w, tile_h),
-            ));
-        }
-        let main = Rect::from_min_size(
-            rect.min,
-            Vec2::new(box_w, (box_h - strip_h - gap).max(120.0)),
-        );
-        (main, strip)
-    }
-}
-
-/// Compute maximum remote tiles per page in Gallery View based on minimum readable tile width (`170px`).
-pub(crate) fn compute_call_per_page(stage_w: f32) -> usize {
-    let min_tile_w = 170.0_f32;
-    let cols = (stage_w / min_tile_w).floor().clamp(1.0, 4.0) as usize;
-    (cols * 2).max(2)
-}
-
-/// Compute top toolbar width and equal device dropdown widths without right-edge clipping.
-pub fn compute_call_top_bar_layout(vp_w: f32, badge_w: f32) -> (f32, f32) {
-    let max_bar_w = (vp_w - 32.0).max(320.0);
-    let safe_badge_w = if badge_w.is_finite() {
-        badge_w.clamp(96.0, 172.0)
-    } else {
-        132.0
-    };
-    let ref_w = 28.0_f32;
-    let gap = 8.0_f32;
-    let pad_x = 10.0_f32;
-    let avail_for_combos =
-        (max_bar_w - safe_badge_w - ref_w - gap * 3.0 - pad_x * 2.0).max(160.0);
-    let combo_w = (avail_for_combos * 0.5).clamp(80.0, 196.0);
-    let bar_w = safe_badge_w + combo_w * 2.0 + ref_w + gap * 3.0 + pad_x * 2.0;
-    (bar_w.min(max_bar_w), combo_w)
-}
-
-/// Compute `(col_left, col_width)` slots centered on `center_x` so call dock circles never overlap.
-pub fn compute_call_incoming_columns(n_btns: usize, center_x: f32, max_w: f32) -> Vec<(f32, f32)> {
-    let n = n_btns.clamp(1, 8);
-    let avail = max_w.max(64.0 * n as f32);
-    let preferred_col_w = 82.0_f32;
-    let preferred_gap = 18.0_f32;
-    let preferred_total = preferred_col_w * n as f32 + preferred_gap * (n.saturating_sub(1) as f32);
-    let (col_w, gap) = if preferred_total <= avail {
-        (preferred_col_w, preferred_gap)
-    } else {
-        let scale = (avail / preferred_total).clamp(0.6, 1.0);
-        let w = (preferred_col_w * scale).clamp(64.0, 82.0);
-        let rem = (avail - w * n as f32).max(0.0);
-        let g = if n > 1 {
-            (rem / (n - 1) as f32).clamp(10.0, 18.0)
-        } else {
-            0.0
-        };
-        (w, g)
-    };
-    let total = col_w * n as f32 + gap * (n.saturating_sub(1) as f32);
-    let start_x = center_x - total * 0.5;
-    (0..n)
-        .map(|i| (start_x + i as f32 * (col_w + gap), col_w))
-        .collect()
-}
-
-/// Least height of the bottom panel for error, incoming ringing, and active call controls. The
-/// panel grows with rows that come and go, such as the recording note.
-pub fn call_bottom_panel_height(has_err: bool, is_incoming_ringing: bool) -> f32 {
-    if has_err {
-        156.0
-    } else if is_incoming_ringing {
-        152.0
-    } else {
-        170.0
-    }
+/// Place of a tile of the call window.
+fn tile_rect(tile: Tile) -> Rect {
+    Rect::from_min_size(Pos2::new(tile.x, tile.y), Vec2::new(tile.w, tile.h))
 }
 
 /// Clamp a download or sync progress fraction safely to `[0.0, 1.0]`.
@@ -7450,41 +7210,16 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         // Keep timer and video textures updating smoothly while call window is open
         ctx.request_repaint_after(Duration::from_millis(66));
 
-        let elapsed_f = call.started_at.elapsed().as_secs_f32();
-        let elapsed = elapsed_f as u64;
-        let mins = elapsed / 60;
-        let secs = elapsed % 60;
-        let timer_str = format!("{mins:02}:{secs:02}");
+        let now = std::time::Instant::now();
+        let since_start = now.saturating_duration_since(call.started_at);
+        let timer_str = call.timer(now);
 
         let mut hangup_clicked = false;
         let mut retry_clicked = false;
 
         let has_err = call.error_reason.is_some();
-        let is_video_stage = (call.is_video || call.is_group) && !has_err;
-        let default_w = if call.is_video || call.is_group {
-            860.0
-        } else {
-            560.0
-        };
-        let default_h = if call.is_video || call.is_group {
-            660.0
-        } else {
-            520.0
-        };
-        let win_title = if call.is_group {
-            format!("Video Call nhóm — {}", call.partner_name)
-        } else if call.is_video {
-            format!("Zalo Video Call — {}", call.partner_name)
-        } else {
-            format!("Zalo Voice Call — {}", call.partner_name)
-        };
-
-        let call_ava = self
-            .acct.thread_data.threads
-            .iter()
-            .find(|t| !call.partner_id.is_empty() && t.id == call.partner_id)
-            .or_else(|| self.acct.thread_data.threads.iter().find(|t| t.name == call.partner_name))
-            .and_then(|t| t.avatar.clone());
+        let is_video_stage = call.has_stage();
+        let call_ava = call.picture(&self.acct.thread_data.threads);
 
         if call.is_group
             && !self.acct.thread_data.group_members_map.contains_key(&call.partner_id)
@@ -7496,87 +7231,19 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 });
             }
         }
-        // Extract participants for Zavi SFU group call multi-tile view (tile 0 = local user `(Bạn)`, followed by remote members)
-        let mut group_remotes: Vec<(String, Option<String>)> = Vec::new();
-        if call.is_group || self.sticker_textures.contains_key("call_remote_video_1") {
-            let self_disp = if self.user_name.trim().is_empty() {
-                "Tôi".to_string()
-            } else {
-                self.user_name.trim().to_string()
-            };
-            group_remotes.push((format!("{self_disp} (Bạn)"), self.user_avatar.clone()));
-            let my_low = self.user_name.trim().to_lowercase();
-            let my_tokens: Vec<&str> = my_low.split_whitespace().collect();
-            let is_me = |cand: &str| -> bool {
-                let c_low = cand.trim().to_lowercase();
-                if c_low.is_empty() || my_low.is_empty() {
-                    return false;
-                }
-                c_low == my_low
-                    || (c_low.split_whitespace().count() >= 2
-                        && c_low.split_whitespace().all(|t| my_tokens.contains(&t)))
-            };
-            for part in call
-                .partner_name
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                if !is_me(part) {
-                    let p_low = part.to_lowercase();
-                    let matched_ava = self
-                        .acct.thread_data.threads
-                        .iter()
-                        .find(|t| !t.is_group && t.name.to_lowercase().contains(&p_low))
-                        .and_then(|t| t.avatar.clone());
-                    group_remotes.push((part.to_string(), matched_ava));
-                }
-            }
-            if group_remotes.len() < 3 {
-                if let Some(members) = self.acct.thread_data.group_members_map.get(&call.partner_id) {
-                    for m in members {
-                        if m.id != self.user_uin
-                            && !is_me(&m.name)
-                            && !group_remotes.iter().any(|(n, _)| n == &m.name)
-                        {
-                            group_remotes.push((m.name.clone(), m.avatar.clone()));
-                        }
-                    }
-                }
-            }
-            if group_remotes.len() < 3 {
-                if let Some(rest) = call_ava.as_deref().and_then(|s| s.strip_prefix("multi:")) {
-                    for (idx, seg) in rest.split(';').enumerate() {
-                        if idx == 0 && !seg.contains('|') {
-                            continue;
-                        }
-                        if let Some((m_name, m_url)) = seg.split_once('|') {
-                            let mn = m_name.trim();
-                            if !mn.is_empty()
-                                && !is_me(mn)
-                                && !group_remotes.iter().any(|(n, _)| n == mn)
-                            {
-                                let url_opt = if m_url.trim().is_empty() {
-                                    None
-                                } else {
-                                    Some(m_url.trim().to_string())
-                                };
-                                group_remotes.push((mn.to_string(), url_opt));
-                            }
-                        }
-                    }
-                }
-            }
-            while group_remotes.len() < 2 {
-                let n = group_remotes.len();
-                group_remotes.push((format!("Thành viên {n}"), None));
-            }
-        }
+        let is_multi = call.is_group || self.sticker_textures.contains_key(calls::SECOND_REMOTE_VIDEO);
+        let group_remotes = if is_multi {
+            let me = Me { uin: &self.user_uin, name: &self.user_name, avatar: self.user_avatar.as_deref() };
+            let members = self.acct.thread_data.group_members_map.get(&call.partner_id);
+            call.people(&me, &self.acct.thread_data.threads, members.map(Vec::as_slice))
+        } else {
+            Vec::new()
+        };
         let viewport_id = egui::ViewportId::from_hash_of("zalo_dedicated_call_window");
         let builder = egui::ViewportBuilder::default()
-            .with_title(win_title)
-            .with_inner_size([default_w, default_h])
-            .with_min_inner_size([520.0, 480.0]);
+            .with_title(call.title())
+            .with_inner_size(call_layout::window_size(call.is_video || call.is_group))
+            .with_min_inner_size(call_layout::MIN_SIZE);
 
         ctx.show_viewport_immediate(viewport_id, builder, |vp_ui, _class| {
             let vp_ctx = &vp_ui.ctx().clone();
@@ -7635,7 +7302,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             .x;
                         (measured + 22.0).clamp(104.0, 168.0)
                     });
-                    let (bar_w, combo_w) = compute_call_top_bar_layout(vp_w, badge_w);
+                    let (bar_w, combo_w) = call_layout::top_bar(vp_w, badge_w);
                     let combo_chars = ((combo_w - 42.0) / 6.8).floor().clamp(8.0, 26.0) as usize;
                     let ref_w = 28.0_f32;
                     let gap = 8.0_f32;
@@ -7702,15 +7369,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             ctx.request_repaint_after(Duration::from_millis(120));
                         }
 
-                        let cur_mic_lbl = if self.settings.selected_mic_device.is_empty() {
-                            mics.first().map(String::as_str).unwrap_or("Mic mặc định")
-                        } else {
-                            &self.settings.selected_mic_device
-                        };
+                        let cur_mic_lbl = calls::microphone_name(&self.settings.selected_mic_device, &mics);
                         let mic_id = Id::unique("call_vp_mic_popup");
                         let mic_open = egui::Popup::is_id_open(ui.ctx(), mic_id);
                         let mic_resp = ui
-                            .interact(mic_rect, mic_id, Sense::click())
+                            .interact(mic_rect, mic_id.with("button"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text_named(format!("Micro: {cur_mic_lbl}"));
                         if mic_resp.clicked() {
@@ -7804,7 +7467,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             },
                         );
 
-                        let cur_cam_lbl = crate::gui::format_call_camera_label(
+                        let cur_cam_lbl = calls::camera_name(
                             &self.settings.selected_camera_device,
                             &cams,
                             call_dev_scanning,
@@ -7812,7 +7475,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         let cam_id = Id::unique("call_vp_cam_popup");
                         let cam_open = egui::Popup::is_id_open(ui.ctx(), cam_id);
                         let cam_resp = ui
-                            .interact(cam_rect, cam_id, Sense::click())
+                            .interact(cam_rect, cam_id.with("button"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text_named(format!("Camera: {cur_cam_lbl}"));
                         if cam_resp.clicked() {
@@ -7963,7 +7626,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 });
 
             // 2. BOTTOM STATUS PILL + ACTION DOCK PANEL (never clipped at bottom edge)
-            let bottom_panel_h = call_bottom_panel_height(has_err, call.is_incoming_ringing);
+            let bottom_panel_h = call_layout::controls_height(has_err, call.is_incoming_ringing);
             let can_quick_reply = call.is_incoming_ringing
                 && !has_err
                 && !call.is_group
@@ -7990,17 +7653,14 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     let max_bot_w = (vp_w - 40.0).max(280.0);
                     ui.set_max_width(max_bot_w);
                     ui.vertical_centered(|ui| {
-                        if let Some(err_msg) = &call.error_reason {
+                        if let Some(clean_err) = call.error() {
                             ui.label(
-                                RichText::new("Cuộc gọi chưa kết nối được")
+                                RichText::new(calls::NOT_CONNECTED)
                                     .role(TextRole::Label)
                                     .color(pal.danger_text)
                                     .strong(),
                             );
                             ui.add_space(6.0);
-                            let clean_err = err_msg
-                                .strip_prefix("Lỗi khởi tạo cuộc gọi (401): ")
-                                .unwrap_or(err_msg);
                             let banner_w = max_bot_w.min(460.0);
                             egui::Frame::new()
                                 .fill(pal.soft_tint(pal.danger))
@@ -8089,7 +7749,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             if crate::call_recording::is_recording() {
                                 ui.add_space(4.0);
                                 ui.label(
-                                    RichText::new(format!("{} Đang ghi âm cuộc gọi", lucide::CIRCLE_DOT))
+                                    RichText::new(format!("{} {}", lucide::CIRCLE_DOT, calls::RECORDING))
                                         .role(TextRole::Caption)
                                         .color(pal.danger_text),
                                 );
@@ -8147,7 +7807,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 + usize::from(can_quick_reply);
                             let (dock_rect, _) =
                                 ui.allocate_exact_size(Vec2::new(max_bot_w, 78.0), Sense::hover());
-                            let cols = compute_call_incoming_columns(
+                            let cols = call_layout::dock_columns(
                                 n_btns,
                                 dock_rect.center().x,
                                 max_bot_w,
@@ -8203,14 +7863,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 "Từ chối cuộc gọi (Esc)",
                             ) || vp_ctx.input(|i| i.key_pressed(Key::Escape))
                             {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::AnswerCall {
-                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                        call_id: self.ringing_call_id,
-                                        accept: false,
-                                        cam_start_off: false,
-                                    });
-                                }
+                                self.tell_call_engine(calls::answer(self.call_origin(), self.ringing_call_id, false, false));
                                 self.active_call = None;
                             }
 
@@ -8261,18 +7914,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     "Trả lời không mở camera",
                                 )
                             {
-                                call.is_incoming_ringing = false;
-                                call.cam_enabled = false;
-                                call.quick_reply_popover_open = false;
-                                call.state_label = "Đang kết nối cuộc gọi…".into();
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::AnswerCall {
-                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                        call_id: self.ringing_call_id,
-                                        accept: true,
-                                        cam_start_off: true,
-                                    });
-                                }
+                                call.answered(false);
+                                self.tell_call_engine(calls::answer(self.call_origin(), self.ringing_call_id, true, true));
                             }
 
                             let accept_fg = if pal.is_dark {
@@ -8296,37 +7939,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 if call.is_video { "Bật cam" } else { "Nghe máy" },
                                 accept_label_col,
                                 "Nghe máy (Enter)",
-                            ) || vp_ctx.input(|i| i.key_pressed(Key::Enter))
+                            ) || (vp_ctx.memory(|m| m.focused().is_none()) && vp_ctx.input(|i| i.key_pressed(Key::Enter)))
                             {
-                                call.is_incoming_ringing = false;
-                                call.quick_reply_popover_open = false;
-                                call.state_label = "Đang kết nối cuộc gọi…".into();
-                                let cam_start_off = if call.is_video {
-                                    let can_cam = self.probe_local_camera_readiness(true)
-                                        == crate::gui::CameraReadiness::Ready;
-                                    call.cam_enabled = can_cam;
-                                    !can_cam
-                                } else {
-                                    call.cam_enabled = false;
-                                    false
-                                };
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::AnswerCall {
-                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                        call_id: self.ringing_call_id,
-                                        accept: true,
-                                        cam_start_off,
-                                    });
-                                }
+                                let can_cam = call.is_video
+                                    && self.probe_local_camera_readiness(true) == CameraReadiness::Ready;
+                                call.answered(can_cam);
+                                let cam_start_off = call.is_video && !can_cam;
+                                self.tell_call_engine(calls::answer(self.call_origin(), self.ringing_call_id, true, cam_start_off));
                             }
                         } else {
-                            let is_multi_dock = call.is_group
-                                || self.sticker_textures.contains_key("call_remote_video_1");
                             let n_active_btns =
-                                3 + usize::from(is_multi_dock) + usize::from(call.is_group);
+                                3 + usize::from(is_multi) + usize::from(call.is_group);
                             let (dock_rect, _) =
                                 ui.allocate_exact_size(Vec2::new(max_bot_w, 74.0), Sense::hover());
-                            let cols = compute_call_incoming_columns(
+                            let cols = call_layout::dock_columns(
                                 n_active_btns,
                                 dock_rect.center().x,
                                 max_bot_w,
@@ -8420,13 +8046,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             ) || toggle_mic_shortcut
                             {
                                 call.mic_muted = !call.mic_muted;
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::SetCallMediaState {
-                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                        is_on_mic: !call.mic_muted,
-                                        is_on_cam: call.cam_enabled,
-                                    });
-                                }
+                                self.tell_call_engine(call.media_state(self.call_origin()));
                             }
 
                             if draw_active_slot(
@@ -8446,7 +8066,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 hangup_clicked = true;
                             }
 
-                            if draw_active_slot(
+                            let cam_clicked = draw_active_slot(
                                 ui,
                                 &mut col_idx,
                                 "call_act_cam",
@@ -8486,40 +8106,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 } else {
                                     "Bật Camera (V)"
                                 },
-                            ) || toggle_cam_shortcut
-                            {
-                                let prev_cam = call.cam_enabled;
+                            ) || toggle_cam_shortcut;
+                            if cam_clicked && call.turn_camera(|| self.probe_local_camera_readiness(false)) {
                                 if !call.cam_enabled {
-                                    let readiness = self.probe_local_camera_readiness(false);
-                                    let (next_cam, _) = crate::gui::next_camera_toggle_state(
-                                        call.cam_enabled,
-                                        readiness,
-                                    );
-                                    if next_cam {
-                                        call.cam_enabled = true;
-                                        call.is_video = true;
-                                    }
-                                } else {
-                                    call.cam_enabled = false;
                                     crate::gui::remove_cached_texture(
                                         &mut self.sticker_textures,
                                         &mut self.texture_lru,
                                         &mut self.last_frame_textures,
-                                        "call_local_video",
+                                        calls::LOCAL_VIDEO,
                                     );
                                 }
-                                if call.cam_enabled != prev_cam {
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::SetCallMediaState {
-                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                            is_on_mic: !call.mic_muted,
-                                            is_on_cam: call.cam_enabled,
-                                        });
-                                    }
-                                }
+                                self.tell_call_engine(call.media_state(self.call_origin()));
                             }
 
-                            if is_multi_dock
+                            if is_multi
                                 && draw_active_slot(
                                     ui,
                                     &mut col_idx,
@@ -8626,7 +8226,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             }
 
                             ui.add_space(6.0);
-                            let per_page = compute_call_per_page((vp_w - 64.0).max(280.0));
+                            let per_page = call_layout::per_page((vp_w - 64.0).max(280.0));
                             let total_pages = group_remotes.len().div_ceil(per_page).max(1);
                             let strip_w: f32 = if total_pages > 1 { 344.0 } else { 256.0 };
                             let (strip_rect, _) = ui.allocate_exact_size(
@@ -8784,7 +8384,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 let card_w = (vp_w - 64.0).clamp(240.0, 340.0);
                                 ui.set_width(card_w);
                                 ui.label(
-                                    RichText::new("Chọn tin nhắn để từ chối & gửi ngay:")
+                                    RichText::new(calls::PICK_REPLY)
                                         .role(TextRole::Label)
                                         .color(pal.text_secondary)
                                         .strong(),
@@ -8836,11 +8436,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             });
                         }
                     }
-                    self.show_toast(if crate::account_bind::send_allowed(self.account_switch_in_flight) {
-                        "Đã từ chối và gửi phản hồi nhanh"
-                    } else {
-                        "Đã từ chối cuộc gọi; chưa gửi phản hồi vì đang chuyển tài khoản"
-                    });
+                    self.show_toast(calls::replied(crate::account_bind::send_allowed(self.account_switch_in_flight)));
                     self.active_call = None;
                 } else if dismiss_quick_reply {
                     call.quick_reply_popover_open = false;
@@ -8912,30 +8508,15 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     );
                     ui.add_space(4.0);
 
-                    let name_query = crate::vn_search::NameQuery::new(&call.invite_search_query);
-                    let active_names: Vec<String> =
-                        group_remotes.iter().map(|(n, _)| n.clone()).collect();
-                    let members_list = self
-                        .acct.thread_data.group_members_map
-                        .get(&call.partner_id)
-                        .cloned()
-                        .unwrap_or_default();
+                    let members = self.acct.thread_data.group_members_map.get(&call.partner_id);
+                    let invitable =
+                        call.invitable(&self.user_uin, &group_remotes, members.map_or(&[][..], Vec::as_slice));
 
                     egui::ScrollArea::vertical()
                         .id_salt("group_call_invite_scroll")
                         .max_height(160.0)
                         .show(ui, |ui| {
-                            let mut any_shown = false;
-                            for m in &members_list {
-                                if m.id == self.user_uin
-                                    || active_names.iter().any(|n| n == &m.name)
-                                {
-                                    continue;
-                                }
-                                if !name_query.matches(&m.name) {
-                                    continue;
-                                }
-                                any_shown = true;
+                            for m in &invitable {
                                 ui.horizontal(|ui| {
                                     let (av_r, _) = ui.allocate_exact_size(
                                         Vec2::splat(26.0),
@@ -8978,7 +8559,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 });
                                 ui.add_space(2.0);
                             }
-                            if !any_shown {
+                            if invitable.is_empty() {
                                 ui.label(
                                     RichText::new("Không còn thành viên nào phù hợp")
                                         .role(TextRole::Caption)
@@ -8995,10 +8576,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             user_ids: vec![uid],
                         });
                     }
-                    if !call.partner_name.contains(&uname) {
-                        call.partner_name = format!("{}, {}", call.partner_name, uname);
-                    }
-                    self.show_toast(format!("Đã gửi lời mời gọi nhóm tới {uname}"));
+                    self.show_toast(call.invited(&uname));
                 }
             }
 
@@ -9038,11 +8616,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 egui::StrokeKind::Inside,
                             );
 
-                            let is_multi_stage =
-                                call.is_group || self.sticker_textures.contains_key("call_remote_video_1");
-                            if is_multi_stage {
+                            if is_multi {
                                 let inner = stage_rect.shrink(12.0);
-                                let per_page = compute_call_per_page(inner.width());
+                                let per_page = call_layout::per_page(inner.width());
                                 let total_pages = group_remotes.len().div_ceil(per_page).max(1);
                                 if call.call_page >= total_pages {
                                     call.call_page = total_pages - 1;
@@ -9050,64 +8626,21 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 let page_start = call.call_page * per_page;
                                 let page_end = (page_start + per_page).min(group_remotes.len());
                                 let page_remotes = &group_remotes[page_start..page_end];
-                                let n_tiles = page_remotes.len().clamp(1, 6);
-                                let gap = 10.0_f32;
-                                let mut aspects = Vec::with_capacity(n_tiles);
-                                for idx in 0..n_tiles {
-                                    let global_idx = page_start + idx;
-                                    let tk = if global_idx == 0 {
-                                        "call_local_video".to_string()
-                                    } else if global_idx == 1 {
-                                        "call_remote_video".to_string()
-                                    } else {
-                                        format!("call_remote_video_{}", global_idx - 1)
-                                    };
-                                    let a = self
-                                        .sticker_textures
-                                        .get(&tk)
-                                        .map(|t| {
-                                            let s = t.resolution_vec2();
-                                            if s.y > 0.0 { s.x / s.y } else { 16.0 / 9.0 }
-                                        })
-                                        .unwrap_or(16.0 / 9.0);
-                                    aspects.push(a);
-                                }
-                                let tile_rects: Vec<Rect> = if call.speaker_view && n_tiles >= 2 {
-                                    let (main_r, strip_rs) = compute_call_speaker_layout(
-                                        n_tiles - 1,
-                                        inner,
-                                        gap,
-                                        16.0 / 9.0,
-                                    );
-                                    let pinned = call.pinned_tile_idx.min(n_tiles - 1);
-                                    let mut out = vec![Rect::NOTHING; n_tiles];
-                                    out[pinned] = main_r;
-                                    let mut s_i = 0;
-                                    for (i, tile) in out.iter_mut().enumerate() {
-                                        if i == pinned {
-                                            continue;
-                                        }
-                                        if let Some(sr) = strip_rs.get(s_i).copied() {
-                                            *tile = sr;
-                                        }
-                                        s_i += 1;
-                                    }
-                                    out
-                                } else if n_tiles <= 2 {
-                                    compute_call_fit_aspects(&aspects, inner, gap)
-                                } else {
-                                    compute_call_gallery_tiles(n_tiles, inner, gap, 16.0 / 9.0)
-                                };
+                                let n_tiles = page_remotes.len();
+                                let aspects: Vec<f32> = (page_start..page_end)
+                                    .map(|place| {
+                                        let size = self.sticker_textures.get(&calls::video_key(place));
+                                        size.map(|t| t.resolution_vec2()).filter(|s| s.y > 0.0).map_or(call_layout::WIDE, |s| s.x / s.y)
+                                    })
+                                    .collect();
+                                let room = Tile::new(inner.left(), inner.top(), inner.width(), inner.height());
+                                let pinned = call.speaker_view.then_some(call.pinned_tile_idx);
+                                let tile_rects = call_layout::stage(&aspects, pinned, room);
                                 let remote_speaking = crate::media::is_remote_speaking();
-                                let local_speaking =
-                                    !call.mic_muted && crate::media::mic_level_permille() > 45;
+                                let microphone = crate::media::mic_level_permille();
 
                                 for (idx, (p_name, p_ava)) in page_remotes.iter().take(n_tiles).enumerate() {
-                                    let Some(tile_rect) = tile_rects
-                                        .get(idx)
-                                        .copied()
-                                        .filter(|r| *r != Rect::NOTHING && r.is_positive())
-                                    else {
+                                    let Some(tile_rect) = tile_rects.get(idx).copied().flatten().map(tile_rect) else {
                                         continue;
                                     };
                                     let global_idx = page_start + idx;
@@ -9130,11 +8663,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         CornerRadius::same(14),
                                         rgb(fixed::MEDIA_TILE),
                                     );
-                                    let is_active_speaker = if is_self_tile {
-                                        local_speaking
-                                    } else {
-                                        global_idx == 1 && remote_speaking
-                                    };
+                                    let is_active_speaker = call.speaks(global_idx, microphone, remote_speaking);
                                     painter.rect_stroke(
                                         tile_rect,
                                         CornerRadius::same(14),
@@ -9149,13 +8678,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         egui::StrokeKind::Inside,
                                     );
 
-                                    let tex_key = if is_self_tile {
-                                        "call_local_video".to_string()
-                                    } else if global_idx == 1 {
-                                        "call_remote_video".to_string()
-                                    } else {
-                                        format!("call_remote_video_{}", global_idx - 1)
-                                    };
+                                    let tex_key = calls::video_key(global_idx);
                                     let show_tex = (!is_self_tile || call.cam_enabled)
                                         && self.sticker_textures.contains_key(&tex_key);
                                     let has_vid = if show_tex {
@@ -9198,9 +8721,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                             tile_rect.center().x,
                                             tile_rect.center().y - 16.0,
                                         );
-                                        let pulse = ((elapsed_f * 2.6 + idx as f32).sin() * 0.5
-                                            + 0.5)
-                                            .clamp(0.0, 1.0);
+                                        let pulse = calls::beat(since_start, idx);
                                         painter.circle_filled(
                                             center,
                                             40.0 + pulse * 5.0,
@@ -9267,11 +8788,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     painter.circle_filled(
                                         Pos2::new(tag_rect.left() + 11.0, tag_rect.center().y),
                                         3.8,
-                                        if has_vid {
-                                            pal.accent_online
+                                        rgb(if has_vid {
+                                            crate::ui_core::tokens::DARK.accent_online
                                         } else {
-                                            pal.warning
-                                        },
+                                            crate::ui_core::tokens::DARK.warning
+                                        }),
                                     );
                                     painter.text(
                                         Pos2::new(tag_rect.left() + 20.0, tag_rect.center().y),
@@ -9282,9 +8803,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     );
                                 }
                             } else if let Some(vtex) =
-                                self.sticker_textures.get("call_remote_video")
+                                self.sticker_textures.get(calls::REMOTE_VIDEO)
                             {
-                                crate::gui::mark_texture_used("call_remote_video");
+                                crate::gui::mark_texture_used(calls::REMOTE_VIDEO);
                                 let inner = stage_rect.shrink(10.0);
                                 let tex_size = vtex.resolution_vec2();
                                 let tex_aspect = if tex_size.y > 0.0 {
@@ -9325,8 +8846,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     stage_rect.center().x,
                                     stage_rect.center().y - 16.0,
                                 );
-                                let pulse =
-                                    ((elapsed_f * 2.6).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+                                let pulse = calls::beat(since_start, 0);
                                 painter.circle_filled(
                                     center,
                                     46.0 + pulse * 6.0,
@@ -9346,11 +8866,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     &self.sticker_textures,
                                     &mut self.loading_stickers,
                                 );
-                                let stage_sub = if call.is_incoming_ringing {
-                                    "Cuộc gọi video đến"
-                                } else {
-                                    "Đang gọi video…"
-                                };
                                 painter.text(
                                     Pos2::new(stage_rect.center().x, center.y + 56.0),
                                     egui::Align2::CENTER_CENTER,
@@ -9361,7 +8876,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 painter.text(
                                     Pos2::new(stage_rect.center().x, center.y + 79.0),
                                     egui::Align2::CENTER_CENTER,
-                                    stage_sub,
+                                    call.subtitle(),
                                     role_font(TextRole::Label),
                                     if call.is_incoming_ringing {
                                         pal.accent_online
@@ -9372,7 +8887,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             }
 
                             // Local Camera Picture-in-Picture (PIP) preview in bottom-right corner (1:1 calls only; multi-stage renders self tile inside grid)
-                            if !is_multi_stage {
+                            if !is_multi {
                                 let pip_w = 188.0_f32;
                                 let pip_h = 136.0_f32;
                                 let pip_rect = Rect::from_min_size(
@@ -9388,10 +8903,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     pal.bg_elevated,
                                 );
                                 let has_local_vid = call.cam_enabled
-                                    && self.sticker_textures.contains_key("call_local_video");
+                                    && self.sticker_textures.contains_key(calls::LOCAL_VIDEO);
                                 if has_local_vid {
-                                    if let Some(ltex) = self.sticker_textures.get("call_local_video") {
-                                        crate::gui::mark_texture_used("call_local_video");
+                                    if let Some(ltex) = self.sticker_textures.get(calls::LOCAL_VIDEO) {
+                                        crate::gui::mark_texture_used(calls::LOCAL_VIDEO);
                                         let inner_pip = pip_rect.shrink(2.0);
                                         let lsize = ltex.resolution_vec2();
                                         let laspect = if lsize.y > 0.0 {
@@ -9435,17 +8950,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 let (pip_status, pip_col) = if has_local_vid {
                                     (
                                         format!("{} Camera đang bật", lucide::VIDEO),
-                                        pal.accent_online,
+                                        rgb(crate::ui_core::tokens::DARK.accent_online),
                                     )
                                 } else if call.cam_enabled {
                                     (
                                         format!("{} Đang mở camera…", lucide::VIDEO),
-                                        pal.warning,
+                                        rgb(crate::ui_core::tokens::DARK.warning),
                                     )
                                 } else {
                                     (
                                         format!("{} Camera đã tắt", lucide::VIDEO_OFF),
-                                        pal.text_muted,
+                                        rgb(crate::ui_core::tokens::DARK.text_muted),
                                     )
                                 };
                                 let pip_badge_rect = Rect::from_center_size(
@@ -9495,7 +9010,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             } else {
                                 pal.primary_hover
                             };
-                            let pulse = ((elapsed_f * 2.6).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+                            let pulse = calls::beat(since_start, 0);
                             ui.painter().circle_filled(
                                 center,
                                 44.0 + pulse * 5.0,
@@ -9525,13 +9040,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             );
                             if !has_err {
                                 ui.add_space(4.0);
-                                let voice_sub = if call.is_incoming_ringing {
-                                    "Cuộc gọi thoại đến"
-                                } else {
-                                    "Đang gọi thoại…"
-                                };
                                 ui.label(
-                                    RichText::new(voice_sub)
+                                    RichText::new(call.subtitle())
                                         .role(TextRole::Label)
                                         .color(if call.is_incoming_ringing {
                                             pal.accent_online
@@ -9553,29 +9063,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 &mut self.last_frame_textures,
                 false,
             );
-            call.error_code = None;
-            call.error_reason = None;
-            call.started_at = std::time::Instant::now();
-            call.cam_enabled = if call.is_video {
-                self.probe_local_camera_readiness(true) == crate::gui::CameraReadiness::Ready
-            } else {
-                false
-            };
-            call.state_label = if call.is_video {
-                "Đang kết nối cuộc gọi video…".into()
-            } else {
-                "Đang kết nối cuộc gọi thoại…".into()
-            };
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::StartCall {
-                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                    partner_id: call.partner_id.clone(),
-                    partner_name: call.partner_name.clone(),
-                    partner_avatar: None,
-                    is_video: call.is_video,
-                    is_group: call.is_group,
-                });
-            }
+            let can_cam = call.is_video && self.probe_local_camera_readiness(true) == CameraReadiness::Ready;
+            call.retry(can_cam, now);
+            self.tell_call_engine(call.dial(self.call_origin()));
             self.active_call = Some(call);
         } else if hangup_clicked {
             self.active_call = None;
@@ -9585,9 +9075,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 &mut self.last_frame_textures,
                 true,
             );
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::EndCall);
-            }
+            self.tell_call_engine(WorkerCmd::EndCall);
         } else if self.active_call.is_some() {
             self.active_call = Some(call);
         }
@@ -11016,7 +10504,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             Some(SheetAction::Profile) => close_sheet |= self.open_feed_profile(&sheet.uid),
             Some(SheetAction::Chat) => self.chat_with(sheet.person()),
             Some(SheetAction::Call) => {
-                self.start_outgoing_call(sheet.uid.clone(), sheet.name.clone(), false, false, CALLING.into());
+                let callee = Callee { id: sheet.uid.clone(), name: sheet.name.clone(), ..Callee::default() };
+                self.start_outgoing_call(callee, CALLING);
             }
             Some(SheetAction::Tag) => {
                 let composer = &mut self.acct.composer;

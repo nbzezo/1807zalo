@@ -90,6 +90,7 @@ impl RenderOnce for Slider {
             .id(id.clone())
             .group(GROUP)
             .role(Role::Slider)
+            .debug_selector(|| name.to_string())
             .aria_label(name)
             .relative()
             .flex_none()

@@ -188,6 +188,8 @@ pub struct FloatingWindow {
     roomy: bool,
     /// Width of a card in the upper left corner, as high as its content.
     corner: Option<f32>,
+    /// Room to the right of it and below, for a card in the lower right corner.
+    lower: Option<(f32, f32)>,
     /// Width of a card framed in the accent color.
     framed: Option<f32>,
     /// Width of a card in the middle, as high as its content.
@@ -232,6 +234,7 @@ impl FloatingWindow {
             size: None,
             roomy: false,
             corner: None,
+            lower: None,
             framed: None,
             wide: None,
             focus: None,
@@ -273,6 +276,12 @@ impl FloatingWindow {
     /// Card this wide in the upper left corner, with less room around its content.
     pub fn in_corner(mut self, width: f32) -> Self {
         self.corner = Some(width);
+        self
+    }
+
+    /// Card this far from the right and the lower edge.
+    pub fn in_lower_corner(mut self, right: f32, bottom: f32) -> Self {
+        self.lower = Some((right, bottom));
         self
     }
 
@@ -369,9 +378,12 @@ impl RenderOnce for FloatingWindow {
             .child(content);
         let (Some(height), Some(place)) = (self.free, place) else {
             let place = div().absolute().inset_0().flex();
-            return match self.corner {
-                Some(_) => place.items_start().p(pt(16.0)).child(card),
-                None => place.items_center().justify_center().child(card),
+            return match (self.corner, self.lower) {
+                (Some(_), _) => place.items_start().p(pt(16.0)).child(card),
+                (None, Some((right, bottom))) => {
+                    place.items_end().justify_end().pr(pt(right)).pb(pt(bottom)).child(card)
+                }
+                (None, None) => place.items_center().justify_center().child(card),
             };
         };
         let card = card.child(corner_mark(pal.border)).children(grips(&id));

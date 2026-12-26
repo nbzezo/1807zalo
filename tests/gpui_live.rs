@@ -3070,7 +3070,13 @@ fn the_sheet_of_a_person_does_what_it_offers(cx: &mut TestAppContext) {
     cx.simulate_input("chào");
     assert!(view.read_with(cx, |view, _| view.compose_text().ends_with("chào")), "the box has the keys");
     act(SheetAction::Call, cx);
-    assert_eq!(toasts(&shell, cx).len(), 1, "calls come later");
+    let called = sent(&mut commands, |command| match command {
+        WorkerCmd::StartCall { partner_id, is_video, is_group, .. } => Some((partner_id, is_video, is_group)),
+        _ => None,
+    });
+    assert_eq!(called, [("777".to_owned(), false, false)], "a voice call, started once");
+    shell.read_with(cx, |shell, _| shell.calls().clone()).update(cx, |calls, cx| calls.hang_up(cx));
+    cx.run_until_parked();
     feed_permits(&mut commands);
     act(SheetAction::Profile, cx);
     assert!(view.read_with(cx, |view, _| view.page() == Page::Feed));
