@@ -256,6 +256,8 @@ pub struct VoiceRecorder {
     last_peak: Arc<Mutex<f32>>,
     error: Arc<Mutex<Option<String>>>,
     started_at: std::time::Instant,
+    /// Length of a recording that no longer runs, see [`Self::hold`].
+    held: Option<std::time::Duration>,
 }
 
 impl Drop for VoiceRecorder {
@@ -362,7 +364,22 @@ impl VoiceRecorder {
             last_peak,
             error,
             started_at: std::time::Instant::now(),
+            held: None,
         })
+    }
+
+    /// A recording without a microphone, for tests.
+    pub fn from_samples(samples: Vec<f32>) -> Self {
+        Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            _stream: None,
+            pcm: Arc::new(Mutex::new(samples)),
+            resamp: Arc::new(Mutex::new(RecResampler::new(16_000))),
+            last_peak: Arc::new(Mutex::new(0.0)),
+            error: Arc::new(Mutex::new(None)),
+            started_at: std::time::Instant::now(),
+            held: None,
+        }
     }
 
     /// Số mẫu 16 kHz đã thu (để render timer).
@@ -372,7 +389,22 @@ impl VoiceRecorder {
 
     /// Thời gian đã thu (để render timer).
     pub fn elapsed(&self) -> std::time::Duration {
-        self.started_at.elapsed()
+        self.held.unwrap_or_else(|| self.started_at.elapsed())
+    }
+
+    /// Stop the microphone and keep what was recorded, to be sent or cancelled later.
+    pub fn hold(&mut self) {
+        if self.held.is_none() {
+            self.held = Some(self.started_at.elapsed());
+            self.stop.store(true, Ordering::Relaxed);
+            drop(self._stream.take());
+            clear_recorder_meter(&self.last_peak);
+        }
+    }
+
+    /// Whether it was stopped by [`Self::hold`].
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
     }
 
     /// Lỗi bất đồng bộ từ mic callback (nếu có).

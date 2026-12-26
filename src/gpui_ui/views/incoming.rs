@@ -252,12 +252,12 @@ impl Workspace {
                 self.edit_failed(failed, &reason, cx);
                 Changed::Nothing
             }
-            GuiEvent::ScreenshotCaptured { origin, path, width, height, image } if ours(&origin) => {
-                self.add_files(vec![PreparedAttachment { path, preview: Some((width, height, image)) }], 0, cx);
+            GuiEvent::ScreenshotCaptured { origin, to_id, path, width, height, image } if ours(&origin) => {
+                self.add_files(&to_id, vec![PreparedAttachment { path, preview: Some((width, height, image)) }], 0, cx);
                 Changed::Nothing
             }
-            GuiEvent::AttachmentsPrepared { origin, batch } if ours(&origin) => {
-                self.add_files(batch.items, batch.truncated, cx);
+            GuiEvent::AttachmentsPrepared { origin, to_id, batch } if ours(&origin) => {
+                self.add_files(&to_id, batch.items, batch.truncated, cx);
                 Changed::Nothing
             }
             GuiEvent::RefreshFinished { origin, messages, .. } if ours(&origin) && messages > 0 => {

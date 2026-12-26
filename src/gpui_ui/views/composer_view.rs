@@ -263,6 +263,7 @@ impl Workspace {
 
     fn voice_banner(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let recorder = self.compose.model.voice_recorder.as_ref()?;
+        let held = recorder.is_held();
         let pal = palette(cx);
         let send = Self::on_click(cx, |view, _, cx| view.send_voice(cx));
         let send = Press::new("voice-send", "Gửi thoại").on_click(Some(send)).render(window, cx);
@@ -292,8 +293,8 @@ impl Workspace {
                 .role_text(TextRole::Body)
                 .text_color(pal.text_primary)
                 .child(div().flex_none().sized_text(VOICE_SIGN).child(written("🔴")))
-                .child(recording_label(recorder.elapsed().as_secs()))
-                .child(div().text_color(pal.danger).child(level_meter(mic_level_permille())))
+                .child(recording_label(recorder.elapsed().as_secs(), held))
+                .child(div().text_color(pal.danger).child(level_meter(if held { 0 } else { mic_level_permille() })))
                 .child(div().flex_1())
                 .child(send)
                 .child(cross("voice-cancel", "Hủy ghi âm", cancel, window, cx)),

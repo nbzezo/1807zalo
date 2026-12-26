@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, list, px, AnyElement, AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
-    ListAlignment, ListSizingBehavior, ListState, ParentElement, Render, Styled, Subscription, Window,
+    div, list, px, AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement,
+    IntoElement, ListAlignment, ListSizingBehavior, ListState, ParentElement, Render, Styled, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -34,14 +34,23 @@ impl Workspace {
         &self.saved
     }
 
+    /// The saved messages to show now.
+    pub fn shown_saved(&self, cx: &App) -> Vec<SavedItem> {
+        self.may_show(&self.saved.items, cx)
+    }
+
+    fn may_show(&self, items: &[SavedItem], cx: &App) -> Vec<SavedItem> {
+        saved::shown(items, self.settings.read(cx), &self.unlocked, &self.data.threads)
+    }
+
     /// Show the saved messages, and tell which deadlines have passed.
     pub fn open_saved(&mut self, cx: &mut Context<Self>) {
         self.read_saved(cx);
         if !self.wiping {
             let now = unix_now();
             let read = move |store: &mut crate::store::MessageStore| Ok(store.due_saved_items(now));
-            self.on_store("gpui::due_saved", read, cx, |_, due, cx| {
-                for item in due.unwrap_or_default() {
+            self.on_store("gpui::due_saved", read, cx, |view, due, cx| {
+                for item in view.may_show(&due.unwrap_or_default(), cx) {
                     cx.emit(WorkspaceEvent::Told(saved::due_told(&item)));
                 }
             });
@@ -138,15 +147,19 @@ impl SavedWindow {
         view
     }
 
+    pub fn items(&self) -> &[SavedItem] {
+        &self.items
+    }
+
     /// Take the messages the main screen holds now.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let items = &self.workspace.read(cx).saved().items;
-        if *items == self.items {
+        let items = self.workspace.read(cx).shown_saved(cx);
+        if items == self.items {
             return;
         }
         let same = items.len() == self.items.len()
             && items.iter().zip(&self.items).all(|(new, known)| new.msg_id == known.msg_id);
-        self.items.clone_from(items);
+        self.items = items;
         if same {
             self.list.remeasure();
         } else {

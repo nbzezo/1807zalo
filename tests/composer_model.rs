@@ -11,6 +11,7 @@ use zalo_rust::app_core::model::composer::{
 use zalo_rust::app_core::model::sending::{sent_sticker, Outgoing};
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
+use zalo_rust::audio::VoiceRecorder;
 use zalo_rust::chat::{ChatMessage, SidebarMember, Thread};
 use zalo_rust::message_edit::EditFailStage;
 use zalo_rust::message_model::DeliveryState;
@@ -296,6 +297,46 @@ fn files_are_queued_once_and_up_to_the_limit() {
     let all = MAX_PENDING_ATTACHMENTS;
     let told = format!("Đã thêm {} tệp, bỏ qua 4 tệp vì vượt giới hạn {all} tệp", all - 2);
     assert_eq!(queue(0..all + 3, 1), (all - 2, told));
+}
+
+/// Paths of the files the box shows.
+fn shown(composer: &Composer) -> Vec<String> {
+    composer.pending_attachments.iter().map(|file| file.path.display().to_string()).collect()
+}
+
+#[test]
+fn waiting_files_and_a_recording_stay_with_their_conversation() {
+    let (mut data, mut drafts, mut composer) = (list(), Drafts::default(), Composer::default());
+    composer.queue_files(vec![file("a")], 0, |_, _| ());
+    composer.voice_recorder = Some(VoiceRecorder::from_samples(vec![0.1; 16_000]));
+    composer.switch(&mut data, &mut drafts, "g", "p");
+    assert!(shown(&composer).is_empty() && composer.voice_recorder.is_none() && composer.waits_in("g"));
+    assert!(matches!(composer.submit(ME, &data, "p"), Submit::Nothing), "p is not sent the file of g");
+    composer.queue_files(vec![file("b")], 0, |_, _| ());
+    composer.switch(&mut data, &mut drafts, "p", "g");
+    assert_eq!(shown(&composer), ["a"]);
+    let recorder = composer.voice_recorder.as_ref().unwrap();
+    assert!(recorder.is_held() && recorder.samples() == 16_000, "the microphone is off, nothing is lost");
+    let length = recorder.elapsed();
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(recorder.elapsed(), length);
+    composer.switch(&mut data, &mut drafts, "g", "g");
+    assert_eq!((shown(&composer).len(), composer.waits_in("g"), composer.waits_in("p")), (1, false, true));
+}
+
+#[test]
+fn files_that_come_late_go_where_they_were_chosen() {
+    let (mut data, mut drafts, mut composer) = (list(), Drafts::default(), Composer::default());
+    composer.queue_files(vec![file("a")], 0, |_, _| ());
+    composer.switch(&mut data, &mut drafts, "g", "p");
+    let (added, told) = composer.queue_files_for(&data, "g", vec![file("a"), file("c")], 0, |_, _| ());
+    assert!(!added && told.contains("Đã giữ 1 tệp"), "{told}");
+    assert!(shown(&composer).is_empty());
+    assert!(composer.queue_files_for(&data, "p", vec![file("b")], 0, |_, _| ()).0);
+    let (added, told) = composer.queue_files_for(&data, "gone", vec![file("d")], 0, |_, _| ());
+    assert!(!added && told.contains("không còn trong danh sách"));
+    composer.switch(&mut data, &mut drafts, "p", "g");
+    assert_eq!(shown(&composer), ["a", "c"]);
 }
 
 #[test]

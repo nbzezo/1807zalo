@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window,
+    div, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::tooltip;
@@ -135,6 +135,7 @@ impl Press {
             .items_center()
             .rounded(pt(self.radius))
             .role(self.role)
+            .debug_selector(|| self.name.to_string())
             .aria_label(self.name)
             .when_some(toggled, |el, toggled| el.aria_toggled(toggled))
             .when_some(self.expanded, |el, open| el.aria_expanded(open))
@@ -149,8 +150,8 @@ impl Press {
             .track_focus(&focus)
             .when(self.faded && !self.enabled, |el| el.opacity(DISABLED_OPACITY))
             .when(self.enabled, |el| {
-                el.cursor_pointer()
-                    .when_some(self.on_click, |el, click| el.on_click(move |event, window, cx| {
+                el.cursor_pointer().when_some(self.on_click, |el, click| {
+                    el.on_click(move |event, window, cx| {
                         let dragged = match event {
                             ClickEvent::Mouse(mouse) => is_drag(mouse.up.position - mouse.down.position, window),
                             _ => false,
@@ -158,7 +159,8 @@ impl Press {
                         if !dragged {
                             click(event, window, cx);
                         }
-                    }))
+                    })
+                })
             })
             .when(ring, |el| {
                 el.child(

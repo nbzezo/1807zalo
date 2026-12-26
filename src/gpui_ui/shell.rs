@@ -392,7 +392,10 @@ impl Shell {
             self.overlays.close(Overlay::DocViewer);
         }
         let workspace = self.workspace.as_ref()?;
-        workspace.update(cx, |view, cx| view.forget_documents(cx));
+        workspace.update(cx, |view, cx| {
+            view.forget_documents(cx);
+            view.free_previews(cx);
+        });
         self.stickers = Some(workspace.update(cx, |view, _| view.take_stickers()));
         self.task_drafts = workspace.update(cx, |view, cx| view.take_task_recovery(cx));
         self.notes = Some(workspace.update(cx, |view, cx| view.take_notes(cx)));

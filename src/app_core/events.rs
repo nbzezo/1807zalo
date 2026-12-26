@@ -323,6 +323,8 @@ pub enum GuiEvent {
     /// Files resolved by a picker, paste or drop, ready to join the composer queue.
     AttachmentsPrepared {
         origin: crate::account_manager::AccountStamp,
+        /// The conversation they were chosen for.
+        to_id: String,
         batch: attachments::PreparedBatch,
     },
     NoteHistory {
@@ -518,6 +520,7 @@ pub enum GuiEvent {
     },
     ScreenshotCaptured {
         origin: crate::account_manager::AccountStamp,
+        to_id: String,
         path: std::path::PathBuf,
         width: u32,
         height: u32,

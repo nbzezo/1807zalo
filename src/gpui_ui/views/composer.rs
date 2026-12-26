@@ -414,9 +414,7 @@ impl Workspace {
         compose.shown = None;
         compose.cursor = None;
         compose.wants_focus = false;
-        if compose.model.voice_recorder.is_none() {
-            compose.voice_steps = None;
-        }
+        compose.voice_steps = None;
         self.stickers.model.forget_dismissed();
         self.stickers.model.compact();
         self.ops.stop_picking();
@@ -425,7 +423,7 @@ impl Workspace {
     /// Know the pictures of the waiting files, to free them with the files.
     pub(super) fn track_previews(&mut self) {
         let compose = &mut self.compose;
-        compose.previews = compose.model.pending_attachments.iter().filter_map(|file| file.thumb.clone()).collect();
+        compose.previews = compose.model.thumbs().cloned().collect();
     }
 
     /// Nothing is sent while another account is being opened, and the user is told so.
@@ -619,11 +617,14 @@ impl Workspace {
     }
 
     pub(super) fn pick_files(&mut self, mode: PickMode) {
-        send(WorkerCmd::PickAttachments { origin: self.stamp(), mode });
+        if let Some((to_id, _)) = self.open_chat() {
+            send(WorkerCmd::PickAttachments { origin: self.stamp(), to_id, mode });
+        }
     }
 
     pub fn take_screenshot(&mut self, cx: &mut Context<Self>) {
-        if self.can_compose(cx) && hand_over(WorkerCmd::TriggerScreenshot { origin: self.stamp() }) {
+        let Some((to_id, _)) = self.open_chat().filter(|_| self.can_compose(cx)) else { return };
+        if hand_over(WorkerCmd::TriggerScreenshot { origin: self.stamp(), to_id }) {
             let told = "Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp";
             cx.emit(WorkspaceEvent::Told(told.to_owned()));
         }
@@ -637,10 +638,7 @@ impl Workspace {
 
     /// Add the files or the picture on the clipboard to the open conversation.
     pub fn paste_files(&mut self, by: PastedBy, cx: &mut Context<Self>) {
-        let pasted_in = self.open_chat();
-        if !self.can_compose(cx) {
-            return;
-        }
+        let Some((to_id, _)) = self.open_chat().filter(|_| self.can_compose(cx)) else { return };
         let uin = self.account.uin.clone();
         let read = cx.background_spawn(async move {
             let files = read_clipboard_file_list();
@@ -650,23 +648,32 @@ impl Workspace {
         cx.spawn(async move |view, cx| {
             let (files, picture) = read.await;
             let _ = view.update(cx, |view, cx| {
-                if view.open_chat() != pasted_in {
-                    return;
-                }
                 if !files.is_empty() {
-                    view.prepare_files(files);
+                    view.prepare_files(to_id, files);
                 } else if let Some((path, width, height, image)) = picture {
-                    view.add_files(vec![PreparedAttachment { path, preview: Some((width, height, image)) }], 0, cx);
-                } else if by == PastedBy::Menu {
-                    let told = "Không tìm thấy hình ảnh hoặc tệp nào trong Clipboard";
-                    cx.emit(WorkspaceEvent::Told(told.to_owned()));
-                } else if by == PastedBy::Box {
-                    let text = cx.read_from_clipboard().and_then(|item| item.text());
-                    view.insert_text(&text.unwrap_or_default(), cx);
+                    view.add_files(
+                        &to_id,
+                        vec![PreparedAttachment { path, preview: Some((width, height, image)) }],
+                        0,
+                        cx,
+                    );
+                } else if view.open_chat().is_some_and(|(open, _)| open == to_id) {
+                    view.no_files_pasted(by, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// The clipboard had neither files nor a picture.
+    fn no_files_pasted(&mut self, by: PastedBy, cx: &mut Context<Self>) {
+        if by == PastedBy::Menu {
+            let told = "Không tìm thấy hình ảnh hoặc tệp nào trong Clipboard";
+            cx.emit(WorkspaceEvent::Told(told.to_owned()));
+        } else if by == PastedBy::Box {
+            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            self.insert_text(&text.unwrap_or_default(), cx);
+        }
     }
 
     /// Take the whole text out of the box.
@@ -686,8 +693,8 @@ impl Workspace {
         cx.notify();
     }
 
-    fn prepare_files(&self, paths: Vec<PathBuf>) {
-        send(WorkerCmd::PrepareAttachments { origin: self.stamp(), paths });
+    fn prepare_files(&self, to_id: String, paths: Vec<PathBuf>) {
+        send(WorkerCmd::PrepareAttachments { origin: self.stamp(), to_id, paths });
     }
 
     /// Files were dropped on the window.
@@ -696,7 +703,7 @@ impl Workspace {
             return;
         };
         if !at_once {
-            return self.prepare_files(paths);
+            return self.prepare_files(to_id, paths);
         }
         if self.is_switching(cx) {
             return;
@@ -707,16 +714,22 @@ impl Workspace {
         cx.emit(WorkspaceEvent::Told("Đang tải lên và gửi nhanh…".to_owned()));
     }
 
-    /// Let files wait in the box.
-    pub(super) fn add_files(&mut self, items: Vec<PreparedAttachment>, truncated: usize, cx: &mut Context<Self>) {
+    /// Let files wait in the box of the conversation they were chosen for.
+    pub(super) fn add_files(
+        &mut self,
+        to_id: &str,
+        items: Vec<PreparedAttachment>,
+        truncated: usize,
+        cx: &mut Context<Self>,
+    ) {
         let compose = &mut self.compose;
         let previews = &mut compose.previews;
-        let (added, told) = compose.model.queue_files(items, truncated, |_, picture| {
+        let (shown, told) = compose.model.queue_files_for(&self.data, to_id, items, truncated, |_, picture| {
             let picture = drawable(picture.clone());
             previews.push(picture.clone());
             picture
         });
-        if added > 0 {
+        if shown {
             self.focus_box(cx);
         }
         cx.emit(WorkspaceEvent::Told(told));
@@ -734,12 +747,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Take the pictures of all waiting files off the graphics card: the screen closes.
+    pub fn free_previews(&self, cx: &mut Context<Self>) {
+        for picture in self.compose.model.thumbs() {
+            cx.drop_image(picture.clone(), None);
+        }
+    }
+
     /// Take the pictures of files that no longer wait off the graphics card.
     fn drop_previews(&mut self, cx: &mut Context<Self>) {
-        let waiting = &self.compose.model.pending_attachments;
-        let waits = |picture: &Arc<RenderImage>| {
-            waiting.iter().filter_map(|file| file.thumb.as_ref()).any(|thumb| Arc::ptr_eq(thumb, picture))
-        };
+        let model = &self.compose.model;
+        let waits = |picture: &Arc<RenderImage>| model.thumbs().any(|thumb| Arc::ptr_eq(thumb, picture));
         let (kept, dropped) = std::mem::take(&mut self.compose.previews).into_iter().partition(waits);
         self.compose.previews = kept;
         let dropped: Vec<_> = dropped;

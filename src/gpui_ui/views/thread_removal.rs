@@ -164,12 +164,9 @@ impl Workspace {
                 for row in restored.drafts {
                     self.keep_draft(row);
                 }
+                self.track_previews();
                 if restored.opened {
                     self.chat_switched();
-                    self.track_previews();
-                }
-                if restored.lost_files {
-                    crate::logger::log_error("gpui::delete_thread", "pending files dropped after a failed delete");
                 }
                 cx.emit(WorkspaceEvent::Failed(why));
                 Changed::All

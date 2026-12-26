@@ -1980,7 +1980,7 @@ impl ZaloGuiApp {
                                 let unread_n = self.acct.thread_data.unread_counts.get(&t.id).copied().unwrap_or(0);
                                 let react_n =
                                     self.acct.thread_data.reaction_unread_counts.get(&t.id).copied().unwrap_or(0);
-                                let has_draft = self.acct.drafts.draft_threads.contains(&t.id);
+                                let has_draft = self.acct.drafts.draft_threads.contains(&t.id) || self.acct.composer.waits_in(&t.id);
                                 let pill_label_w = |label: &str| {
                                     ui.fonts_mut(|f| {
                                         f.layout_no_wrap(
@@ -7800,12 +7800,12 @@ impl ZaloGuiApp {
                     if self.acct.composer.voice_recorder.is_some() {
                         let mut voice_cancel = false;
                         let mut voice_send = false;
-                        let elapsed_s = self
+                        let (elapsed_s, held) = self
                             .acct.composer.voice_recorder
                             .as_ref()
-                            .map(|r| r.elapsed().as_secs())
-                            .unwrap_or(0);
-                        let level = crate::media::mic_level_permille();
+                            .map(|r| (r.elapsed().as_secs(), r.is_held()))
+                            .unwrap_or_default();
+                        let level = if held { 0 } else { crate::media::mic_level_permille() };
                         egui::Frame::new()
                             .fill(pal.danger.linear_multiply(0.1))
                             .inner_margin(Margin::symmetric(14, 6))
@@ -7819,7 +7819,7 @@ impl ZaloGuiApp {
                                             .icon_size(14.0),
                                     );
                                     ui.label(
-                                        RichText::new(composer_bar::recording_label(elapsed_s))
+                                        RichText::new(composer_bar::recording_label(elapsed_s, held))
                                             .role(TextRole::Label)
                                         .color(pal.text_primary)
                                         .strong(),
@@ -7863,9 +7863,11 @@ impl ZaloGuiApp {
                             self.finish_voice_recording(&thread_id, is_group);
                         }
                         // Repaint liên tục để timer/meter chạy mượt khi đang thu.
-                        ui.ctx().request_repaint_after(
-                            std::time::Duration::from_millis(200),
-                        );
+                        if !held {
+                            ui.ctx().request_repaint_after(
+                                std::time::Duration::from_millis(200),
+                            );
+                        }
                     }
                     self.acct.composer.show_waiting_draft(&self.acct.thread_data, &mut self.acct.drafts);
                     if let Some(read) = self.acct.composer.reply_to_read() {
@@ -8084,7 +8086,7 @@ impl ZaloGuiApp {
                                         self.show_toast("Đang tải lên và gửi nhanh…");
                                     }
                                 } else if let (false, Some(tx)) = (switching, WORKER_TX.get()) {
-                                    let _ = tx.send(WorkerCmd::PrepareAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), paths: dropped });
+                                    let _ = tx.send(WorkerCmd::PrepareAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), to_id: thread_id.clone(), paths: dropped });
                                 }
                             }
 
@@ -8096,7 +8098,7 @@ impl ZaloGuiApp {
                             });
                             if trigger_screenshot_hotkey {
                                 if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::TriggerScreenshot { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch) });
+                                    let _ = tx.send(WorkerCmd::TriggerScreenshot { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), to_id: thread_id.clone() });
                                     self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                 }
                             }
@@ -9750,6 +9752,7 @@ impl ZaloGuiApp {
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::PickAttachments {
                 origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                to_id: self.selected_thread_id(),
                 mode,
             });
         }
@@ -9760,6 +9763,7 @@ impl ZaloGuiApp {
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::TriggerScreenshot {
                 origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                to_id: self.selected_thread_id(),
             });
             self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
         }

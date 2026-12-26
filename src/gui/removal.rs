@@ -77,9 +77,6 @@ impl ZaloGuiApp {
         if restored.opened {
             self.show_opened_thread(&id);
         }
-        if restored.lost_files {
-            crate::logger::log_error("gui::delete_thread", "pending files dropped after a failed delete");
-        }
         self.persist_threads_async();
     }
 
