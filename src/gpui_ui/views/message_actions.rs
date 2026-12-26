@@ -318,6 +318,8 @@ impl Workspace {
                 let (url, file_name, msg_id) = (url.clone(), file_name.clone(), msg.id.clone());
                 self.file_asked(FileAsk::Play { url, file_name, msg_id }, cx);
             }
+            MenuChoice::Remind => self.ask_reminder(msg, cx),
+            MenuChoice::ScheduleReminder => self.schedule_about(msg, cx),
             _ => cx.emit(WorkspaceEvent::Missing),
         }
     }

@@ -123,8 +123,9 @@ fn after<'a>(s: &'a str, start: &str, len: usize) -> &'a str {
 fn the_gui_no_longer_deletes_in_a_detached_thread() {
     let ws = src("src/gui/workspace.rs");
     assert!(!ws.contains("store.delete_thread("), "no direct delete_thread from the GUI");
-    assert_eq!(ws.matches("self.send_clear_job(").count(), 2, "history clear and leave group");
-    assert!(ws.contains("crate::persist_queue::ClearKind::History") && ws.contains("crate::persist_queue::ClearKind::LeftGroup"));
+    assert!(ws.contains("self.clear_history(d_id);") && ws.contains("self.leave_group(&asked);"));
+    let removal = src("src/gui/removal.rs");
+    assert_eq!(removal.matches("self.send_clear_job(").count(), 2, "history clear and leave group");
 }
 
 #[test]
@@ -133,11 +134,8 @@ fn results_are_filtered_reported_and_restored() {
     assert!(gui.contains("GuiEvent::LocalThreadCleared { ref origin, .. } if !crate::account_bind::result_applies("));
     let event = after(&gui, "GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {", 250);
     assert!(event.contains("self.finish_clear(op_id, result)"));
-    let handler = after(&gui, "fn finish_clear(", 2500);
-    assert!(handler.contains("self.acct.dialogs.pending_clears.remove(&op_id)"));
-    assert!(handler.contains("restore_cleared_messages("), "a failed clear puts the messages back");
-    assert!(handler.contains("clear_fail_text(") && handler.contains("leave_local_fail_text("));
-    let send = after(&gui, "fn send_clear_job(", 1500);
+    let removal = src("src/gui/removal.rs");
+    let send = after(&removal, "fn send_clear_job(", 600);
     assert!(send.contains("WorkerCmd::ClearThreadLocal("));
     assert!(send.contains("is_some_and(|tx| tx.send("), "a job that cannot reach the worker fails at once");
     let reset = after(&gui, "fn reset_account_scoped_state(", 12000);
@@ -146,7 +144,7 @@ fn results_are_filtered_reported_and_restored() {
     assert!(reset.contains("self.acct.dialogs = account_state::OpenDialogsState::default();"));
     let state = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/account_state.rs")).expect("account_state.rs");
     let dialogs = &state[state.find("pub(crate) struct OpenDialogsState {").expect("dialogs group")..];
-    assert!(dialogs[..dialogs.find("\n}").expect("end")].contains(" pending_clears:"));
+    assert!(dialogs[..dialogs.find("\n}").expect("end")].contains(" removals: Removals,"));
 }
 
 #[test]

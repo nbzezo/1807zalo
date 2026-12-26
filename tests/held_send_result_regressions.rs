@@ -129,7 +129,7 @@ fn gui_send_results_reach_held_copies_and_never_persist_them() {
         assert!(!arm.contains("persist_thread("), "{start}: held copy must not be persisted");
     }
     let failed = between(&gui, "            GuiEvent::SendFailed {\n                origin,", "GuiEvent::OutboxDraftRecovered");
-    let held = "self.acct.dialogs.pending_thread_deletes.values_mut()";
+    let held = "self.acct.dialogs.removals.held()";
     assert!(failed.contains(held) && failed.contains("if elsewhere {"));
     let sent = between(&gui, "            GuiEvent::MessageSent {\n                origin: _,", "GuiEvent::StickerSent");
     assert!(sent.contains("self.clear_held_sent_draft(&thread_id, &text);"));

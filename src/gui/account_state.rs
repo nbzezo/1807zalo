@@ -3,6 +3,7 @@
 //! whose reset must keep a sequence counter or a cache capacity stays in `ZaloGuiApp`.
 
 use super::*;
+use crate::app_core::model::group_invite::GroupInvite;
 
 /// Every account-scoped group, one per `ResetGroup` that only holds plain state.
 #[derive(Default)]
@@ -21,18 +22,15 @@ pub(crate) struct AccountState {
 /// The composer, with the preview textures of its files.
 pub(super) type ComposerState = composer::Composer<egui::TextureHandle>;
 
+pub(super) type Removals = crate::app_core::model::removal::Removals<egui::TextureHandle>;
+
 /// Saved messages, scheduled messages and reminders.
 #[derive(Default)]
 pub(crate) struct SavedScheduledState {
     pub(crate) saved_items: Vec<crate::store::SavedItem>,
     pub(crate) saved_note_drafts: std::collections::HashMap<String, String>,
     pub(crate) saved_due_drafts: std::collections::HashMap<String, String>,
-    pub(super) scheduled_items: Vec<crate::scheduler::ScheduledMessage>,
-    pub(super) reminder_items: Vec<crate::store::ReminderItem>,
-    /// Reminder tới giờ chờ click nhảy tới tin (toast click → QuoteJump) (WaveA1).
-    pub(super) reminder_due_pending: Vec<crate::store::ReminderItem>,
-    /// Claimed reminder ids acknowledged only once the banner is really drawn (E7/W3).
-    pub(super) reminder_acks: crate::message_reminder_ack::ReminderAcks,
+    pub(super) planned: crate::app_core::model::planned::Planned,
 }
 
 /// Server-side account data that survives a local wipe.
@@ -57,24 +55,18 @@ pub(crate) struct OpenDialogsState {
     pub(super) image_print_modal: Option<ImagePrintModal>,
     pub(super) videos: Videos,
     pub(super) doc_viewer: Option<std::sync::Arc<crate::ui_core::document_viewer::Document>>,
-    /// Conversation waiting for delete confirmation: id, name, is_group, last message id and the
-    /// scheduled messages it would cancel (`None` when that could not be read).
-    pub(super) pending_delete_thread: Option<(String, String, bool, String, Option<usize>)>,
-    /// Conversations removed from the list whose local delete has not reported yet.
-    pub(super) pending_thread_deletes: HashMap<u64, PendingThreadDelete>,
-    pub(super) pending_clears: HashMap<u64, PendingClear>,
-    /// Pending confirmation before leaving a group (`(idx, group_id, group_name)`).
-    pub(crate) pending_leave_group: Option<(usize, String, String)>,
+    pub(super) pending_delete_thread: Option<DeleteQuestion>,
+    /// Conversations and histories whose local delete has not reported yet.
+    pub(super) removals: Removals,
+    pub(super) pending_leave_group: Option<LeaveQuestion>,
     /// "Thêm thành viên" picker of a group.
-    pub(crate) group_invite: Option<super::group_invite::GroupInviteUi>,
+    pub(super) group_invite: Option<GroupInvite>,
     /// Modal lịch sử sửa đang mở (msg_id, text hiện tại) (WaveA3).
     pub(crate) edit_history_open: Option<(String, String)>,
     /// Tin đang chọn nhắc (picker nhanh: thread_id, msg_id, preview) (WaveA1).
     pub(super) remind_pick_msg: Option<(String, String, String)>,
-    pub(super) remind_custom_open: bool,
     pub(super) remind_custom_input: String,
     pub(super) schedule_modal_open: bool,
-    pub(super) schedule_editing_id: Option<i64>,
     /// Schedule and reminder writes queued and not back yet. Their buttons wait meanwhile, so
     /// a second click cannot queue the same message or reminder twice.
     pub(super) store_writes_in_flight: usize,
@@ -177,5 +169,3 @@ impl Default for GroupWorkspaceState {
         }
     }
 }
-
-pub(super) type PendingAttachment = composer::PendingAttachment<egui::TextureHandle>;

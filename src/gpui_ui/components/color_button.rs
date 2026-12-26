@@ -96,6 +96,7 @@ pub struct ColorButton {
     id: ElementId,
     name: SharedString,
     color: Hsla,
+    height: f32,
     on_change: ChangeHandler,
 }
 
@@ -106,7 +107,13 @@ impl ColorButton {
         color: Hsla,
         on_change: impl Fn(Rgb, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), color, on_change: Rc::new(on_change) }
+        Self { id: id.into(), name: name.into(), color, height: BUTTON.1, on_change: Rc::new(on_change) }
+    }
+
+    /// Low enough for a line of small controls.
+    pub fn small(mut self) -> Self {
+        self.height = 18.0;
+        self
     }
 }
 
@@ -115,6 +122,7 @@ struct Swatch {
     id: ElementId,
     name: SharedString,
     color: Hsla,
+    height: f32,
     open: bool,
     place: Place,
 }
@@ -136,7 +144,7 @@ impl RenderOnce for Swatch {
         let button = Press::new(self.id, self.name).radius(8.0).render(window, cx);
         button
             .w(pt(BUTTON.0))
-            .h(pt(BUTTON.1))
+            .h(pt(self.height))
             .m(pt(1.0))
             .bg(self.color)
             .border(pt(1.0))
@@ -268,7 +276,7 @@ fn shades(chosen: Hsv) -> impl Fn(Bounds<Pixels>, &mut Window) {
 
 impl RenderOnce for ColorButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, name, color, on_change } = self;
+        let Self { id, name, color, height: button, on_change } = self;
         let Rgba { r, g, b, .. } = color.to_rgb();
         let chosen: Entity<Hsv> = window.use_keyed_state((id.clone(), "color"), cx, |_, _| to_hsv([r, g, b]));
         let kept = from_hsv(*chosen.read(cx)).map(|part| f32::from(part) / 255.0);
@@ -276,7 +284,14 @@ impl RenderOnce for ColorButton {
             chosen.update(cx, |chosen, _| *chosen = to_hsv([r, g, b]));
         }
         let place = place_of(&id, window, cx);
-        let trigger = Swatch { id: (id.clone(), "swatch").into(), name, color, open: false, place: place.clone() };
+        let trigger = Swatch {
+            id: (id.clone(), "swatch").into(),
+            name,
+            color,
+            height: button,
+            open: false,
+            place: place.clone(),
+        };
         let height = 2.0 * (PAD + 1.0) + NUMBERS + 2.0 * STRIP + SIDE + 3.0 * GAP;
         let anchor = match popup_anchor(&place, height, window) {
             Anchor::BottomLeft => Anchor::BottomRight,

@@ -10,6 +10,7 @@ pub enum Overlay {
     ShortcutSheet,
     TaskCapture,
     LabelManager,
+    FolderManager,
     ProfileMenu,
     SyncPopover,
     PhoneLookup,
@@ -17,6 +18,8 @@ pub enum Overlay {
     HiddenPin,
     LockSetup,
     Schedule,
+    ReminderPicker,
+    ReminderList,
     DocViewer,
     LogoutConfirm,
     WipeConfirm,
@@ -69,7 +72,12 @@ impl OverlayStack {
 
     /// Whether the keys that change the page work: only small windows beside the page are open.
     pub fn allow_pages(&self) -> bool {
-        self.order.iter().all(|open| matches!(open, Overlay::Reactions | Overlay::EditHistory))
+        self.order.iter().all(|open| {
+            matches!(
+                open,
+                Overlay::Reactions | Overlay::EditHistory | Overlay::ReminderPicker | Overlay::ReminderList
+            )
+        })
     }
 
     /// Overlay that Esc closes now.

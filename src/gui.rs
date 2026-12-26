@@ -24,7 +24,7 @@ use crate::app_core::{hd_cache_key, thumb_cache_key};
 use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::sticker_packs::export_custom_stickers_template;
 use crate::app_core::desktop::*;
-use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
+use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
 use crate::app_core::model::arrivals::{self, Admitted, Turn};
 use crate::app_core::model::composer::{self, DraftWrite, Drafts, FailedEdit, MentionCandidate, Submit, Switched};
 use crate::app_core::model::contacts::ContactsTab;
@@ -34,6 +34,7 @@ use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, Q
 use crate::app_core::model::delivery::{mask_notification, Delivery, Reader};
 use crate::app_core::model::message_actions;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, Reacted};
+use crate::app_core::model::removal::{DeleteQuestion, LeaveQuestion};
 use crate::app_core::model::sending::{self, Outgoing};
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::threads::{save_read_point, QuoteJump, SeenReport, ThreadDataState};
@@ -89,6 +90,7 @@ mod modals;
 mod poll_card;
 mod reactions_dialog;
 mod group_invite;
+mod removal;
 mod stickers;
 mod theme;
 pub(crate) mod workspace;
@@ -727,37 +729,6 @@ struct PendingTextureUpload {
     backup: Option<(std::sync::Arc<BackupMediaScope>, tokio::sync::OwnedSemaphorePermit)>,
 }
 
-/// A history clear or left group whose local delete runs; a failed history clear puts
-/// `messages` and `preview` back.
-struct PendingClear {
-    thread_id: String,
-    kind: crate::persist_queue::ClearKind,
-    messages: Vec<ChatMessage>,
-    preview: String,
-}
-
-/// A conversation taken out of the list while its local delete runs; put back, with what was
-/// being composed for it, if the delete fails.
-struct PendingThreadDelete {
-    thread: Thread,
-    pos: usize,
-    name: String,
-    is_group: bool,
-    last_cli_msg_id: String,
-    /// Unsent text and reply reference of the conversation (composer or stored draft).
-    draft_text: Option<String>,
-    draft_reply: Option<String>,
-    had_draft: bool,
-    /// Files waiting to be sent when it was the open conversation.
-    attachments: Vec<account_state::PendingAttachment>,
-    /// Conversation opened in its place, when it was the open one.
-    replacement: Option<String>,
-    /// List order when it was removed, to put it back in the same place.
-    order_before: Vec<String>,
-    /// Composer text and reply the replacement opened with, to tell them from later edits.
-    replacement_composer: (String, Option<String>),
-}
-
 /// Returns `(has_error, has_warning)` from the latest completed phone sync report.
 pub fn sync_report_has_issue(report: Option<&crate::history_sync::PhoneSyncReport>) -> (bool, bool) {
     match report {
@@ -1282,8 +1253,6 @@ pub struct ZaloGuiApp {
     privacy_flags: crate::privacy_flag::PrivacyFlags,
     /// A local-data wipe was requested and has not finished; privacy writes wait for it.
     local_wipe_pending: bool,
-    next_thread_delete_op: u64,
-    next_clear_op: u64,
     /// Delete marks of the active account (`(uin, epoch)` they were loaded for), mirroring the
     /// SQLite triggers so deleted messages never come back into RAM.
     delete_marks: arrivals::DeleteMarks,
@@ -1630,8 +1599,6 @@ impl ZaloGuiApp {
             group_member_search: String::new(),
             privacy_flags: crate::privacy_flag::PrivacyFlags::default(),
             local_wipe_pending: false,
-            next_thread_delete_op: 0,
-            next_clear_op: 0,
             delete_marks: arrivals::DeleteMarks::default(),
             pin_tracker: crate::pin_pending::PinTracker::default(),
             doc_previews: DocumentPreviews::default(),
@@ -1751,8 +1718,11 @@ impl ZaloGuiApp {
                     ..Default::default()
                 },
                 saved: account_state::SavedScheduledState {
-                    scheduled_items: crate::scheduler::list_pending_scheduled(&startup_sched_db, None)
-                        .unwrap_or_default(),
+                    planned: crate::app_core::model::planned::Planned {
+                        scheduled_items: crate::scheduler::list_pending_scheduled(&startup_sched_db, None)
+                            .unwrap_or_default(),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 ..Default::default()
@@ -2424,7 +2394,7 @@ impl ZaloGuiApp {
     fn dialog_write_busy(&mut self) -> bool {
         let busy = self.acct.dialogs.store_writes_in_flight > 0;
         if busy {
-            self.show_toast_kind("Đang lưu thao tác trước. Hãy thử lại sau giây lát.", toast::ToastKind::Warning);
+            self.show_toast_kind(crate::app_core::model::planned::STILL_WRITING, toast::ToastKind::Warning);
         }
         busy
     }
@@ -2437,71 +2407,15 @@ impl ZaloGuiApp {
         kind: crate::store_writes::StoreWriteKind,
         result: Result<crate::store_writes::StoreWritten, String>,
     ) {
-        use crate::store_writes::{StoreWriteKind, StoreWritten};
+        use crate::app_core::model::planned::{self, AfterWrite};
+        use crate::store_writes::StoreWriteKind;
         if !crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch) {
             return;
         }
         if !matches!(kind, StoreWriteKind::GroupNote { .. }) {
             self.acct.dialogs.store_writes_in_flight = self.acct.dialogs.store_writes_in_flight.saturating_sub(1);
         }
-        match (kind, result) {
-            (StoreWriteKind::ScheduleAdd { thread_name, deliver_at, text, .. }, Ok(_)) => {
-                if crate::store_writes::schedule_save_clears_composer(&text, &self.acct.composer.input_message) {
-                    self.acct.composer.input_message.clear();
-                }
-                self.refresh_scheduled_items();
-                self.show_toast(format!(
-                    "✅ Đã hẹn giờ gửi tới {thread_name} lúc {}",
-                    crate::scheduler::format_schedule_time(deliver_at)
-                ));
-            }
-            (StoreWriteKind::ScheduleAdd { .. }, Err(e)) => {
-                self.show_error_toast(format!("⚠️ Lỗi đặt lịch hẹn giờ: {e}"), None);
-            }
-            (StoreWriteKind::ScheduleUpdate { deliver_at, text, .. }, Ok(StoreWritten::ScheduleUpdated(true))) => {
-                if crate::store_writes::schedule_save_clears_composer(&text, &self.acct.composer.input_message) {
-                    self.acct.composer.input_message.clear();
-                }
-                self.refresh_scheduled_items();
-                self.show_toast(format!(
-                    "✅ Đã cập nhật lịch gửi lúc {}",
-                    crate::scheduler::format_schedule_time(deliver_at)
-                ));
-            }
-            (StoreWriteKind::ScheduleUpdate { .. }, Ok(_)) => {
-                self.refresh_scheduled_items();
-                self.show_toast_kind(
-                    "⚠️ Không thể cập nhật: tin nhắn đang gửi hoặc không còn trong hàng đợi.",
-                    toast::ToastKind::Warning,
-                );
-            }
-            (StoreWriteKind::ScheduleUpdate { .. }, Err(e)) => {
-                self.show_error_toast(format!("⚠️ Lỗi cập nhật lịch hẹn: {e}"), None);
-            }
-            (StoreWriteKind::ScheduleCancel { .. }, result) => {
-                match result {
-                    Ok(StoreWritten::ScheduleCancelled(true)) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
-                    Ok(_) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
-                    Err(error) => self.show_toast(error),
-                }
-                self.refresh_scheduled_items();
-            }
-            (StoreWriteKind::ReminderAdd { thread_id, msg_id, due_at, now_sec, .. }, Ok(_)) => {
-                let picked = self.acct.dialogs.remind_pick_msg.as_ref().map(|(t, m, _)| (t.as_str(), m.as_str()));
-                if crate::store_writes::reminder_save_closes_picker(&thread_id, &msg_id, picked) {
-                    self.acct.dialogs.remind_pick_msg = None;
-                    self.acct.dialogs.remind_custom_open = false;
-                    self.acct.dialogs.remind_custom_input.clear();
-                }
-                self.refresh_draft_reminder_cache();
-                self.show_toast(format!(
-                    "⏰ Sẽ nhắc lại lúc {}",
-                    crate::scheduler::format_reminder_time(due_at, now_sec)
-                ));
-            }
-            (StoreWriteKind::ReminderAdd { .. }, Err(e)) => {
-                self.show_toast_kind(format!("⚠️ {e}"), toast::ToastKind::Warning);
-            }
+        let (kind, result) = match (kind, result) {
             (StoreWriteKind::GroupNote { thread_id, text, .. }, Ok(_)) => {
                 let current = self.acct.workspace.group_note_drafts.get(&thread_id).map(String::as_str);
                 if crate::store_writes::group_note_save_settles(&text, current) {
@@ -2509,11 +2423,31 @@ impl ZaloGuiApp {
                     self.acct.workspace.group_note_saved_label.insert(thread_id.clone(), format!("Đã lưu {saved_at}"));
                     self.acct.workspace.group_note_edited_at.remove(&thread_id);
                 }
+                return;
             }
             (StoreWriteKind::GroupNote { .. }, Err(_)) => {
                 crate::logger::log_error("gui::group_note", "group note flush failed; kept pending");
+                return;
+            }
+            other => other,
+        };
+        let Some((told, tone, after)) = planned::written(kind, result) else { return };
+        self.show_toast_kind(told, tone);
+        match after {
+            AfterWrite::Nothing => return,
+            AfterWrite::Scheduled => {}
+            AfterWrite::ScheduleStored { id, text } => self.acct.composer.scheduled_stored(id, &text),
+            AfterWrite::ScheduleGone(id) => self.acct.composer.scheduled_gone(id),
+            AfterWrite::ReminderStored { thread_id, msg_id } => {
+                let picked = self.acct.dialogs.remind_pick_msg.as_ref().map(|(t, m, _)| (t.as_str(), m.as_str()));
+                if crate::store_writes::reminder_save_closes_picker(&thread_id, &msg_id, picked) {
+                    self.acct.dialogs.remind_pick_msg = None;
+                    self.acct.dialogs.remind_custom_input.clear();
+                }
+                return self.refresh_draft_reminder_cache();
             }
         }
+        self.refresh_scheduled_items();
     }
 
     /// Apply a [`GuiEvent::StoreReadDone`]. A failed read keeps the old behaviour of each list:
@@ -2531,13 +2465,11 @@ impl ZaloGuiApp {
         let announce_kind = kind.clone();
         match (kind, result) {
             (_, Ok(StoreRead::Scheduled(rows))) => {
-                let announce = crate::store_reads::announces_auto_send(&announce_kind, self.acct.saved.scheduled_items.len(), rows.len());
-                self.acct.saved.scheduled_items = rows;
-                if announce {
+                if self.acct.saved.planned.scheduled_came(&announce_kind, rows) {
                     if self.settings.enable_notifications && self.settings.play_notification_sound {
                         crate::media::play_notification_chime();
                     }
-                    self.show_toast("⏰ Đã gửi tự động tin nhắn hẹn giờ / nhắc hẹn");
+                    self.show_toast(crate::app_core::model::planned::SENT_BY_ITSELF);
                 }
             }
             (_, Ok(StoreRead::Saved(rows))) => self.acct.saved.saved_items = rows,
@@ -2561,7 +2493,7 @@ impl ZaloGuiApp {
                     &self.draft_change_log,
                     change_mark,
                 );
-                self.acct.saved.reminder_items = reminders;
+                self.acct.saved.planned.reminder_items = reminders;
             }
             (_, Ok(StoreRead::GroupWatch { thread_id, added, keywords })) => {
                 if added.is_some_and(|kw| crate::store_reads::watch_list_lacks(&keywords, &kw)) {
@@ -2574,20 +2506,22 @@ impl ZaloGuiApp {
                     self.show_toast_kind("Từ khóa đã có hoặc lưu thất bại", toast::ToastKind::Warning);
                 }
             }
-            (_, Ok(StoreRead::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id, scheduled })) => {
-                self.acct.dialogs.pending_delete_thread = Some((thread_id, thread_name, is_group, last_msg_id, Some(scheduled)));
+            (_, Ok(StoreRead::DeleteThreadConfirm { thread_id, thread_name: name, is_group, last_msg_id, scheduled })) => {
+                self.acct.dialogs.pending_delete_thread =
+                    Some(DeleteQuestion { thread_id, name, is_group, last_msg_id, scheduled: Some(scheduled) });
             }
-            (StoreReadKind::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id }, Err(_)) => {
-                self.acct.dialogs.pending_delete_thread = Some((thread_id, thread_name, is_group, last_msg_id, None));
+            (StoreReadKind::DeleteThreadConfirm { thread_id, thread_name: name, is_group, last_msg_id }, Err(_)) => {
+                self.acct.dialogs.pending_delete_thread =
+                    Some(DeleteQuestion { thread_id, name, is_group, last_msg_id, scheduled: None });
             }
             (StoreReadKind::DraftsReminders { .. }, Err(_)) => {
                 self.acct.drafts.draft_threads.clear();
-                self.acct.saved.reminder_items.clear();
+                self.acct.saved.planned.reminder_items.clear();
             }
             (StoreReadKind::EditHistory { msg_id }, Err(_)) => {
                 self.acct.thread_data.edit_history_cache.insert(msg_id, Vec::new());
             }
-            (StoreReadKind::Scheduled { .. }, Err(_)) => self.acct.saved.scheduled_items.clear(),
+            (StoreReadKind::Scheduled { .. }, Err(_)) => self.acct.saved.planned.scheduled_items.clear(),
             (StoreReadKind::Saved, Err(_)) => self.acct.saved.saved_items.clear(),
             (StoreReadKind::DueSaved { .. } | StoreReadKind::LabelUsage, Err(_)) => {}
         }
@@ -2603,7 +2537,7 @@ impl ZaloGuiApp {
         self.refresh_draft_reminder_cache();
         self.acct.drafts.draft_map.remove(thread_id);
         self.acct.drafts.draft_reply_map.remove(thread_id);
-        self.acct.saved.reminder_due_pending.retain(|r| r.thread_id != thread_id);
+        self.acct.saved.planned.forget_thread(thread_id);
         self.acct.profile.shared_labels.threads.remove(thread_id);
         self.refresh_label_usage();
         self.acct.thread_data.thread_list_cache = None;
@@ -2630,7 +2564,6 @@ impl ZaloGuiApp {
         self.acct.workspace.group_watch_cache.remove(thread_id);
         if self.acct.dialogs.remind_pick_msg.as_ref().is_some_and(|(tid, _, _)| tid == thread_id) {
             self.acct.dialogs.remind_pick_msg = None;
-            self.acct.dialogs.remind_custom_open = false;
             self.acct.dialogs.remind_custom_input.clear();
         }
     }
@@ -2838,158 +2771,9 @@ impl ZaloGuiApp {
         self.switch_to_thread_id(&old_tid, &new_tid);
     }
 
-    /// Take `thread_id` out of the list for deleting, keeping the open conversation by id.
-    /// Deleting the open one moves its unsent text, reply, files and recording out of the
-    /// composer (kept in the pending delete, or cancelled for a recording) and opens its visible
-    /// neighbour. `None` when the id is not in the list: nothing is removed.
-    fn take_thread_for_delete(
-        &mut self,
-        thread_id: &str,
-        name: String,
-        is_group: bool,
-        last_cli_msg_id: String,
-    ) -> Option<PendingThreadDelete> {
-        let visible: Vec<String> = self
-            .acct.thread_data.thread_list_cache
-            .as_ref()
-            .map(|cache| {
-                cache
-                    .rows
-                    .iter()
-                    .filter_map(|&i| self.acct.thread_data.threads.get(i).map(|t| t.id.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let visible: Vec<&str> = visible.iter().map(String::as_str).collect();
-        let removal = crate::thread_delete::plan_removal(
-            self.acct.thread_data.threads.iter().map(|t| t.id.as_str()),
-            &visible,
-            self.acct.thread_data.selected_thread_index,
-            thread_id,
-        )?;
-        let order_before = {
-            let ids: Vec<&str> = self.acct.thread_data.threads.iter().map(|t| t.id.as_str()).collect();
-            let mut pending: Vec<(&u64, &PendingThreadDelete)> = self.acct.dialogs.pending_thread_deletes.iter().collect();
-            pending.sort_by_key(|(op, _)| **op);
-            let befores: Vec<Vec<&str>> = pending
-                .iter()
-                .map(|(_, p)| p.order_before.iter().map(String::as_str).collect())
-                .collect();
-            let pending: Vec<(&str, &[&str], usize)> = pending
-                .iter()
-                .zip(&befores)
-                .map(|((_, p), before)| (p.thread.id.as_str(), before.as_slice(), p.pos))
-                .collect();
-            crate::thread_delete::order_with_pending(&ids, &pending)
-        };
-        let thread = self.acct.thread_data.threads.remove(removal.pos);
-        self.acct.thread_data.thread_list_cache = None;
-        self.draft_change_log.note_change(thread_id);
-        let mut draft_text = self.acct.drafts.draft_map.remove(thread_id);
-        let mut draft_reply = self.acct.drafts.draft_reply_map.remove(thread_id);
-        let mut had_draft = self.acct.drafts.draft_threads.remove(thread_id);
-        let mut attachments = Vec::new();
-        let mut replacement = None;
-        self.acct.thread_data.selected_thread_index = removal.selected;
-        if removal.was_open {
-            let composing = self
-                .acct.composer.editing_message
-                .take()
-                .map(|em| em.draft)
-                .unwrap_or_else(|| std::mem::take(&mut self.acct.composer.input_message));
-            draft_text = (!composing.trim().is_empty()).then_some(composing);
-            draft_reply = self.acct.composer.replying_to.take().map(|reply| reply.id);
-            had_draft = draft_text.is_some();
-            self.acct.composer.input_message.clear();
-            attachments = std::mem::take(&mut self.acct.composer.pending_attachments);
-            if let Some(recorder) = self.acct.composer.voice_recorder.take() {
-                recorder.cancel();
-            }
-            replacement = self.acct.thread_data.threads.get(removal.selected).map(|t| t.id.clone());
-            if let Some(next) = replacement.clone() {
-                self.switch_to_thread_id("", &next);
-            }
-        }
-        let replacement_composer = (
-            self.acct.composer.input_message.clone(),
-            self.acct.composer.replying_to.as_ref().map(|m| m.id.clone()),
-        );
-        Some(PendingThreadDelete {
-            thread,
-            pos: removal.pos,
-            name,
-            is_group,
-            last_cli_msg_id,
-            draft_text,
-            draft_reply,
-            had_draft,
-            attachments,
-            replacement,
-            order_before,
-            replacement_composer,
-        })
-    }
-
-    /// Put back a conversation whose local delete failed, with its unsent text and reply. When
-    /// it was open and the user has not moved since, it is reopened with its files; otherwise
-    /// the open conversation stays open (by id). A copy already back in the list is not doubled.
-    fn restore_deleted_thread(&mut self, pending: PendingThreadDelete) {
-        let PendingThreadDelete {
-            thread,
-            pos,
-            draft_text,
-            draft_reply,
-            had_draft,
-            attachments,
-            replacement,
-            order_before,
-            replacement_composer,
-            ..
-        } = pending;
-        let tid = thread.id.clone();
-        let open = self.selected_thread_id();
-        if let Some(existing) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {
-            crate::thread_delete::fold_incoming(existing, thread);
-        } else {
-            let ids: Vec<&str> = self.acct.thread_data.threads.iter().map(|t| t.id.as_str()).collect();
-            let before: Vec<&str> = order_before.iter().map(String::as_str).collect();
-            let pos = crate::thread_delete::restore_position(&ids, &before, &tid, pos);
-            self.acct.thread_data.threads.insert(pos, thread);
-            self.acct.thread_data.thread_list_cache = None;
-        }
-        self.draft_change_log.note_change(&tid);
-        if let Some(text) = draft_text {
-            self.acct.drafts.draft_map.insert(tid.clone(), text);
-        }
-        if let Some(reply) = draft_reply {
-            self.acct.drafts.draft_reply_map.insert(tid.clone(), reply);
-        }
-        if had_draft || self.acct.drafts.draft_map.contains_key(&tid) {
-            self.acct.drafts.draft_threads.insert(tid.clone());
-        }
-        if let Some(index) = self.acct.thread_data.threads.iter().position(|t| !open.is_empty() && t.id == open) {
-            self.acct.thread_data.selected_thread_index = index;
-        }
-        let reply_now = self.acct.composer.replying_to.as_ref().map(|m| m.id.clone());
-        let as_opened = self.acct.composer.input_message == replacement_composer.0 && reply_now == replacement_composer.1;
-        let emptied = open.is_empty() && self.acct.composer.input_message.trim().is_empty() && reply_now.is_none();
-        let composer_untouched = (as_opened || emptied)
-            && self.acct.composer.pending_attachments.is_empty()
-            && self.acct.composer.editing_message.is_none()
-            && self.acct.composer.voice_recorder.is_none();
-        let user_stayed = open.is_empty() || replacement.as_deref() == Some(open.as_str());
-        if user_stayed && composer_untouched {
-            self.switch_to_thread_id(&open, &tid);
-            self.acct.composer.pending_attachments = attachments;
-        } else if !attachments.is_empty() {
-            crate::logger::log_error("gui::delete_thread", "pending files dropped after a failed delete");
-        }
-        self.persist_threads_async();
-    }
-
     /// Take the server's answer to a send, also for a conversation held by a running delete.
     fn confirm_sent(&mut self, thread_id: &str, sent: ChatMessage) {
-        let held = self.acct.dialogs.pending_thread_deletes.values_mut().map(|p| &mut p.thread);
+        let held = self.acct.dialogs.removals.held();
         if let Some(id) = self.acct.thread_data.confirm_sent(held, thread_id, sent) {
             self.persist_thread(id);
         }
@@ -2998,16 +2782,7 @@ impl ZaloGuiApp {
     /// [`Self::clear_sent_draft`] for a conversation held by a running delete: its draft moved
     /// into the held copy, so a failed delete must not bring back text that was sent.
     fn clear_held_sent_draft(&mut self, thread_id: &str, sent: &str) {
-        let mut cleared = false;
-        for pending in self.acct.dialogs.pending_thread_deletes.values_mut().filter(|p| p.thread.id == thread_id) {
-            if pending.draft_text.as_deref().is_some_and(|draft| draft.trim() == sent.trim()) {
-                pending.draft_text = None;
-                pending.draft_reply = None;
-                pending.had_draft = false;
-                cleared = true;
-            }
-        }
-        if cleared {
+        if self.acct.dialogs.removals.draft_sent(thread_id, sent) {
             self.clear_draft(thread_id);
         }
     }
@@ -3046,8 +2821,7 @@ impl ZaloGuiApp {
     /// held copy ever gets them back.
     fn admit_batch(&mut self, batch: &mut Vec<Thread>) {
         self.drop_deleted(batch);
-        let deleting = self.acct.dialogs.pending_thread_deletes.values_mut();
-        arrivals::hold_deleting(batch, deleting.map(|pending| &mut pending.thread));
+        self.acct.dialogs.removals.hold(batch);
     }
 
     /// Drop deleted messages (and closed conversations the list does not show) from a batch.
@@ -3088,6 +2862,11 @@ impl ZaloGuiApp {
         if let Some(row) = left {
             self.write_draft(DraftWrite::leaving(row, &self.outbox_recovery));
         }
+        self.show_opened_thread(new_tid);
+    }
+
+    /// `new_tid` was just opened: the view of the conversation before it goes.
+    fn show_opened_thread(&mut self, new_tid: &str) {
         self.stickers.forget_dismissed();
         self.composer_focus_pending = false;
         self.filter_starred_only = false;
@@ -3206,13 +2985,12 @@ impl ZaloGuiApp {
         let idx = match self.acct.thread_data.threads.iter().position(|t| t.id == thread_id) {
             Some(i) => i,
             None => {
-                self.show_toast("Hội thoại của tin nhắc không còn trong danh sách");
+                self.show_toast(crate::app_core::model::planned::REMINDER_THREAD_GONE);
                 return;
             }
         };
         self.switch_thread_with_draft(idx);
-        self.acct.saved.reminder_due_pending
-            .retain(|r| !(r.thread_id == thread_id && r.msg_id == msg_id));
+        self.acct.saved.planned.looked_at(thread_id, msg_id);
         self.open_message(thread_id, msg_id.to_string(), None, 5);
     }
 
@@ -3354,6 +3132,12 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Close the dialog of scheduled messages and put back what was typed before one was changed.
+    pub(super) fn close_schedule(&mut self) {
+        self.acct.dialogs.schedule_modal_open = false;
+        self.acct.composer.end_scheduled_edit();
+    }
+
     /// Activate the application lock screen and close transient modals, popovers, and viewers.
     pub(super) fn lock_now(&mut self, ctx: &egui::Context) {
         self.lock.close();
@@ -3370,10 +3154,10 @@ impl ZaloGuiApp {
         self.acct.dialogs.wipe_confirm_open = false;
         self.acct.dialogs.logout_confirm_open = false;
         self.acct.dialogs.phone.open = false;
-        self.acct.dialogs.schedule_modal_open = false;
+        self.close_schedule();
         self.reminder_modal_open = false;
-        self.acct.dialogs.remind_custom_open = false;
         self.folder_modal_open = false;
+        self.acct.profile.shared_labels.close();
         self.update_modal_open = false;
         self.dev_panel_open = false;
         self.acct.dialogs.image_viewer = None;
@@ -3386,7 +3170,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.pending_delete_thread = None;
         self.acct.dialogs.pending_leave_group = None;
         self.acct.dialogs.group_invite = None;
-        self.acct.composer.editing_message = None;
+        self.acct.composer.end_edit();
         self.acct.dialogs.edit_history_open = None;
         self.acct.dialogs.remind_pick_msg = None;
         self.vanish_picker_open = false;
@@ -3930,6 +3714,7 @@ impl ZaloGuiApp {
         }
         if clears(why, ResetGroup::OpenDialogs) {
             self.acct.dialogs = account_state::OpenDialogsState::default();
+            self.folder_modal_open = false;
             self.clear_toast();
         }
         if clears(why, ResetGroup::Workspace) {
@@ -4767,33 +4552,7 @@ impl ZaloGuiApp {
             GuiEvent::LocalThreadDeleted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::LocalThreadDeleted { origin, op_id, result, tombstone } => {
                 self.absorb_tombstone(&tombstone);
-                if let Some(pending) = self.acct.dialogs.pending_thread_deletes.remove(&op_id) {
-                    match crate::thread_delete::after_local(&result) {
-                        crate::thread_delete::AfterLocal::DeleteOnServer(cancelled) => {
-                            self.forget_deleted_thread_data(&pending.thread.id);
-                            let sent = WORKER_TX.get().is_some_and(|tx| {
-                                tx.send(WorkerCmd::DeleteThread {
-                                    origin,
-                                    op_id,
-                                    thread_id: pending.thread.id.clone(),
-                                    is_group: pending.is_group,
-                                    last_cli_msg_id: pending.last_cli_msg_id.clone(),
-                                })
-                                .is_ok()
-                            });
-                            if sent {
-                                self.show_toast(crate::thread_delete::success_toast(&pending.name, cancelled));
-                            } else {
-                                crate::logger::log_error("gui::delete_thread", "worker channel closed");
-                                self.show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT, None);
-                            }
-                        }
-                        crate::thread_delete::AfterLocal::RestoreAndReport(text) => {
-                            self.restore_deleted_thread(pending);
-                            self.show_error_toast(text, None);
-                        }
-                    }
-                }
+                self.finish_delete(op_id, origin, result);
             }
             GuiEvent::ThreadServerDeleteFailed { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::ThreadServerDeleteFailed { .. } => {
@@ -5091,7 +4850,7 @@ impl ZaloGuiApp {
                 error,
             } => {
                 use crate::outgoing::FailureOutcome;
-                let held = self.acct.dialogs.pending_thread_deletes.values_mut().map(|p| &mut p.thread);
+                let held = self.acct.dialogs.removals.held();
                 let failure = self.acct.thread_data.send_failed(held, thread_id, &client_message_id, delivery);
                 let sending::SendFailure { outcome, thread_id, elsewhere } = failure;
                 if outcome != FailureOutcome::AlreadyConfirmed {
@@ -5282,15 +5041,7 @@ impl ZaloGuiApp {
                 ) {
                     return EventFlow::Next;
                 }
-                if success {
-                    if self.archived_state.on_group_left(&group_id) {
-                        self.archived_ui_rev = self.archived_ui_rev.wrapping_add(1);
-                        self.acct.thread_data.thread_list_cache = None;
-                    }
-                    self.show_toast("Đã rời nhóm thành công");
-                } else if let Some(err) = error {
-                    self.show_error_toast(format!("Rời nhóm thất bại: {err}"), None);
-                }
+                self.group_left(&group_id, success, error);
             }
             GuiEvent::GroupInviteDone { uin, activation_gen, group_id, result } => {
                 if crate::chat::matches_account_activation(&uin, activation_gen, &self.user_uin, crate::account_manager::account_epoch()) {
@@ -5459,38 +5210,14 @@ impl ZaloGuiApp {
             }
             GuiEvent::ReminderDue { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::ReminderDue { origin, items } => {
-                let ids: Vec<i64> = items.iter().map(|r| r.id).collect();
-                self.acct.saved.reminder_acks.claimed(origin, &ids);
-                let items: Vec<crate::store::ReminderItem> = items
-                    .into_iter()
-                    .filter(|r| !self.acct.saved.reminder_due_pending.iter().any(|p| p.id == r.id))
-                    .collect();
-                if items.is_empty() {
+                let Some(told) = self.acct.saved.planned.came_due(origin, items) else {
                     return EventFlow::Exit;
-                }
+                };
                 if self.settings.enable_notifications && self.settings.play_notification_sound {
                     crate::media::play_notification_chime();
                 }
-                for r in &items {
-                    if !self.acct.saved.reminder_due_pending.iter().any(|p| {
-                        p.thread_id == r.thread_id && p.msg_id == r.msg_id && p.due_at == r.due_at
-                    }) {
-                        self.acct.saved.reminder_due_pending.push(r.clone());
-                    }
-                }
                 self.refresh_draft_reminder_cache();
-                let first = &items[0];
-                let preview: String = first.text_preview.chars().take(80).collect();
-                let extra = if items.len() > 1 {
-                    format!(" (+{} nhắc khác)", items.len() - 1)
-                } else {
-                    String::new()
-                };
-                let raw_toast =
-                    format!("⏰ Nhắc tin: {preview}{extra} — bấm vào đây để xem");
-                self.show_toast(
-                    self.mask_toast_if_locked("⏰ Bạn có nhắc hẹn đến hạn", raw_toast),
-                );
+                self.show_toast(self.mask_toast_if_locked(crate::app_core::model::planned::REMINDER_HIDDEN, told));
             }
             GuiEvent::ReminderListUpdated => {
                 self.refresh_draft_reminder_cache();
@@ -5772,7 +5499,7 @@ impl ZaloGuiApp {
                     self.acct.thread_data.forget_history();
                 }
                 let mut threads = threads;
-                self.drop_deleted(&mut threads);
+                self.admit_batch(&mut threads);
                 if !threads.is_empty() {
                     self.acct.thread_data.merge_synced(threads, &self.settings.pinned_threads);
                     self.settings.save();
@@ -8914,63 +8641,6 @@ impl ZaloGuiApp {
         if let Some((text, at)) = self.acct.dialogs.a11y_live_message.as_ref() {
             if at.elapsed() < std::time::Duration::from_secs(8) {
                 announce_live(ctx, Id::unique("a11y_new_message_live"), text, false);
-            }
-        }
-    }
-
-    /// Queue the local delete of a history clear or a left group. `messages` and `preview` are
-    /// what a failed history clear puts back. A job that cannot reach the worker fails at once.
-    pub(super) fn send_clear_job(
-        &mut self,
-        thread_id: &str,
-        kind: crate::persist_queue::ClearKind,
-        messages: Vec<ChatMessage>,
-        preview: String,
-    ) {
-        self.next_clear_op = self.next_clear_op.wrapping_add(1);
-        let op_id = self.next_clear_op;
-        let held = crate::tombstone::HeldMessages::of(&messages);
-        let is_group = kind == crate::persist_queue::ClearKind::LeftGroup
-            || self.acct.thread_data.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| t.is_group);
-        self.acct.dialogs.pending_clears.insert(op_id, PendingClear { thread_id: thread_id.to_string(), kind, messages, preview });
-        self.persist_ledger.forget_thread(thread_id);
-        let job = crate::persist_queue::ClearJob {
-            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-            op_id,
-            thread_id: thread_id.to_string(),
-            kind,
-            is_group,
-            held,
-        };
-        if !WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ClearThreadLocal(job)).is_ok()) {
-            self.finish_clear(op_id, Err("chưa sẵn sàng lưu dữ liệu".to_string()));
-        }
-    }
-
-    /// Report a finished history clear or left group's local delete; a failed history clear puts
-    /// the messages back.
-    fn finish_clear(&mut self, op_id: u64, result: Result<(), String>) {
-        use crate::persist_queue::ClearKind;
-        let Some(pending) = self.acct.dialogs.pending_clears.remove(&op_id) else {
-            return;
-        };
-        match (result, pending.kind) {
-            (Ok(()), ClearKind::History) => self.show_toast("🗑️ Đã xoá lịch sử trò chuyện"),
-            (Ok(()), ClearKind::LeftGroup) => {}
-            (Err(e), ClearKind::History) => {
-                if let Some(th) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == pending.thread_id) {
-                    let arrived = crate::thread_delete::restore_cleared_messages(&mut th.messages, pending.messages);
-                    if !arrived {
-                        th.preview = pending.preview;
-                    }
-                    crate::history_coverage::note_changed(&th.id);
-                }
-                self.chat_data_version.bump();
-                self.persist_threads_async();
-                self.show_error_toast(crate::thread_delete::clear_fail_text(&e), None);
-            }
-            (Err(e), ClearKind::LeftGroup) => {
-                self.show_error_toast(crate::thread_delete::leave_local_fail_text(&e), None);
             }
         }
     }

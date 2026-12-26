@@ -7,6 +7,7 @@ use super::incoming::Changed;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
 use crate::app_core::model::inbox::{is_hidden, is_hidden_locked, is_pinned};
+use crate::app_core::model::labels::TITLE;
 use crate::app_core::model::thread_actions::{hide_thread, mute_thread, open_after_hiding, pin_thread};
 use crate::app_core::worker::WorkerCmd;
 use crate::gpui_ui::components::context_menu::{context_menu, MenuRow, SubMenu};
@@ -73,21 +74,28 @@ impl Workspace {
 
         let own = self.labels_of(id);
         let catalog = self.labels.as_ref().map_or(&[][..], |labels| labels.catalog.as_slice());
+        let set_label = |picked: Option<i64>| -> Run {
+            let of = id.to_owned();
+            Box::new(move |view, _, cx| view.set_label(&of, picked, cx))
+        };
         let mut labels: Vec<AnyElement> = catalog
             .iter()
             .map(|label| {
                 let checked = own.iter().any(|own| own.id == label.id);
                 let key = ("menu-label", label.id as u64);
-                missing(MenuItem::context_dot(key, label.name.clone(), solid(label.color), checked)).into_any_element()
+                let item = MenuItem::context_dot(key, label.name.clone(), solid(label.color), checked);
+                pick(item, set_label(Some(label.id))).into_any_element()
             })
             .collect();
         if !own.is_empty() {
             labels.push(menu_divider(cx).into_any_element());
-            labels.push(action("label-none", lucide::X, "Bỏ phân loại").into_any_element());
+            let none = MenuItem::context("label-none", "Bỏ phân loại").icon(lucide::X);
+            labels.push(pick(none, set_label(None)).into_any_element());
         }
         labels.push(menu_divider(cx).into_any_element());
-        for (key, text) in [("label-add", "+ Thêm phân loại"), ("label-manage", "Quản lý phân loại")] {
-            labels.push(missing(MenuItem::context_button(key, text)).into_any_element());
+        for (key, text, create) in [("label-add", "+ Thêm phân loại", true), ("label-manage", TITLE, false)] {
+            let open: Run = Box::new(move |_, _, cx| cx.emit(WorkspaceEvent::ManageLabels { create }));
+            labels.push(pick(MenuItem::context_button(key, text), open).into_any_element());
         }
         rows.push(MenuRow::Nested(SubMenu {
             glyph: lucide::SLIDERS,
@@ -138,11 +146,16 @@ impl Workspace {
         }
         let hide = if hidden { "Bỏ ẩn trò chuyện" } else { "Ẩn trò chuyện" };
         rows.push(does("hide", lucide::LOCK, hide, Self::toggle_hidden).into());
-        rows.push(action("schedule", lucide::CLOCK, "Hẹn giờ gửi tin nhắn / Nhắc hẹn").into());
+        let schedule = |view: &mut Workspace, id: &str, cx: &mut Context<Workspace>| {
+            if view.open_by_id(id, cx) {
+                view.open_schedule(cx);
+            }
+        };
+        rows.push(does("schedule", lucide::CLOCK, "Hẹn giờ gửi tin nhắn / Nhắc hẹn", schedule).into());
         rows.push(line());
-        rows.push(action("delete", lucide::TRASH_2, "Xóa hội thoại").danger().into());
+        rows.push(does("delete", lucide::TRASH_2, "Xóa hội thoại", Self::ask_to_delete).danger().into());
         if thread.is_group {
-            rows.push(action("leave", lucide::LOG_OUT, "Rời nhóm").danger().into());
+            rows.push(does("leave", lucide::LOG_OUT, "Rời nhóm", Self::ask_to_leave).danger().into());
         }
         rows.push(line());
         rows.push(action("report", lucide::BAN, "Báo xấu").into());

@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, AnyElement, AnyView, App, AppContext, Context, DispatchPhase, Empty, Entity, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseEvent, MouseMoveEvent, ParentElement, Render,
-    ScrollEvent, Styled, Subscription, Task, Window, WindowAppearance,
+    canvas, div, AnyElement, AnyView, App, AppContext, Context, DispatchPhase, Empty, Entity, EventEmitter,
+    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseEvent, MouseMoveEvent,
+    ParentElement, Render, ScrollEvent, Styled, Subscription, Task, Window, WindowAppearance,
 };
 
 use super::bridge::{self, EventSource};
@@ -28,8 +28,11 @@ use super::views::account_menu::{AccountMenu, AccountMenuEvent};
 use super::views::composer::PastedBy;
 use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
+use super::views::folder_manager::{FolderManager, FolderManagerClosed};
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::Seat;
+use super::views::invite_dialog::InviteDialog;
+use super::views::label_manager::{LabelWindow, LabelWindowClosed};
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
 use super::views::logout;
@@ -39,8 +42,11 @@ use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::photo_viewer::{PhotoViewer, ViewerClosed};
 use super::views::quick_switch::{Picked, QuickSwitch};
+use super::views::reminder_windows::{ReminderWindow, RemindersWindow};
+use super::views::schedule_window::ScheduleWindow;
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
+use super::views::thread_removal::{RemovalAsk, RemovalWindow, ThreadAsk};
 use super::views::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
 use super::{fonts, main_window, pictures, shortcut_sheet};
 use crate::account_bind;
@@ -128,8 +134,11 @@ pub struct Shell {
     /// Finds accounts by phone number. Keeps its last answer while closed.
     phone: Option<Entity<PhoneDialog>>,
     folder: Option<Entity<FolderDialog>>,
-    /// Shares a message, or shows who reacted to one or what it said before.
+    label_window: Option<Entity<LabelWindow>>,
+    folder_window: Option<Entity<FolderManager>>,
+    /// Shares a message, shows who reacted to one or what it said before, or asks about a conversation.
     about_message: Option<(Overlay, AnyView)>,
+    reminders: Option<Entity<RemindersWindow>>,
     /// A dialog for a file or folder is open.
     picking: bool,
     events: Rc<EventSource>,
@@ -211,7 +220,10 @@ impl Shell {
             account_menu: None,
             phone: None,
             folder: None,
+            label_window: None,
+            folder_window: None,
             about_message: None,
+            reminders: None,
             picking: false,
             events: events.clone(),
             importing: false,
@@ -298,8 +310,11 @@ impl Shell {
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(text.clone(), ToastKind::Warning, cx),
             WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
+            WorkspaceEvent::ManageLabels { create } => shell.manage_labels(*create, window, cx),
+            WorkspaceEvent::ManageFolders => shell.manage_folders(window, cx),
             WorkspaceEvent::AskFolder => shell.ask_folder(window, cx),
             WorkspaceEvent::AskMessage(ask) => shell.ask_message(ask.clone(), window, cx),
+            WorkspaceEvent::AskThread(ask) => shell.ask_thread(ask.clone(), window, cx),
             WorkspaceEvent::ShowPhoto(photos, at) => shell.show_photo(photos.clone(), *at, window, cx),
             WorkspaceEvent::ShowDocument(document, view) => {
                 shell.show_document(document.clone(), view.clone(), window, cx);
@@ -324,6 +339,7 @@ impl Shell {
         self.phone = None;
         self.folder = None;
         self.about_message = None;
+        self.reminders = None;
         self.photo_viewer = None;
         if let Some(list) = early {
             self.stored_list(list, window, cx);
@@ -947,11 +963,19 @@ impl Shell {
 
     /// A dialog waits for a PIN, a passcode or an answer.
     fn is_asking(&self) -> bool {
-        let questions = [Overlay::LogoutConfirm, Overlay::WipeConfirm];
+        let questions = [
+            Overlay::LogoutConfirm,
+            Overlay::WipeConfirm,
+            Overlay::DeleteThreadConfirm,
+            Overlay::LeaveGroupConfirm,
+            Overlay::GroupInvite,
+        ];
         self.hidden_pin.is_some()
             || self.lock_setup.is_some()
             || self.folder.is_some()
+            || self.label_window.is_some()
             || self.overlays.contains(Overlay::Forward)
+            || self.overlays.contains(Overlay::Schedule)
             || questions.into_iter().any(|question| self.overlays.contains(question))
     }
 
@@ -1086,11 +1110,44 @@ impl Shell {
         cx.notify();
     }
 
+    fn manage_labels(&mut self, create: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        workspace.update(cx, |view, cx| view.start_managing_labels(create, cx));
+        let view = cx.new(|cx| LabelWindow::new(workspace, window, cx));
+        cx.subscribe_in(&view, window, |shell, _, _: &LabelWindowClosed, window, cx| {
+            shell.close_overlay(Overlay::LabelManager, window, cx);
+        })
+        .detach();
+        self.label_window = Some(view);
+        self.overlays.open(Overlay::LabelManager);
+        cx.notify();
+    }
+
+    fn manage_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        if self.folder_window.is_some() {
+            return;
+        }
+        let view = cx.new(|cx| FolderManager::new(workspace, window, cx));
+        cx.subscribe_in(&view, window, |shell, _, _: &FolderManagerClosed, window, cx| {
+            shell.close_overlay(Overlay::FolderManager, window, cx);
+        })
+        .detach();
+        self.folder_window = Some(view);
+        self.overlays.open(Overlay::FolderManager);
+        cx.notify();
+    }
+
     /// Open what the user wants to know about a message, or do with it.
     fn ask_message(&mut self, ask: MessageAsk, window: &mut Window, cx: &mut Context<Self>) {
         let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
-        if let Some((open, _)) = &self.about_message {
-            self.close_overlay(*open, window, cx);
+        let open = self.about_message.as_ref().map(|(open, _)| *open);
+        match (&ask, open) {
+            // The window follows what is written in the box.
+            (MessageAsk::Schedule, Some(Overlay::Schedule)) => return,
+            // Closing the one before would end what is asked now.
+            (MessageAsk::Reminders, _) | (MessageAsk::Remind { .. }, Some(Overlay::ReminderPicker)) | (_, None) => {}
+            (_, Some(open)) => self.close_overlay(open, window, cx),
         }
         let (overlay, view) = match ask {
             MessageAsk::Share(message) => {
@@ -1129,13 +1186,92 @@ impl Shell {
                 cx.subscribe_in(&list, window, close).detach();
                 (Overlay::EditHistory, AnyView::from(list))
             }
+            MessageAsk::Schedule => {
+                let view = cx.new(|cx| ScheduleWindow::new(workspace, window, cx));
+                let close = |shell: &mut Self,
+                             _: &Entity<ScheduleWindow>,
+                             _: &WindowClosed,
+                             window: &mut Window,
+                             cx: &mut Context<Self>| {
+                    shell.close_overlay(Overlay::Schedule, window, cx);
+                };
+                cx.subscribe_in(&view, window, close).detach();
+                (Overlay::Schedule, AnyView::from(view))
+            }
+            MessageAsk::Remind { preview } => {
+                let view = cx.new(|cx| ReminderWindow::new(preview, workspace, window, cx));
+                let close = |shell: &mut Self,
+                             _: &Entity<ReminderWindow>,
+                             _: &WindowClosed,
+                             window: &mut Window,
+                             cx: &mut Context<Self>| {
+                    shell.close_overlay(Overlay::ReminderPicker, window, cx);
+                };
+                cx.subscribe_in(&view, window, close).detach();
+                (Overlay::ReminderPicker, AnyView::from(view))
+            }
+            MessageAsk::Reminders => return self.show_reminders(workspace, window, cx),
         };
         self.about_message = Some((overlay, view));
         self.overlays.open(overlay);
         cx.notify();
     }
 
-    /// The window about a message that is open.
+    /// The list of reminders, which may be over the window that asks for one.
+    fn show_reminders(&mut self, workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) {
+        let list = cx.new(|cx| RemindersWindow::new(workspace, window, cx));
+        cx.subscribe_in(&list, window, |shell, _, _: &WindowClosed, window, cx| {
+            shell.close_overlay(Overlay::ReminderList, window, cx);
+        })
+        .detach();
+        self.reminders = Some(list);
+        self.overlays.open(Overlay::ReminderList);
+        cx.notify();
+    }
+
+    /// The list of reminders while it is open.
+    pub fn reminders(&self) -> Option<&Entity<RemindersWindow>> {
+        self.reminders.as_ref()
+    }
+
+    /// Open what is asked about a conversation. Takes the place of a window about a message.
+    fn ask_thread(&mut self, ask: ThreadAsk, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        let again = |open: Overlay| open == Overlay::GroupInvite && matches!(ask, ThreadAsk::Invite);
+        if let Some((open, _)) = self.about_message.as_ref().filter(|(open, _)| !again(*open)) {
+            self.close_overlay(*open, window, cx);
+        }
+        let mut asks = |overlay, ask, cx: &mut Context<Self>| {
+            let question = cx.new(|cx| RemovalWindow::new(ask, workspace.clone(), window, cx));
+            self.show_window(overlay, question, window, cx);
+        };
+        match ask {
+            ThreadAsk::Delete(ask) => asks(Overlay::DeleteThreadConfirm, RemovalAsk::Delete(ask), cx),
+            ThreadAsk::Leave(ask) => asks(Overlay::LeaveGroupConfirm, RemovalAsk::Leave(ask), cx),
+            ThreadAsk::Invite => {
+                let dialog = cx.new(|cx| InviteDialog::new(workspace, window, cx));
+                self.show_window(Overlay::GroupInvite, dialog, window, cx);
+            }
+        }
+    }
+
+    fn show_window<T: gpui::Render + EventEmitter<WindowClosed>>(
+        &mut self,
+        overlay: Overlay,
+        view: Entity<T>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(&view, window, move |shell, _, _: &WindowClosed, window, cx| {
+            shell.close_overlay(overlay, window, cx);
+        })
+        .detach();
+        self.about_message = Some((overlay, AnyView::from(view)));
+        self.overlays.open(overlay);
+        cx.notify();
+    }
+
+    /// The window about a message or a conversation that is open.
     pub fn about_message<T: 'static>(&self) -> Option<Entity<T>> {
         self.about_message.as_ref()?.1.clone().downcast().ok()
     }
@@ -1181,7 +1317,9 @@ impl Shell {
         let switch = cx.new(|cx| QuickSwitch::new(workspace, window, cx));
         cx.subscribe_in(&switch, window, |shell, _, Picked(id), window, cx| {
             shell.close_overlay(Overlay::QuickSwitch, window, cx);
-            shell.on_workspace(cx, |workspace, cx| workspace.open_by_id(id, cx));
+            shell.on_workspace(cx, |workspace, cx| {
+                workspace.open_by_id(id, cx);
+            });
         })
         .detach();
         self.quick_switch = Some(switch);
@@ -1460,7 +1598,13 @@ impl Shell {
         self.settings_window.as_ref()
     }
 
+    /// Close the window about a message or a conversation, unless another took its place.
+    fn end_about(&mut self, overlay: Overlay) -> bool {
+        self.about_message.take_if(|(open, _)| *open == overlay).is_some()
+    }
+
     fn close_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        let mut before = None;
         let held_focus = match overlay {
             Overlay::QuickSwitch => self.quick_switch.take().is_some(),
             Overlay::HiddenPin => self.hidden_pin.take().is_some(),
@@ -1476,7 +1620,34 @@ impl Shell {
                 }
                 self.folder.take().is_some()
             }
-            Overlay::Forward | Overlay::Reactions | Overlay::EditHistory => self.about_message.take().is_some(),
+            Overlay::LabelManager => self.label_window.take().is_some_and(|view| {
+                before = view.update(cx, |view, cx| view.finish(cx));
+                true
+            }),
+            Overlay::FolderManager => self.folder_window.take().is_some_and(|view| {
+                before = view.read(cx).focused_before();
+                true
+            }),
+            Overlay::ReminderList => self.reminders.take().is_some(),
+            Overlay::Schedule => {
+                self.on_loaded(cx, |page, cx| page.close_schedule(cx));
+                self.end_about(overlay)
+            }
+            Overlay::ReminderPicker => {
+                self.on_loaded(cx, |page, _| page.end_reminder());
+                self.end_about(overlay)
+            }
+            Overlay::Forward
+            | Overlay::Reactions
+            | Overlay::EditHistory
+            | Overlay::DeleteThreadConfirm
+            | Overlay::LeaveGroupConfirm => self.end_about(overlay),
+            Overlay::GroupInvite => {
+                if let Some(workspace) = &self.workspace {
+                    workspace.update(cx, |view, _| view.end_invite());
+                }
+                self.end_about(overlay)
+            }
             Overlay::ImageViewer => self.photo_viewer.take().is_some_and(|viewer| {
                 viewer.update(cx, |viewer, cx| viewer.finish(cx));
                 true
@@ -1501,7 +1672,7 @@ impl Shell {
             let settings = self.settings_window.as_ref().map(|view| view.read(cx).focus_handle());
             let photo = self.photo_viewer.as_ref().map(|view| view.read(cx).focus_handle());
             let document = self.document_viewer.as_ref().map(|view| view.read(cx).focus_handle());
-            settings.or(photo).or(document).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+            before.or(settings).or(photo).or(document).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
         }
         self.overlays.close(overlay);
         cx.notify();
@@ -1598,9 +1769,17 @@ impl Shell {
             Overlay::ProfileMenu => self.account_menu.clone().map(IntoElement::into_any_element),
             Overlay::PhoneLookup => self.phone.clone().map(IntoElement::into_any_element),
             Overlay::CloudFolder => self.folder.clone().map(IntoElement::into_any_element),
-            Overlay::Forward | Overlay::Reactions | Overlay::EditHistory => {
-                self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element())
-            }
+            Overlay::Forward
+            | Overlay::Reactions
+            | Overlay::EditHistory
+            | Overlay::Schedule
+            | Overlay::ReminderPicker
+            | Overlay::DeleteThreadConfirm
+            | Overlay::LeaveGroupConfirm
+            | Overlay::GroupInvite => self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element()),
+            Overlay::ReminderList => self.reminders.clone().map(IntoElement::into_any_element),
+            Overlay::LabelManager => self.label_window.clone().map(IntoElement::into_any_element),
+            Overlay::FolderManager => self.folder_window.clone().map(IntoElement::into_any_element),
             Overlay::ImageViewer => self.photo_viewer.clone().map(IntoElement::into_any_element),
             Overlay::DocViewer => self.document_viewer.clone().map(IntoElement::into_any_element),
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),

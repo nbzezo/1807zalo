@@ -13,6 +13,7 @@ use zalo_rust::account_manager::{account_epoch, AccountStamp};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::hidden_pin::PinTask;
 use zalo_rust::app_core::model::inbox::ThreadFilter;
+use zalo_rust::app_core::model::labels::LabelRow;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stickers::StickerTab;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
@@ -31,6 +32,7 @@ use zalo_rust::gpui_ui::shortcuts::{
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::settings::{SettingsEvent, SettingsWindow};
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
+use zalo_rust::labels::LabelTarget;
 use zalo_rust::login::unix_now;
 use zalo_rust::message_model::DeliveryState;
 use zalo_rust::reactions::ReactionEvent;
@@ -423,7 +425,7 @@ fn an_unreadable_database_is_reported(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_only_egui_has_says_so(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
-    app.right_click(985.0, 660.0);
+    app.click(990.0, 66.0);
     assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
 }
 
@@ -942,7 +944,11 @@ fn photos_and_files_answer_a_click(cx: &mut TestAppContext) {
         }
         match answer {
             Ok((count, at)) => assert_eq!(app.viewed(), Some((count, at)), "case {case}"),
-            Err(text) => assert!(app.toasts().first().is_some_and(|told| told.starts_with(text)), "case {case}: {:?}", app.toasts()),
+            Err(text) => assert!(
+                app.toasts().first().is_some_and(|told| told.starts_with(text)),
+                "case {case}: {:?}",
+                app.toasts()
+            ),
         }
     }
 }
@@ -2218,4 +2224,246 @@ fn the_contacts_page_lists_and_filters_who_is_not_hidden(cx: &mut TestAppContext
     app.click(330.0, 118.0);
     app.click(700.0, 276.0);
     assert_eq!((app.page(), app.selected().as_str()), (Page::Messages, "An"));
+}
+
+/// The list of an account that no other test labels things of, in an app with a passcode. The
+/// store answers from its own thread.
+fn open_to_label<'a>(uin: &str, settings: AppSettings, cx: &'a mut TestAppContext) -> App<'a> {
+    let GuiEvent::StoredListLoaded(mut stored) = list(uin) else { unreachable!() };
+    stored.labels = None;
+    let lock =
+        AppLockConfig { idle_timeout_secs: 0, ..AppLockConfig::create_enabled(PasscodeMode::Pin4, "2580").unwrap() };
+    cx.executor().allow_parking();
+    let mut app = open_with_lock(Some(account(uin)), settings, lock, cx);
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app
+}
+
+/// Let the store do what it was asked for and the window take the answer.
+fn let_store_answer(app: &mut App) {
+    assert!(store_jobs::shared().flush(std::time::Duration::from_secs(5)));
+    take_events(app.cx);
+}
+
+fn label_names(app: &App) -> String {
+    app.read(|view, _| view.label_catalog().iter().map(|label| label.name.clone()).collect::<Vec<_>>().join(", "))
+}
+
+const LABEL_FILTER: (f32, f32) = (272.0, 154.0);
+const LABELS_CLOSE: (f32, f32) = (718.0, 198.0);
+
+#[gpui::test]
+fn labels_are_added_edited_moved_and_deleted_in_their_window(cx: &mut TestAppContext) {
+    let mut app = open_to_label("1000000000021", AppSettings::default(), cx);
+    app.click(LABEL_FILTER.0, LABEL_FILTER.1);
+    assert!((200..260).step_by(6).any(|y| {
+        app.click(280.0, y as f32);
+        app.top() == Some(Overlay::LabelManager)
+    }));
+    let_store_answer(&mut app);
+    assert_eq!(label_names(&app), "Khách hàng, Gia đình, Công việc, Bạn bè, Trả lời sau, Đồng nghiệp");
+
+    app.click(658.0, 272.0);
+    let_store_answer(&mut app);
+    assert!(label_names(&app).starts_with("Gia đình, Khách hàng, Công việc"), "one down");
+    let (from, to) = (point(px(294.0), px(380.0)), point(px(400.0), px(275.0)));
+    app.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    app.cx.simulate_mouse_move(from + point(px(6.0), px(-6.0)), MouseButton::Left, Modifiers::none());
+    app.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    app.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    let_store_answer(&mut app);
+    assert_eq!(label_names(&app), "Bạn bè, Gia đình, Khách hàng, Công việc, Trả lời sau, Đồng nghiệp");
+
+    app.click(688.0, 272.0);
+    assert!(app.read(|view, _| matches!(view.label_manager().row(), Some(LabelRow::Of(_)))));
+    app.type_text(" cũ");
+    app.keys("enter");
+    let_store_answer(&mut app);
+    assert!(label_names(&app).starts_with("Bạn bè cũ, Gia đình"));
+    assert_eq!(app.read(|view, _| view.label_manager().row()), None);
+
+    app.click(345.0, 497.0);
+    assert_eq!(app.read(|view, _| view.label_manager().row()), Some(LabelRow::New));
+    app.keys("enter");
+    assert_eq!(app.read(|view, _| view.label_manager().row()), Some(LabelRow::New), "it needs a name");
+    app.type_text("gia đình");
+    app.keys("enter");
+    let_store_answer(&mut app);
+    assert!(app.read(|view, _| view.label_manager().error.starts_with("Không thể lưu phân loại")));
+    assert!(app.toasts().last().is_some_and(|text| text.contains("đã tồn tại")));
+    app.type_text(" 2");
+    app.keys("enter");
+    let_store_answer(&mut app);
+    assert!(label_names(&app).ends_with("Đồng nghiệp, gia đình 2"));
+    assert_eq!(app.read(|view, _| view.label_manager().error.clone()), "");
+
+    let asks = |app: &App| app.read(|view, _| view.label_manager().deleting().is_some());
+    app.click(718.0, 254.0);
+    assert!(asks(&app));
+    app.keys("escape");
+    assert_eq!((asks(&app), app.top()), (false, Some(Overlay::LabelManager)), "only the question closes");
+    app.click(718.0, 254.0);
+    app.keys("tab");
+    let confirmed = (330..440).step_by(6).any(|y| {
+        app.click(600.0, y as f32);
+        let_store_answer(&mut app);
+        !label_names(&app).contains("cũ")
+    });
+    assert!(confirmed && !asks(&app));
+    app.keys("escape");
+    assert_eq!(app.top(), None);
+    app.click(LABEL_FILTER.0, LABEL_FILTER.1);
+    app.click(280.0, 379.0);
+    assert_eq!(app.top(), Some(Overlay::LabelManager));
+    app.click(LABELS_CLOSE.0, LABELS_CLOSE.1);
+    assert_eq!(app.top(), None);
+    app.click(LABEL_FILTER.0, LABEL_FILTER.1);
+    app.click(280.0, 379.0);
+    app.click(718.0, 272.0);
+    assert!(asks(&app));
+    app.keys(LOCK_KEYS);
+    assert_eq!((app.top(), asks(&app)), (None, false));
+}
+
+#[gpui::test]
+fn a_conversation_is_labeled_from_its_menu(cx: &mut TestAppContext) {
+    let mut app = open_to_label("1000000000022", AppSettings::default(), cx);
+    app.click(LABEL_FILTER.0, LABEL_FILTER.1);
+    app.click(280.0, 219.0);
+    let_store_answer(&mut app);
+    app.keys("escape");
+    assert_eq!(app.top(), None);
+    let own = |app: &App| app.read(|view, _| view.label_ids(LabelTarget::Thread, "101").len());
+    let pick = |app: &mut App, step: usize| {
+        app.right_click(400.0, 206.0);
+        app.cx.simulate_mouse_move(point(px(450.0), px(263.0)), None, Modifiers::none());
+        app.cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        app.cx.run_until_parked();
+        app.click(700.0, 212.0 + step as f32 * 6.0);
+        let_store_answer(app);
+    };
+    let row = (0..60).find(|step| {
+        pick(&mut app, *step);
+        let labeled = own(&app) == 1;
+        app.keys("escape");
+        labeled
+    });
+    let row = row.expect("a label in the menu");
+    let mut opened = Vec::new();
+    for step in row..70 {
+        pick(&mut app, step);
+        if app.top() == Some(Overlay::LabelManager) {
+            opened.push(app.read(|view, _| view.label_manager().row()));
+            app.keys("escape");
+            app.read(|view, _| assert_eq!(view.label_catalog().len(), 6));
+        }
+        if app.read(|view, _| view.label_manager().row()).is_some() && opened.len() > 3 {
+            break;
+        }
+        app.keys("escape");
+    }
+    assert_eq!(opened.first(), Some(&Some(LabelRow::New)), "a new one is typed at once");
+    assert_eq!(own(&app), 0, "and the item before them takes all labels off");
+}
+
+#[gpui::test]
+fn folders_are_managed_in_their_window(cx: &mut TestAppContext) {
+    let folders = settings(serde_json::json!({
+        "chat_folders": [{ "name": "Công việc" }, { "name": "Bạn bè" }], "active_chat_folder": "Công việc",
+    }));
+    let mut app = open_to_label("1000000000023", folders, cx);
+    let opens = |app: &mut App| {
+        (440..476).rev().step_by(6).any(|x| {
+            app.click(x as f32, 137.0);
+            app.top() == Some(Overlay::FolderManager)
+        })
+    };
+    assert!(opens(&mut app));
+    app.keys("escape");
+    assert_eq!(app.top(), None);
+    assert!(opens(&mut app));
+    let kept = |app: &App| {
+        app.read(|view, cx| {
+            let settings = view.settings().read(cx);
+            let names: Vec<_> = settings.chat_folders.iter().map(|folder| folder.name.clone()).collect();
+            (names.join(", "), settings.active_chat_folder.clone(), settings.chat_folders[0].only_direct)
+        })
+    };
+    app.click(130.0, 100.0);
+    app.type_text("Bạn bè");
+    app.click(287.0, 100.0);
+    assert_eq!(kept(&app).0, "Công việc, Bạn bè", "the name is taken");
+    app.type_text(" cũ");
+    app.click(287.0, 100.0);
+    assert_eq!(kept(&app).0, "Công việc, Bạn bè, Bạn bè cũ");
+
+    app.click(70.0, 185.0);
+    assert!(kept(&app).2);
+    app.click(396.0, 156.0);
+    assert_eq!(kept(&app).0, "Công việc, Bạn bè, Bạn bè cũ", "the labels are not read yet");
+    assert!(app.toasts().last().is_some_and(|text| text.contains("chưa xóa được thư mục")));
+
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.start_managing_labels(false, cx)));
+    let_store_answer(&mut app);
+    app.click(100.0, 236.0);
+    let_store_answer(&mut app);
+    assert_eq!(app.read(|view, _| view.label_ids(LabelTarget::Folder, "Công việc").len()), 1);
+    app.click(396.0, 156.0);
+    let_store_answer(&mut app);
+    assert_eq!(kept(&app), ("Bạn bè, Bạn bè cũ".into(), String::new(), false));
+    assert_eq!(app.read(|view, _| view.label_ids(LabelTarget::Folder, "Công việc").len()), 0);
+
+    assert_eq!(app.top(), Some(Overlay::FolderManager));
+    app.keys(LOCK_KEYS);
+    assert_eq!(app.top(), None);
+}
+
+#[gpui::test]
+fn signing_out_closes_the_window_of_labels(cx: &mut TestAppContext) {
+    let mut app = open_to_label("1000000000024", AppSettings::default(), cx);
+    app.click(LABEL_FILTER.0, LABEL_FILTER.1);
+    app.click(280.0, 219.0);
+    let_store_answer(&mut app);
+    assert_eq!(app.top(), Some(Overlay::LabelManager));
+    app.send(GuiEvent::SessionExpired {
+        origin: AccountStamp { uin: "1000000000024".into(), epoch: account_epoch() },
+        reason: "Phiên đã hết hạn".into(),
+    });
+    assert_eq!(app.top(), None);
+}
+
+/// Ask for "An" to be deleted.
+fn ask_to_delete(app: &mut App) {
+    app.right_click(330.0, 206.0);
+    app.keys("up up enter");
+    assert_eq!(app.top(), Some(Overlay::DeleteThreadConfirm));
+}
+
+#[gpui::test]
+fn a_delete_that_no_worker_takes_changes_nothing(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let before = app.listed();
+    ask_to_delete(&mut app);
+    app.keys("tab enter");
+    assert_eq!((app.top(), app.toasts().len()), (None, 0), "\"Huỷ\" comes first");
+    ask_to_delete(&mut app);
+    app.keys("tab tab enter");
+    assert_eq!(app.top(), None);
+    assert_eq!((app.listed(), app.selected()), (before, "An".to_owned()));
+    assert_eq!(app.toasts(), [zalo_rust::thread_delete::local_fail_text("chưa sẵn sàng lưu dữ liệu")]);
+}
+
+#[gpui::test]
+fn locking_the_app_closes_the_question(cx: &mut TestAppContext) {
+    let lock =
+        AppLockConfig { idle_timeout_secs: 0, ..AppLockConfig::create_enabled(PasscodeMode::Pin4, "2580").unwrap() };
+    let mut app = open_with_lock(Some(account(UIN)), AppSettings::default(), lock, cx);
+    app.send(list(UIN));
+    ask_to_delete(&mut app);
+    app.keys(LOCK_KEYS);
+    assert_eq!(app.top(), None);
+    app.cx.simulate_input("2580");
+    app.cx.run_until_parked();
+    assert_eq!((app.top(), app.listed().len()), (None, 3), "and it does not come back");
 }

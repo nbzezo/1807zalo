@@ -1,4 +1,6 @@
 use super::corner_popup::{self, CardAction};
+use crate::app_core::model::planned;
+use crate::ui_core::schedule;
 use super::*;
 use crate::app_core::model::contacts::{self, Contacts};
 use crate::app_core::model::feed::{self, Feed, FeedTab, Reader};
@@ -681,7 +683,8 @@ pub fn compute_call_incoming_columns(n_btns: usize, center_x: f32, max_w: f32) -
         .collect()
 }
 
-/// Return bottom panel height tailored for error, incoming ringing, and active call controls.
+/// Least height of the bottom panel for error, incoming ringing, and active call controls. The
+/// panel grows with rows that come and go, such as the recording note.
 pub fn call_bottom_panel_height(has_err: bool, is_incoming_ringing: bool) -> f32 {
     if has_err {
         156.0
@@ -6778,7 +6781,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("{} Hẹn giờ gửi tin nhắn & Nhắc hẹn", lucide::CALENDAR_CLOCK))
+                                RichText::new(format!("{} {}", lucide::CALENDAR_CLOCK, schedule::TITLE))
                                     .role(TextRole::Title)
                                     .color(pal.text_primary)
                                     .strong(),
@@ -6830,9 +6833,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 ui.set_width(inner_w - 24.0);
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(
-                                            "⚠ Lưu ý: Hiện tại ứng dụng không sử dụng máy chủ trung gian, nên chức năng hẹn giờ gửi tin nhắn chỉ khả dụng khi đang chạy 1807zalo.",
-                                        )
+                                        RichText::new(schedule::ONLY_WHILE_RUNNING)
                                         .role(TextRole::Label)
                                         .color(warn_fg)
                                         .strong(),
@@ -6853,11 +6854,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     ui.set_width(inner_w - 24.0);
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new(if is_grp {
-                                                format!("{} Nhóm đích:", lucide::USERS)
-                                            } else {
-                                                format!("{} Người nhận:", lucide::USER)
-                                            })
+                                            RichText::new(format!(
+                                                "{} {}",
+                                                if is_grp { lucide::USERS } else { lucide::USER },
+                                                schedule::target_label(is_grp)
+                                            ))
                                             .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                         );
@@ -6873,7 +6874,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         }
 
                         ui.label(
-                            RichText::new("Nội dung tin nhắn sẽ gửi:")
+                            RichText::new(schedule::TEXT_LABEL)
                                 .role(TextRole::Label)
                                 .color(pal.text_secondary)
                                 .strong(),
@@ -6891,15 +6892,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         .desired_rows(3)
                                         .frame(PLAIN_TEXT_FRAME)
                                         .desired_width(inner_w - 20.0)
-                                        .hint_text(
-                                            "Nhập nội dung tin nhắn hẹn giờ hoặc lời nhắc...",
-                                        ),
+                                        .hint_text(schedule::TEXT_HINT),
                                 );
                             });
 
                         ui.add_space(12.0);
                         ui.label(
-                            RichText::new("Chọn mốc thời gian nhanh:")
+                            RichText::new(schedule::QUICK_LABEL)
                                 .role(TextRole::Label)
                                 .color(pal.text_secondary)
                                 .strong(),
@@ -6908,20 +6907,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             let btn_w = (inner_w - 18.0) / 4.0;
-                            for (preset, short_lbl) in [
-                                (crate::scheduler::SchedulePreset::In15Minutes, "⚡ +15 phút"),
-                                (crate::scheduler::SchedulePreset::In1Hour, "⏱ +1 giờ"),
-                                (
-                                    crate::scheduler::SchedulePreset::Today18h,
-                                    "🌆 Tối nay 18:00",
-                                ),
-                                (
-                                    crate::scheduler::SchedulePreset::Tomorrow08h,
-                                    "🌅 Mai 08:00",
-                                ),
-                            ] {
+                            for quick in schedule::quick_times(now_ts) {
                                 let btn = egui::Button::new(
-                                    RichText::new(short_lbl)
+                                    RichText::new(quick.label)
                                         .role(TextRole::Label)
                                         .color(pal.text_primary)
                                         .strong(),
@@ -6933,17 +6921,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 if ui
                                     .add(btn)
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text_named(preset.label())
+                                    .on_hover_text_named(quick.hint)
                                     .clicked()
                                 {
-                                    schedule_at = Some(preset.resolve_unix_ts(now_ts));
+                                    schedule_at = Some(quick.at);
                                 }
                             }
                         });
 
                         ui.add_space(12.0);
                         ui.label(
-                            RichText::new("Hoặc nhập giờ tùy chỉnh:")
+                            RichText::new(schedule::CUSTOM_LABEL)
                                 .role(TextRole::Label)
                                 .color(pal.text_secondary)
                                 .strong(),
@@ -6955,16 +6943,16 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             let te_resp = ui.add_sized(
                                 [custom_w, 34.0],
                                 egui::TextEdit::singleline(&mut self.schedule_custom_input)
-                                    .hint_text("VD: +30m, 18:30, 25/12/2026 09:00")
+                                    .hint_text(schedule::CUSTOM_HINT)
                                     .margin(Margin::symmetric(10, 7)),
                             );
                             let enter_custom = te_resp.lost_focus()
                                 && ui.input(|i| i.key_pressed(Key::Enter));
                             let sub_btn = egui::Button::new(
-                                RichText::new(if self.acct.dialogs.schedule_editing_id.is_some() {
-                                    "Cập nhật lịch".to_owned()
+                                RichText::new(if self.acct.composer.scheduled_id().is_some() {
+                                    schedule::save_text(true).to_owned()
                                 } else {
-                                    format!("{} Đặt lịch", lucide::CALENDAR_CLOCK)
+                                    format!("{} {}", lucide::CALENDAR_CLOCK, schedule::save_text(false))
                                 })
                                 .role(TextRole::Label)
                                 .color(Color32::WHITE)
@@ -6989,14 +6977,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             }
                         });
 
-                        if !self.acct.saved.scheduled_items.is_empty() {
+                        if !self.acct.saved.planned.scheduled_items.is_empty() {
                             ui.add_space(12.0);
                             ui.separator();
                             ui.add_space(6.0);
                             ui.label(
-                                RichText::new(format!(
-                                    "Danh sách tin nhắn đang chờ gửi ({})",
-                                    self.acct.saved.scheduled_items.len()
+                                RichText::new(schedule::waiting_title(
+                                    self.acct.saved.planned.scheduled_items.len(),
                                 ))
                                 .role(TextRole::Label)
                                 .color(pal.text_primary)
@@ -7006,7 +6993,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             egui::ScrollArea::vertical()
                                 .max_height(150.0)
                                 .show(ui, |ui| {
-                                    for item in &self.acct.saved.scheduled_items {
+                                    for item in &self.acct.saved.planned.scheduled_items {
+                                        let (heading, text) = schedule::waiting_lines(item);
                                         egui::Frame::new()
                                             .fill(pal.bg_input)
                                             .stroke(Stroke::new(1.0_f32, pal.border))
@@ -7018,24 +7006,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                                 ui.horizontal(|ui| {
                                                     ui.vertical(|ui| {
                                                         ui.label(
-                                                            RichText::new(format!(
-                                                                "{} · 🕒 {}",
-                                                                truncate_chars(
-                                                                    &item.thread_name,
-                                                                    24
-                                                                ),
-                                                                crate::scheduler::format_schedule_time(
-                                                                    item.deliver_at
-                                                                )
-                                                            ))
+                                                            RichText::new(heading)
                                                             .role(TextRole::Label)
                                                             .color(pal.primary_hover)
                                                             .strong(),
                                                         );
                                                         ui.label(
-                                                            RichText::new(truncate_chars(
-                                                                &item.text, 42,
-                                                            ))
+                                                            RichText::new(text)
                                                             .role(TextRole::Label)
                                                             .color(pal.text_primary),
                                                         );
@@ -7073,14 +7050,16 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         if let Some(target_ts) = schedule_at.filter(|_| !self.dialog_write_busy()) {
             let text = self.acct.composer.input_message.trim().to_string();
             if text.is_empty() {
-                self.show_toast("Vui lòng nhập nội dung tin nhắn trước khi hẹn giờ");
+                self.show_toast(planned::NO_TEXT);
             } else if let Some((tid, tname, is_group)) = cur_thread {
                 let mentions = self.acct.composer.mentions(&self.user_uin, &tid);
-                if let Some(edit_id) = self.acct.dialogs.schedule_editing_id {
-                    let kind = crate::store_writes::StoreWriteKind::ScheduleUpdate { id: edit_id, text, mentions, deliver_at: target_ts };
-                    if self.queue_dialog_write(kind) {
-                        self.acct.dialogs.schedule_editing_id = None;
-                    }
+                if let Some(id) = self.acct.composer.scheduled_id() {
+                    self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleUpdate {
+                        id,
+                        text,
+                        mentions,
+                        deliver_at: target_ts,
+                    });
                 } else {
                     self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleAdd {
                         thread_id: tid,
@@ -7098,21 +7077,19 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleCancel { id });
         }
         if let Some(item) = action_edit {
-            self.acct.composer.confirmed_mentions.restore(
-                &item.text,
-                crate::outgoing_mentions::draft_tags(&item.text, &item.mentions),
-            );
-            self.acct.composer.input_message = item.text;
-            self.acct.dialogs.schedule_editing_id = Some(item.id);
+            self.acct.composer.edit_scheduled(&item);
             self.schedule_custom_input = crate::scheduler::format_schedule_time(item.deliver_at);
         }
         let action_send_now = if action_send_now.is_some() && self.send_gate_closed() { None } else { action_send_now };
         let action_send_now = if action_send_now.is_some() && self.dialog_write_busy() { None } else { action_send_now };
         if let Some(shown) = action_send_now {
+            let Some(tx) = WORKER_TX.get().filter(|tx| !tx.is_closed()) else {
+                return self.show_error_toast(planned::CANNOT_SEND, None);
+            };
             let item = match crate::scheduler::take_scheduled_for_send(&sched_db, shown.id) {
                 Ok(Some(item)) => item,
                 Ok(None) => {
-                    self.show_toast("Không tìm thấy tin nhắn có thể gửi");
+                    self.show_toast(planned::NOTHING_TO_SEND);
                     return;
                 }
                 Err(error) => {
@@ -7121,21 +7098,18 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 }
             };
             self.refresh_scheduled_items();
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SendMessage {
-                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                    client_id: None,
-                    to_id: item.thread_id,
-                    text: item.text,
-                    is_group: item.is_group,
-                    mentions: item.mentions,
-                });
-            }
-            self.show_toast("Đang gửi ngay tin nhắn hẹn giờ…");
+            let _ = tx.send(WorkerCmd::SendMessage {
+                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                client_id: None,
+                to_id: item.thread_id,
+                text: item.text,
+                is_group: item.is_group,
+                mentions: item.mentions,
+            });
+            self.show_toast(planned::SENDING_NOW);
         }
         if !open {
-            self.acct.dialogs.schedule_modal_open = false;
-            self.acct.dialogs.schedule_editing_id = None;
+            self.close_schedule();
         }
     }
     /// Lịch sử sửa tin (WaveA3): các bản text cũ theo thời gian + bản hiện tại.
@@ -7201,16 +7175,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         }
     }
 
-    /// Quản lý Chat Folders (WaveA3): thêm/xóa/đổi tên + rule lọc.
+    /// Folder manager: add and delete folders, choose what each one shows.
     pub(super) fn render_folder_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        use crate::app_core::model::folders;
         if !self.folder_modal_open {
             return;
         }
         let mut open = true;
         let mut changed = false;
-        let mut delete_idx: Option<usize> = None;
+        let mut delete: Option<String> = None;
         let screen = ctx.content_rect();
-        egui::Window::new("Quản lý thư mục chat")
+        egui::Window::new(folders::TITLE)
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -7220,7 +7195,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             ])
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("Nhóm hội thoại thành tab lọc kiểu Telegram.")
+                    egui::RichText::new(folders::ABOUT)
                         .role(TextRole::Label)
                         .color(pal.text_secondary),
                 );
@@ -7235,21 +7210,15 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut name)
                             .desired_width(220.0)
-                            .hint_text("Tên thư mục mới…"),
+                            .hint_text(folders::NEW_NAME),
                     );
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(Id::unique("folder_new_name"), name.clone())
                     });
-                    let name_trim = name.trim().to_string();
-                    let dup = self.settings.chat_folders.iter().any(|f| f.name == name_trim);
-                    if ui
-                        .add_enabled(!name_trim.is_empty() && !dup, egui::Button::new("＋ Thêm"))
-                        .clicked()
+                    let usable = folders::new_name(&self.settings.chat_folders, &name).is_some();
+                    if ui.add_enabled(usable, egui::Button::new(folders::ADD)).clicked()
+                        && folders::add(&mut self.settings, &name)
                     {
-                        self.settings.chat_folders.push(ChatFolder {
-                            name: name_trim,
-                            ..Default::default()
-                        });
                         ui.ctx().data_mut(|d| {
                             d.insert_temp(Id::unique("folder_new_name"), String::new())
                         });
@@ -7263,7 +7232,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.add_space(20.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            egui::RichText::new("Chưa có thư mục nào.")
+                            egui::RichText::new(folders::NONE_YET)
                                 .role(TextRole::Label)
                                 .color(pal.text_muted),
                         );
@@ -7271,8 +7240,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     return;
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    let folders = self.settings.chat_folders.clone();
-                    for (i, f) in folders.iter().enumerate() {
+                    for f in &self.settings.chat_folders.clone() {
                         egui::Frame::new()
                             .fill(pal.bg_input)
                             .stroke(egui::Stroke::new(1.0_f32, pal.border))
@@ -7291,28 +7259,23 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui.small_button(format!("{} Xóa", lucide::TRASH_2)).widen_hit(ui).clicked() {
-                                                delete_idx = Some(i);
+                                            if ui.small_button(format!("{} {}", lucide::TRASH_2, folders::DELETE)).widen_hit(ui).clicked() {
+                                                delete = Some(f.name.clone());
                                             }
                                         },
                                     );
                                 });
                                 ui.add_space(2.0);
                                 // Rule editors.
-                                let mut fo = f.clone();
-                                let mut fo_changed = false;
                                 ui.horizontal(|ui| {
-                                    if ui.checkbox(&mut fo.only_direct, "Chỉ 1-1").changed() {
-                                        fo_changed = true;
-                                    }
-                                    if ui.checkbox(&mut fo.only_groups, "Chỉ nhóm").changed() {
-                                        fo_changed = true;
-                                    }
-                                    if ui.checkbox(&mut fo.only_unread, "Chỉ chưa đọc").changed() {
-                                        fo_changed = true;
+                                    for rule in folders::FolderRule::ALL {
+                                        let mut on = rule.of(f);
+                                        if outlined_checkbox(ui, &mut on, rule.label()).changed() {
+                                            changed |= folders::set_rule(&mut self.settings, &f.name, rule, on);
+                                        }
                                     }
                                 });
-                                ui.label("Nhãn (khớp ít nhất một nhãn):");
+                                ui.label(folders::LABELS);
                                 for label in self.acct.profile.shared_labels.catalog.clone() {
                                     let mut selected = self.acct.profile.shared_labels.folders.get(&f.name)
                                         .is_some_and(|ids| ids.contains(&label.id));
@@ -7322,38 +7285,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     }
                                 }
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} thread gán tay · rule rỗng = hiện tất cả",
-                                        fo.thread_ids.len()
-                                    ))
+                                    egui::RichText::new(folders::by_hand(f))
                                     .role(TextRole::Caption)
                                     .color(pal.text_muted),
                                 );
-                                if fo_changed {
-                                    if let Some(dst) =
-                                        self.settings.chat_folders.get_mut(i)
-                                    {
-                                        *dst = fo;
-                                        changed = true;
-                                    }
-                                }
                             });
                     }
                 });
             });
-        if delete_idx.is_some() {
-            if let Some(i) = delete_idx {
-                if i < self.settings.chat_folders.len() {
-                    let name = self.settings.chat_folders[i].name.clone();
-                    if !self.change_labels(|labels| labels.clear_links(crate::labels::LabelTarget::Folder, &name)) {
-                        return;
-                    }
-                    let gone = self.settings.chat_folders.remove(i);
-                    if self.settings.active_chat_folder == gone.name {
-                        self.settings.active_chat_folder.clear();
-                    }
-                    changed = true;
-                }
+        if let Some(name) = delete {
+            let unlabel = folders::unlabel(&name);
+            if self.change_labels(|labels| unlabel.run(labels)) {
+                changed |= folders::remove(&mut self.settings, &name);
+            } else if !self.acct.profile.shared_labels.ready {
+                self.show_error_toast(folders::NOT_DELETED, None);
             }
         }
         if changed {
@@ -8028,9 +7973,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 && !self.settings.quick_reply_items.is_empty();
             let mut quick_reply_toggled = false;
 
-            egui::Panel::bottom("call_vp_bottom_panel")
+            let bottom_panel = egui::Panel::bottom("call_vp_bottom_panel")
                 .resizable(false)
-                .exact_size(bottom_panel_h)
+                .default_size(bottom_panel_h)
+                .min_size(bottom_panel_h)
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
@@ -8827,7 +8773,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     .order(egui::Order::Foreground)
                     .anchor(
                         egui::Align2::CENTER_BOTTOM,
-                        Vec2::new(0.0, -(bottom_panel_h + 10.0)),
+                        Vec2::new(0.0, -(bottom_panel.response.rect.height() + 10.0)),
                     )
                     .show(vp_ctx, |ui| {
                         egui::Frame::new()
@@ -9284,7 +9230,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                             egui::Align2::CENTER_CENTER,
                                             p_name,
                                             role_font(TextRole::Title),
-                                            pal.text_primary,
+                                            Color32::WHITE,
                                         );
                                         let sub_status = if is_self_tile {
                                             "Trong cuộc gọi"
@@ -9296,11 +9242,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                             egui::Align2::CENTER_CENTER,
                                             sub_status,
                                             role_font(TextRole::Caption),
-                                            if is_self_tile {
-                                                pal.accent_online
+                                            rgb(if is_self_tile {
+                                                crate::ui_core::tokens::DARK.accent_online
                                             } else {
-                                                pal.text_muted
-                                            },
+                                                fixed::MEDIA_META_TEXT
+                                            }),
                                         );
                                         false
                                     };

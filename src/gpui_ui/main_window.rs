@@ -34,6 +34,9 @@ struct Desktop {
     /// The window is in the tray, and what was announced since.
     #[cfg(windows)]
     parked: Option<ParkedAlerts>,
+    /// The window is hidden until another launch or the tray shows it.
+    #[cfg(not(windows))]
+    hidden: bool,
     #[cfg(target_os = "linux")]
     tray: Option<tray::TrayHandle>,
 }
@@ -77,6 +80,8 @@ pub(super) fn init(wake: Wake, cx: &mut App) {
         news: None,
         #[cfg(windows)]
         parked: None,
+        #[cfg(not(windows))]
+        hidden: false,
         #[cfg(target_os = "linux")]
         tray,
     });
@@ -113,6 +118,19 @@ pub(super) fn put_parked(parked: Option<ParkedAlerts>, cx: &mut App) {
         return;
     }
     let _ = (parked, cx);
+}
+
+/// Whether the window is minimized or hidden, so that nobody sees what it draws.
+#[cfg(windows)]
+pub(super) fn is_out_of_sight(window: &Window, cx: &App) -> bool {
+    let parked = cx.try_global::<Desktop>().is_some_and(|desktop| desktop.parked.is_some());
+    parked || native_id(window).is_some_and(super::win32::is_minimized)
+}
+
+/// Whether the window is hidden, so that nobody sees what it draws.
+#[cfg(not(windows))]
+pub(super) fn is_out_of_sight(_: &Window, cx: &App) -> bool {
+    cx.try_global::<Desktop>().is_some_and(|desktop| desktop.hidden)
 }
 
 /// Play the sound and tell the desktop, unless there is none.
@@ -201,6 +219,7 @@ fn close_requested(close_to_tray: bool, window: &mut Window, cx: &mut App) -> bo
 #[cfg(not(windows))]
 fn close_requested(close_to_tray: bool, window: &mut Window, cx: &mut App) -> bool {
     if !is_quitting(cx) && hides_to_tray(close_to_tray, cx) && set_visible(native_id(window), false) {
+        cx.global_mut::<Desktop>().hidden = true;
         return false;
     }
     cx.global_mut::<Desktop>().quitting = true;
@@ -244,6 +263,7 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, _: WeakEn
         }
         if single_instance::take_show_request() {
             set_visible(id, true);
+            cx.update(|cx| cx.global_mut::<Desktop>().hidden = false);
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
     }

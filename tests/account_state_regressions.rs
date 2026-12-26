@@ -159,7 +159,7 @@ fn p2_persist_ledger_is_reset_first_for_every_kind_and_stays_outside_the_groups(
     for (_, _, group) in GROUPS {
         assert!(!struct_fields(&state, group).contains("persist_ledger"), "{group} must not own the ledger");
     }
-    assert!(gui.contains("self.persist_ledger.forget_thread(thread_id);"), "deleting local history forgets the thread");
-    let ws = read_src("src/gui/workspace.rs");
-    assert!(ws.contains("self.persist_ledger.forget_thread(&del_tid);"), "deleting a conversation forgets the thread");
+    let removal = read_src("src/gui/removal.rs");
+    assert!(removal.contains("self.persist_ledger.forget_thread(&job.thread_id);"), "deleting local history forgets the thread");
+    assert!(removal.contains("self.persist_ledger.forget_thread(&asked.thread_id);"), "deleting a conversation forgets the thread");
 }

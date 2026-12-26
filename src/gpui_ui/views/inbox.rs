@@ -404,7 +404,7 @@ impl Workspace {
         let manage = Press::new("folders-manage", hint)
             .tooltip(Some(hint.into()))
             .radius(8.0)
-            .on_click(Some(Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Missing))))
+            .on_click(Some(Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::ManageFolders))))
             .render(window, cx)
             .px(pt(9.0))
             .h(pt(line_height(TextRole::Body) + 2.0))
@@ -482,7 +482,7 @@ impl Workspace {
         };
         label_filter("label-filter", self.picked_labels.len(), shown, move |pick, _, cx| {
             picks.update(cx, |view, cx| match pick {
-                LabelPick::Manage => cx.emit(WorkspaceEvent::Missing),
+                LabelPick::Manage => cx.emit(WorkspaceEvent::ManageLabels { create: false }),
                 LabelPick::Clear | LabelPick::Flip(_) => {
                     pick.apply(&mut view.picked_labels);
                     view.refresh(cx);

@@ -200,7 +200,7 @@ fn schedule_and_reminder_buttons_wait_for_the_previous_write() {
         .unwrap_or_default();
     let schedule = &schedule[..schedule.find("if !open {").unwrap_or(0)];
     assert!(schedule.contains("schedule_at.filter(|_| !self.dialog_write_busy())"));
-    assert!(!schedule.contains("schedule_editing_id.take()"), "the edit id stays until the update is queued");
+    assert!(!schedule.contains("scheduled_edit"), "only the answer of the store ends the edit");
     assert!(!schedule.contains("self.request_store_write("), "schedule buttons count their writes");
     assert!(schedule.contains("self.dialog_write_busy()"), "Gửi ngay waits too");
     assert!(schedule.contains("crate::scheduler::take_scheduled_for_send(&sched_db"));

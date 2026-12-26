@@ -21,6 +21,7 @@ use crate::app_core::model::arrivals::{
 };
 use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::feed::is_on;
+use crate::app_core::model::group_invite::GroupInvite;
 use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
@@ -64,11 +65,14 @@ use super::contacts::ContactsPage;
 use super::feed::FeedPage;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Changed, Seat};
+use super::label_manager::LabelWork;
 use super::map_pane::PlaceMap;
 use super::message_ops::{MessageAsk, MessageOps};
+use super::planned::PlannedWork;
 use super::selected_text::SelectsText;
 use super::stickers::StickerBox;
 use super::sync_work::SyncWork;
+use super::thread_removal::{Removals, ThreadAsk};
 
 /// Which conversations are in "Khác", handed from one main screen to the next.
 pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState);
@@ -106,10 +110,16 @@ pub enum WorkspaceEvent {
     AskPin(String),
     /// The same before it is no longer hidden.
     AskPinToShow(String),
+    /// Manage the labels, starting with a new one if `create`.
+    ManageLabels { create: bool },
+    /// Manage the folders of the list.
+    ManageFolders,
     /// A folder of "Kho" needs a name, or its deletion a confirmation.
     AskFolder,
     /// A dialog about a message is wanted.
     AskMessage(MessageAsk),
+    /// A dialog about a conversation is wanted.
+    AskThread(ThreadAsk),
     /// Photos to look at, and the place of the one to start with.
     ShowPhoto(Rc<[GalleryPhoto]>, usize),
     /// A document to look at, and how it was looked at last.
@@ -167,6 +177,7 @@ pub struct Workspace {
     pub(super) account: Account,
     pub(super) data: ThreadDataState,
     pub(super) labels: Option<LabelSet>,
+    pub(super) label_work: LabelWork,
     /// Labels the list is narrowed to.
     pub(super) picked_labels: Vec<i64>,
     /// The message box, and the drafts of the other conversations.
@@ -186,6 +197,10 @@ pub struct Workspace {
     pub(super) delete_marks: DeleteMarks,
     /// What of the conversations was already written.
     pub(super) ledger: PersistLedger,
+    /// Conversations whose data is being deleted.
+    pub(super) removals: Removals,
+    /// The open "Thêm thành viên" dialog.
+    pub(super) invite: Option<GroupInvite>,
     /// Account turn that is shown. A login under way starts the next one before this screen closes.
     turn: u64,
     /// The stored list is shown.
@@ -244,6 +259,7 @@ pub struct Workspace {
     pub(super) translations: Translations,
     pub(super) previews: DocumentPreviews<Arc<RenderImage>>,
     pub(super) ops: MessageOps,
+    pub(super) planned: PlannedWork,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
     _subscriptions: [Subscription; 6],
@@ -292,6 +308,7 @@ impl Workspace {
             account,
             data: ThreadDataState::default(),
             labels: None,
+            label_work: LabelWork::default(),
             picked_labels: Vec::new(),
             compose: ComposeBox::new(window, cx),
             stickers: StickerBox::new(window, cx),
@@ -303,6 +320,8 @@ impl Workspace {
             switching: false,
             delete_marks: DeleteMarks::default(),
             ledger: PersistLedger::default(),
+            removals: Removals::default(),
+            invite: None,
             turn: account_epoch(),
             loaded: false,
             stored_only,
@@ -339,6 +358,7 @@ impl Workspace {
             translations: Translations::default(),
             previews: DocumentPreviews::default(),
             ops: MessageOps::default(),
+            planned: PlannedWork::default(),
             message_menu,
             _subscriptions: [typed, entered, searched, changed, menu, saved],
         }
@@ -371,6 +391,7 @@ impl Workspace {
         self.show_unread(window);
         self.refresh(cx);
         self.loaded = true;
+        self.read_planned(cx);
         for (event, seat) in std::mem::take(&mut self.early) {
             self.receive(event, seat, window, cx);
         }
@@ -557,13 +578,15 @@ impl Workspace {
         self.refresh(cx);
     }
 
-    /// Open a conversation by id from anywhere and scroll to it.
-    pub fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Open a conversation by id from anywhere and scroll to it. Whether it is open now: a hidden one
+    /// asks for its PIN first.
+    pub fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if let Some(index) = self.data.threads.iter().position(|thread| thread.id == id) {
             self.page = Page::Messages;
             self.open_thread(index, cx);
             self.reveal_selected();
         }
+        self.data.selected().is_some_and(|open| open.id == id)
     }
 
     pub fn nav_width(&self) -> f32 {
@@ -628,8 +651,7 @@ impl Workspace {
         let told = WorkspaceEvent::Told(format!("Đã mở cuộc trò chuyện với {}", found.display_name));
         let id = found.user_id.clone();
         if self.data.threads.iter().any(|thread| thread.id == id) {
-            self.open_by_id(&id, cx);
-            if self.data.selected().is_some_and(|open| open.id == id) {
+            if self.open_by_id(&id, cx) {
                 cx.emit(told);
             }
             return;
@@ -944,5 +966,6 @@ impl Render for Workspace {
             .child(page)
             .when(with_list && !columns.breakpoints.sidebar_is_rail, |el| el.child(self.list_edge(columns, cx)))
             .children(drop_places)
+            .children(self.due_notice(cx))
     }
 }

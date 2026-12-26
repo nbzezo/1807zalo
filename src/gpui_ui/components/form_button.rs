@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    div, transparent_black, App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     Styled, Window,
 };
 
@@ -29,6 +29,8 @@ enum Look {
     Raised,
     /// Any other action, on a filled button.
     Filled,
+    /// A minor action, as text only.
+    Bare,
     /// An action in a color of its own, tinted.
     Tinted(Hsla),
     /// The main action, in a color of its own.
@@ -111,6 +113,10 @@ impl FormButton {
 
     pub fn filled(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self::new(id, Look::Filled, text)
+    }
+
+    pub fn bare(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Look::Bare, text)
     }
 
     pub fn tinted(id: impl Into<ElementId>, text: impl Into<SharedString>, color: Hsla) -> Self {
@@ -217,6 +223,7 @@ impl RenderOnce for FormButton {
             Look::Plain => (pal.bg_input, pal.text_primary),
             Look::Raised => (pal.bg_elevated, pal.text_primary),
             Look::Filled => (if pal.is_dark { pal.bg_hover } else { pal.bg_input_track }, pal.text_primary),
+            Look::Bare => (transparent_black(), pal.text_primary),
             Look::Tinted(color) => (soft_tint(&pal, color), color),
             Look::Solid(color) => (color, pal.primary_fg),
             Look::Unready => (pal.bg_hover, pal.text_secondary),
@@ -225,6 +232,7 @@ impl RenderOnce for FormButton {
             Look::Accent => soft_stroke(&pal, pal.primary),
             Look::SoftDanger => soft_stroke(&pal, pal.danger),
             Look::Tinted(color) => soft_stroke(&pal, color),
+            Look::Bare => transparent_black(),
             _ => pal.border,
         };
         let size = type_scale::size(self.role);

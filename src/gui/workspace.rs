@@ -1,7 +1,10 @@
 use super::mention_draft::step_mention_selection;
+use crate::app_core::model::planned;
+use crate::ui_core::schedule;
 use crate::ui_core::composer_bar::{self, compute_composer_layout, ReplyBanner};
 use super::*;
 use crate::app_core::drive_files as playback;
+use crate::app_core::model::removal;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
 /// so the composer toolbar and optional sticker picker remain visible on compact windows (e.g. 480x360).
@@ -1693,7 +1696,7 @@ impl ZaloGuiApp {
                     ToggleHide(String, bool, bool),
                     OpenSchedule(usize),
                     DeleteConv(String, String, bool, String),
-                    LeaveGroup(usize, String, String),
+                    LeaveGroup(String, String),
                     ReportConv(String),
                     /// Gán/bỏ thread vào Chat Folder (WaveA3).
                     AssignFolder(String, String, bool),
@@ -2435,7 +2438,6 @@ impl ZaloGuiApp {
                                     .clicked()
                                 {
                                     pending_ctx_action = Some(ThreadCtxAction::LeaveGroup(
-                                        i,
                                         tid_cl.clone(),
                                         tname_cl.clone(),
                                     ));
@@ -2745,11 +2747,8 @@ impl ZaloGuiApp {
                         }
                         ThreadCtxAction::ManageLabels(create) => self.open_label_manager(create),
                         ThreadCtxAction::SetLabel(tid, lbl_opt) => {
-                            let attached = lbl_opt.is_some_and(|id| self.thread_label_ids(&tid).contains(&id));
-                            self.change_labels(|labels| match lbl_opt {
-                                Some(id) => labels.set_link(crate::labels::LabelTarget::Thread, &tid, id, !attached),
-                                None => labels.clear_links(crate::labels::LabelTarget::Thread, &tid),
-                            });
+                            let change = crate::app_core::model::labels::picked_for_thread(&tid, self.thread_label_ids(&tid), lbl_opt);
+                            self.change_labels(|labels| change.run(labels));
                         }
                         ThreadCtxAction::AssignFolder(tid, fname, add) => {
                             let folder = self.settings.chat_folders.iter_mut().find(|f| f.name == fname);
@@ -2822,8 +2821,8 @@ impl ZaloGuiApp {
                                 last_msg_id,
                             });
                         }
-                        ThreadCtxAction::LeaveGroup(idx, tid, tname) => {
-                            self.acct.dialogs.pending_leave_group = Some((idx, tid, tname));
+                        ThreadCtxAction::LeaveGroup(group_id, name) => {
+                            self.acct.dialogs.pending_leave_group = Some(LeaveQuestion { group_id, name });
                         }
                         ThreadCtxAction::ReportConv(tname) => {
                             self.explain_missing_report(&tname);
@@ -5591,19 +5590,7 @@ impl ZaloGuiApp {
                                     );
                                 });
                                 if del_resp.clicked() {
-                                    let mut saved = (Vec::new(), String::new());
-                                    if let Some(th) =
-                                        self.acct.thread_data.threads.iter_mut().find(|t| &t.id == d_id)
-                                    {
-                                        saved = (
-                                            std::mem::take(&mut th.messages),
-                                            std::mem::replace(&mut th.preview, "Đã xoá lịch sử trò chuyện".to_string()),
-                                        );
-                                        crate::history_coverage::note_changed(&th.id);
-                                    }
-                                    self.send_clear_job(d_id, crate::persist_queue::ClearKind::History, saved.0, saved.1);
-                                    self.persist_threads_async();
-                                    self.status_msg = "Đang xoá lịch sử trò chuyện…".into();
+                                    self.clear_history(d_id);
                                 }
 
                                 if d_is_group {
@@ -5622,11 +5609,10 @@ impl ZaloGuiApp {
                                         );
                                     });
                                     if leave_resp.clicked() {
-                                        self.acct.dialogs.pending_leave_group = Some((
-                                            self.acct.thread_data.selected_thread_index,
-                                            d_id.to_string(),
-                                            d_name.to_string(),
-                                        ));
+                                        self.acct.dialogs.pending_leave_group = Some(LeaveQuestion {
+                                            group_id: d_id.to_string(),
+                                            name: d_name.to_string(),
+                                        });
                                     }
                                 }
                             });
@@ -7289,9 +7275,9 @@ impl ZaloGuiApp {
                     // (matching Zalo PC's `PopoverIdentitiesDefine.STICKER_SUGGESTION`), so the message scroll
                     // area and composer input box never shift or lose IME focus while typing.
                     let has_sched_banner = self
-                        .acct.saved.scheduled_items
-                        .iter()
-                        .any(|s| s.thread_id == thread_id);
+                        .acct.saved.planned
+                        .waiting_for(&thread_id)
+                        .is_some();
                     let picker_reserve = if posting_restricted {
                         0.0
                     } else {
@@ -8162,16 +8148,12 @@ impl ZaloGuiApp {
                                     self.quote_message_into_note(&thread_id, &m);
                                 }
                                 BubbleAction::ScheduleReminder => {
-                                    let snippet = m.text.trim();
-                                    if self.acct.composer.input_message.trim().is_empty() && !snippet.is_empty() {
-                                        self.acct.composer.input_message = format!("⏰ [Nhắc hẹn] {snippet}");
-                                    } else if self.acct.composer.input_message.trim().is_empty() {
-                                        self.acct.composer.input_message = "⏰ [Nhắc hẹn] Kiểm tra lại tin nhắn".into();
+                                    if self.acct.composer.input_message.trim().is_empty() {
+                                        self.acct.composer.input_message = planned::reminder_message(&m.text);
                                     }
-                                    self.acct.dialogs.schedule_editing_id = None;
                                     self.acct.dialogs.schedule_modal_open = true;
                                     self.refresh_scheduled_items();
-                                    self.show_toast("🕒 Chọn mốc thời gian để đặt nhắc hẹn");
+                                    self.show_toast(planned::PICK_TIME);
                                 }
                                 BubbleAction::CallAgain { is_video } => {
                                     self.start_outgoing_call(
@@ -8600,13 +8582,8 @@ impl ZaloGuiApp {
                         self.acct.composer.pending_attachments.clear();
                     }
 
-                    let thread_sched: Vec<crate::scheduler::ScheduledMessage> = self
-                        .acct.saved.scheduled_items
-                        .iter()
-                        .filter(|s| s.thread_id == thread_id)
-                        .cloned()
-                        .collect();
-                    if let Some(next_sched) = thread_sched.first() {
+                    let waiting = self.acct.saved.planned.waiting_for(&thread_id);
+                    if let Some((strip, next_id)) = waiting.map(|(count, next)| (schedule::strip_text(count, next), next.id)) {
                         let mut open_sched_mgr = false;
                         let mut cancel_sched_id: Option<i64> = None;
                         egui::Frame::new()
@@ -8616,26 +8593,17 @@ impl ZaloGuiApp {
                             .stroke_inside()
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "🕒 Hẹn giờ gửi ({}) · Tiếp theo lúc {}: \"{}\"",
-                                            thread_sched.len(),
-                                            crate::scheduler::format_schedule_time(
-                                                next_sched.deliver_at
-                                            ),
-                                            truncate_chars(&next_sched.text, 36)
-                                        ))
-                                        .role(TextRole::Label)
-                                        .color(pal.primary_hover)
-                                        .strong(),
-                                    );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if ui.small_button("Hủy").widen_hit(ui).clicked() {
-                                            cancel_sched_id = Some(next_sched.id);
+                                            cancel_sched_id = Some(next_id);
                                         }
                                         if ui.small_button("Quản lý").widen_hit(ui).clicked() {
                                             open_sched_mgr = true;
                                         }
+                                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                            let strip = RichText::new(strip).role(TextRole::Label).color(pal.primary_hover);
+                                            ui.add(egui::Label::new(strip).truncate());
+                                        });
                                     });
                                 });
                             });
@@ -9258,13 +9226,11 @@ impl ZaloGuiApp {
 
     /// Confirmation dialog for the conversation waiting in `pending_delete_thread`.
     fn render_pending_delete_thread_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        if let Some((del_tid, del_name, del_is_group, del_last_id, del_scheduled)) =
-            self.acct.dialogs.pending_delete_thread.clone()
-        {
+        if let Some(asked) = self.acct.dialogs.pending_delete_thread.clone() {
             let mut close_confirm = false;
             let mut confirmed_delete = false;
             let max_mw = (ctx.content_rect().width() - 32.0).clamp(260.0, 380.0);
-            egui::Window::new("Xác nhận xoá hội thoại")
+            egui::Window::new(removal::DELETE_TITLE)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -9279,17 +9245,14 @@ impl ZaloGuiApp {
                 )
                 .show(ctx, |ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "Xoá cuộc trò chuyện với \"{}\"?",
-                            truncate_chars(&del_name, 36)
-                        ))
+                        RichText::new(asked.question())
                         .role(TextRole::Body)
                         .color(pal.text_primary)
                         .strong(),
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new(crate::thread_delete::confirm_text(del_scheduled))
+                        RichText::new(asked.about())
                         .role(TextRole::Label)
                         .color(pal.text_secondary),
                     );
@@ -9297,7 +9260,7 @@ impl ZaloGuiApp {
                     ui.horizontal(|ui| {
                         if ui
                             .add(
-                                egui::Button::new(RichText::new("Huỷ").color(pal.text_primary))
+                                egui::Button::new(RichText::new(removal::KEEP_BUTTON).color(pal.text_primary))
                                     .fill(pal.bg_input)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
                                     .corner_radius(CornerRadius::same(8))
@@ -9312,7 +9275,7 @@ impl ZaloGuiApp {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Xoá vĩnh viễn")
+                                        RichText::new(removal::DELETE_BUTTON)
                                             .color(Color32::WHITE)
                                             .strong(),
                                     )
@@ -9330,39 +9293,7 @@ impl ZaloGuiApp {
                     });
                 });
             if confirmed_delete {
-                if let Some(pending) = self.take_thread_for_delete(
-                    &del_tid,
-                    del_name.clone(),
-                    del_is_group,
-                    del_last_id.clone(),
-                ) {
-                    self.next_thread_delete_op = self.next_thread_delete_op.wrapping_add(1);
-                    let op_id = self.next_thread_delete_op;
-                    self.persist_ledger.forget_thread(&del_tid);
-                    let job = crate::persist_queue::DeleteJob {
-                        origin: crate::account_manager::AccountStamp::new(
-                            self.user_uin.clone(),
-                            self.active_account_epoch,
-                        ),
-                        op_id,
-                        thread_id: del_tid.clone(),
-                        is_group: del_is_group,
-                        order: crate::persist_queue::list_order(&self.acct.thread_data.threads),
-                        held: crate::tombstone::HeldMessages::of(&pending.thread.messages),
-                    };
-                    let queued = WORKER_TX
-                        .get()
-                        .is_some_and(|tx| tx.send(WorkerCmd::DeleteThreadLocal(job)).is_ok());
-                    if queued {
-                        self.acct.dialogs.pending_thread_deletes.insert(op_id, pending);
-                    } else {
-                        self.restore_deleted_thread(pending);
-                        self.show_error_toast(
-                            crate::thread_delete::local_fail_text("chưa sẵn sàng lưu dữ liệu"),
-                            None,
-                        );
-                    }
-                }
+                self.delete_thread(&asked);
             }
             if close_confirm {
                 self.acct.dialogs.pending_delete_thread = None;
@@ -9372,14 +9303,11 @@ impl ZaloGuiApp {
 
     /// Confirmation dialog for the group waiting in `pending_leave_group`.
     fn render_pending_leave_group_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        if let Some((del_idx, del_tid, del_name)) = self.acct.dialogs.pending_leave_group.clone() {
+        if let Some(asked) = self.acct.dialogs.pending_leave_group.clone() {
             let mut close_confirm = false;
             let mut confirmed_leave = false;
-            let silent_id = egui::Id::unique("silent_leave_group_checkbox");
-            let mut silent = ctx.data(|d| d.get_temp::<bool>(silent_id).unwrap_or(false));
-
             let max_mw = (ctx.content_rect().width() - 32.0).clamp(260.0, 390.0);
-            egui::Window::new("Xác nhận rời nhóm")
+            egui::Window::new(removal::LEAVE_TITLE)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -9394,31 +9322,24 @@ impl ZaloGuiApp {
                 )
                 .show(ctx, |ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "Rời nhóm \"{}\"?",
-                            truncate_chars(&del_name, 36)
-                        ))
+                        RichText::new(asked.question())
                         .role(TextRole::Body)
                         .color(pal.text_primary)
                         .strong(),
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new(
-                            "Bạn sẽ không thể đọc hoặc gửi tin nhắn trong nhóm này nữa trừ khi được mời lại.",
-                        )
+                        RichText::new(removal::LEAVE_ABOUT)
                         .role(TextRole::Label)
                         .color(pal.text_secondary),
                     );
                     ui.add_space(10.0);
-                    if ui.checkbox(&mut silent, "Rời nhóm trong im lặng (không báo thành viên)").changed() {
-                        ui.ctx().data_mut(|d| d.insert_temp(silent_id, silent));
-                    }
+                    ui.checkbox(&mut self.acct.dialogs.removals.silent, removal::LEAVE_SILENTLY);
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         if ui
                             .add(
-                                egui::Button::new(RichText::new("Huỷ").color(pal.text_primary))
+                                egui::Button::new(RichText::new(removal::KEEP_BUTTON).color(pal.text_primary))
                                     .fill(pal.bg_input)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
                                     .corner_radius(CornerRadius::same(8))
@@ -9433,7 +9354,7 @@ impl ZaloGuiApp {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Rời nhóm")
+                                        RichText::new(removal::LEAVE_BUTTON)
                                             .color(Color32::WHITE)
                                             .strong(),
                                     )
@@ -9451,29 +9372,7 @@ impl ZaloGuiApp {
                     });
                 });
             if confirmed_leave {
-                self.send_clear_job(&del_tid, crate::persist_queue::ClearKind::LeftGroup, Vec::new(), String::new());
-                if let Some(pos) = self.acct.thread_data.threads.iter().position(|t| t.id == del_tid).or({
-                    if del_idx < self.acct.thread_data.threads.len() {
-                        Some(del_idx)
-                    } else {
-                        None
-                    }
-                }) {
-                    self.acct.thread_data.threads.remove(pos);
-                    if self.acct.thread_data.selected_thread_index >= self.acct.thread_data.threads.len() && !self.acct.thread_data.threads.is_empty() {
-                        self.acct.thread_data.selected_thread_index = self.acct.thread_data.threads.len() - 1;
-                    }
-                }
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::LeaveGroup {
-                        uin: self.user_uin.clone(),
-                        activation_gen: crate::account_manager::account_epoch(),
-                        group_id: del_tid.clone(),
-                        silent,
-                    });
-                }
-                self.persist_threads_async();
-                self.show_toast(format!("Đang rời nhóm \"{}\"…", del_name));
+                self.leave_group(&asked);
             }
             if close_confirm {
                 self.acct.dialogs.pending_leave_group = None;
@@ -11760,14 +11659,8 @@ impl ZaloGuiApp {
     // ── Message reminders (WaveA1) ──────────────────────────────────
     /// Mở picker nhanh sau menu "Nhắc tôi về tin này".
     pub(super) fn open_remind_picker(&mut self, thread_id: &str, m: &crate::chat::ChatMessage) {
-        let preview: String = m.text.chars().take(140).collect();
-        let preview = if preview.trim().is_empty() {
-            "[Tin nhắn không có text]".to_string()
-        } else {
-            preview
-        };
+        let preview = planned::reminder_preview(&m.text);
         self.acct.dialogs.remind_pick_msg = Some((thread_id.to_string(), m.id.clone(), preview));
-        self.acct.dialogs.remind_custom_open = false;
         self.acct.dialogs.remind_custom_input.clear();
         self.refresh_draft_reminder_cache();
     }
@@ -11782,7 +11675,7 @@ impl ZaloGuiApp {
         };
         let now_sec = crate::login::unix_now();
         if self.acct.dialogs.store_writes_in_flight > 0 {
-            return Err("Đang lưu thao tác trước. Hãy thử lại sau giây lát.".into());
+            return Err(planned::STILL_WRITING.into());
         }
         let kind = crate::store_writes::StoreWriteKind::ReminderAdd { thread_id, msg_id, due_at, preview, now_sec };
         if self.queue_dialog_write(kind) {
@@ -11795,15 +11688,8 @@ impl ZaloGuiApp {
     /// Render picker nhanh + modal quản lý reminder. Gọi cuối `render_chat_workspace`.
     pub(super) fn render_reminder_ui(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         // Toast reminder tới giờ: banner click được → nhảy tới tin (tái dùng QuoteJump).
-        if !self.acct.saved.reminder_due_pending.is_empty() {
-            let items = self.acct.saved.reminder_due_pending.clone();
-            let first = &items[0];
-            let preview: String = first.text_preview.chars().take(90).collect();
-            let extra = if items.len() > 1 {
-                format!(" (+{} nhắc khác)", items.len() - 1)
-            } else {
-                String::new()
-            };
+        let first = self.acct.saved.planned.reminder_due_pending.first().map(|r| (r.thread_id.clone(), r.msg_id.clone()));
+        if let (Some((tid, mid)), Some((told, jump_label))) = (first, self.acct.saved.planned.due_notice()) {
             let screen = ctx.content_rect();
             let painted = show_banner_area(
                 ctx,
@@ -11819,17 +11705,12 @@ impl ZaloGuiApp {
                         .show(ui, |ui| {
                             ui.set_min_width(320.0);
                             ui.label(
-                                RichText::new(format!("⏰ Nhắc tin: {preview}{extra}"))
+                                RichText::new(told)
                                     .role(TextRole::Label)
                                     .color(pal.text_primary)
                                     .strong(),
                             );
                             ui.horizontal(|ui| {
-                                let jump_label = if items.len() > 1 {
-                                    format!("Xem ngay ({} nhắc)", items.len())
-                                } else {
-                                    "Xem ngay".to_string()
-                                };
                                 if ui
                                     .add(
                                         egui::Button::new(
@@ -11842,8 +11723,6 @@ impl ZaloGuiApp {
                                     )
                                     .clicked()
                                 {
-                                    let (tid, mid) =
-                                        (first.thread_id.clone(), first.msg_id.clone());
                                     self.jump_to_reminder(&tid, &mid);
                                 }
                                 if ui
@@ -11857,7 +11736,7 @@ impl ZaloGuiApp {
                                     )
                                     .clicked()
                                 {
-                                    self.acct.saved.reminder_due_pending.clear();
+                                    self.acct.saved.planned.reminder_due_pending.clear();
                                 }
                             });
                         });
@@ -11866,13 +11745,8 @@ impl ZaloGuiApp {
             let drawn = painted
                 && !self.is_parked_in_windows_tray()
                 && ctx.input(|i| i.viewport().minimized != Some(true));
-            let shown: Vec<i64> = items.iter().map(|r| r.id).collect();
-            if let Some((origin, ids)) =
-                self.acct.saved.reminder_acks.take_drawn(drawn, &shown, &self.user_uin, self.active_account_epoch)
-            {
-                let queued = WORKER_TX
-                    .get()
-                    .is_some_and(|tx| tx.send(WorkerCmd::AckReminders { origin, ids }).is_ok());
+            if let Some(ack) = self.acct.saved.planned.notice_drawn(drawn, &self.user_uin, self.active_account_epoch) {
+                let queued = WORKER_TX.get().is_some_and(|tx| tx.send(ack).is_ok());
                 if !queued {
                     crate::logger::log_error("gui::reminders", "ack not queued; the worker claims them again");
                 }
@@ -11882,8 +11756,8 @@ impl ZaloGuiApp {
         let mut save_at: Option<i64> = None;
         let mut save_err: Option<String> = None;
         let now_sec = crate::login::unix_now();
-        if let Some((tid, mid, preview)) = self.acct.dialogs.remind_pick_msg.clone() {
-            egui::Window::new("⏰ Nhắc tôi về tin này")
+        if let Some((_, _, preview)) = self.acct.dialogs.remind_pick_msg.clone() {
+            egui::Window::new(schedule::REMINDER_TITLE)
                 .id(egui::Id::unique("remind_picker"))
                 .collapsible(false)
                 .resizable(false)
@@ -11891,26 +11765,17 @@ impl ZaloGuiApp {
                 .show(ctx, |ui| {
                     ui.set_min_width(300.0);
                     ui.label(
-                        RichText::new(format!("“{}”", preview.chars().take(80).collect::<String>()))
+                        RichText::new(schedule::quoted(&preview))
                             .role(TextRole::Label)
                             .color(pal.text_primary)
                             .italics(),
                     );
                     ui.add_space(6.0);
-                    let quick: [(&str, i64); 4] = [
-                        ("+15 phút", now_sec + 15 * 60),
-                        ("+1 giờ", now_sec + 3600),
-                        ("Tối nay (21:00)", crate::scheduler::parse_custom_schedule_input("21:00", now_sec).unwrap_or(now_sec + 3 * 3600)),
-                        ("Mai 8h", crate::scheduler::parse_custom_schedule_input("08:00", now_sec + 86_400).unwrap_or(now_sec + 12 * 3600)),
-                    ];
-                    for (label, ts) in quick {
+                    for (label, ts) in schedule::reminder_times(now_sec) {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(format!(
-                                        "{label} · {}",
-                                        crate::scheduler::format_schedule_time(ts)
-                                    ))
+                                    RichText::new(label)
                                     .role(TextRole::Body)
                                     .color(pal.text_primary),
                                 )
@@ -11926,7 +11791,7 @@ impl ZaloGuiApp {
                         ui.label(RichText::new("Tuỳ chọn:").role(TextRole::Label).color(pal.text_secondary));
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut self.acct.dialogs.remind_custom_input)
-                                .hint_text("08:00, +30m, 31/12 09:30…")
+                                .hint_text(schedule::REMINDER_HINT)
                                 .desired_width(170.0),
                         );
                         let commit = resp.lost_focus()
@@ -11951,10 +11816,8 @@ impl ZaloGuiApp {
                         }
                         if ui.button("Đóng").clicked() {
                             self.acct.dialogs.remind_pick_msg = None;
-                            self.acct.dialogs.remind_custom_open = false;
                         }
                     });
-                    let _ = (tid, mid);
                 });
         }
         if let Some(ts) = save_at {
@@ -11969,41 +11832,34 @@ impl ZaloGuiApp {
             let mut jump: Option<(String, String)> = None;
             let mut del: Option<i64> = None;
             let now_lbl = crate::login::unix_now();
-            egui::Window::new(format!("⏰ Tin cần nhắc ({})", self.acct.saved.reminder_items.len()))
+            egui::Window::new(schedule::reminders_title(self.acct.saved.planned.reminder_items.len()))
                 .id(egui::Id::unique("reminder_list_modal"))
                 .collapsible(false)
                 .resizable(true)
                 .min_size(Vec2::new(380.0, 200.0))
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
-                    if self.acct.saved.reminder_items.is_empty() {
+                    if self.acct.saved.planned.reminder_items.is_empty() {
                         ui.label(
-                            RichText::new("Chưa có tin nào được nhắc. Chuột phải vào tin → “Nhắc tôi về tin này”.")
+                            RichText::new(schedule::NO_REMINDERS)
                                 .role(TextRole::Label)
                                 .color(pal.text_secondary),
                         );
                     } else {
                         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                            for r in self.acct.saved.reminder_items.clone() {
+                            for r in self.acct.saved.planned.reminder_items.clone() {
+                                let (text, when) = schedule::reminder_lines(&r, now_lbl);
                                 ui.horizontal(|ui| {
                                     ui.vertical(|ui| {
                                         ui.set_min_width(230.0);
-                                        let pv: String =
-                                            r.text_preview.chars().take(60).collect();
                                         ui.label(
-                                            RichText::new(if pv.is_empty() {
-                                                "(không có text)".to_string()
-                                            } else {
-                                                pv
-                                            })
+                                            RichText::new(text)
                                             .role(TextRole::Label)
                                             .color(pal.text_primary)
                                             .strong(),
                                         );
                                         ui.label(
-                                            RichText::new(crate::scheduler::format_reminder_time(
-                                                r.due_at, now_lbl,
-                                            ))
+                                            RichText::new(when)
                                             .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                         );
@@ -12630,6 +12486,8 @@ impl ZaloGuiApp {
             (self.sync_popover_open, Overlay::SyncPopover),
             (d.phone.open, Overlay::PhoneLookup),
             (d.schedule_modal_open, Overlay::Schedule),
+            (d.remind_pick_msg.is_some(), Overlay::ReminderPicker),
+            (self.reminder_modal_open, Overlay::ReminderList),
             (d.share.is_some(), Overlay::Forward),
             (d.reactions_dialog.is_some(), Overlay::Reactions),
             (d.edit_history_open.is_some(), Overlay::EditHistory),
@@ -12645,6 +12503,7 @@ impl ZaloGuiApp {
             (d.logout_confirm_open, Overlay::LogoutConfirm),
             (d.wipe_confirm_open, Overlay::WipeConfirm),
             (on_chat && self.cloud_folder_dialog_open(), Overlay::CloudFolder),
+            (self.folder_modal_open, Overlay::FolderManager),
             (self.acct.profile.shared_labels.manager_open, Overlay::LabelManager),
             (self.quick_switch_open, Overlay::QuickSwitch),
             (self.task_capture_open(), Overlay::TaskCapture),
@@ -12689,9 +12548,10 @@ impl ZaloGuiApp {
             Overlay::SyncPopover => self.sync_popover_open = false,
             Overlay::PhoneLookup => self.acct.dialogs.phone.open = false,
             Overlay::Schedule => {
-                self.acct.dialogs.schedule_modal_open = false;
-                self.acct.dialogs.schedule_editing_id = None;
+                self.close_schedule();
             }
+            Overlay::ReminderPicker => self.acct.dialogs.remind_pick_msg = None,
+            Overlay::ReminderList => self.reminder_modal_open = false,
             Overlay::Forward => self.acct.dialogs.share = None,
             Overlay::Reactions => self.acct.dialogs.reactions_dialog = None,
             Overlay::EditHistory => self.acct.dialogs.edit_history_open = None,
@@ -12723,6 +12583,7 @@ impl ZaloGuiApp {
             Overlay::LogoutConfirm => self.acct.dialogs.logout_confirm_open = false,
             Overlay::WipeConfirm => self.acct.dialogs.wipe_confirm_open = false,
             Overlay::CloudFolder => self.close_cloud_folder_dialog(),
+            Overlay::FolderManager => self.folder_modal_open = false,
             Overlay::LabelManager => self.close_label_manager(ctx),
             Overlay::QuickSwitch => {
                 self.quick_switch_open = false;

@@ -478,13 +478,9 @@ fn production_paths_use_the_conversation_policy() {
     assert!(del_at < rm_at && clean[del_at..rm_at].contains("?;"), "files removed only after the commit succeeded");
 
     let gui = src("src/gui.rs");
-    let ok = between(&gui, "crate::thread_delete::AfterLocal::DeleteOnServer(cancelled) => {", "crate::thread_delete::AfterLocal::RestoreAndReport(");
-    for call in [
-        "self.forget_deleted_thread_data(&pending.thread.id);",
-        "crate::thread_delete::success_toast(&pending.name, cancelled)",
-    ] {
-        assert!(ok.contains(call), "{call}");
-    }
+    let removal = src("src/gui/removal.rs");
+    let ok = between(&removal, "Some(DeleteEnd::Done { thread_id, command, told }) => {", "Some(DeleteEnd::Failed {");
+    assert!(ok.contains("self.forget_deleted_thread_data(&thread_id);") && ok.contains("self.show_toast(told);"));
     let forget = between(&gui, "fn forget_deleted_thread_data(", "\n    }\n");
     for call in [
         "self.refresh_scheduled_items();",
@@ -523,12 +519,11 @@ fn production_paths_use_the_conversation_policy() {
     let inner = between(&bridge, "async fn run_bridge_loop_inner(", "let token = std::env::var");
     assert!(inner.contains("let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);"), "cache paths registered under the canonical data dir");
     let ws = src("src/gui/workspace.rs");
-    assert!(ws.contains("crate::thread_delete::confirm_text(del_scheduled)"));
+    assert!(ws.contains("RichText::new(asked.about())"));
     // P4d: the count is read on the store writer (`DeleteThreadConfirm`), still per conversation kind.
     let reads = src("src/store_reads.rs");
     assert!(reads.contains("crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)"));
     assert!(between(&ws, "ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {", "ThreadCtxAction::LeaveGroup").contains("StoreReadKind::DeleteThreadConfirm"));
-    assert!(ws.contains("is_group: del_is_group,"));
     let modals = src("src/gui/modals.rs");
     assert!(modals.contains("let shown = crate::saved_view::view(&item);"));
     assert!(modals.contains("if shown.can_jump"));
