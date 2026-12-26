@@ -3139,7 +3139,7 @@ type HistoryMap<V> = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(
 /// State every worker command may use, built once before the command loop. Fields are listed in
 /// reverse order of creation so they drop in the order the former locals did.
 struct WorkerCtx {
-    messages_only: bool,
+    stored_list: bool,
     persist_tx: std::sync::mpsc::Sender<crate::persist_queue::PersistJob>,
     backup_image_sem: std::sync::Arc<tokio::sync::Semaphore>,
     history_pending_persist: HistoryMap<Thread>,
@@ -3172,11 +3172,10 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, false);
 }
 
-/// The worker for a frontend that has no backups by themselves, search for updates, files on
-/// Drive or note reminders. It leaves those alone, because taking something due that nobody sees
-/// loses it. That frontend also follows the clock for its lock by itself.
+/// The worker for the GPUI frontend, which is handed the stored conversations as one list and follows
+/// the clock for its lock by itself.
 #[cfg(feature = "ui-gpui")]
-pub(crate) fn spawn_message_worker(session: Session, gui_tx: GuiTx) {
+pub(crate) fn spawn_list_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
 }
 
@@ -3197,7 +3196,7 @@ async fn translate_message(http: &reqwest::Client, text: &str, source: &str, tar
     translated.map_err(|error| format!("⚠️ Lỗi dịch: {error}"))
 }
 
-fn spawn_worker(session: Session, gui_tx: GuiTx, messages_only: bool) {
+fn spawn_worker(session: Session, gui_tx: GuiTx, stored_list: bool) {
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerCmd>();
     let _ = WORKER_TX.set(cmd_tx);
     #[cfg(windows)]
@@ -3227,7 +3226,7 @@ fn spawn_worker(session: Session, gui_tx: GuiTx, messages_only: bool) {
                 }
             };
 
-            rt.block_on(run_worker(session, gui_tx, cmd_rx, map_tile_sem, map_http_client, messages_only));
+            rt.block_on(run_worker(session, gui_tx, cmd_rx, map_tile_sem, map_http_client, stored_list));
         })
     {
         let _ = gui_tx_spawn_err.send(GuiEvent::StatusUpdate(format!(
@@ -3536,11 +3535,11 @@ async fn start_background_work(
     session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
     gui_tx: &GuiTx,
     call_bridge: &std::sync::Arc<crate::call::CallBridge>,
-    messages_only: bool,
+    stored_list: bool,
 ) {
                 {
                     let s = session.lock().await.clone();
-                    if let Some(login) = s.login.as_ref().filter(|_| messages_only) {
+                    if let Some(login) = s.login.as_ref().filter(|_| stored_list) {
                         crate::account_manager::set_active_uin(&login.uin);
                         send_stored_list(Account::from(login), crate::account_manager::account_epoch(), gui_tx).await;
                     } else if let Some(li) = s.login.as_ref() {
@@ -4574,11 +4573,11 @@ async fn start_background_work(
                 }
 
                 // 3) Periodic GitHub Releases API update checker (polls every 30 minutes)
-                if !messages_only {
+                {
                     let gui_tx_upd = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut ticker = tokio::time::interval(Duration::from_secs(30 * 60));
-                        // First tick fires immediately; skip it because ZaloGuiApp::new already
+                        // First tick fires immediately; skip it because each frontend already
                         // dispatches an initial CheckForUpdates on startup.
                         ticker.tick().await;
                         loop {
@@ -4592,7 +4591,7 @@ async fn start_background_work(
                     });
                 }
 
-                if !messages_only {
+                {
                     let gui_tx_backup = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut ticker = tokio::time::interval(Duration::from_secs(5 * 60));
@@ -4616,9 +4615,7 @@ async fn start_background_work(
                     });
                 }
 
-                if !messages_only {
-                    tokio::spawn(super::drive_files::run(session.clone(), gui_tx.clone()));
-                }
+                tokio::spawn(super::drive_files::run(session.clone(), gui_tx.clone()));
 
                 // Inactive accounts keep a passive socket so they still notify (multi-account).
                 {
@@ -4631,7 +4628,7 @@ async fn start_background_work(
                     tokio::spawn(crate::background_accounts::supervise(session.clone(), sink));
                 }
 
-                if !messages_only {
+                if !stored_list {
                     let gui_tx_lock = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut tick = tokio::time::interval(Duration::from_secs(5));
@@ -4663,7 +4660,7 @@ async fn run_worker(
     mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<WorkerCmd>,
     map_tile_sem: std::sync::Arc<tokio::sync::Semaphore>,
     map_http_client: Option<reqwest::Client>,
-    messages_only: bool,
+    stored_list: bool,
 ) {
                 let (archived_status_tx, archived_update_tx) = start_archived_queues(&session, &gui_tx);
                 let call_bridge = std::sync::Arc::new(crate::call::CallBridge::spawn(
@@ -4672,7 +4669,7 @@ async fn run_worker(
                     live_link_generation,
                 ));
 
-                start_background_work(&session, &gui_tx, &call_bridge, messages_only).await;
+                start_background_work(&session, &gui_tx, &call_bridge, stored_list).await;
 
                 let current_qr_task: Option<tokio::task::JoinHandle<()>> = None;
                 let current_password_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -4792,7 +4789,7 @@ async fn run_worker(
                         crate::persist_queue::serve(&persist_rx, |job| run(job, &mut summaries, &mut retry));
                     });
                 let mut cx = WorkerCtx {
-                    messages_only,
+                    stored_list,
                     persist_tx,
                     backup_image_sem,
                     history_pending_persist,
@@ -4865,7 +4862,7 @@ async fn run_worker(
 /// Run one command of the worker loop. An early `return` takes the next command, as `continue` did
 /// in the loop.
 async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
-    let messages_only = cx.messages_only;
+    let stored_list = cx.stored_list;
     let WorkerCtx {
         session,
         map_http_client,
@@ -5349,7 +5346,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         let send2me_id = send2me_id.clone();
                         let gui_tx = gui_tx.clone();
                         move || {
-                            if messages_only {
+                            if stored_list {
                                 return Vec::new();
                             }
                             prepare_account_storage(&uin, &gui_tx);
@@ -5382,7 +5379,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         threads,
                         seq,
                     });
-                    if messages_only {
+                    if stored_list {
                         send_stored_list(Account::from(&login), epoch, gui_tx).await;
                     }
                     if session.lock().await.proxy_blocked() {
@@ -8673,7 +8670,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         else {
                             return;
                         };
-                        if messages_only {
+                        if stored_list {
                             if let Some(account) = s.login.as_ref().map(Account::from) {
                                 send_stored_list(account, login_epoch, &gui_tx_clone).await;
                             }
@@ -9976,7 +9973,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
 
 /// Start a QR login: create the code, show it, and wait for the scan and confirmation.
 async fn request_qr_login(cx: &mut WorkerCtx) {
-    let messages_only = cx.messages_only;
+    let stored_list = cx.stored_list;
     let WorkerCtx {
         session,
         gui_tx,
@@ -10102,7 +10099,7 @@ async fn request_qr_login(cx: &mut WorkerCtx) {
                                 else {
                                     return;
                                 };
-                                if messages_only {
+                                if stored_list {
                                     if let Some(account) = s.login.as_ref().map(Account::from) {
                                         send_stored_list(account, login_epoch, &gui_tx_clone).await;
                                     }

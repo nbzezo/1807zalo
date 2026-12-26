@@ -273,7 +273,7 @@ fn chat_only_overlays_do_not_hold_esc_on_other_pages_and_self_managed_windows_ke
     assert!(open.contains("(on_chat && self.thread_info.covers_chat()"));
     assert!(open.contains("(on_chat && self.stickers.open"));
     let handler = body(&ws, "handle_overlay_escape");
-    assert!(handler.contains("self.app_lock_setup_open(ctx) || self.current_release_open || self.update_modal_open"));
+    assert!(handler.contains("self.app_lock_setup_open(ctx) || self.updates.notes_open || self.updates.open"));
     let current = body(&ws, "current_page");
     assert!(current.contains("self.page == Page::Cloud && !self.cloud_nav_selected()"));
 }

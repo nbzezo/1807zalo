@@ -1,8 +1,9 @@
 //! Last steps before the process ends, once the window is gone.
 
+use std::path::Path;
 use std::time::Duration;
 
-use crate::{persist_queue, store_jobs};
+use crate::{persist_queue, single_instance, store_jobs, updater};
 
 /// Wait for queued writes to reach the disk, and tell the user when some did not.
 pub fn settle_writes() {
@@ -11,6 +12,17 @@ pub fn settle_writes() {
     if let Some(line) = store_jobs::exit_report(threads_settled, jobs_flushed) {
         crate::logger::log_error("gui::exit", line);
         warn(store_jobs::EXIT_UNSAVED_TITLE, store_jobs::EXIT_UNSAVED_TEXT);
+    }
+}
+
+/// Start the app again after [`settle_writes`]. `program`: the executable that an update put in
+/// place; when it does not start, the one before comes back.
+pub fn relaunch(program: Option<&Path>) {
+    let Err(e) = single_instance::relaunch(program) else { return };
+    crate::logger::log_error("gui::relaunch", &e.to_string());
+    let restored = program.is_some_and(updater::restore_previous_portable);
+    if !(restored && single_instance::relaunch(program).is_ok()) {
+        warn("Chưa mở lại được", "Chưa tự mở lại được 1807zalo. Hãy mở lại ứng dụng.");
     }
 }
 

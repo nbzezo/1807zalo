@@ -104,7 +104,8 @@ fn main() -> Result<()> {
     let dump_raw = args.iter().any(|a| a == "--dump-raw");
     let force_tui = args.iter().any(|a| a == "--tui");
     let force_gpui = args.iter().any(|a| a == "--gpui");
-    if force_gpui && !cfg!(feature = "ui-gpui") {
+    // An update may have replaced a build that had both frontends: the other one opens then.
+    if force_gpui && !cfg!(feature = "ui-gpui") && !zalo_rust::single_instance::was_relaunched() {
         anyhow::bail!("Bản này chưa có giao diện mới. Hãy chạy lại không kèm --gpui.");
     }
     let force_gui = force_gpui || args.iter().any(|a| a == "--gui");

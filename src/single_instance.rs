@@ -54,7 +54,12 @@ pub fn relaunch(program: Option<&Path>) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Command that [`relaunch`] starts. Of the current `args` only the proxy and dev flags are
+/// Whether [`relaunch`] started this process.
+pub fn was_relaunched() -> bool {
+    std::env::var_os(RELAUNCH_ENV).is_some()
+}
+
+/// Command that [`relaunch`] starts. Of the current `args` only the proxy, dev and frontend flags are
 /// kept: one-time flags such as `--logout` must not run again, and a relative `--data-dir`
 /// would no longer resolve.
 pub fn relaunch_command(program: &Path, args: &[String], dir: &Path) -> std::process::Command {
@@ -71,7 +76,7 @@ pub fn relaunch_command(program: &Path, args: &[String], dir: &Path) -> std::pro
                 command.arg(arg).arg(url);
             }
         } else if arg.starts_with("--proxy=")
-            || matches!(arg.as_str(), "--dev" | "-v" | "--verbose")
+            || matches!(arg.as_str(), "--dev" | "-v" | "--verbose" | "--gpui")
         {
             command.arg(arg);
         }
@@ -85,7 +90,7 @@ pub fn relaunch_command(program: &Path, args: &[String], dir: &Path) -> std::pro
 /// Same as [`acquire`].
 pub fn acquire_for_gui(dir: &Path) -> std::io::Result<Acquired> {
     let deadline = std::time::Instant::now() + RELAUNCH_WAIT;
-    let relaunched = std::env::var_os(RELAUNCH_ENV).is_some();
+    let relaunched = was_relaunched();
     loop {
         let result = acquire(dir);
         let busy = matches!(result, Ok(Acquired::AlreadyRunning));

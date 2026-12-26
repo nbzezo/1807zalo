@@ -137,6 +137,7 @@ impl Workspace {
     /// Work out the list again.
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.chat.changed();
+        self.publish_tabs(cx);
         let query = ListQuery::new(&self.query(cx));
         let settings = self.settings.read(cx);
         let pin_entered = matches_hidden_pin(settings, &mut self.pin_checked, query.text());

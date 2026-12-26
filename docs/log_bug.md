@@ -700,3 +700,15 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026. Đã đối chiếu bằng ảnh.
 - [x] **Dùng cửa sổ in không tính là đang dùng ứng dụng, nên có thể bị tự khoá** (ghi 26/12/2026, S9.3)
   - Trạng thái: **đã sửa** 26/12/2026. Bản egui chưa có test riêng.
+- [x] **Bật lưu tệp lên Drive xong, dòng dưới tệp trong hội thoại đang mở vẫn như cũ** (ghi 26/12/2026, S9.4)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nút Cập nhật kẹt ở "Đang cập nhật…" khi không gửi được yêu cầu** (ghi 26/12/2026, S9.4)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Lỗi cập nhật bắt đầu bằng "Chưa" không hiện ở trang Cập nhật** (ghi 26/12/2026, S9.4)
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Mở lại sau khi cập nhật hoặc khôi phục làm mất `--gpui`** (ghi 26/12/2026, S9.4)
+  - Trạng thái: **đã sửa** 26/12/2026. Có test.
+- [ ] **Nút tải lên trong danh sách File của khung thông tin bị lệch ở bản egui** (ghi 26/12/2026, S9.4)
+  - Trạng thái: chưa sửa. Lý do: thử sửa thì khung thông tin bị rộng quá nên đã hoàn tác; GPUI không bị.
+- [ ] **Khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi** (ghi 26/12/2026, S9.4)
+  - Trạng thái: chưa sửa, có ở cả hai giao diện. Lý do: tìm ra khi gộp S9.4; cần thêm một câu hỏi mới. Dự kiến trước β5.

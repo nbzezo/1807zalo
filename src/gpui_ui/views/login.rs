@@ -42,7 +42,7 @@ const ACCOUNTS_SHOWN: usize = 3;
 const ADD_TITLE: &str = "Thêm tài khoản Zalo";
 const SECOND: Duration = Duration::from_secs(1);
 
-static LOGO: LazyLock<Arc<Image>> =
+pub(super) static LOGO: LazyLock<Arc<Image>> =
     LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec())));
 
 pub enum LoginEvent {

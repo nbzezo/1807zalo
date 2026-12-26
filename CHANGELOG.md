@@ -10,6 +10,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Cuộc gọi trên giao diện mới** (`--gpui`): Gọi và nhận cuộc gọi thoại, video, nhóm; trả lời nhanh, mời thêm người, chọn micro và camera.
 - **Popup tin nhắn ở góc màn hình trên giao diện mới** (Windows): Trả lời nhanh, mở trò chuyện, và che nội dung khi khoá ứng dụng hoặc trò chuyện bị ẩn. Trên Linux, biểu tượng khay có chấm khi còn tin chưa đọc.
 - **Số tin chưa đọc trên biểu tượng cửa sổ của giao diện mới** (Windows và Linux dùng X11).
+- **Sao lưu, Google Drive và cập nhật trên giao diện mới**: Tự sao lưu và khôi phục; lưu ảnh, video, tệp lên Drive và xem dung lượng; tìm và cài bản mới. Khi công việc đang soạn chưa lưu, ứng dụng hỏi trước khi khởi động lại.
 - **In ảnh trên giao diện mới**: Chọn máy in, khổ giấy, hướng, số bản, xoay, lật, màu, hoặc lưu trang in thành PNG.
 
 ### Sửa lỗi
@@ -24,6 +25,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Trả lời dở trong popup góc không còn mất**: Gõ trong popup được tính là đang dùng ứng dụng. Khi khoá hoặc thu xuống khay, phần đang gõ được giữ lại và hiện ra khi bạn quay lại.
 - **Mở trò chuyện từ popup góc**: Chuyển về trang Tin nhắn khi đang ở trang khác.
 - **Trò chuyện vừa bị ẩn**: Popup góc không còn lộ tên và nội dung.
+- **Trang Cập nhật**: Nút không còn kẹt ở "Đang cập nhật…", và lỗi luôn hiện ra.
+- **Lưu tệp lên Drive**: Dòng trạng thái dưới tệp đổi ngay sau khi bật.
 - **Cửa sổ in ảnh**: Đóng khi đang in vẫn báo kết quả; "Thử lại" giữ góc xoay; Enter trên một nút không còn in cùng lúc; dùng cửa sổ in không bị tự khoá.
 
 ## [0.29.0-beta.3] - 2026-12-26

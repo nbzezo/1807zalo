@@ -127,10 +127,10 @@ fn update_ui_reuses_checker_defers_input_and_caches_before_install() {
     let gui = include_str!("../src/gui.rs");
     let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
     assert!(ui
-        .contains("self.update_modal_deferred && (self.ime_active || ctx.egui_wants_keyboard_input())"));
-    assert!(ui.contains("release.is_installed(version)"));
+        .contains("self.updates.waits && (self.ime_active || ctx.egui_wants_keyboard_input())"));
+    assert!(ui.contains("Updates::current_notes("));
     assert!(ui.contains("viewed_release_versions"));
-    assert!(gui.contains("self.update_notices.announce("));
+    assert!(gui.contains("=> self.update_checked(result, silent)"));
     let download = worker
         .split("WorkerCmd::DownloadAndApplyUpdate {\n")
         .nth(1)

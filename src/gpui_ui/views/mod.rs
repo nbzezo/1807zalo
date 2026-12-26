@@ -1,6 +1,8 @@
 //! Screens of the main window, one module each.
 
 pub mod account_menu;
+pub mod backup_welcome;
+mod backup_work;
 mod call_controls;
 mod call_window;
 pub mod calls;
@@ -15,6 +17,7 @@ mod contacts;
 pub mod corner_popup;
 mod corner_popup_card;
 pub mod document_viewer;
+mod drive_work;
 mod feed;
 pub mod file_chooser;
 pub mod folder_dialog;
@@ -70,12 +73,16 @@ pub mod schedule_window;
 mod selected_text;
 pub mod settings;
 mod settings_account;
+mod settings_backup;
+mod settings_backup_files;
+mod settings_backup_storage;
 mod settings_lock;
 mod settings_look;
 mod settings_pages;
 mod settings_rows;
 mod settings_storage;
 mod settings_sync;
+pub(super) mod settings_update;
 pub mod share_dialog;
 mod source_card;
 mod sticker_panel;

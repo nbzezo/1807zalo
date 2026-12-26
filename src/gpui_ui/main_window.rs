@@ -1,5 +1,8 @@
 //! Life of the main window on the desktop: closing, hiding to the tray, coming back, quitting.
 
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,11 +28,15 @@ use crate::single_instance::{self, InstanceGuard};
 /// Raised by the tray and by a second launch, from their own threads.
 pub(super) type Wake = Arc<Notify>;
 
+/// Set when the app starts again once it ended, with the executable that an update put in place.
+pub(super) type Again = Rc<RefCell<Option<Option<PathBuf>>>>;
+
 /// How long the notes may take to be stored before the window comes up.
 const STORING: Duration = Duration::from_millis(500);
 
 struct Desktop {
     wake: Wake,
+    again: Again,
     quitting: bool,
     /// Unread messages the icon of the window tells about.
     #[cfg(any(windows, target_os = "linux"))]
@@ -74,7 +81,7 @@ pub(super) fn listen(instance: Option<&mut InstanceGuard>) -> Wake {
     wake
 }
 
-pub(super) fn init(wake: Wake, cx: &mut App) {
+pub(super) fn init(wake: Wake, again: Again, cx: &mut App) {
     #[cfg(target_os = "linux")]
     let tray = {
         let quit = waker(&wake);
@@ -82,6 +89,7 @@ pub(super) fn init(wake: Wake, cx: &mut App) {
     };
     cx.set_global(Desktop {
         wake,
+        again,
         quitting: false,
         #[cfg(any(windows, target_os = "linux"))]
         on_icon: None,
@@ -284,6 +292,19 @@ pub(super) fn quit(cx: &mut App) {
         cx.global_mut::<Desktop>().quitting = true;
     }
     cx.quit();
+}
+
+/// End the app and start it again, as `program` if an update put that in place.
+pub(super) fn start_again(program: Option<PathBuf>, cx: &mut App) {
+    if let Some(desktop) = cx.try_global::<Desktop>() {
+        *desktop.again.borrow_mut() = Some(program);
+    }
+    quit(cx);
+}
+
+/// Whether there is a desktop to tell about news, which tests do not have.
+pub(super) fn has_desktop(cx: &App) -> bool {
+    cx.has_global::<Desktop>()
 }
 
 /// Maximize the window, or restore it when it already is. GPUI only does the first on Windows.

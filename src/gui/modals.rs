@@ -851,27 +851,10 @@ impl ZaloGuiApp {
                             self.theme_dirty = true;
                             close_menu = true;
                         }
-                        let has_upd = self
-                            .update_info
-                            .as_ref()
-                            .map(|u| u.has_update)
-                            .unwrap_or(false);
-                        let upd_lbl = if has_upd {
-                            format!(
-                                "{}  Cập nhật mới (v{})",
-                                lucide::SPARKLES,
-                                self.update_info
-                                    .as_ref()
-                                    .map(|u| u.latest_version.as_str())
-                                    .unwrap_or("")
-                            )
-                        } else {
-                            format!(
-                                "{}  Kiểm tra cập nhật (v{})",
-                                lucide::REFRESH,
-                                env!("CARGO_PKG_VERSION")
-                            )
-                        };
+                        let has_upd = self.updates.newer().is_some();
+                        let glyph = if has_upd { lucide::SPARKLES } else { lucide::REFRESH };
+                        let (text, version) = self.updates.menu_text();
+                        let upd_lbl = format!("{glyph}  {text} {version}");
                         if ui
                             .add_sized(
                                 [200.0, 28.0],
@@ -889,12 +872,7 @@ impl ZaloGuiApp {
                         {
                             self.settings_modal_open = true;
                             self.settings_tab = SettingsTab::Update;
-                            self.update_checking = true;
-                            self.update_status =
-                                "⏳ Đang kiểm tra bản cập nhật mới trên GitHub Releases…".into();
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::CheckForUpdates { silent: false });
-                            }
+                            self.updates.check(false);
                             close_menu = true;
                         }
 
@@ -5610,11 +5588,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         card_w: f32,
     ) {
         let cur_ver = env!("CARGO_PKG_VERSION");
-        let info_opt = self.update_info.clone();
-        let has_update = info_opt
-            .as_ref()
-            .map(|u| u.has_update)
-            .unwrap_or(false);
+        let info_opt = self.updates.info.clone();
+        let has_update = self.updates.newer().is_some();
         let border_col = if has_update {
             pal.accent_online
         } else {
@@ -5694,28 +5669,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 });
                         });
                         ui.add_space(2.0);
-                        let sub_txt = if self.update_checking {
-                            "Đang kiểm tra bản cập nhật mới…".to_string()
-                        } else if let Some(ref info) = info_opt {
-                            if info.has_update {
-                                let mb = (info.asset_size as f64) / (1024.0 * 1024.0);
-                                if mb > 0.1 {
-                                    format!(
-                                        "Đã có bản cập nhật mới v{} ({mb:.1} MB)",
-                                        info.latest_version
-                                    )
-                                } else {
-                                    format!(
-                                        "Đã có bản cập nhật mới v{}",
-                                        info.latest_version
-                                    )
-                                }
-                            } else {
-                                "Bạn đang sử dụng phiên bản mới nhất".to_string()
-                            }
-                        } else {
-                            "Tự động kiểm tra và nhận bản cập nhật mới".to_string()
-                        };
+                        let sub_txt = self.updates.summary();
                         let sub_col = if has_update {
                             pal.accent_online
                         } else {
@@ -5734,13 +5688,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                     let mut primary_shown = false;
                     if let Some(ref info) = info_opt {
-                        if let (true, Some(dl_url), Some(asset_name)) = (
-                            info.has_update,
-                            info.download_url.clone(),
-                            info.asset_name.clone(),
-                        ) {
+                        if self.updates.has_file() {
                             primary_shown = true;
-                            let upd_lbl = if self.update_downloading {
+                            let upd_lbl = if self.updates.downloading {
                                 "Đang cập nhật…".to_string()
                             } else {
                                 format!("{} Cập nhật v{}", lucide::DOWNLOAD, info.latest_version)
@@ -5757,32 +5707,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(132.0, 30.0));
                             if ui
-                                .add_enabled(!self.update_downloading, upd_btn)
+                                .add_enabled(!self.updates.downloading, upd_btn)
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
-                                && self.flush_all_personal_notes()
                             {
-                                self.update_downloading = true;
-                                self.update_progress = Some((0, info.asset_size));
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::DownloadAndApplyUpdate {
-                                        release_notes: crate::release_notes::CachedRelease {
-                                            version: info.latest_version.clone(),
-                                            body: info.release_notes.clone(),
-                                            url: info.html_url.clone(),
-                                        },
-                                        download_url: dl_url,
-                                        asset_name,
-                                        target_version: info.latest_version.clone(),
-                                        expected_sha256: info.expected_sha256.clone(),
-                                    });
-                                }
+                                self.install_update();
                             }
                         }
                     }
 
                     if !primary_shown {
-                        let chk_lbl = if self.update_checking {
+                        let chk_lbl = if self.updates.checking {
                             "Đang kiểm tra…".to_string()
                         } else {
                             format!("{} Kiểm tra cập nhật", lucide::REFRESH)
@@ -5799,19 +5734,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         .min_size(Vec2::new(146.0, 30.0));
                         if ui
                             .add_enabled(
-                                !self.update_checking && !self.update_downloading,
+                                !self.updates.checking && !self.updates.downloading,
                                 chk_btn,
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            self.update_checking = true;
-                            self.update_status.clear();
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::CheckForUpdates {
-                                    silent: false,
-                                });
-                            }
+                            self.updates.check(false);
                         }
                     }
 
@@ -5831,41 +5760,23 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         .on_hover_text("Xem ghi chú phát hành của phiên bản đang dùng")
                         .clicked()
                     {
-                        self.current_release_open = true;
+                        self.updates.notes_open = true;
                     }
                 });
 
-                if self.update_downloading {
+                if let Some((frac, p_txt)) = self.updates.download() {
                     ui.add_space(12.0);
-                    let (dl_bytes, tot_bytes) = self.update_progress.unwrap_or((0, 0));
-                    let frac = if tot_bytes > 0 {
-                        (dl_bytes as f32 / tot_bytes as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.35
-                    };
-                    let dl_mb = dl_bytes as f64 / (1024.0 * 1024.0);
-                    let tot_mb = tot_bytes as f64 / (1024.0 * 1024.0);
-                    let p_txt = if tot_bytes > 0 {
-                        format!(
-                            "Đang tải gói cập nhật: {dl_mb:.1} / {tot_mb:.1} MB ({:.0}%)",
-                            frac * 100.0
-                        )
-                    } else {
-                        format!("Đang tải gói cập nhật: {dl_mb:.1} MB…")
-                    };
                     render_labeled_progress_bar(ui, frac, &p_txt, pal);
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("Ứng dụng sẽ tự động cập nhật và khởi động lại sau khi tải xong.")
+                        RichText::new(crate::app_core::model::updates::INSTALLS_AFTER)
                             .role(TextRole::Caption)
                             .color(pal.text_muted),
                     );
-                } else if self.update_status.starts_with("Lỗi")
-                    || self.update_status.starts_with("⚠️")
-                {
+                } else if let Some(failure) = self.updates.failure() {
                     ui.add_space(10.0);
                     ui.label(
-                        RichText::new(&self.update_status)
+                        RichText::new(failure)
                             .role(TextRole::Label)
                             .color(pal.danger),
                     );
@@ -5875,11 +5786,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.add_space(12.0);
                     ui.separator();
                     ui.add_space(6.0);
-                    let notes_title = if info.has_update {
-                        format!("Có gì mới trong v{}", info.latest_version)
-                    } else {
-                        format!("Ghi chú phát hành v{}", info.latest_version)
-                    };
+                    let notes_title = crate::app_core::model::updates::Updates::notes_title(info);
                     ui.label(
                         RichText::new(notes_title)
                             .role(TextRole::Title)
@@ -5946,12 +5853,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     self.settings.receive_beta_updates,
                 );
                 self.save_settings_soon(ui.ctx());
-                self.update_info = None;
-                self.update_status.clear();
-                self.update_checking = WORKER_TX.get().is_some_and(|tx| {
-                    tx.send(WorkerCmd::CheckForUpdates { silent: true })
-                        .is_ok()
-                });
+                self.updates.channel_changed();
             }
         });
     }
@@ -11774,7 +11676,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     .stroke_inside(),
             )
             .show(root, |ui| {
-                // Search bar + Add friend / Create group buttons (matching Chat Sidebar header)
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let sbox_w = (ui.available_width() - 74.0).max(120.0);
@@ -12398,7 +12299,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 });
                 ui.add_space(10.0);
 
-                // Search bar (matching Chat / Contacts sidebar search box)
                 let has_q = !self.feed.query.is_empty();
                 let (sbox_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());

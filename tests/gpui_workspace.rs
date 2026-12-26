@@ -1632,6 +1632,8 @@ fn the_end_of_the_stored_messages_says_where_older_ones_are(cx: &mut TestAppCont
     app.settle();
     assert!(app.read(|view, _| view.at_local_end()));
     assert_eq!(above(&mut app), 0.0);
+    app.press("Lấy tin cũ hơn từ điện thoại hoặc Zalo PC");
+    assert_eq!(app.settings_tab(), Some(SettingsTab::Sync), "the page that brings them");
 }
 
 #[gpui::test]

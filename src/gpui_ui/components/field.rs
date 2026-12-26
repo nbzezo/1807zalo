@@ -2,7 +2,7 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, Entity, Focusable, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div, AnyElement, App, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
 };
 use gpui_component::input::{Input, InputState};
 
@@ -75,9 +75,10 @@ impl RenderOnce for TextField {
         let border = if focused { 1.4 } else { 1.0 };
         let (pad_x, pad_y) = if self.search.is_some() { (8.0, 3.0) } else { (self.pad_x, 6.0) };
         let glass = || icon(lucide::SEARCH, 14.0).text_color(pal.text_muted);
-        let input = Input::new(&self.state).appearance(false).aria_label(self.name);
+        let input = Input::new(&self.state).appearance(false).aria_label(self.name.clone());
         let input = Styled::h(input, pt(line + 4.0)).px(pt(4.0)).py(pt(2.0)).role_text(TextRole::Body);
         div()
+            .debug_selector(|| self.name.to_string())
             .flex()
             .items_center()
             .w_full()

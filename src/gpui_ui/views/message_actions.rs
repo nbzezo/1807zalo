@@ -227,7 +227,9 @@ impl Workspace {
             now_ms: crate::login::unix_now() * 1000,
             note_open: self.note_is_open(),
             translating: self.translations.is_waiting(thread_id, &msg.id),
-            ..MenuFacts::default()
+            uploadable: self.file_marks().is_uploadable(&msg.id),
+            on_drive: self.file_marks().is_on_drive(&msg.id),
+            kept: self.file_marks().kept_here(&msg.id),
         };
         let entries = menu_entries(msg, facts);
         let age = self.chat.time(cx.background_executor().now()) - self.chat.actions.opened;
@@ -329,7 +331,9 @@ impl Workspace {
                 let (url, fallback_url, title) = (url.clone(), fallback_url.clone(), title.clone());
                 cx.emit(WorkspaceEvent::Print(PrintAsk { url, fallback_url, title }));
             }
-            _ => cx.emit(WorkspaceEvent::Missing),
+            MenuChoice::UploadToDrive => self.upload_file_of(msg, cx),
+            MenuChoice::FetchAndKeep => self.fetch_and_keep(msg, cx),
+            MenuChoice::KeepOnMachine(keep) => self.keep_file(msg, *keep, cx),
         }
     }
 
@@ -352,6 +356,9 @@ impl Workspace {
                     cx.emit(WorkspaceEvent::ShowDocument(document.into(), view));
                 }
             }
+            MediaAsk::Stored { msg_id, url, file_name } => self.open_stored(url, file_name, msg_id, cx),
+            MediaAsk::PictureAgain { key, url } => self.ask_picture_again(key, url, cx),
+            MediaAsk::Drive(action) => self.act_on_files(action, cx),
         }
     }
 

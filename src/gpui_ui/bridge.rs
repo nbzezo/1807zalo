@@ -23,6 +23,7 @@ const BREATHER: Duration = Duration::from_millis(1);
 pub struct EventSource {
     events: Receiver<GuiEvent>,
     wake: Arc<Notify>,
+    sender: GuiTx,
 }
 
 /// A sender for background threads and the source its events come out of.
@@ -30,10 +31,16 @@ pub fn event_channel() -> (GuiTx, EventSource) {
     let (tx, events) = channel();
     let wake = Arc::new(Notify::new());
     let waker = wake.clone();
-    (GuiTx::new(tx, UiWaker::new(move || waker.notify_one())), EventSource { events, wake })
+    let sender = GuiTx::new(tx, UiWaker::new(move || waker.notify_one()));
+    (sender.clone(), EventSource { events, wake, sender })
 }
 
 impl EventSource {
+    /// For work that the interface itself has done in the background.
+    pub fn sender(&self) -> &GuiTx {
+        &self.sender
+    }
+
     /// Hand over queued events until `budget` has passed, at least one. Returns whether it
     /// stopped before the queue was empty.
     pub fn drain(&self, budget: Duration, mut handle: impl FnMut(GuiEvent)) -> bool {

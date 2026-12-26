@@ -23,7 +23,7 @@ use crate::ui_core::title_bar::{
     close_hint, lock_hint, maximize_hint, CAPTION_WIDTH, COMPACT_BELOW, HEIGHT, MINIMIZE_HINT, THEME_HINT, TOOL_WIDTH,
 };
 use crate::ui_core::tokens::fixed;
-use crate::ui_core::type_scale::TextRole;
+use crate::ui_core::type_scale::{self, TextRole};
 use crate::ui_core::{lucide, palette::PaletteColor};
 
 const HISTORY: &str = "Xem lịch sử đã lưu";
@@ -45,6 +45,9 @@ pub(super) struct TitleBar {
     pub on_close: ClickHandler,
     /// What the button that shows the stored messages without a login does. `None` hides it.
     pub on_history: Option<ClickHandler>,
+    /// Text and hint of the button about a new release, whether it is being downloaded, and what the
+    /// button does. `None` hides it.
+    pub update: Option<(String, String, bool, ClickHandler)>,
 }
 
 impl RenderOnce for TitleBar {
@@ -81,6 +84,26 @@ impl RenderOnce for TitleBar {
                 .text_color(pal.primary_hover)
                 .child(HISTORY)
         });
+        let update = self.update.filter(|_| view_size(window).0 >= COMPACT_BELOW);
+        let update = update.map(|(text, hint, busy, on_click)| {
+            let size = type_scale::size(TextRole::Label);
+            Press::new("title-update", text.clone())
+                .tooltip(Some(hint.into()))
+                .radius(5.0)
+                .on_click(Some(on_click))
+                .render(window, cx)
+                .flex_none()
+                .mr(pt(8.0))
+                .px(pt(10.0))
+                .py(pt(4.0))
+                .gap(pt(size * 0.3))
+                .bg(pal.primary)
+                .role_text(TextRole::Label)
+                .text_color(pal.primary_fg)
+                .whitespace_nowrap()
+                .child(icon(if busy { lucide::REFRESH } else { lucide::SPARKLES }, size))
+                .child(text)
+        });
         div()
             .relative()
             .flex()
@@ -92,6 +115,7 @@ impl RenderOnce for TitleBar {
             .child(edge)
             .child(drag_area(self.account.as_deref(), &pal, window, cx))
             .children(history)
+            .children(update)
             .children(lock)
             .child(theme)
             .when(draws_buttons(window), |bar| {

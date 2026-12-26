@@ -18,7 +18,7 @@ fn stored_privacy_choices_reach_the_network_code() {
 #[test]
 fn both_frontends_apply_them_before_the_worker_starts() {
     for (file, worker) in
-        [("src/gui.rs", "spawn_session_worker("), ("src/gpui_ui/launch.rs", "spawn_message_worker(session")]
+        [("src/gui.rs", "spawn_session_worker("), ("src/gpui_ui/launch.rs", "spawn_list_worker(session")]
     {
         let source = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
         let applied = source.find(".apply_to_process();").unwrap_or_else(|| panic!("{file} does not apply them"));

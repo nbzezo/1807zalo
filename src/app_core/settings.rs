@@ -470,7 +470,7 @@ impl AppSettings {
 
 
     /// Hand the settings that work outside the window to the parts of the app that obey them: what
-    /// is not told to others, and the devices of calls. Each frontend does this when it starts.
+    /// is not told to others, the devices of calls and the channel of updates. Each frontend does this when it starts.
     pub fn apply_to_process(&self) {
         crate::session::set_privacy_blocker(self.block_typing, self.block_delivered, self.block_seen);
         crate::media::set_selected_mic_device(&self.selected_mic_device);
@@ -478,6 +478,7 @@ impl AppSettings {
         crate::media::set_mic_gain_percent(self.mic_gain_percent);
         crate::echo_cancel::set_enabled(self.echo_cancellation);
         crate::call_recording::set_auto_record(self.auto_record_calls);
+        super::worker::set_receive_beta_updates(self.receive_beta_updates);
     }
 
     pub(crate) fn save_account_preferences(&mut self, uin: &str) {

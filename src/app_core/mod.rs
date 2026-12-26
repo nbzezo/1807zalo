@@ -5,7 +5,7 @@ pub mod app_icon;
 pub mod attachments;
 pub mod cloud_items;
 pub(crate) mod desktop;
-pub(crate) mod drive_files;
+pub mod drive_files;
 pub mod events;
 pub mod exit;
 pub mod feed_lifecycle;

@@ -5174,7 +5174,7 @@ pub(super) enum BubbleAction {
     /// Put the file on Google Drive now.
     UploadToDrive,
     /// The button of a file card's Drive line.
-    DriveFile(super::drive_files::FileLineAction),
+    DriveFile(crate::app_core::model::drive_files::FileLineAction),
     /// Bring the file back from Drive to stay on this machine.
     FetchAndKeep,
     /// "Luôn giữ trên máy", or its end.
@@ -5591,6 +5591,7 @@ pub(super) fn bubble_context_menu(
     let mut close_menu = false;
 
     let has_reactions = has_reactions(msg);
+    let marks = super::drive_files::marks(ui.ctx());
     let entries = menu_entries(
         msg,
         MenuFacts {
@@ -5600,9 +5601,9 @@ pub(super) fn bubble_context_menu(
                 .data(|d| d.get_temp::<bool>(Id::unique(super::personal_notes::NOTE_OPEN_FLAG)))
                 .unwrap_or(false),
             translating: pending_translate,
-            uploadable: crate::gui::drive_files::is_uploadable(ui.ctx(), &msg.id),
-            on_drive: crate::gui::drive_files::is_on_drive(ui.ctx(), &msg.id),
-            kept: crate::gui::drive_files::kept_here(ui.ctx(), &msg.id),
+            uploadable: marks.is_uploadable(&msg.id),
+            on_drive: marks.is_on_drive(&msg.id),
+            kept: marks.kept_here(&msg.id),
         },
     );
     let rows = MenuRows::count(&entries);
