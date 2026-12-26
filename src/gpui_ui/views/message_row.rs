@@ -20,6 +20,7 @@ use super::message_place::{location_card, mark_card};
 use super::rich_text::{RichText, TimePlace, GAP};
 use super::selected_text::MessageTexts;
 use super::workspace::Workspace;
+use crate::app_core::model::calls::connecting_label;
 use crate::app_core::model::videos::VideoState;
 use crate::chat::{text_emoticons_to_emoji, ChatMessage, Thread};
 use crate::clock::normalize_ts_ms;
@@ -349,7 +350,10 @@ impl Workspace {
                 let frame = div().size(pt(STICKER));
                 frame.children(sticker.map(|picture| img(picture).size_full()))
             }
-            Content::Call(call) => call_card(call, &msg.time, inner, missing.clone(), words, window, cx),
+            Content::Call(call) => {
+                let again = Self::calls(call.is_video, |is_video, _| connecting_label(is_video), cx);
+                call_card(call, &msg.time, inner, again, words, window, cx)
+            }
             Content::Contact(contact) => contact_card(contact, msg, &pal, words, cx),
             Content::Location(place) => {
                 let beside = text_beside_location(msg, place).map(|text| {

@@ -15,7 +15,10 @@ use super::message_ops::MessageAsk;
 use super::message_windows::WindowClosed;
 use super::rich_text::{TagHandler, Tagged};
 use super::workspace::{Workspace, WorkspaceEvent};
-use crate::app_core::model::profile_sheet::{card_width, LeaderBadge, Met, People, ProfileSheet, SheetAction, CANCEL};
+use crate::app_core::model::calls::Callee;
+use crate::app_core::model::profile_sheet::{
+    card_width, LeaderBadge, Met, People, ProfileSheet, SheetAction, CALLING, CANCEL,
+};
 use crate::chat::{sidebar_sender_id, ChatMessage};
 use crate::gpui_ui::components::avatar::{dot_at, photo};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
@@ -107,7 +110,10 @@ impl ProfileWindow {
                 page.open_profile(&sheet.uid, cx);
             }
             SheetAction::Chat => page.chat_with(&sheet.person(), cx),
-            SheetAction::Call => cx.emit(WorkspaceEvent::Missing),
+            SheetAction::Call => {
+                let callee = Callee { id: sheet.uid.clone(), name: sheet.name.clone(), ..Callee::default() };
+                page.call(callee, CALLING, cx);
+            }
             SheetAction::Tag => page.tag_person(&sheet.name, &sheet.uid, cx),
         });
     }

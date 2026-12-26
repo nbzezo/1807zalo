@@ -103,8 +103,8 @@ pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App
         if !is_quitting(cx) && !closing.update(cx, |shell, cx| shell.closes_now(window, cx)).unwrap_or(true) {
             return false;
         }
-        let close_to_tray = closing.update(cx, |shell, cx| shell.lock_before_hiding(window, cx)).unwrap_or(false);
-        close_requested(close_to_tray, window, cx)
+        let how = closing.update(cx, |shell, cx| shell.lock_before_hiding(window, cx)).unwrap_or_default();
+        close_requested(how, window, cx)
     });
     cx.spawn(async move |cx| serve(wake, handle, id, shell, cx).await).detach();
 }
@@ -230,6 +230,20 @@ pub(super) fn come_forward(cx: &App) {
     }
 }
 
+/// Somebody calls: bring the window out of the tray of Windows, or have its button there flash.
+pub(super) fn ring(cx: &mut App) {
+    #[cfg(windows)]
+    if cx.has_global::<Desktop>() {
+        if cx.global::<Desktop>().parked.is_some() {
+            return come_forward(cx);
+        }
+        let desktop = cx.global_mut::<Desktop>();
+        desktop.news = Some(Alert { sound: false, flash: true, banners: Vec::new(), tray: None });
+        desktop.wake.notify_one();
+    }
+    let _ = cx;
+}
+
 /// End the app without asking the tray.
 pub(super) fn quit(cx: &mut App) {
     if cx.has_global::<Desktop>() {
@@ -249,9 +263,18 @@ pub(super) fn toggle_maximized(window: &mut Window, cx: &mut App) {
     window.zoom_window();
 }
 
+/// What closing the window depends on.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Closing {
+    /// The setting that keeps the app running.
+    pub to_tray: bool,
+    /// During a call the window is not hidden, but on Windows minimized.
+    pub in_call: bool,
+}
+
 /// Do what the close button of the window does.
-pub(super) fn close(close_to_tray: bool, window: &mut Window, cx: &mut App) {
-    if close_requested(close_to_tray, window, cx) {
+pub(super) fn close(how: Closing, window: &mut Window, cx: &mut App) {
+    if close_requested(how, window, cx) {
         window.remove_window();
     }
 }
@@ -277,9 +300,9 @@ pub(super) fn hides_to_tray(close_to_tray: bool, cx: &App) -> bool {
 
 /// Answer to the close button. Returns whether the window may close, which ends the app.
 #[cfg(windows)]
-fn close_requested(close_to_tray: bool, window: &mut Window, cx: &mut App) -> bool {
+fn close_requested(how: Closing, window: &mut Window, cx: &mut App) -> bool {
     let desktop = cx.global_mut::<Desktop>();
-    match windows_close_action(desktop.quitting, close_to_tray, false) {
+    match windows_close_action(desktop.quitting, how.to_tray, how.in_call) {
         WindowsCloseAction::Quit => {
             desktop.quitting = true;
             return true;
@@ -295,8 +318,9 @@ fn close_requested(close_to_tray: bool, window: &mut Window, cx: &mut App) -> bo
 
 /// Answer to the close button. Returns whether the window may close, which ends the app.
 #[cfg(not(windows))]
-fn close_requested(close_to_tray: bool, window: &mut Window, cx: &mut App) -> bool {
-    if !is_quitting(cx) && hides_to_tray(close_to_tray, cx) && set_visible(native_id(window), false) {
+fn close_requested(how: Closing, window: &mut Window, cx: &mut App) -> bool {
+    let to_tray = how.to_tray && (cfg!(target_os = "linux") || !how.in_call);
+    if !is_quitting(cx) && hides_to_tray(to_tray, cx) && set_visible(native_id(window), false) {
         cx.global_mut::<Desktop>().hidden = true;
         return false;
     }

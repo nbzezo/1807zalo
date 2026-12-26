@@ -54,6 +54,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S8.2 | Trang Ghi chú trên GPUI: bảng, cây trang, tìm, nhãn, thùng rác, nhắc hẹn, tệp đính kèm, tin nhắn đưa vào ghi chú | Xong 26/12/2026 |
 | S8.3 | Trình soạn khối trên GPUI, dùng cho nội dung ghi chú và mô tả công việc | Xong 26/12/2026 |
 | S8.4 | Trang Công việc trên GPUI: danh sách, bảng, lịch, dòng thời gian; lọc, chế độ xem đã lưu; ngăn chi tiết ghim cột phải; thêm nhanh Ctrl+J; tạo từ tin nhắn; nhắc hẹn. Chưa thử trên Windows với tài khoản thật | Xong 26/12/2026 |
+| S9.1 | Cửa sổ cuộc gọi trên GPUI: gọi đi, gọi đến, trả lời nhanh, gọi nhóm, mời thêm người, chọn micro và camera, gọi lại; khung báo cuộc gọi trên màn hình khoá. Quy tắc dùng chung ở `app_core/model/calls.rs` và `ui_core/call_layout.rs`. Chưa thử cuộc gọi thật trên Windows | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -89,11 +90,13 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5d1: mở hộp "Thêm thành viên" và mục "Xoá lịch sử trò chuyện" từ khung thông tin GPUI.
 - [x] S7.5d3: cửa sổ "Đã lưu" (ghi chú, hạn, nhảy tới tin) trên GPUI; quy tắc dùng chung ở `app_core/model/saved.rs`.
 - [x] S8: tạo ghi chú và công việc từ tin nhắn.
-- [ ] S9: gọi lại từ tin cuộc gọi; in ảnh từ trình xem ảnh. Lý do: cửa sổ cuộc gọi và cửa sổ in là cửa sổ riêng, làm chung ở S9.
+- [x] S9.1: gọi lại từ tin cuộc gọi.
+- [ ] S9.3: in ảnh từ trình xem ảnh. Lý do: cửa sổ in là cửa sổ riêng, đang làm ở phiên S9.3.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
 - [ ] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Lý do hoãn: đụng dữ liệu đã lưu; xem `docs/log_bug.md`.
 - [x] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó.
-- [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
+- [x] S9.1: bật lại cuộc gọi đến trong worker đó.
+- [ ] S9.4: bật lại tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`. Lý do: hai việc này cần trang Sao lưu và Cập nhật.
 - [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
 - [x] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp, ở cả hai giao diện (S7.5d2).
 - [x] S7: tệp chờ gửi và bản ghi âm khi đổi hội thoại: người dùng chọn giữ ở hội thoại cũ (chuẩn bị β3); xem `docs/log_bug.md`.
@@ -173,12 +176,13 @@ Ghi nhớ cho phiên sau:
 - S7.2: danh bạ ở `app_core/model/contacts.rs`, tìm số ở `model/phone_lookup.rs`; kết quả tìm số (`PhoneLookupFinished`) mang theo tài khoản và số đã hỏi. GPUI: trong lúc xoá dữ liệu cục bộ `Workspace::wiping` chặn mọi lần ghi; xoá xong thì dựng màn hình mới mà không cất bản nháp. Mục Dev Inspector của menu egui (chỉ hiện với `--dev`) không làm lại.
 - S9: `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).
 - Chia phiên (người dùng quy định 26/12/2026): người dùng chỉ duyệt trong phiên chính. Phiên con không hỏi người dùng mà gửi yêu cầu và báo cáo cho phiên chính; phiên chính kiểm lại rồi mới xin duyệt. S8.1 chạy ở phiên riêng (nhánh `claude/gpui-s8-1-notes-tasks-model`); S8.2, S8.3, S8.4 cũng được mở phiên riêng để chạy song song. Phần còn lại làm trong phiên chính.
-- S9.1: màn hình đăng nhập GPUI chưa có dải cuộc gọi đến.
-- S9.1 (bắt buộc, người dùng yêu cầu 26/12/2026): phần nút dưới cửa sổ gọi GPUI phải tự cao theo nội dung, kiểm bằng ảnh khi có dòng "Đang ghi âm cuộc gọi" ở kích thước nhỏ nhất 520×480. Chưa làm được trước S9.1 vì GPUI chưa có cửa sổ gọi.
+- S9.1: dải cuộc gọi đến nằm ở màn hình khoá như egui. Màn hình đăng nhập không cần, vì chưa đăng nhập thì không có cuộc gọi.
+- S9.1: cửa sổ gọi (`views/calls.rs`, `call_window.rs`, `call_controls.rs`) mở và đóng theo cuộc gọi, ẩn khi khoá ứng dụng. Hết phiên hoặc đăng xuất thì kết thúc cuộc gọi.
+- S9.1 (người dùng yêu cầu 26/12/2026): phần nút dưới cửa sổ gọi tự cao theo nội dung ở cả hai giao diện. Đã kiểm bằng ảnh có dòng "Đang ghi âm cuộc gọi" ở 520×480, và bằng `tests/gpui_calls.rs`.
 - Lỗi có sẵn của bản egui: sửa được thì sửa ngay trong phiên, và ghi vào [log_bug.md](log_bug.md) kèm trạng thái đã sửa hay chưa. GPUI không lặp lại các lỗi đó.
 - S9.4: thanh tiêu đề GPUI còn thiếu nút cập nhật.
 - S5: số tin chưa đọc trên biểu tượng khay Linux và biểu tượng thanh tác vụ, thông báo từ khay Windows.
-- S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước.
+- S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước. Đã làm, chưa thử trên Windows vì máy dựng chỉ có Linux.
 - S10.1: GPUI trên Linux thêm bóng đổ quanh cửa sổ; khi màn hình không có bộ ghép hình thì dùng thanh tiêu đề của hệ thống.
 - S10.2: nút cửa sổ kiểu macOS (và biến `CTDOZLITE_WINDOW_CONTROLS`).
 - S10.1: khi chọn giao diện "Hệ thống" trên Linux mà máy không khai báo sáng/tối, GPUI dùng nền sáng còn egui dùng nền tối.
@@ -190,7 +194,7 @@ Nợ tạm:
 | Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
 | Tính năng build `ui-gpui` trong `Cargo.toml` | S1.7 | S11.1 |
 | Cờ `--gpui` trong `src/main.rs` | S2.1 | S11.1 |
-| Worker bớt việc nền cho GPUI (`spawn_message_worker`, `messages_only`), thay cho worker chỉ đăng nhập | S5.11 | S9 |
+| Worker bớt việc nền cho GPUI (`spawn_message_worker`, `messages_only`), thay cho worker chỉ đăng nhập | S5.11 | S9.4 |
 | Chương trình xem mẫu `src/bin/ui_gallery.rs` | S1.7 | S11.1 |
 
 # Tiến độ triển khai NOTES_PLAN

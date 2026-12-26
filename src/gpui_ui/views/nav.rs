@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
+use crate::app_core::model::calls::Callee;
 use crate::gpui_ui::components::avatar::{corner_pill, dot_at, photo};
 use crate::gpui_ui::components::paint::{feed_icon, sidebar_icon, task_icon};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
@@ -17,6 +18,8 @@ use crate::ui_core::count_pill::badge_count_label;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::type_scale::TextRole;
+
+const CALL_NEEDS_LOGIN: &str = "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại để gọi.";
 
 /// Lower than this the navigation scrolls: with icons only, then with labels.
 const RAIL_NEEDS: f32 = 500.0;
@@ -115,6 +118,37 @@ impl Workspace {
                 view.open_page(page, cx);
             }
         })
+    }
+
+    /// Handler that calls the people of the open conversation.
+    pub(super) fn calls(is_video: bool, label: fn(bool, bool) -> &'static str, cx: &Context<Self>) -> ClickHandler {
+        Self::on_click(cx, move |view, _, cx| view.call_open_chat(is_video, label, cx))
+    }
+
+    /// Call the people of the open conversation. `label` gives what the window says first, for the
+    /// kind of the call and whether it is a group.
+    pub(super) fn call_open_chat(
+        &mut self,
+        is_video: bool,
+        label: fn(bool, bool) -> &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.data.selected().filter(|open| !open.id.is_empty()) else { return };
+        let callee = Callee { id: open.id.clone(), name: open.name.clone(), is_video, is_group: open.is_group };
+        self.call(callee, label(is_video, open.is_group), cx);
+    }
+
+    pub(super) fn call(&self, callee: Callee, label: &'static str, cx: &mut Context<Self>) {
+        cx.emit(if self.stored_only {
+            WorkspaceEvent::Warned(CALL_NEEDS_LOGIN.to_owned())
+        } else {
+            WorkspaceEvent::Call(callee, label)
+        });
+    }
+
+    /// Name of the conversation with this id.
+    pub(super) fn name_of(&self, id: &str) -> Option<String> {
+        self.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.name.clone())
     }
 
     pub(super) fn missing(cx: &Context<Self>) -> ClickHandler {

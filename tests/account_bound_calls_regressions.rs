@@ -54,8 +54,15 @@ fn worker_drops_stale_call_commands() {
         assert!(gate.contains(v), "{v}");
     }
     assert!(gate.contains("*origin != crate::account_manager::active_stamp()"));
+    // Both frontends have the model build their commands, from the account they pass.
     let mut sites = 0;
-    for p in ["src/gui.rs", "src/gui/modals.rs", "src/gui/app_lock_ui.rs"] {
+    for p in [
+        "src/app_core/model/calls.rs",
+        "src/gui.rs",
+        "src/gui/modals.rs",
+        "src/gui/app_lock_ui.rs",
+        "src/gpui_ui/views/calls.rs",
+    ] {
         let s = src(p);
         for v in ["StartCall", "AnswerCall", "SetCallMediaState", "InviteGroupCallMembers"] {
             let pat = format!("WorkerCmd::{v} {{");
@@ -66,14 +73,15 @@ fn worker_drops_stale_call_commands() {
             }
         }
     }
-    assert_eq!(sites, 11, "every StartCall/AnswerCall/SetCallMediaState/InviteGroupCallMembers site is stamped");
+    assert_eq!(sites, 6, "every StartCall/AnswerCall/SetCallMediaState/InviteGroupCallMembers site is stamped");
 }
 
 #[test]
 fn switching_is_refused_during_a_call() {
     let gui = src("src/gui.rs");
     let guard = between(&gui, "fn call_blocks_switch(&mut self) -> bool {", "\n    }\n");
-    assert!(guard.contains("Đang có cuộc gọi, kết thúc cuộc gọi trước khi chuyển tài khoản."));
+    assert!(guard.contains("self.show_toast(calls::BUSY);"));
+    assert_eq!(zalo_rust::app_core::model::calls::BUSY, "Đang có cuộc gọi, kết thúc cuộc gọi trước khi chuyển tài khoản.");
     let add = between(&gui, "pub(crate) fn begin_add_account(&mut self) {", "flush_personal_note");
     assert!(add.contains("self.call_blocks_switch()"));
     let switch = between(&gui, "if self.call_blocks_switch() { return; }\n        if !self.flush_personal_note() { return; }\n        self.account_switch_in_flight = true;", "WorkerCmd");
@@ -153,7 +161,12 @@ fn answer_steps_recheck_the_owned_call() {
 fn answers_name_the_call_on_screen() {
     let gui = src("src/gui.rs");
     assert!(gui.contains("self.ringing_call_id = Some(call_id);"));
-    let n: usize = ["src/gui/modals.rs", "src/gui/app_lock_ui.rs"].iter().map(|p| src(p).matches("call_id: self.ringing_call_id,").count()).sum();
+    let answers = |p: &str| {
+        let s = src(p);
+        s.matches("call_id: self.ringing_call_id,").count()
+            + s.matches("calls::answer(self.call_origin(), self.ringing_call_id, ").count()
+    };
+    let n: usize = ["src/gui/modals.rs", "src/gui/app_lock_ui.rs"].iter().map(|p| answers(p)).sum();
     assert_eq!(n, 5, "every AnswerCall site names the ringing call");
 }
 

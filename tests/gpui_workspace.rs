@@ -450,9 +450,21 @@ fn an_unreadable_database_is_reported(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn what_only_egui_has_says_so(cx: &mut TestAppContext) {
-    let mut app = open_with_list(AppSettings::default(), cx);
-    app.click(920.0, 66.0);
+    let app = open_with_list(AppSettings::default(), cx);
+    let view = app.cx.read(|cx| app.shell.read(cx).workspace().cloned()).expect("signed in");
+    view.update(app.cx, |_, cx| cx.emit(WorkspaceEvent::Missing));
+    app.cx.run_until_parked();
     assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
+}
+
+#[gpui::test]
+fn the_header_calls_the_open_conversation(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let open = app.selected();
+    app.click(920.0, 66.0);
+    let call = app.cx.read(|cx| app.shell.read(cx).calls().read(cx).active().cloned()).expect("a call");
+    assert_eq!((call.partner_name.as_str(), call.is_video), (open.as_str(), false));
+    assert!(app.toasts().is_empty());
 }
 
 #[gpui::test]

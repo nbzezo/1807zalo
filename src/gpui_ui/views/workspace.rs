@@ -19,6 +19,7 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{
     publish_known_threads, watch_new_conversation, watch_vanishing, DeleteMarks, Turn,
 };
+use crate::app_core::model::calls::Callee;
 use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::feed::is_on;
 use crate::app_core::model::friendship;
@@ -102,6 +103,8 @@ pub(in crate::gpui_ui) const BEING_WIPED: &str = "Đang xoá dữ liệu cục b
 pub enum WorkspaceEvent {
     /// The user asked for something that only the egui frontend has.
     Missing,
+    /// Call somebody, and what the window of the call says first.
+    Call(Callee, &'static str),
     /// The button of the settings was clicked.
     Settings,
     /// The settings about reading messages over.

@@ -5,6 +5,7 @@ pub mod a11y;
 pub mod appearance;
 pub mod avatar;
 pub mod bubble;
+pub mod call_layout;
 pub mod chat_header;
 pub mod chat_rows;
 pub mod cloud_library;

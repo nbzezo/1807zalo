@@ -5588,15 +5588,8 @@ impl ZaloGuiApp {
                                         .clicked()
                                     {
                                         self.start_outgoing_call(
-                                            thread_id.clone(),
-                                            thread_name.clone(),
-                                            true,
-                                            is_group,
-                                            if is_group {
-                                                "Đang gọi nhóm…".into()
-                                            } else {
-                                                "Đang kết nối cuộc gọi video…".into()
-                                            },
+                                            Callee { id: thread_id.clone(), name: thread_name.clone(), is_video: true, is_group },
+                                            calls::dialing_label(true, is_group),
                                         );
                                     }
 
@@ -5632,15 +5625,8 @@ impl ZaloGuiApp {
                                         .clicked()
                                     {
                                         self.start_outgoing_call(
-                                            thread_id.clone(),
-                                            thread_name.clone(),
-                                            false,
-                                            is_group,
-                                            if is_group {
-                                                "Đang gọi nhóm…".into()
-                                            } else {
-                                                "Đang kết nối cuộc gọi thoại…".into()
-                                            },
+                                            Callee { id: thread_id.clone(), name: thread_name.clone(), is_video: false, is_group },
+                                            calls::dialing_label(false, is_group),
                                         );
                                     }
                                     }
@@ -5779,15 +5765,8 @@ impl ZaloGuiApp {
                                                             let lbl = if is_group { "Video Call nhóm" } else { "Gọi video" };
                                                             if ui.button(format!("{}  {lbl}", lucide::VIDEO)).clicked() {
                                                                 self.start_outgoing_call(
-                                                                    thread_id.clone(),
-                                                                    thread_name.clone(),
-                                                                    true,
-                                                                    is_group,
-                                                                    if is_group {
-                                                                        "Đang gọi nhóm…".into()
-                                                                    } else {
-                                                                        "Đang kết nối cuộc gọi video…".into()
-                                                                    },
+                                                                    Callee { id: thread_id.clone(), name: thread_name.clone(), is_video: true, is_group },
+                                                                    calls::dialing_label(true, is_group),
                                                                 );
                                                             }
                                                         }
@@ -7415,15 +7394,8 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::CallAgain { is_video } => {
                                     self.start_outgoing_call(
-                                        thread_id.clone(),
-                                        thread_name.clone(),
-                                        is_video,
-                                        is_group,
-                                        if is_video {
-                                            "Đang kết nối cuộc gọi video…".into()
-                                        } else {
-                                            "Đang kết nối cuộc gọi thoại…".into()
-                                        },
+                                        Callee { id: thread_id.clone(), name: thread_name.clone(), is_video, is_group },
+                                        calls::connecting_label(is_video),
                                     );
                                 }
                                 BubbleAction::ResendUnsent => self.resend_unsent(&thread_id, &m.id),

@@ -23,6 +23,7 @@ use crate::ui_core::passcode::{
 };
 use super::worker::{set_idle_lock_timeout_secs, WorkerCmd, WORKER_TX};
 use super::ZaloGuiApp;
+use crate::app_core::model::calls;
 use crate::app_core::model::lock::{LockForm, LockTask};
 use crate::app_lock::{
     AppLockConfig, PasscodeMode, IDLE_PRESETS_SECS,
@@ -1429,14 +1430,7 @@ impl ZaloGuiApp {
                                             .as_ref()
                                             .map(|c| c.is_incoming_ringing)
                                         {
-                                            let (strip_txt, action_txt) = if is_ringing {
-                                                (
-                                                    "📲 Cuộc gọi đến — mở khoá để xem & trả lời",
-                                                    "Từ chối",
-                                                )
-                                            } else {
-                                                ("📞 Cuộc gọi đang diễn ra", "Kết thúc")
-                                            };
+                                            let (strip_txt, action_txt) = calls::lock_strip(is_ringing);
                                             egui::Frame::new()
                                                 .fill(pal.bg_chat_canvas)
                                                 .stroke(Stroke::new(1.0_f32, pal.border))
@@ -1478,7 +1472,8 @@ impl ZaloGuiApp {
                                                             }
                                                         });
                                                     } else {
-                                                        ui.with_layout(
+                                                        ui.allocate_ui_with_layout(
+                                                            Vec2::new(ui.available_width(), 26.0),
                                                             Layout::right_to_left(Align::Center),
                                                             |ui| {
                                                                 if ui
@@ -1513,19 +1508,11 @@ impl ZaloGuiApp {
                                                         );
                                                     }
                                                     if call_action_clicked {
-                                                        if let Some(tx) = WORKER_TX.get() {
-                                                            let cmd = if is_ringing {
-                                                                WorkerCmd::AnswerCall {
-                                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                                                    call_id: self.ringing_call_id,
-                                                                    accept: false,
-                                                                    cam_start_off: false,
-                                                                }
-                                                            } else {
-                                                                WorkerCmd::EndCall
-                                                            };
-                                                            let _ = tx.send(cmd);
-                                                        }
+                                                        self.tell_call_engine(if is_ringing {
+                                                            calls::answer(self.call_origin(), self.ringing_call_id, false, false)
+                                                        } else {
+                                                            WorkerCmd::EndCall
+                                                        });
                                                         self.active_call = None;
                                                     }
                                                 });

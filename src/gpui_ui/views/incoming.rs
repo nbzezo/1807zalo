@@ -33,7 +33,7 @@ use crate::chat::{
 };
 use crate::gpui_ui::main_window;
 use crate::history_sync::PhoneSyncReport;
-use crate::outgoing::sent_message;
+use crate::outgoing::{self, sent_message};
 use crate::outgoing_mentions;
 use crate::pin_pending::PinState;
 use crate::reactions::{save_banner_mark_later, ReactionEvent};
@@ -326,6 +326,18 @@ impl Workspace {
                 self.read_reminders(cx);
                 self.read_saved(cx);
                 Changed::These(changed)
+            }
+            GuiEvent::CallNotice { origin, thread_id, text, msg_id } if ours(&origin) => {
+                match outgoing::thread_of(&mut self.data.threads, &thread_id, "") {
+                    Some(thread) => {
+                        let sent = sent_message("", &msg_id, text, None);
+                        (thread.preview, thread.time) = (sent.text.clone(), sent.time.clone());
+                        let id = thread.id.clone();
+                        outgoing::confirm(thread, sent);
+                        Changed::One(id)
+                    }
+                    None => Changed::Nothing,
+                }
             }
             GuiEvent::VanishExpired { thread_id, expired_ids } => {
                 let changed = self.data.expire_messages(&thread_id, &expired_ids);

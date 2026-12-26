@@ -74,6 +74,13 @@ impl Workspace {
         Some(self.invite.insert(invite))
     }
 
+    /// Ask who is in a group, unless that is known.
+    pub(super) fn know_members(&mut self, id: &str) {
+        if !self.data.group_members_map.contains_key(id) {
+            self.ask_members(id);
+        }
+    }
+
     fn ask_members(&mut self, id: &str) {
         if !self.stored_only && self.data.fetching_group_members.insert(id.to_owned()) {
             send(WorkerCmd::FetchGroupMembers { group_id: id.to_owned() });
