@@ -1418,6 +1418,8 @@ pub fn should_replace_avatar(current: Option<&str>, incoming: Option<&str>) -> b
 /// because their display names match (#63 — multiple Zalo contacts/groups frequently share
 /// the same display name). Across different IDs, only the singleton "Cloud của tôi" thread
 /// or contacts sharing the same non-default CDN avatar hash (`avatar_file_key`) and name match.
+/// Groups need the same name and a photo of their own: a composite picture is made of the faces of
+/// members, who may be in many groups, and a name still loading tells nothing.
 pub fn threads_represent_same_contact(a: &Thread, b: &Thread) -> bool {
     if !a.id.is_empty() && a.id == b.id {
         return true;
@@ -1430,6 +1432,10 @@ pub fn threads_represent_same_contact(a: &Thread, b: &Thread) -> bool {
         let cb = canonical_group_id(&b.id);
         if !ca.is_empty() && ca == cb {
             return true;
+        }
+        let composite = |t: &Thread| t.avatar.as_deref().is_some_and(|url| url.trim().starts_with("multi:"));
+        if composite(a) || composite(b) || a.name.trim() != b.name.trim() {
+            return false;
         }
     }
     if !a.is_group && a.name.contains("Cloud của tôi") && b.name.contains("Cloud của tôi") {

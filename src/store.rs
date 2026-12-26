@@ -272,6 +272,18 @@ macro_rules! merged_read_point_sql {
 
 use crate::store_migration::SCHEMA_VERSION;
 
+/// Drop what the list shows of the newest message, which was another conversation's.
+fn forget_last_message(thread: &mut Thread) {
+    thread.preview.clear();
+    thread.time.clear();
+    let meta = &mut thread.presentation;
+    meta.last_message_ts = 0;
+    meta.last_message_id.clear();
+    meta.last_sender.clear();
+    meta.last_sender_id.clear();
+    meta.last_outgoing = false;
+}
+
 /// SQL of [`MessageStore::list_unread_threads`] with an extra `WHERE` filter and a `LIMIT`
 /// expression, so the one-thread lookup [`MessageStore::unread_thread`] counts exactly the same way.
 ///
@@ -5026,7 +5038,15 @@ impl MessageStore {
                     COALESCE(substr(text, 1, 512), ''), ts, COALESCE(is_outgoing, 0)
              FROM messages WHERE thread_id = ?1 ORDER BY ts DESC LIMIT 1",
         )?;
+        let mut owner_of = self.conn.prepare("SELECT thread_id FROM messages WHERE msg_id = ?1")?;
         for thread in threads {
+            if thread.is_group && !thread.presentation.last_message_id.is_empty() {
+                let last = [&thread.presentation.last_message_id];
+                let owner = owner_of.query_row(last, |row| row.get::<_, String>(0)).optional()?;
+                if owner.is_some_and(|owner| owner != thread.id) {
+                    forget_last_message(thread);
+                }
+            }
             let row = latest
                 .query_row([&thread.id], |row| {
                     Ok((

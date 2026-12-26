@@ -79,6 +79,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S7.3: trang Nhật ký trên GPUI. Mục "Nhật ký & Hồ sơ Social" trong menu tài khoản đã mở đúng trang, trang còn báo chưa có.
 - [ ] S7.5: quản lý thư mục và phân loại trên GPUI.
 - [ ] S7.5: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa; xem `docs/log_bug.md`.
+- [ ] S7.5: chuyển tin đã lưu nhầm nhóm về đúng nhóm khi máy chủ gửi lại tin kèm mã nhóm; xem `docs/log_bug.md`.
 - [ ] S7: số tin chưa đọc của tài khoản khác trong menu tài khoản, cùng việc bật lại thông báo của tài khoản khác.
 - [ ] S9.4: "Kiểm tra cập nhật" trong menu tài khoản mở trang Cập nhật của Cài đặt; trang đó làm ở S9.4.
 - [ ] S7: hỏi người dùng về các nút không có chức năng ở trang Danh bạ; xem `docs/log_bug.md`.

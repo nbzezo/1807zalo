@@ -236,3 +236,13 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: chỉ ở giao diện mới, khi đang gõ dở mà cuộn xuống xa; bấm lại vào ô là gõ tiếp được. Phát hiện khi đọc mã, chưa thử được.
   - Vị trí: `src/gpui_ui/views/contacts.rs`.
   - Trạng thái: **chưa sửa**, làm ở S7.5.
+- [x] **Tin nhắn của nhóm này hiện cả ở nhóm khác khi mở máy** (người dùng báo trên v0.29.0-beta.2, ghi 26/12/2026)
+  - Hiện tượng: hai nhóm khác nhau cùng hiện một tin mới nhất, cùng giờ.
+  - Nguyên nhân tìm được: với ảnh nhóm ghép từ ảnh thành viên, ứng dụng chỉ lấy ảnh của người đầu tiên để nhận dạng nhóm. Hai nhóm có chung người đầu tiên, khi một nhóm mang tên tạm ("Nhóm …") hoặc hai nhóm trùng tên, bị coi là một nên tin bị dồn chung. Đã tái hiện bằng test; chưa xác nhận được trên dữ liệu thật của người dùng.
+  - Khi nào xảy ra: lúc mở máy, máy chủ không trả tên của một nhóm nên nhóm đó tạm mang tên "Nhóm …". Dòng xem trước sai còn được lưu lại và hiện tiếp ở các lần mở sau.
+  - Vị trí: `threads_represent_same_contact` trong `src/chat.rs`, `hydrate_thread_summaries` trong `src/store.rs`, dùng chung cho cả hai giao diện.
+  - Trạng thái: **đã sửa** 26/12/2026. Ảnh ghép không còn dùng để nhận dạng nhóm; hai nhóm khác mã chỉ được coi là một khi có cùng ảnh riêng và cùng tên. Dòng xem trước đã lưu sai được thay bằng tin mới nhất của chính nhóm đó khi mở máy.
+- [ ] **Tin đã lưu nhầm nhóm trước bản sửa trên không tự về đúng nhóm** (ghi 26/12/2026)
+  - Hiện tượng: nếu tin đã được lưu xuống máy ở nhóm sai thì vẫn còn ở nhóm đó, và có thể thiếu ở nhóm đúng.
+  - Nguyên nhân: với tin thường, bản lưu không giữ mã nhóm gốc, nên không biết chắc nhóm nào đúng; tự chuyển có thể làm hỏng tin đang đúng chỗ.
+  - Trạng thái: **chưa sửa**, làm ở S7.5: khi máy chủ gửi lại tin kèm mã nhóm rõ ràng thì chuyển tin về nhóm đó.
