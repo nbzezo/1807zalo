@@ -418,7 +418,7 @@ fn an_unreadable_database_is_reported(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_only_egui_has_says_so(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
-    app.click(66.0, 643.0);
+    app.right_click(985.0, 660.0);
     assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
 }
 
@@ -2185,4 +2185,24 @@ fn a_color_low_in_the_window_opens_above_and_its_numbers_can_be_dragged(cx: &mut
         ["custom_primary_color", "custom_accent_color"].iter().any(|key| settings(&app)[key] != before[key])
     });
     assert!(changed);
+}
+
+#[gpui::test]
+fn the_contacts_page_lists_and_filters_who_is_not_hidden(cx: &mut TestAppContext) {
+    let mut app = open_with_list(with_hidden_thread(), cx);
+    app.click(70.0, 228.0);
+    let listed = |app: &App| app.read(|view, _| view.listed_contacts().join(" "));
+    assert_eq!(listed(&app), "An");
+    app.click(620.0, 174.0);
+    app.type_text("x");
+    assert_eq!(listed(&app), "");
+    app.keys("backspace");
+    assert_eq!(listed(&app), "An");
+    app.click(330.0, 172.0);
+    assert_eq!(listed(&app), "Nhóm Kỹ thuật");
+    app.click(330.0, 226.0);
+    assert_eq!(listed(&app), "");
+    app.click(330.0, 118.0);
+    app.click(700.0, 276.0);
+    assert_eq!((app.page(), app.selected().as_str()), (Page::Messages, "An"));
 }

@@ -182,6 +182,7 @@ impl Workspace {
             items.push(Item::Note("Chưa có hội thoại nào trong mục Khác."));
         }
         self.list = ListContent { rows, hits, strangers, pin_entered, items, tabs, pinned, folders };
+        self.list_contacts(cx);
         cx.notify();
     }
 
@@ -233,7 +234,7 @@ impl Workspace {
             "Mở rộng danh sách hội thoại"
         };
         let expand = Self::on_click(cx, move |view, window, cx| view.expand_list(narrow, window, cx));
-        let look_up = Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Missing));
+        let look_up = Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::LookUp { ask: false }));
         let expand = tool("list-expand", hint, (42.0, 30.0), expand, window, cx)
             .text_color(pal.primary_hover)
             .hover(|style| style.bg(pal.bg_hover))
@@ -247,10 +248,15 @@ impl Workspace {
 
     fn list_head(&self, query: &str, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
-        let look_up = Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Missing));
+        let look_up = Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::LookUp { ask: false }));
         let look_up = tool("list-lookup", "Tìm kiếm số điện thoại Zalo & Kết bạn", (32.0, 32.0), look_up, window, cx)
-            .text_color(pal.text_secondary)
-            .hover(|style| style.bg(pal.bg_hover).border_color(pal.primary).text_color(pal.primary_hover))
+            .map(|el| {
+                if self.looking_up {
+                    return el.bg(pal.primary.opacity(0.22)).border_color(pal.primary).text_color(pal.primary_hover);
+                }
+                el.text_color(pal.text_secondary)
+                    .hover(|style| style.bg(pal.bg_hover).border_color(pal.primary).text_color(pal.primary_hover))
+            })
             .child(icon(lucide::USER_PLUS, 16.5));
         let collapse = Self::on_click(cx, |view, _, cx| view.collapse_list(true, cx));
         let collapse =
@@ -439,7 +445,7 @@ impl Workspace {
         let look_up = FormButton::primary("phone-lookup", "Tìm SĐT", true)
             .role(TextRole::Label)
             .radius(6.0)
-            .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(WorkspaceEvent::Missing)));
+            .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(WorkspaceEvent::LookUp { ask: true })));
         let title = div().truncate().role_text(TextRole::Label).text_color(pal.text_primary);
         let hint = div().truncate().mt(pt(4.0)).role_text(TextRole::Caption).text_color(pal.text_secondary);
         let text = div()

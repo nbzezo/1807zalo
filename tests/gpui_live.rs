@@ -18,15 +18,16 @@ use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
-use zalo_rust::app_lock::AppLockConfig;
-use zalo_rust::chat::{ChatMessage, FriendshipStatus, LinkMetadata, StickerItem, Thread};
+use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig};
+use zalo_rust::chat::{ChatMessage, FriendshipStatus, LinkMetadata, PhoneLookupResult, StickerItem, Thread};
 use zalo_rust::connection_state::{board, ConnEvent};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
+use zalo_rust::gpui_ui::views::account_menu::AccountMenuEvent;
 use zalo_rust::gpui_ui::views::login::LoginEvent;
 use zalo_rust::gpui_ui::views::settings::SettingsEvent;
-use zalo_rust::gpui_ui::views::workspace::Workspace;
+use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::login::unix_now;
 use zalo_rust::message_edit::EditFailStage;
 use zalo_rust::socket::LinkStatus;
@@ -724,4 +725,209 @@ fn one_more_account_is_added_and_the_way_back_opens_the_old_one(cx: &mut TestApp
     assert_eq!(switches[0].0, UIN);
     finish_switch(switches[0].1);
     std::fs::remove_file("session.json").unwrap();
+}
+
+fn hoa() -> PhoneLookupResult {
+    PhoneLookupResult {
+        user_id: "777".into(),
+        display_name: "Hoà".into(),
+        zalo_name: "Hoà".into(),
+        phone: "0900000000".into(),
+        avatar: String::new(),
+        status: String::new(),
+        friendship: FriendshipStatus::Stranger,
+    }
+}
+
+fn lookup(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<(AccountStamp, String)> {
+    sent(commands, |command| match command {
+        WorkerCmd::LookupPhone { origin, phone } => Some((origin, phone)),
+        _ => None,
+    })
+}
+
+/// Ids of the conversations handed over to be stored.
+fn saved(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<String> {
+    let batches = sent(commands, |command| match command {
+        WorkerCmd::PersistThreads(batch) => {
+            Some(batch.threads.iter().map(|thread| thread.id.clone()).collect::<Vec<_>>())
+        }
+        _ => None,
+    });
+    batches.concat()
+}
+
+/// Look the number in the search box up.
+fn look_up(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    cx.simulate_click(point(px(300.0), px(60.0)), Modifiers::none());
+    cx.simulate_input("0900000000");
+    press(cx, "enter");
+    assert!(cx.read(|cx| shell.read(cx).phone_dialog().is_some()), "the dialog opens");
+}
+
+#[gpui::test]
+fn a_number_is_looked_up_and_written_to(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    lookup(&mut commands);
+    look_up(&shell, cx);
+    let asked = lookup(&mut commands);
+    assert_eq!(asked, [(stamp(), "0900000000".to_owned())]);
+
+    let old = AccountStamp { uin: "1".into(), epoch: 0 };
+    let answer = |origin| GuiEvent::PhoneLookupFinished { origin, phone: "0900000000".into(), result: Ok(hoa()) };
+    assert!(events.send(answer(old)).is_ok());
+    take_events(cx);
+    let found = |cx: &VisualTestContext| {
+        cx.read(|cx| {
+            shell.read(cx).phone_dialog().unwrap().read(cx).model().found.clone().map(|found| found.friendship)
+        })
+    };
+    assert_eq!(found(cx), None, "it was asked for another account");
+    assert!(events.send(answer(stamp())).is_ok());
+    take_events(cx);
+    assert_eq!(found(cx), Some(FriendshipStatus::Stranger));
+
+    let view = workspace(&shell, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.befriend(&hoa(), cx)));
+    let invited = sent(&mut commands, |command| match command {
+        WorkerCmd::AddFriend { origin, user_id, .. } => Some((origin, user_id)),
+        _ => None,
+    });
+    assert_eq!(invited, [(stamp(), "777".to_owned())]);
+    let (origin, user_id) = (stamp(), "777".to_owned());
+    let status = FriendshipStatus::OutgoingPending;
+    assert!(events.send(GuiEvent::FriendStatusChecked { origin, user_id, status, online: None, is_oa: false }).is_ok());
+    take_events(cx);
+    assert_eq!(found(cx), Some(FriendshipStatus::OutgoingPending));
+
+    press(cx, "escape");
+    type_text(cx, "đang viết");
+    let draft = |cx: &VisualTestContext| cx.read(|cx| view.read(cx).compose_text().to_owned());
+    assert_eq!(draft(cx), "đang viết");
+    for _ in 0..2 {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.write_to(hoa(), window, cx)));
+        take_events(cx);
+        assert_eq!(cx.read(|cx| view.read(cx).selected().map(str::to_owned)).as_deref(), Some("Hoà"));
+        assert_eq!(draft(cx), "");
+    }
+    assert!(saved(&mut commands).contains(&"777".to_owned()));
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_by_id("101", cx)));
+    cx.run_until_parked();
+    assert_eq!(draft(cx), "đang viết", "it stayed with its conversation");
+}
+
+#[gpui::test]
+fn the_account_menu_opens_closes_and_acts(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    let is_open = |cx: &VisualTestContext| cx.read(|cx| shell.read(cx).account_menu().is_some());
+    let click = |x: f32, y: f32, cx: &mut VisualTestContext| {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(60.0, 50.0, cx);
+    assert!(is_open(cx));
+    click(60.0, 50.0, cx);
+    assert!(!is_open(cx), "the account closes it again");
+    click(60.0, 50.0, cx);
+    press(cx, "escape");
+    assert!(!is_open(cx));
+    click(60.0, 50.0, cx);
+    click(700.0, 400.0, cx);
+    assert!(!is_open(cx), "a click elsewhere closes it");
+
+    click(60.0, 50.0, cx);
+    sent(&mut commands, |_| None::<()>);
+    let menu = cx.read(|cx| shell.read(cx).account_menu().cloned()).unwrap();
+    cx.update(|_, cx| menu.update(cx, |_, cx| cx.emit(AccountMenuEvent::Refresh)));
+    cx.run_until_parked();
+    assert!(!is_open(cx));
+    let is_refresh = |command| matches!(command, WorkerCmd::RefreshThreadsManual).then_some(());
+    assert_eq!(sent(&mut commands, is_refresh).len(), 1);
+
+    let view = workspace(&shell, cx);
+    cx.update(|_, cx| view.update(cx, |_, cx| cx.emit(WorkspaceEvent::SyncSettings)));
+    cx.run_until_parked();
+    assert!(cx.read(|cx| shell.read(cx).settings_window().is_some()));
+}
+
+/// Ask for the stored messages to be deleted and say yes. Whether the worker was told.
+fn wipe(shell: &Entity<Shell>, commands: &mut UnboundedReceiver<WorkerCmd>, cx: &mut VisualTestContext) -> bool {
+    let is_wipe = |command| matches!(command, WorkerCmd::WipeLocalData).then_some(());
+    cx.simulate_click(point(px(60.0), px(50.0)), Modifiers::none());
+    cx.run_until_parked();
+    let menu = cx.read(|cx| shell.read(cx).account_menu().cloned()).unwrap();
+    cx.update(|_, cx| menu.update(cx, |_, cx| cx.emit(AccountMenuEvent::Wipe)));
+    cx.run_until_parked();
+    assert!(sent(commands, is_wipe).is_empty(), "not before the answer");
+    click_until(commands, cx, (400.0, 340.0, 440.0), is_wipe).is_some()
+}
+
+#[gpui::test]
+fn stored_messages_are_deleted_after_the_question(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let messages = |cx: &VisualTestContext| {
+        cx.read(|cx| shell.read(cx).workspace().unwrap().read(cx).thread("101").map(|thread| thread.messages.len()))
+    };
+    assert!(wipe(&shell, &mut commands, cx));
+    assert!(!wipe(&shell, &mut commands, cx), "once is enough");
+    arrive(&events, cx, "1002");
+    assert_eq!((messages(cx), saved(&mut commands).len()), (Some(2), 0), "nothing is written meanwhile");
+    assert!(events.send(GuiEvent::LocalDataWipeFailed("busy".into())).is_ok());
+    take_events(cx);
+    assert_eq!(saved(&mut commands), ["101"], "now it is");
+    assert!(wipe(&shell, &mut commands, cx), "it can be tried again");
+    type_text(cx, "đang viết");
+    assert!(events.send(GuiEvent::LocalDataWiped).is_ok());
+    take_events(cx);
+    assert_eq!((messages(cx), saved(&mut commands).len()), (None, 0));
+    arrive(&events, cx, "1003");
+    let view = workspace(&shell, cx);
+    assert!(cx.read(|cx| view.read(cx).compose_text().is_empty()));
+}
+
+#[gpui::test]
+fn nothing_is_deleted_while_another_account_opens(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    press_in_settings(&shell, SettingsEvent::OpenAccount("1000000000002".into()), cx);
+    press(cx, "escape");
+    let switches = sent(&mut commands, |command| match command {
+        WorkerCmd::SwitchAccount { seq, .. } => Some(seq),
+        _ => None,
+    });
+    assert_eq!(switches.len(), 1);
+    assert!(!wipe(&shell, &mut commands, cx), "the worker would delete the data of the other account");
+    finish_switch(switches[0]);
+}
+
+#[gpui::test]
+fn writing_to_someone_hidden_asks_for_the_pin_with_the_focus(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+    let settings = serde_json::from_value(serde_json::json!({
+        "hidden_threads": ["101"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    }));
+    let (shell, events, cx) = open_shell(settings.unwrap(), cx);
+    look_up(&shell, cx);
+    let found = PhoneLookupResult { user_id: "101".into(), ..hoa() };
+    let answer = GuiEvent::PhoneLookupFinished { origin: stamp(), phone: "0900000000".into(), result: Ok(found) };
+    assert!(events.send(answer).is_ok());
+    take_events(cx);
+    let asks = |cx: &VisualTestContext| cx.read(|cx| shell.read(cx).hidden_pin().is_some());
+    let mut y = 400.0;
+    while !asks(cx) && y < 540.0 {
+        cx.simulate_click(point(px(420.0), px(y)), Modifiers::none());
+        cx.run_until_parked();
+        y += 10.0;
+    }
+    assert!(asks(cx));
+    cx.simulate_input("1357");
+    press(cx, "enter");
+    assert!(!asks(cx), "the digits went to the dialog");
+    let view = workspace(&shell, cx);
+    assert_eq!(cx.read(|cx| view.read(cx).selected().map(str::to_owned)).as_deref(), Some("An"));
 }

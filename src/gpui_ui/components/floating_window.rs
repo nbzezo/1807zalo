@@ -29,6 +29,8 @@ pub struct FloatingWindow {
     content: AnyElement,
     /// Width and height of the card, when they do not follow its content.
     size: Option<(f32, f32)>,
+    /// Width of a card framed in the accent color.
+    framed: Option<f32>,
     on_close: ClickHandler,
 }
 
@@ -39,7 +41,13 @@ impl FloatingWindow {
         content: impl IntoElement,
         on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), title: title.into(), content: content.into_any_element(), size: None, on_close: Rc::new(on_close) }
+        Self { id: id.into(), title: title.into(), content: content.into_any_element(), size: None, framed: None, on_close: Rc::new(on_close) }
+    }
+
+    /// Card this wide, framed in the accent color.
+    pub fn framed(mut self, width: f32) -> Self {
+        self.framed = Some(width);
+        self
     }
 
     /// Card for a question: as large as given, with less room around its content.
@@ -52,7 +60,12 @@ impl FloatingWindow {
 impl RenderOnce for FloatingWindow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        let (pad, header) = if self.size.is_some() { (5.0, 36.0) } else { (PAD, HEADER) };
+        let (pad, header) = match (self.size, self.framed) {
+            (Some(_), _) => (5.0, 36.0),
+            (None, Some(_)) => (19.0, 52.0),
+            (None, None) => (PAD, HEADER),
+        };
+        let (line, radius) = if self.framed.is_some() { (pal.primary, 14.0) } else { (pal.border, 12.0) };
         let close = Press::new((self.id.clone(), "close"), CLOSE_HINT)
             .on_click(Some(self.on_close))
             .render(window, cx)
@@ -68,11 +81,13 @@ impl RenderOnce for FloatingWindow {
             .px(pt(pad))
             .gap(pt(8.0))
             .bg(pal.bg_hover)
-            .rounded_t(pt(11.0))
+            .rounded_t(pt(radius - 1.0))
             .border_b(pt(1.0))
-            .border_color(pal.border)
-            .child(div().flex_1().text_center().role_text(TextRole::Heading).child(self.title.clone()))
+            .border_color(line)
+            .child(div().flex_1().min_w_0().truncate().text_center().role_text(TextRole::Heading).child(self.title.clone()))
             .child(close);
+        let content = div().p(pt(pad)).child(self.content);
+        let content = content.when(self.framed.is_some(), |el| el.pt(pt(17.0)).pb(pt(15.0)));
         let card = div()
             .id(self.id)
             .role(Role::Dialog)
@@ -82,14 +97,15 @@ impl RenderOnce for FloatingWindow {
             .flex_none()
             .bg(pal.bg_elevated)
             .border(pt(1.0))
-            .border_color(pal.border)
-            .rounded(pt(12.0))
+            .border_color(line)
+            .rounded(pt(radius))
             .shadow(window_shadow(&pal, window))
             .text_color(pal.text_primary)
             .occlude()
             .when_some(self.size, |el, (width, height)| el.w(pt(width)).h(pt(height)))
+            .when_some(self.framed, |el, width| el.w(pt(width)))
             .child(header)
-            .child(div().p(pt(pad)).child(self.content));
+            .child(content);
         div().absolute().inset_0().flex().items_center().justify_center().child(card)
     }
 }

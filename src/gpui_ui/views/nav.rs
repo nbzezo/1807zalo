@@ -3,7 +3,7 @@
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
+    div, AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window,
 };
 
@@ -87,16 +87,11 @@ impl Workspace {
             .children(rows)
     }
 
-    fn entry(&self, page: Page) -> Entry {
+    fn entry(&self, page: Page, cx: &App) -> Entry {
         let (id, label, hint) = match page {
             Page::Messages => ("nav-messages", "Tất cả tin nhắn", "Tin nhắn".into()),
             Page::Cloud => ("nav-cloud", "Cloud của tôi", "Lưu trữ đám mây cá nhân".into()),
-            Page::Contacts => {
-                let groups = self.data.threads.iter().filter(|t| t.is_group).count();
-                let cloud = |id: &str| id == self.account.send2me_id;
-                let friends = self.data.threads.iter().filter(|t| !t.is_group && !cloud(&t.id)).count();
-                ("nav-contacts", "Danh bạ", format!("Danh bạ ({friends} bạn bè · {groups} nhóm)").into())
-            }
+            Page::Contacts => ("nav-contacts", "Danh bạ", self.contacts_of(cx).page_name().into()),
             Page::Feed => ("nav-feed", "Nhật ký", FEED_HINT.into()),
             Page::Notes => ("nav-notes", "Ghi chú", "Ghi chú".into()),
             Page::Tasks => ("nav-tasks", "Công việc", "Công việc".into()),
@@ -115,7 +110,11 @@ impl Workspace {
     }
 
     pub(super) fn missing(cx: &Context<Self>) -> ClickHandler {
-        Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Missing))
+        Self::ask_for(cx, || WorkspaceEvent::Missing)
+    }
+
+    fn ask_for(cx: &Context<Self>, event: impl Fn() -> WorkspaceEvent + 'static) -> ClickHandler {
+        Self::on_click(cx, move |_, _, cx| cx.emit(event()))
     }
 
     fn nav_icons(&self, columns: Columns, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -125,7 +124,7 @@ impl Workspace {
         pages.extend([Page::Notes, Page::Tasks]);
         let mut rows = vec![self.account_picture(window, cx)];
         for page in pages {
-            let mut entry = self.entry(page);
+            let mut entry = self.entry(page, cx);
             match page {
                 Page::Cloud => entry.hint = entry.label.into(),
                 Page::Tasks => entry.hint = "Công việc và lịch hẹn · 0 quá hạn".into(),
@@ -166,9 +165,10 @@ impl Workspace {
                 .child(sidebar_icon(17.0));
             rows.push(button.into_any_element());
         }
-        let sync = Self::nav_tool("nav-sync", SYNC_HINT, 11.0, Self::missing(cx), window, cx)
-            .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
-            .child(icon(lucide::REFRESH, 17.0));
+        let sync =
+            Self::nav_tool("nav-sync", SYNC_HINT, 11.0, Self::ask_for(cx, || WorkspaceEvent::SyncSettings), window, cx)
+                .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
+                .child(icon(lucide::REFRESH, 17.0));
         let settings = Self::nav_tool(
             "nav-settings",
             SETTINGS_HINT,
@@ -223,7 +223,7 @@ impl Workspace {
         Press::new("nav-account", hint.clone())
             .tooltip(Some(hint.into()))
             .radius(20.0)
-            .on_click(Some(Self::missing(cx)))
+            .on_click(Some(Self::ask_for(cx, || WorkspaceEvent::AccountMenu)))
             .render(window, cx)
             .group("nav-account")
             .size(pt(40.0))
@@ -270,7 +270,14 @@ impl Workspace {
         let line = div().flex_none().h(pt(1.0)).my(pt(4.0)).bg(pal.border);
         rows.push(div().flex_1().min_h(pt(8.0)).into_any_element());
         rows.push(line.into_any_element());
-        let sync = Self::source_row("nav-sync", SYNC_HINT.into(), None, Self::missing(cx), window, cx);
+        let sync = Self::source_row(
+            "nav-sync",
+            SYNC_HINT.into(),
+            None,
+            Self::ask_for(cx, || WorkspaceEvent::SyncSettings),
+            window,
+            cx,
+        );
         rows.push(Self::fill_row(sync, icon(lucide::REFRESH, 16.0), "Đồng bộ", "", cx).into_any_element());
         let settings = Self::source_row(
             "nav-settings",
@@ -303,7 +310,7 @@ impl Workspace {
         Press::new("nav-account", hint)
             .tooltip(Some(hint.into()))
             .radius(8.0)
-            .on_click(Some(Self::missing(cx)))
+            .on_click(Some(Self::ask_for(cx, || WorkspaceEvent::AccountMenu)))
             .render(window, cx)
             .w_full()
             .h(pt(46.0))
@@ -331,7 +338,7 @@ impl Workspace {
     }
 
     fn nav_row(&self, page: Page, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let entry = self.entry(page);
+        let entry = self.entry(page, cx);
         let selected = self.page() == page;
         let count = match (page, self.data.total_unread()) {
             (Page::Messages, unread) if unread > 0 => badge_count_label(unread, 999),

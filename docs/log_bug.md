@@ -195,3 +195,44 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: danh sách nhóm của tài khoản cũ được hỏi bằng phiên của tài khoản mới, nên nhóm chung lưu vào lịch sử tài khoản mới, nhóm khác báo lỗi. Phát hiện khi đọc mã.
   - Vị trí: `WorkerCmd::SyncHistory` trong `src/app_core/worker.rs`, nay mang theo tài khoản đã bấm.
   - Trạng thái: **đã sửa** 26/12/2026, ở cả egui và GPUI.
+- [x] **Menu tài khoản mở ra rồi đóng ngay** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: bấm vào tên của mình ở góc trên bên trái, hoặc nửa dưới ảnh đại diện khi thanh bên thu gọn, thì menu không hiện. Chỉ bấm đúng ảnh ở phần trên mới mở được.
+  - Vị trí: `render_profile_popover` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Trang Danh bạ hiện cả trò chuyện đã ẩn bằng mã PIN** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: người và nhóm đã ẩn vẫn có tên trong Danh bạ và được đếm trong chú thích của nút Danh bạ.
+  - Vị trí: trang Danh bạ trong `src/gui/modals.rs`, nay là `src/app_core/model/contacts.rs`. Test: `tests/contacts_model.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Chỉ hiện sau khi nhập mã PIN trong phiên.
+- [x] **Danh bạ tính người lạ và tài khoản Zalo OA là bạn bè** (ghi 26/12/2026, S7.2)
+  - Vị trí và test: như trên.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Danh bạ lặp lại chữ cái đầu với tên có dấu** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: "An" và "Ân", "Dũng" và "Đức" tách thành nhiều mục cùng chữ, xen kẽ nhau.
+  - Vị trí và test: như trên.
+  - Trạng thái: **đã sửa** 26/12/2026. Tên có dấu và không dấu chung một chữ cái.
+- [x] **Danh bạ: mục đang chọn có chữ trắng trên nền sáng, tên dài đè lên dấu "•••"** (ghi 26/12/2026, S7.2)
+  - Vị trí: trang Danh bạ trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Kết quả tìm số điện thoại có thể hiện ở nhầm tài khoản** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: tìm số rồi chuyển tài khoản ngay thì kết quả hiện ở tài khoản mới; tìm hai số liền nhau thì kết quả của số trước có thể hiện cho số sau. Phát hiện khi đọc mã.
+  - Vị trí: `WorkerCmd::LookupPhone` trong `src/app_core/worker.rs`, `src/app_core/model/phone_lookup.rs`. Test: `tests/contacts_model.rs`, `tests/gpui_live.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026, ở cả egui và GPUI.
+- [x] **Nút "Nhật ký & Hồ sơ Social" có biểu tượng mũi tên định vị thay vì tờ báo** (ghi 26/12/2026, S7.2)
+  - Vị trí: `NEWSPAPER` trong `src/ui_core/lucide.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **Trang Danh bạ có nút không làm gì** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: nút "Tên (A-Z)", "Tất cả" và dấu "•••" ở mỗi hàng không có chức năng; hai mục "Lời mời kết bạn" và "Lời mời vào nhóm và cộng đồng" luôn trống vì ứng dụng chưa bao giờ tải các lời mời đó. Giống nhau ở cả hai giao diện.
+  - Vị trí: `src/gui/modals.rs`, `src/gpui_ui/views/contacts.rs`.
+  - Trạng thái: **chưa sửa**, cần người dùng chọn: làm cho hoạt động hay bỏ đi.
+- [x] **Xoá dữ liệu cục bộ đúng lúc đang chuyển tài khoản có thể xoá nhầm dữ liệu của tài khoản kia** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: bấm chuyển sang tài khoản khác, trong lúc chờ lại xác nhận "Xoá dữ liệu" thì dữ liệu bị xoá là của tài khoản vừa chuyển sang. Phát hiện khi đọc mã, chưa có ai gặp.
+  - Vị trí: `render_wipe_confirm` trong `src/gui/modals.rs`, `Shell::wipe` trong `src/gpui_ui/shell.rs`. Test: `tests/gpui_live.rs` (chỉ cho GPUI).
+  - Trạng thái: **đã sửa** 26/12/2026, ở cả egui và GPUI. Đang chuyển tài khoản thì không nhận lệnh xoá.
+- [x] **Xoá dữ liệu cục bộ khi phiên đăng nhập đã hết hạn thì báo như đã xoá nhưng tệp vẫn còn** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: danh sách trống đi, nhưng tin nhắn cũ hiện lại sau lần đăng nhập kế tiếp. Phát hiện khi đọc mã.
+  - Vị trí: như trên.
+  - Trạng thái: **đã sửa** 26/12/2026, ở cả egui và GPUI. Ứng dụng yêu cầu đăng nhập lại trước khi xoá.
+- [ ] **GPUI: cuộn danh bạ cho ô "Tìm bạn..." ra khỏi màn hình thì ô có thể mất con trỏ gõ** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: chỉ ở giao diện mới, khi đang gõ dở mà cuộn xuống xa; bấm lại vào ô là gõ tiếp được. Phát hiện khi đọc mã, chưa thử được.
+  - Vị trí: `src/gpui_ui/views/contacts.rs`.
+  - Trạng thái: **chưa sửa**, làm ở S7.5.

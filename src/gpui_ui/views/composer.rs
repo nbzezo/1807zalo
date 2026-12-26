@@ -762,7 +762,7 @@ impl Workspace {
         let compose = &mut self.compose;
         let is_free = compose.model.is_free_for(&self.data, &compose.drafts, &unsent.thread_id);
         let (reply, answer) = tokio::sync::oneshot::channel();
-        let kept = unsent.recover(is_free, &mut compose.recovery, move |event| {
+        let kept = unsent.recover(is_free && !self.wiping, &mut compose.recovery, move |event| {
             let _ = reply.send(event);
         });
         if !kept {

@@ -239,8 +239,10 @@ fn reads_wait_for_the_wipe_and_duplicate_wipes_are_refused() {
     assert!(window(&gui, failed, 300).contains("self.privacy_flags.drop_pending_reads();"));
     let modals = read("src/gui/modals.rs");
     let send = modals.find("tx.send(WorkerCmd::WipeLocalData)").unwrap();
-    let before = window_before(&modals, send, 400);
-    assert!(before.contains("if self.local_wipe_pending {"), "{before}");
+    let before = window_before(&modals, send, 700);
+    for guard in ["self.local_wipe_pending", "self.account_switch_in_flight", "!self.is_logged_in"] {
+        assert!(before.contains(&format!("if {guard} {{")), "{guard}: {before}");
+    }
 }
 
 /// Up to `len` bytes of `s` from `at`, cut back to a char boundary.

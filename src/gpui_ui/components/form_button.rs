@@ -14,7 +14,7 @@ use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint};
 use crate::ui_core::type_scale::{self, TextRole};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Look {
     /// The main action, in the accent color.
     Primary,
@@ -29,6 +29,10 @@ enum Look {
     Raised,
     /// Any other action, on a filled button.
     Filled,
+    /// An action in a color of its own, tinted.
+    Tinted(Hsla),
+    /// The main action, in a color of its own.
+    Solid(Hsla),
     /// The main action while the form is incomplete. It still answers a click.
     Unready,
 }
@@ -41,6 +45,7 @@ pub struct FormButton {
     /// The icon is a letter of the text.
     letter: bool,
     text: SharedString,
+    second_line: Option<SharedString>,
     role: TextRole,
     ink: Option<Hsla>,
     width: Option<f32>,
@@ -62,6 +67,7 @@ impl FormButton {
             glyph: None,
             letter: false,
             text: text.into(),
+            second_line: None,
             role: TextRole::Body,
             ink: None,
             width: None,
@@ -105,6 +111,14 @@ impl FormButton {
         Self::new(id, Look::Filled, text)
     }
 
+    pub fn tinted(id: impl Into<ElementId>, text: impl Into<SharedString>, color: Hsla) -> Self {
+        Self::new(id, Look::Tinted(color), text)
+    }
+
+    pub fn solid(id: impl Into<ElementId>, text: impl Into<SharedString>, color: Hsla) -> Self {
+        Self::new(id, Look::Solid(color), text)
+    }
+
     /// As low as its text.
     pub fn small(mut self) -> Self {
         self.pad_y = 0.0;
@@ -114,6 +128,12 @@ impl FormButton {
 
     pub fn glyph(mut self, glyph: &'static str) -> Self {
         self.glyph = Some(glyph);
+        self
+    }
+
+    /// Text below, starting under the icon.
+    pub fn second_line(mut self, text: impl Into<SharedString>) -> Self {
+        self.second_line = Some(text.into());
         self
     }
 
@@ -190,11 +210,14 @@ impl RenderOnce for FormButton {
             Look::Plain => (pal.bg_input, pal.text_primary),
             Look::Raised => (pal.bg_elevated, pal.text_primary),
             Look::Filled => (if pal.is_dark { pal.bg_hover } else { pal.bg_input_track }, pal.text_primary),
+            Look::Tinted(color) => (soft_tint(&pal, color), color),
+            Look::Solid(color) => (color, pal.primary_fg),
             Look::Unready => (pal.bg_hover, pal.text_secondary),
         };
         let edge = match self.look {
             Look::Accent => soft_stroke(&pal, pal.primary),
             Look::SoftDanger => soft_stroke(&pal, pal.danger),
+            Look::Tinted(color) => soft_stroke(&pal, color),
             _ => pal.border,
         };
         let size = type_scale::size(self.role);
@@ -220,13 +243,18 @@ impl RenderOnce for FormButton {
             .bg(fill)
             .border(pt(1.0))
             .border_color(edge)
-            .when(self.enabled && matches!(self.look, Look::Primary | Look::Danger), |el| {
+            .when(self.enabled && matches!(self.look, Look::Primary | Look::Danger | Look::Solid(_)), |el| {
                 el.hover(|style| style.border_color(pal.primary))
             })
             .when(self.enabled && self.look == Look::Raised, |el| {
                 el.hover(|style| style.border_color(pal.primary).bg(pal.bg_hover))
             })
-            .children(self.glyph.map(|glyph| icon(glyph, size).when(self.letter, |el| el.mt(pt(2.0)))))
-            .child(div().child(self.text))
+            .map(|el| {
+                let glyph = self.glyph.map(|glyph| icon(glyph, size).when(self.letter, |el| el.mt(pt(2.0))));
+                let text = div().child(self.text);
+                let Some(second) = self.second_line else { return el.children(glyph).child(text) };
+                let first = div().flex().items_center().gap(pt(size * 0.5)).children(glyph).child(text);
+                el.child(div().flex().flex_col().child(first).child(second))
+            })
     }
 }

@@ -21,6 +21,7 @@ use super::shortcuts::{
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::Toasts;
+use super::views::account_menu::{AccountMenu, AccountMenuEvent};
 use super::views::composer::PastedBy;
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::Seat;
@@ -28,6 +29,7 @@ use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
 use super::views::logout;
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
+use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::workspace::{Workspace, WorkspaceEvent};
@@ -36,6 +38,7 @@ use crate::account_bind;
 use crate::account_manager::{
     account_epoch, has_any_saved_credentials, save_current_account_snapshot, set_active_uin, AccountStamp,
 };
+use crate::account_reset::WIPE_NEEDS_LOGIN;
 use crate::app_core::attachments::pick_single_file;
 use crate::app_core::desktop::{move_storage, pick_native_folder_dialog_result, FolderPick, PickPurpose, PICK_BUSY};
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
@@ -48,11 +51,12 @@ use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
+use crate::chat::PhoneLookupResult;
 use crate::event_budget::EVENT_BUDGET;
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
 use crate::thread_draft::LoadedDrafts;
-use crate::ui_core::navigation::{Direction, CHEAT_SHEET_TITLE};
+use crate::ui_core::navigation::{Direction, Page, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
 use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::thread_row::window_title;
@@ -105,6 +109,9 @@ pub struct Shell {
     hidden_pin: Option<Entity<HiddenPin>>,
     lock_setup: Option<Entity<PasscodeForm>>,
     settings_window: Option<Entity<SettingsWindow>>,
+    account_menu: Option<Entity<AccountMenu>>,
+    /// Finds accounts by phone number. Keeps its last answer while closed.
+    phone: Option<Entity<PhoneDialog>>,
     /// A dialog for a file or folder is open.
     picking: bool,
     events: Rc<EventSource>,
@@ -176,6 +183,8 @@ impl Shell {
             hidden_pin: None,
             lock_setup: None,
             settings_window: None,
+            account_menu: None,
+            phone: None,
             picking: false,
             events: events.clone(),
             importing: false,
@@ -251,6 +260,9 @@ impl Shell {
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
             WorkspaceEvent::Settings => shell.toggle_settings(window, cx),
+            WorkspaceEvent::SyncSettings => shell.open_settings_at(SettingsTab::Sync, window, cx),
+            WorkspaceEvent::AccountMenu => shell.toggle_account_menu(window, cx),
+            WorkspaceEvent::LookUp { ask } => shell.look_up_phone(*ask, window, cx),
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(*text, ToastKind::Warning, cx),
@@ -271,6 +283,7 @@ impl Shell {
             let _ = tx.send(WorkerCmd::ReconcileOutbox { origin });
         }
         self.workspace = Some(workspace);
+        self.phone = None;
         if let Some(list) = early {
             self.stored_list(list, window, cx);
         }
@@ -415,6 +428,7 @@ impl Shell {
             self.leave_workspace(cx);
             self.keep_preferences("", cx);
             self.workspace = None;
+            self.phone = None;
             set_backup_media_scope("");
             window.set_window_title(&window_title(0));
         }
@@ -485,6 +499,7 @@ impl Shell {
                 self.early_list = Some(Box::new(list));
             }
             self.workspace = None;
+            self.phone = None;
             window.set_window_title(&window_title(0));
             self.show_login(window, cx);
         } else if self.login.as_ref().is_some_and(|login| login.read(cx).model().qr.has_code) {
@@ -565,6 +580,18 @@ impl Shell {
             }
             GuiEvent::HistoryLocalEnd { thread_id, account_uin } => {
                 self.on_loaded(cx, |view, cx| view.history_at_local_end(&account_uin, thread_id, cx));
+            }
+            GuiEvent::PhoneLookupFinished { origin, phone, result } => {
+                if self.workspace.as_ref().is_some_and(|view| view.read(cx).is_current(&origin)) {
+                    self.phone_answered(&phone, result, cx);
+                }
+            }
+            GuiEvent::LocalDataWiped => self.wiped(window, cx),
+            GuiEvent::LocalDataWipeFailed(reason) => {
+                crate::logger::log_error("gpui::wipe_local_data", &reason);
+                self.on_loaded(cx, |view, _| view.set_wiping(false));
+                let told = "Chưa xoá được dữ liệu cục bộ vì còn thao tác ghi đang chạy. Vui lòng thử lại.";
+                self.toast(told, ToastKind::Error, cx);
             }
             GuiEvent::StoredListLoaded(list) => self.stored_list(list, window, cx),
             event @ (GuiEvent::StickerStoreLoaded(_)
@@ -654,6 +681,13 @@ impl Shell {
             #[cfg(windows)]
             GuiEvent::SettingsSaveFailed => self.show_error("Không thể lưu cài đặt.", cx),
             event => {
+                if let (GuiEvent::FriendStatusChecked { origin, user_id, status, is_oa: false, .. }, Some(phone)) =
+                    (&event, &self.phone)
+                {
+                    if self.workspace.as_ref().is_some_and(|view| view.read(cx).is_current(origin)) {
+                        phone.update(cx, |phone, cx| phone.set_friendship(user_id, *status, cx));
+                    }
+                }
                 let seat = self.seat(window, cx);
                 if let Some(view) = &self.workspace {
                     view.update(cx, |view, cx| view.receive(event, seat, window, cx));
@@ -751,7 +785,149 @@ impl Shell {
 
     /// A dialog waits for a PIN, a passcode or an answer.
     fn is_asking(&self) -> bool {
-        self.hidden_pin.is_some() || self.lock_setup.is_some() || self.overlays.contains(Overlay::LogoutConfirm)
+        let questions = [Overlay::LogoutConfirm, Overlay::WipeConfirm];
+        self.hidden_pin.is_some()
+            || self.lock_setup.is_some()
+            || questions.into_iter().any(|question| self.overlays.contains(question))
+    }
+
+    fn toggle_account_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.account_menu.is_some() {
+            return self.close_overlay(Overlay::ProfileMenu, window, cx);
+        }
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        let menu = cx.new(|cx| AccountMenu::new(workspace, window, cx));
+        cx.subscribe_in(&menu, window, |shell, _, event, window, cx| {
+            shell.close_overlay(Overlay::ProfileMenu, window, cx);
+            shell.on_account_menu(event, window, cx);
+        })
+        .detach();
+        self.account_menu = Some(menu);
+        self.overlays.open(Overlay::ProfileMenu);
+        cx.notify();
+    }
+
+    fn on_account_menu(&mut self, event: &AccountMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            AccountMenuEvent::Closed => {}
+            AccountMenuEvent::Open(uin) => self.open_account(uin.clone(), window, cx),
+            AccountMenuEvent::Add => self.add_account(window, cx),
+            AccountMenuEvent::Manage => self.open_settings_at(SettingsTab::Account, window, cx),
+            AccountMenuEvent::Update => self.open_settings_at(SettingsTab::Update, window, cx),
+            AccountMenuEvent::Feed => self.on_workspace(cx, |view, cx| view.open_page(Page::Feed, cx)),
+            AccountMenuEvent::Refresh => {
+                if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::RefreshThreadsManual).is_ok()) {
+                    self.toast("Đang làm mới danh sách hội thoại…", ToastKind::Info, cx);
+                }
+            }
+            AccountMenuEvent::Theme => self.toggle_theme(window, cx),
+            AccountMenuEvent::Wipe => {
+                self.overlays.open(Overlay::WipeConfirm);
+                cx.notify();
+            }
+            AccountMenuEvent::LogOut => self.ask_to_log_out(window, cx),
+            AccountMenuEvent::Quit => main_window::quit(cx),
+        }
+    }
+
+    pub fn account_menu(&self) -> Option<&Entity<AccountMenu>> {
+        self.account_menu.as_ref()
+    }
+
+    /// Have the worker delete the messages stored on this device.
+    fn wipe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlay(Overlay::WipeConfirm, window, cx);
+        let Some(workspace) = self.workspace.clone() else { return };
+        if self.importing {
+            let told = "Đang nhập lịch sử; hãy chờ nhập xong rồi xoá dữ liệu cục bộ.";
+            return self.toast(told, ToastKind::Info, cx);
+        }
+        if workspace.read(cx).is_wiping() {
+            return self.toast("Đang xoá dữ liệu cục bộ, vui lòng chờ.", ToastKind::Info, cx);
+        }
+        // The worker deletes the data of whoever is signed in when it gets there.
+        if self.switching {
+            return self.toast("Đang chuyển tài khoản…", ToastKind::Info, cx);
+        }
+        if workspace.read(cx).is_stored_only() {
+            return self.toast(WIPE_NEEDS_LOGIN, ToastKind::Info, cx);
+        }
+        let sent = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::WipeLocalData).is_ok());
+        workspace.update(cx, |view, _| view.set_wiping(sent));
+    }
+
+    /// The messages stored on this device are gone: show the account without them.
+    fn wiped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.workspace.take() else {
+            // The login ended meanwhile, and the list kept for reading is what was deleted.
+            self.early_list = None;
+            return cx.notify();
+        };
+        self.close_overlays(window, cx);
+        self.stickers = Some(old.update(cx, |view, _| view.take_stickers()));
+        let (list, split) = old.update(cx, |view, _| view.emptied());
+        self.show_workspace(list.account.clone(), window, cx);
+        self.load_list(Box::new(list), window, cx);
+        if let Some(workspace) = &self.workspace {
+            workspace.update(cx, |workspace, _| {
+                workspace.keep_split(split);
+                if self.switching {
+                    workspace.begin_switch();
+                }
+            });
+        }
+        if !self.is_locked(cx) {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Show the dialog that finds an account by its phone number: the one in the search box, looked
+    /// up at once if `ask`.
+    fn look_up_phone(&mut self, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        let search = workspace.read(cx).search_text(cx);
+        let dialog = self.phone.get_or_insert_with(|| {
+            let dialog = cx.new(|cx| PhoneDialog::new(workspace, window, cx));
+            let close = |shell: &mut Self,
+                         _: &Entity<PhoneDialog>,
+                         _: &PhoneDialogClosed,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+                shell.close_overlay(Overlay::PhoneLookup, window, cx);
+            };
+            cx.subscribe_in(&dialog, window, close).detach();
+            dialog
+        });
+        dialog.update(cx, |dialog, cx| dialog.open(&search, ask, window, cx));
+        self.overlays.open(Overlay::PhoneLookup);
+        self.show_looking_up(true, cx);
+        cx.notify();
+    }
+
+    fn show_looking_up(&self, open: bool, cx: &mut Context<Self>) {
+        if let Some(workspace) = &self.workspace {
+            workspace.update(cx, |view, cx| view.set_looking_up(open, cx));
+        }
+    }
+
+    fn phone_answered(&mut self, phone: &str, result: Result<PhoneLookupResult, String>, cx: &mut Context<Self>) {
+        let Some(dialog) = self.phone.clone() else { return };
+        if let Some(told) = dialog.update(cx, |dialog, cx| dialog.answered(phone, result, cx)) {
+            self.toast(told, ToastKind::Info, cx);
+        }
+        if let Some(found) = dialog.read(cx).model().found.clone() {
+            self.on_loaded(cx, |view, cx| view.phone_found(&found, cx));
+        }
+        if !self.is_locked(cx) && !self.is_asking() {
+            self.overlays.open(Overlay::PhoneLookup);
+            self.show_looking_up(true, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn phone_dialog(&self) -> Option<&Entity<PhoneDialog>> {
+        self.phone.as_ref().filter(|_| self.overlays.contains(Overlay::PhoneLookup))
     }
 
     fn toggle_quick_switch(&mut self, _: &ToggleQuickSwitch, window: &mut Window, cx: &mut Context<Self>) {
@@ -838,8 +1014,12 @@ impl Shell {
         }
         self.overlays.close(Overlay::ShortcutSheet);
         self.close_overlay(Overlay::QuickSwitch, window, cx);
+        self.open_settings_at(SettingsTab::Privacy, window, cx);
+    }
+
+    fn open_settings_at(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.open_settings(window, cx) {
-            view.update(cx, |view, cx| view.show(SettingsTab::Privacy, cx));
+            view.update(cx, |view, cx| view.show(tab, cx));
         }
     }
 
@@ -977,6 +1157,9 @@ impl Shell {
         if self.importing {
             return self.toast(imports::BUSY, ToastKind::Info, cx);
         }
+        if self.workspace.as_ref().is_some_and(|view| view.read(cx).is_wiping()) {
+            return self.toast(imports::WIPING, ToastKind::Info, cx);
+        }
         let Some(uin) = self.account(cx).map(str::to_owned).filter(|uin| crate::account_manager::is_safe_uin(uin))
         else {
             return self.toast(imports::NO_ACCOUNT, ToastKind::Error, cx);
@@ -1032,6 +1215,11 @@ impl Shell {
             Overlay::QuickSwitch => self.quick_switch.take().is_some(),
             Overlay::HiddenPin => self.hidden_pin.take().is_some(),
             Overlay::LockSetup => self.lock_setup.take().is_some(),
+            Overlay::ProfileMenu => self.account_menu.take().is_some(),
+            Overlay::PhoneLookup => {
+                self.show_looking_up(false, cx);
+                true
+            }
             Overlay::Settings => {
                 let view = self.settings_window.take();
                 if let Some(workspace) = &self.workspace {
@@ -1130,6 +1318,12 @@ impl Shell {
                 let leave = cx.listener(|shell, _, window, cx| shell.log_out(window, cx));
                 Some(logout::question(name.unwrap_or_default(), leave, close, window, cx).into_any_element())
             }
+            Overlay::WipeConfirm => {
+                let wipe = cx.listener(|shell, _, window, cx| shell.wipe(window, cx));
+                Some(logout::wipe_question(wipe, close, window, cx).into_any_element())
+            }
+            Overlay::ProfileMenu => self.account_menu.clone().map(IntoElement::into_any_element),
+            Overlay::PhoneLookup => self.phone.clone().map(IntoElement::into_any_element),
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
             Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),

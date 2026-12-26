@@ -3,6 +3,9 @@
 //! The GUI applies this table in `ZaloGuiApp::reset_account_scoped_state`; keeping the decision
 //! here makes it testable without a window.
 
+/// The worker deletes the data of the account that is signed in, so somebody has to be.
+pub const WIPE_NEEDS_LOGIN: &str = "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi xoá dữ liệu cục bộ.";
+
 /// Why account-scoped state is being reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResetKind {

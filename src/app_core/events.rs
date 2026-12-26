@@ -432,8 +432,12 @@ pub enum GuiEvent {
         group_id: String,
         members: Vec<crate::chat::SidebarMember>,
     },
-    PhoneLookupSuccess(crate::chat::PhoneLookupResult),
-    PhoneLookupFailed(String),
+    /// Answer to `WorkerCmd::LookupPhone` for `phone`.
+    PhoneLookupFinished {
+        origin: crate::account_manager::AccountStamp,
+        phone: String,
+        result: Result<crate::chat::PhoneLookupResult, String>,
+    },
     FriendStatusChecked {
         origin: crate::account_manager::AccountStamp,
         user_id: String,

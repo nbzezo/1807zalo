@@ -440,12 +440,6 @@ impl ZaloGuiApp {
                     ui.add_space(6.0);
 
                     // Navigation Icon 2: Danh bạ (Unified Friends + Groups + Invites matching Zalo PC)
-                    let direct_cnt = self
-                        .acct.thread_data.threads
-                        .iter()
-                        .filter(|t| !t.is_group && !t.name.contains("Cloud của tôi"))
-                        .count();
-                    let group_cnt = self.acct.thread_data.threads.iter().filter(|t| t.is_group).count();
                     let is_contacts_nav = self.page == Page::Contacts;
                     let (nav2_rect, nav2_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
@@ -477,7 +471,7 @@ impl ZaloGuiApp {
                     );
                     if nav2_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text_named(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
+                        .on_hover_text_named(self.contacts().page_name())
                         .clicked()
                     {
                         self.nav_toggle_contacts();
@@ -961,7 +955,7 @@ impl ZaloGuiApp {
                                     .on_hover_text_named("Tìm kiếm hội thoại & Tra cứu SĐT")
                                     .clicked()
                                 {
-                                    self.acct.dialogs.phone_modal_open = true;
+                                    self.acct.dialogs.phone.open = true;
                                 }
                             });
                             ui.add_space(6.0);
@@ -1124,7 +1118,7 @@ impl ZaloGuiApp {
                                 ui.painter().rect_filled(
                                     add_rect,
                                     CornerRadius::same(8),
-                                    if self.acct.dialogs.phone_modal_open {
+                                    if self.acct.dialogs.phone.open {
                                         pal.primary.linear_multiply(0.22)
                                     } else if add_resp.hovered() {
                                         pal.bg_hover
@@ -1137,7 +1131,7 @@ impl ZaloGuiApp {
                                     CornerRadius::same(8),
                                     Stroke::new(
                                         1.0_f32,
-                                        if self.acct.dialogs.phone_modal_open || add_resp.hovered() {
+                                        if self.acct.dialogs.phone.open || add_resp.hovered() {
                                             pal.primary
                                         } else {
                                             pal.border
@@ -1149,7 +1143,7 @@ impl ZaloGuiApp {
                                     ui.painter(),
                                     add_rect.center(),
                                     16.5,
-                                    if self.acct.dialogs.phone_modal_open || add_resp.hovered() {
+                                    if self.acct.dialogs.phone.open || add_resp.hovered() {
                                         pal.primary_hover
                                     } else {
                                         pal.text_secondary
@@ -1160,16 +1154,8 @@ impl ZaloGuiApp {
                                     .on_hover_text_named("Tìm kiếm số điện thoại Zalo & Kết bạn")
                                     .clicked()
                                 {
-                                    self.acct.dialogs.phone_modal_open = true;
-                                    let digits_cnt = self
-                                        .acct.dialogs.search_query
-                                        .chars()
-                                        .filter(|c| c.is_ascii_digit())
-                                        .count();
-                                    if digits_cnt >= 8 && self.phone_modal_input.is_empty() {
-                                        self.phone_modal_input =
-                                            self.acct.dialogs.search_query.trim().to_string();
-                                    }
+                                    let dialogs = &mut self.acct.dialogs;
+                                    dialogs.phone.open_with(&dialogs.search_query);
                                 }
 
                                 // Collapse Sidebar to Icon Rail Button (`«`)
@@ -1237,14 +1223,8 @@ impl ZaloGuiApp {
                             }
 
                             if let Some(phone_str) = trigger_phone_lookup {
-                                self.acct.dialogs.phone_modal_open = true;
-                                self.phone_modal_input = phone_str.clone();
-                                self.acct.dialogs.phone_lookup_loading = true;
-                                self.acct.dialogs.phone_lookup_error = None;
-                                self.acct.dialogs.phone_lookup_result = None;
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::LookupPhone { phone: phone_str });
-                                }
+                                self.acct.dialogs.phone.text = phone_str;
+                                self.look_up_phone();
                             }
                             ui.add_space(10.0);
 
@@ -1643,15 +1623,8 @@ impl ZaloGuiApp {
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .clicked()
                                     {
-                                        self.acct.dialogs.phone_modal_open = true;
-                                        self.phone_modal_input = raw_q.clone();
-                                        self.acct.dialogs.phone_lookup_loading = true;
-                                        self.acct.dialogs.phone_lookup_error = None;
-                                        self.acct.dialogs.phone_lookup_result = None;
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ =
-                                                tx.send(WorkerCmd::LookupPhone { phone: raw_q });
-                                        }
+                                        self.acct.dialogs.phone.text = raw_q;
+                                        self.look_up_phone();
                                     }
                                 });
                             });
@@ -7713,7 +7686,7 @@ impl ZaloGuiApp {
                                                 crate::login::unix_now().saturating_mul(1000);
                                             let any_chat_modal_open = self.settings_modal_open
                                                 || self.sync_popover_open
-                                                || self.acct.dialogs.phone_modal_open
+                                                || self.acct.dialogs.phone.open
                                                 || self.update_modal_open
                                                 || self.page == Page::Feed
                                                 || self.acct.dialogs.schedule_modal_open
@@ -12581,15 +12554,9 @@ impl ZaloGuiApp {
             self.nav_open_tasks();
         }
         nav_section_header(ui, pal, "Khám phá");
-        let direct_cnt = self
-            .acct.thread_data.threads
-            .iter()
-            .filter(|t| !t.is_group && !crate::chat::is_cloud_thread(t, &self.acct.profile.send2me_id))
-            .count();
-        let group_cnt = self.acct.thread_data.threads.iter().filter(|t| t.is_group).count();
         let is_contacts_nav = self.page == Page::Contacts;
         if nav_source_row(ui, pal, is_contacts_nav, "Danh bạ", "", draw_icon_contacts)
-            .on_hover_text_named(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
+            .on_hover_text_named(self.contacts().page_name())
             .clicked()
         {
             self.nav_toggle_contacts();
@@ -12808,7 +12775,7 @@ impl ZaloGuiApp {
             (on_chat && self.stickers.open, Overlay::StickerPicker),
             (self.profile_menu_open, Overlay::ProfileMenu),
             (self.sync_popover_open, Overlay::SyncPopover),
-            (d.phone_modal_open, Overlay::PhoneLookup),
+            (d.phone.open, Overlay::PhoneLookup),
             (d.schedule_modal_open, Overlay::Schedule),
             (d.forward_msg.is_some(), Overlay::Forward),
             (d.mention_profile_sheet.is_some(), Overlay::MentionProfile),
@@ -12822,6 +12789,7 @@ impl ZaloGuiApp {
             (self.settings_modal_open, Overlay::Settings),
             (d.hidden_pin_modal.is_some(), Overlay::HiddenPin),
             (d.logout_confirm_open, Overlay::LogoutConfirm),
+            (d.wipe_confirm_open, Overlay::WipeConfirm),
             (on_chat && self.cloud_folder_dialog_open(), Overlay::CloudFolder),
             (self.acct.profile.shared_labels.manager_open, Overlay::LabelManager),
             (self.quick_switch_open, Overlay::QuickSwitch),
@@ -12865,7 +12833,7 @@ impl ZaloGuiApp {
             }
             Overlay::ProfileMenu => self.profile_menu_open = false,
             Overlay::SyncPopover => self.sync_popover_open = false,
-            Overlay::PhoneLookup => self.acct.dialogs.phone_modal_open = false,
+            Overlay::PhoneLookup => self.acct.dialogs.phone.open = false,
             Overlay::Schedule => {
                 self.acct.dialogs.schedule_modal_open = false;
                 self.acct.dialogs.schedule_editing_id = None;
@@ -12904,6 +12872,7 @@ impl ZaloGuiApp {
             Overlay::HiddenPin => self.acct.dialogs.hidden_pin_modal = None,
             Overlay::LockSetup => {}
             Overlay::LogoutConfirm => self.acct.dialogs.logout_confirm_open = false,
+            Overlay::WipeConfirm => self.acct.dialogs.wipe_confirm_open = false,
             Overlay::CloudFolder => self.close_cloud_folder_dialog(),
             Overlay::LabelManager => self.close_label_manager(ctx),
             Overlay::QuickSwitch => {

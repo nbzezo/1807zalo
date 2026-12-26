@@ -41,6 +41,8 @@ pub struct StoredList {
     pub labels: Option<LabelSet>,
     /// Unsent texts of the conversations.
     pub drafts: LoadedDrafts,
+    /// Ids of the friends, if they are known better than from the conversations.
+    pub friends: HashSet<String>,
 }
 
 /// Ids of the contacts among `threads` that are friends.

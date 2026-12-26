@@ -978,6 +978,7 @@ pub enum WorkerCmd {
         generation: u64,
     },
     LookupPhone {
+        origin: crate::account_manager::AccountStamp,
         phone: String,
     },
     StartCall {
@@ -3065,7 +3066,7 @@ async fn send_stored_list(account: Account, epoch: u64, gui_tx: &GuiTx) {
             crate::logger::log_error("worker::stored_labels", &format!("{e:#}"));
         }
         let drafts = store.map(|store| crate::thread_draft::LoadedDrafts::read(&store)).unwrap_or_default();
-        let list = StoredList { account, epoch, threads, labels: labels.ok(), drafts };
+        let list = StoredList { account, epoch, threads, labels: labels.ok(), drafts, ..Default::default() };
         let _ = tx.send(GuiEvent::StoredListLoaded(Box::new(list)));
     });
     if let Err(e) = read.await {
@@ -8644,26 +8645,20 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 gui_tx_clone.wake();
             });
         }
-        WorkerCmd::LookupPhone { phone } => {
+        WorkerCmd::LookupPhone { origin, phone } => {
             let session_clone = session.clone();
             let gui_tx_clone = gui_tx.clone();
             tokio::spawn(async move {
                 let s = session_clone.lock().await.clone();
-                match crate::chat::find_user_by_phone(&s, &phone).await {
-                    Ok(profile) => {
-                        let _ = gui_tx_clone
-                            .send(GuiEvent::PhoneLookupSuccess(profile));
-                    }
-                    Err(e) => {
-                        crate::logger::log_error(
-                            "gui::lookup_phone",
-                            &e.to_string(),
-                        );
-                        let _ = gui_tx_clone
-                            .send(GuiEvent::PhoneLookupFailed(e.to_string()));
-                    }
-                }
-                gui_tx_clone.wake();
+                let result = if stale_origin(&s, &origin, "phone lookup") {
+                    Err("tài khoản đã đổi".to_string())
+                } else {
+                    crate::chat::find_user_by_phone(&s, &phone).await.map_err(|e| {
+                        crate::logger::log_error("gui::lookup_phone", &e.to_string());
+                        e.to_string()
+                    })
+                };
+                let _ = gui_tx_clone.send(GuiEvent::PhoneLookupFinished { origin, phone, result });
             });
         }
         WorkerCmd::LoginPassword { phone, pass } => {

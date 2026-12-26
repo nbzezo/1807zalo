@@ -137,7 +137,7 @@ pub(super) fn alert(alert: &Alert, has_focus: bool, cx: &mut App) {
 }
 
 /// End the app without asking the tray.
-fn quit(cx: &mut App) {
+pub(super) fn quit(cx: &mut App) {
     cx.global_mut::<Desktop>().quitting = true;
     cx.quit();
 }

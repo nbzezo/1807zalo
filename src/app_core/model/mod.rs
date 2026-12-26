@@ -3,6 +3,7 @@
 pub mod arrivals;
 pub mod cards;
 pub mod composer;
+pub mod contacts;
 pub mod delivery;
 pub mod hidden_pin;
 pub mod imports;
@@ -10,6 +11,7 @@ pub mod inbox;
 pub mod lock;
 pub mod login;
 pub mod messages;
+pub mod phone_lookup;
 pub mod phone_sync;
 pub mod sending;
 pub mod settings_page;

@@ -15,16 +15,20 @@ use gpui_component::VirtualListScrollHandle;
 
 use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::GuiEvent;
-use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, DeleteMarks, Turn};
+use crate::app_core::model::arrivals::{
+    publish_known_threads, watch_new_conversation, watch_vanishing, DeleteMarks, Turn,
+};
 use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
+use crate::app_core::model::phone_lookup::{new_conversation, stored_vanish};
 use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::model::translations::Translations;
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::WorkerCmd;
+use crate::chat::PhoneLookupResult;
 use crate::chat::{
     cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState, SplitPriorityOptimisticState,
     Thread,
@@ -49,10 +53,14 @@ use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_rea
 use super::chat::{send, Chat};
 use super::chat_search::ChatSearch;
 use super::composer::ComposeBox;
+use super::contacts::ContactsPage;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Changed, Seat};
 use super::stickers::StickerBox;
 use super::sync_work::SyncWork;
+
+/// Which conversations are in "Khác", handed from one main screen to the next.
+pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState);
 
 /// Time the navigation takes to open at normal animation speed.
 const NAV_SLIDE_SECS: f32 = 0.16;
@@ -66,6 +74,12 @@ pub enum WorkspaceEvent {
     Missing,
     /// The button of the settings was clicked.
     Settings,
+    /// The settings about reading messages over.
+    SyncSettings,
+    /// The menu of the account was asked for.
+    AccountMenu,
+    /// Find an account by its phone number: the one in the search box at once if `ask`.
+    LookUp { ask: bool },
     /// Something the user did, in words for them.
     Told(String),
     /// Something that may surprise the user.
@@ -174,6 +188,15 @@ pub struct Workspace {
     pub(super) pin_checked: (String, bool),
     pub(super) filter: ThreadFilter,
     page: Page,
+    pub(super) contacts: ContactsPage,
+    /// Width of the navigation when last drawn.
+    nav_width: f32,
+    /// The stored messages are being deleted: nothing may be written meanwhile.
+    pub(super) wiping: bool,
+    /// Something was not written because of that.
+    pub(super) unsaved: bool,
+    /// The dialog that finds an account by its phone number is open.
+    pub(super) looking_up: bool,
     pub(super) search: Entity<InputState>,
     /// Text the list was last narrowed to.
     typed: String,
@@ -223,7 +246,7 @@ impl Workspace {
         });
         let entered = cx.subscribe(&search, |view, _, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) && is_phone_query(&view.query(cx)) {
-                cx.emit(WorkspaceEvent::Missing);
+                cx.emit(WorkspaceEvent::LookUp { ask: true });
             }
         });
         let chat_search = ChatSearch::new(window, cx);
@@ -261,6 +284,11 @@ impl Workspace {
             pin_checked: Default::default(),
             filter: ThreadFilter::All,
             page: Page::Messages,
+            contacts: ContactsPage::new(window, cx),
+            nav_width: 0.0,
+            wiping: false,
+            unsaved: false,
+            looking_up: false,
             search,
             typed: String::new(),
             search_settled: false,
@@ -281,7 +309,7 @@ impl Workspace {
 
     /// Show the stored conversations of this account.
     pub fn load(&mut self, stored: StoredList, window: &mut Window, cx: &mut Context<Self>) {
-        let StoredList { account, epoch, mut threads, labels, drafts } = stored;
+        let StoredList { account, epoch, mut threads, labels, drafts, friends } = stored;
         self.turn = epoch;
         let now = unix_now();
         self.settings.update(cx, |settings, _| {
@@ -291,7 +319,7 @@ impl Workspace {
         let hidden = &self.settings.read(cx).hidden_threads;
         self.data.selected_thread_index = startup_selected_thread_index(&threads, hidden).unwrap_or(0);
         self.data.unread_counts = unread_counts_from_read_points(&threads);
-        self.friend_ids = friend_ids(&threads);
+        self.friend_ids = if friends.is_empty() { friend_ids(&threads) } else { friends };
         self.data.threads = threads;
         self.account = account;
         self.labels = labels;
@@ -349,6 +377,7 @@ impl Workspace {
             threads: std::mem::take(&mut self.data.threads),
             labels: self.labels.take(),
             drafts,
+            friends: std::mem::take(&mut self.friend_ids),
         }
     }
 
@@ -500,6 +529,111 @@ impl Workspace {
         }
     }
 
+    pub fn nav_width(&self) -> f32 {
+        self.nav_width
+    }
+
+    /// Text of the search box above the list.
+    pub fn search_text(&self, cx: &App) -> String {
+        self.query(cx)
+    }
+
+    /// The stored messages are being deleted, or that did not work.
+    pub fn set_wiping(&mut self, wiping: bool) {
+        self.wiping = wiping;
+        if !wiping && std::mem::take(&mut self.unsaved) {
+            self.save(Changed::All);
+        }
+    }
+
+    /// The dialog that finds an account by its phone number was opened or closed.
+    pub fn set_looking_up(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.looking_up = open;
+        cx.notify();
+    }
+
+    /// Whether `origin` is this account and nothing about the login changed since.
+    pub fn is_current(&self, origin: &AccountStamp) -> bool {
+        *origin == self.stamp()
+    }
+
+    pub fn is_wiping(&self) -> bool {
+        self.wiping
+    }
+
+    /// The screen to show after the stored messages were deleted: the account without conversations.
+    pub fn emptied(&mut self) -> (StoredList, InboxSplit) {
+        let friends = std::mem::take(&mut self.friend_ids);
+        let list = StoredList {
+            account: self.account.clone(),
+            epoch: self.turn,
+            labels: self.labels.take(),
+            friends,
+            ..StoredList::default()
+        };
+        (list, InboxSplit(std::mem::take(&mut self.archived), std::mem::take(&mut self.split_priority)))
+    }
+
+    /// Keep which conversations are in "Khác", which only the server knows.
+    pub fn keep_split(&mut self, split: InboxSplit) {
+        InboxSplit(self.archived, self.split_priority) = split;
+    }
+
+    /// Open the conversation with the account found by its phone number.
+    pub fn write_to(&mut self, found: PhoneLookupResult, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wiping {
+            return cx.emit(WorkspaceEvent::Told("Đang xoá dữ liệu cục bộ, vui lòng chờ.".to_owned()));
+        }
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        let told = WorkspaceEvent::Told(format!("Đã mở cuộc trò chuyện với {}", found.display_name));
+        let id = found.user_id.clone();
+        if self.data.threads.iter().any(|thread| thread.id == id) {
+            self.open_by_id(&id, cx);
+            if self.data.selected().is_some_and(|open| open.id == id) {
+                cx.emit(told);
+            }
+            return;
+        }
+        let origin = self.stamp();
+        let vanish = cx.background_spawn(async move { stored_vanish(&origin.uin, &id) });
+        let origin = self.stamp();
+        cx.spawn(async move |view, cx| {
+            let vanish = vanish.await;
+            let _ = view.update(cx, |view, cx| {
+                if view.stamp() != origin || view.wiping {
+                    return;
+                }
+                let id = found.user_id.clone();
+                if !view.data.threads.iter().any(|thread| thread.id == id) {
+                    let opened = new_conversation(found, vanish);
+                    watch_new_conversation(&origin, &opened);
+                    view.data.add_first(opened);
+                    view.save(Changed::One(id.clone()));
+                    view.refresh(cx);
+                }
+                view.open_by_id(&id, cx);
+                cx.emit(told);
+            });
+        })
+        .detach();
+    }
+
+    /// Ask the account found by its phone number to be friends.
+    pub fn befriend(&mut self, found: &PhoneLookupResult, cx: &mut Context<Self>) {
+        if self.stored_only {
+            return cx.emit(WorkspaceEvent::Told("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.".to_owned()));
+        }
+        let (user_id, user_name) = (found.user_id.clone(), found.display_name.clone());
+        cx.emit(WorkspaceEvent::Told(format!("Đang gửi lời mời kết bạn tới {user_name}…")));
+        send(WorkerCmd::AddFriend { origin: self.stamp(), user_id, user_name });
+    }
+
+    /// Whether the account found by its phone number is a friend is known now.
+    pub fn phone_found(&mut self, found: &PhoneLookupResult, cx: &mut Context<Self>) {
+        self.data.friend_status_map.insert(found.user_id.clone(), found.friendship);
+        cx.notify();
+    }
+
     /// The PIN of the hidden conversations was given.
     pub fn has_unlocked(&self) -> bool {
         !self.unlocked.is_empty()
@@ -609,6 +743,7 @@ impl Workspace {
         }
         self.page = page;
         self.refresh(cx);
+        self.list_contacts(cx);
     }
 
     /// Show the conversations again, narrowed as before.
@@ -727,6 +862,7 @@ impl Render for Workspace {
             let _ = view.update(cx, |view, cx| view.settle_texts(window, cx));
         });
         let columns = self.columns(window, cx);
+        self.nav_width = columns.nav_width;
         let with_list = matches!(self.page, Page::Messages | Page::Cloud);
         let missing = empty_state(
             lucide::INFO,
@@ -736,9 +872,11 @@ impl Render for Workspace {
         );
         let page = if with_list {
             let width = view_size(window).0 - columns.nav_width - columns.list_width;
-            self.render_chat(width, window, cx)
+            self.render_chat(width, window, cx).into_any_element()
+        } else if self.page == Page::Contacts {
+            self.render_contacts(columns, window, cx)
         } else {
-            div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing)
+            div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing).into_any_element()
         };
         let size = (view_size(window).0, columns.height);
         let drop_places = self.drop_places(size, cx);

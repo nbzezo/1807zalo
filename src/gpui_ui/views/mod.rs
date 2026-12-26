@@ -1,11 +1,13 @@
 //! Screens of the main window, one module each.
 
+pub mod account_menu;
 mod chat;
 mod chat_header;
 mod chat_search;
 mod chat_strips;
 pub mod composer;
 mod composer_view;
+mod contacts;
 pub mod hidden_pin;
 mod inbox;
 pub mod incoming;
@@ -20,6 +22,7 @@ mod message_place;
 mod message_row;
 mod nav;
 pub mod passcode_form;
+pub mod phone_lookup;
 pub mod quick_switch;
 mod rich_text;
 mod selected_text;

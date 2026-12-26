@@ -1,7 +1,9 @@
 use super::corner_popup::{self, CardAction};
 use super::*;
+use crate::app_core::model::contacts::{self, Contacts};
 use crate::app_core::model::hidden_pin::{self, PinTask};
 use crate::app_core::model::imports;
+use crate::app_core::model::phone_lookup;
 use crate::app_core::model::phone_sync::{self, PhoneSync, SyncTone};
 use crate::app_core::model::settings_page::{
     add_quick_reply, font_choice, font_choices, is_animation_speed, is_text_size, language_code, reset_appearance,
@@ -822,6 +824,9 @@ struct SettingsActions {
     add_new_account: bool,
 }
 
+/// Below the account at the top of the navigation. A click there toggles the menu itself.
+const ACCOUNT_BOTTOM: f32 = 96.0;
+
 impl ZaloGuiApp {
     pub(super) fn render_profile_popover(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.profile_menu_open {
@@ -1049,7 +1054,7 @@ impl ZaloGuiApp {
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::RefreshThreadsManual);
                             }
-                            self.status_msg = "⏳ Đang làm mới danh sách hội thoại…".into();
+                            self.show_toast("Đang làm mới danh sách hội thoại…");
                             close_menu = true;
                         }
 
@@ -1227,7 +1232,7 @@ impl ZaloGuiApp {
             && !area_resp.response.hovered()
             && ctx
                 .input(|i| i.pointer.interact_pos())
-                .map(|p| p.x > 64.0 || p.y > 60.0)
+                .map(|p| p.x > nav_popover_x(ctx) - 6.0 || p.y > ACCOUNT_BOTTOM)
                 .unwrap_or(false)
         {
             close_menu = true;
@@ -2179,12 +2184,12 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn render_phone_lookup_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        if !self.acct.dialogs.phone_modal_open {
+        if !self.acct.dialogs.phone.open {
             return;
         }
 
         let mut open = true;
-        let mut trigger_lookup: Option<String> = None;
+        let mut look_up = false;
         let mut open_chat_user: Option<crate::chat::PhoneLookupResult> = None;
         let mut add_friend_user: Option<(String, String)> = None;
 
@@ -2213,7 +2218,7 @@ impl ZaloGuiApp {
                 ui.add_space(6.0);
 
                 ui.horizontal(|ui| {
-                    let te = egui::TextEdit::singleline(&mut self.phone_modal_input)
+                    let te = egui::TextEdit::singleline(&mut self.acct.dialogs.phone.text)
                         .hint_text("Số điện thoại Zalo...")
                         .margin(Margin::symmetric(10, 7))
                         .desired_width(250.0);
@@ -2236,15 +2241,15 @@ impl ZaloGuiApp {
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                         || enter)
-                        && !self.phone_modal_input.trim().is_empty()
+                        && !self.acct.dialogs.phone.text.trim().is_empty()
                     {
-                        trigger_lookup = Some(self.phone_modal_input.trim().to_string());
+                        look_up = true;
                     }
                 });
 
                 ui.add_space(12.0);
 
-                if self.acct.dialogs.phone_lookup_loading {
+                if self.acct.dialogs.phone.is_busy() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(16.0);
                         ui.spinner();
@@ -2256,7 +2261,7 @@ impl ZaloGuiApp {
                         );
                         ui.add_space(12.0);
                     });
-                } else if let Some(ref err) = self.acct.dialogs.phone_lookup_error {
+                } else if let Some(ref err) = self.acct.dialogs.phone.error {
                     egui::Frame::new()
                         .fill(pal.danger.linear_multiply(0.14))
                         .stroke(Stroke::new(1.0_f32, pal.danger))
@@ -2271,7 +2276,7 @@ impl ZaloGuiApp {
                                     .strong(),
                             );
                         });
-                } else if let Some(ref prof) = self.acct.dialogs.phone_lookup_result {
+                } else if let Some(ref prof) = self.acct.dialogs.phone.found {
                     egui::Frame::new()
                         .fill(pal.bg_input)
                         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -2301,23 +2306,17 @@ impl ZaloGuiApp {
                                                 .color(pal.text_primary)
                                                 .strong(),
                                         );
-                                        let (f_lbl, f_col) = match prof.friendship {
-                                            crate::chat::FriendshipStatus::Friend => {
-                                                (format!("{} Bạn bè", lucide::CHECK), pal.accent_online)
-                                            }
-                                            crate::chat::FriendshipStatus::IncomingPending => {
-                                                ("Chờ bạn đồng ý".to_string(), pal.primary_hover)
-                                            }
-                                            crate::chat::FriendshipStatus::OutgoingPending => {
-                                                ("Đã gửi lời mời".to_string(), pal.warning)
-                                            }
-                                            crate::chat::FriendshipStatus::Stranger => {
-                                                ("Chưa kết bạn".to_string(), pal.stranger_fg())
-                                            }
-                                            crate::chat::FriendshipStatus::Unknown => {
-                                                ("Đang kiểm tra…".to_string(), pal.text_muted)
-                                            }
+                                        let f_col = match prof.friendship {
+                                            crate::chat::FriendshipStatus::Friend => pal.accent_online,
+                                            crate::chat::FriendshipStatus::IncomingPending => pal.primary_hover,
+                                            crate::chat::FriendshipStatus::OutgoingPending => pal.warning,
+                                            crate::chat::FriendshipStatus::Stranger => pal.stranger_fg(),
+                                            crate::chat::FriendshipStatus::Unknown => pal.text_muted,
                                         };
+                                        let mut f_lbl = phone_lookup::friendship_name(prof.friendship).to_string();
+                                        if prof.friendship == crate::chat::FriendshipStatus::Friend {
+                                            f_lbl = format!("{} {f_lbl}", lucide::CHECK);
+                                        }
                                         egui::Frame::new()
                                             .fill(pal.soft_tint(f_col))
                                             .stroke(Stroke::new(1.0_f32, pal.soft_stroke(f_col)))
@@ -2455,70 +2454,28 @@ impl ZaloGuiApp {
                 }
             });
 
-        if let Some(phone_q) = trigger_lookup {
-            self.acct.dialogs.phone_lookup_loading = true;
-            self.acct.dialogs.phone_lookup_error = None;
-            self.acct.dialogs.phone_lookup_result = None;
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::LookupPhone { phone: phone_q });
-            }
+        if look_up {
+            self.look_up_phone();
         }
 
         if let Some(prof) = open_chat_user {
+            let told = format!("Đã mở cuộc trò chuyện với {}", prof.display_name);
+            self.page = Page::Messages;
             let old_tid = self.selected_thread_id();
             if self.acct.thread_data.threads.iter().any(|t| t.id == prof.user_id) {
                 self.switch_to_thread_id(&old_tid, &prof.user_id);
             } else {
-                let opened = Thread {
-                    presentation: Default::default(),
-                    unread: Default::default(),
-                    id: prof.user_id.clone(),
-                    name: prof.display_name.clone(),
-                    preview: format!("SĐT: {}", prof.phone),
-                    time: crate::ui::clock(),
-                    avatar: if prof.avatar.is_empty() {
-                        None
-                    } else {
-                        Some(prof.avatar)
-                    },
-                    is_group: false,
-                    messages: Vec::new(),
-                    // Khôi phục vanish đã lưu TRƯỚC khi persist: thread mới
-                    // `vanish: None` + persist ngay sẽ ghi đè policy trong
-                    // SQLite thành tắt → tin cũ ngừng tự xoá (#1260).
-                    vanish: {
-                        let db = crate::store::db_path_for_account(&self.user_uin);
-                        crate::store::MessageStore::open(&db)
-                            .ok()
-                            .and_then(|st| st.load_thread_vanish(&prof.user_id))
-                            .filter(|(d, _)| *d > 0)
-                            .map(|(duration_sec, started_at_sec)| {
-                                crate::chat::VanishSetting {
-                                    duration_sec,
-                                    started_at_sec,
-                                }
-                            })
-                    },
-                };
-                // Đăng ký watch trước persist để sweep tick 2s không bỏ lỡ (#1260).
-                if opened.vanish.as_ref().is_some_and(|v| v.enabled()) {
-                    if let Ok(mut watch) = VANISH_THREADS.lock() {
-                        if watch.0 == self.user_uin
-                            && watch.1 == self.active_account_epoch
-                            && !watch.2.contains(&opened.id)
-                        {
-                            watch.2.push(opened.id.clone());
-                        }
-                    }
-                }
+                let vanish = phone_lookup::stored_vanish(&self.user_uin, &prof.user_id);
+                let opened = phone_lookup::new_conversation(prof, vanish);
+                arrivals::watch_new_conversation(&self.stamp(), &opened);
                 let opened_id = opened.id.clone();
                 self.acct.thread_data.threads.insert(0, opened);
                 self.switch_to_thread_id(&old_tid, &opened_id);
                 self.persist_threads_async();
             }
             self.acct.dialogs.search_query.clear();
-            self.acct.dialogs.phone_modal_open = false;
-            self.show_toast(format!("Đã mở cuộc trò chuyện với {}", prof.display_name));
+            self.acct.dialogs.phone.open = false;
+            self.show_toast(told);
         }
 
         if let Some((uid, uname)) = add_friend_user {
@@ -2533,9 +2490,22 @@ impl ZaloGuiApp {
         }
 
         if !open {
-            self.acct.dialogs.phone_modal_open = false;
+            self.acct.dialogs.phone.open = false;
         }
     }
+
+    /// Ask the worker for the account of the number typed into the phone dialog, and show it.
+    pub(super) fn look_up_phone(&mut self) {
+        let origin = self.stamp();
+        let phone = &mut self.acct.dialogs.phone;
+        phone.open = true;
+        if let Some(command) = phone.ask(origin) {
+            if !WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+                phone.not_sent();
+            }
+        }
+    }
+
     /// Apply a background Settings picker result to the active session.
     ///
     /// Callers must verify `(uin, account_epoch)` via `matches_account_activation` before
@@ -10287,6 +10257,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 self.show_toast("Đang nhập lịch sử; hãy chờ nhập xong rồi xoá dữ liệu cục bộ.");
             } else if self.local_wipe_pending {
                 self.show_toast("Đang xoá dữ liệu cục bộ, vui lòng chờ.");
+            } else if self.account_switch_in_flight {
+                self.show_toast("Đang chuyển tài khoản…");
+            } else if !self.is_logged_in {
+                self.show_toast(crate::account_reset::WIPE_NEEDS_LOGIN);
             } else {
                 self.local_wipe_pending =
                     WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::WipeLocalData).is_ok());
@@ -13546,14 +13520,14 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
     pub(super) fn render_contacts_page(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
         let content_w = root.available_rect_before_wrap().width();
-        let pane = crate::gui::responsive::list_pane_for_width(content_w, 300.0);
-        let collapsed = pane == crate::gui::responsive::ListPane::Collapsed;
+        let pane = crate::ui_core::workspace_layout::list_pane_for_width(content_w, 300.0);
+        let collapsed = pane == crate::ui_core::workspace_layout::ListPane::Collapsed;
         if !collapsed {
             self.contacts_sidebar_open = false;
         }
         let sidebar_w = match pane {
-            crate::gui::responsive::ListPane::Docked(w) => Some(w),
-            crate::gui::responsive::ListPane::Collapsed => {
+            crate::ui_core::workspace_layout::ListPane::Docked(w) => Some(w),
+            crate::ui_core::workspace_layout::ListPane::Collapsed => {
                 self.contacts_sidebar_open.then_some(content_w.max(1.0))
             }
         };
@@ -13643,7 +13617,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         .on_hover_text_named("Thêm bạn qua số điện thoại")
                         .clicked()
                     {
-                        self.acct.dialogs.phone_modal_open = true;
+                        self.acct.dialogs.phone.open = true;
                     }
 
                     let (grp_r, grp_resp) =
@@ -13667,7 +13641,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         .on_hover_text_named("Danh sách nhóm và cộng đồng")
                         .clicked()
                     {
-                        self.contacts_sub_tab = ContactsSubTab::Groups;
+                        self.contacts_sub_tab = ContactsTab::Groups;
                     }
                 });
 
@@ -13675,24 +13649,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
                 let active_row_bg = pal.bg_selected;
 
-                for (tab, icon, label) in [
-                    (ContactsSubTab::Friends, lucide::USER, "Danh sách bạn bè"),
-                    (
-                        ContactsSubTab::Groups,
-                        lucide::USERS,
-                        "Danh sách nhóm và cộng đồng",
-                    ),
-                    (
-                        ContactsSubTab::FriendRequests,
-                        lucide::USER_PLUS,
-                        "Lời mời kết bạn",
-                    ),
-                    (
-                        ContactsSubTab::GroupInvites,
-                        lucide::USERS,
-                        "Lời mời vào nhóm và cộng đồng",
-                    ),
-                ] {
+                for tab in ContactsTab::ALL {
                     let active = self.contacts_sub_tab == tab;
                     let (row_r, row_resp) = ui
                         .allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
@@ -13706,10 +13663,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     draw_lucide_icon(
                         ui.painter(),
                         Pos2::new(row_r.left() + 20.0, row_r.center().y),
-                        icon,
+                        tab.icon(),
                         17.0,
                         if active {
-                            Color32::WHITE
+                            pal.primary_text
                         } else {
                             pal.text_secondary
                         },
@@ -13717,10 +13674,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.painter().text(
                         Pos2::new(row_r.left() + 44.0, row_r.center().y),
                         egui::Align2::LEFT_CENTER,
-                        label,
+                        tab.title(),
                         role_font(TextRole::Body),
                         if active {
-                            Color32::WHITE
+                            pal.primary_text
                         } else {
                             pal.text_primary
                         },
@@ -13740,14 +13697,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(pal.bg_chat_canvas))
             .show(root, |ui| {
-                let (header_icon, header_title) = match self.contacts_sub_tab {
-                    ContactsSubTab::Friends => (lucide::USER, "Danh sách bạn bè"),
-                    ContactsSubTab::Groups => (lucide::USERS, "Danh sách nhóm và cộng đồng"),
-                    ContactsSubTab::FriendRequests => (lucide::USER_PLUS, "Lời mời kết bạn"),
-                    ContactsSubTab::GroupInvites => {
-                        (lucide::USERS, "Lời mời vào nhóm và cộng đồng")
-                    }
-                };
+                let tab = self.contacts_sub_tab;
+                let (header_icon, header_title) = (tab.icon(), tab.title());
 
                 // Full-width Top Header Bar (stretches 100% across CentralPanel)
                 let (hdr_rect, _) =
@@ -13810,7 +13761,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     pal.text_primary,
                 );
 
-                let name_query = crate::vn_search::NameQuery::new(&self.contacts_search_query);
                 let mut open_thread_id: Option<(String, bool)> = None;
 
                 egui::ScrollArea::vertical()
@@ -13822,36 +13772,18 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 match self.contacts_sub_tab {
-                                    ContactsSubTab::Friends | ContactsSubTab::Groups => {
-                                        let want_group =
-                                            self.contacts_sub_tab == ContactsSubTab::Groups;
-                                        let mut items: Vec<(String, String, Option<String>, bool)> =
-                                            self.acct.thread_data.threads
-                                                .iter()
-                                                .filter(|t| {
-                                                    t.is_group == want_group
-                                                        && !t.name.contains("Cloud của tôi")
-                                                        && name_query.matches(&t.name)
-                                                })
-                                                .map(|t| {
-                                                    (
-                                                        t.id.clone(),
-                                                        t.name.clone(),
-                                                        t.avatar.clone(),
-                                                        t.is_group,
-                                                    )
-                                                })
-                                                .collect();
-                                        items.sort_by(|a, b| {
-                                            fold_vn_search(&a.1).cmp(&fold_vn_search(&b.1))
-                                        });
+                                    ContactsTab::Friends | ContactsTab::Groups => {
+                                        let want_group = tab == ContactsTab::Groups;
+                                        let rows = self.contacts().rows(tab, &self.contacts_search_query);
+                                        let threads = &self.acct.thread_data.threads;
+                                        let items: Vec<(String, String, Option<String>, bool)> = rows
+                                            .into_iter()
+                                            .map(|index| &threads[index])
+                                            .map(|t| (t.id.clone(), t.name.clone(), t.avatar.clone(), t.is_group))
+                                            .collect();
 
                                         ui.label(
-                                            RichText::new(if want_group {
-                                                format!("Nhóm và cộng đồng ({})", items.len())
-                                            } else {
-                                                format!("Bạn bè ({})", items.len())
-                                            })
+                                            RichText::new(tab.heading(items.len()).unwrap_or_default())
                                             .role(TextRole::Body)
                                             .color(pal.text_primary)
                                             .strong(),
@@ -13926,11 +13858,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                                         .id(Id::unique("contacts_main_filter_input"))
                                                         .frame(PLAIN_TEXT_FRAME)
                                                         .clip_text(true)
-                                                        .hint_text(if want_group {
-                                                            "Tìm nhóm..."
-                                                        } else {
-                                                            "Tìm bạn..."
-                                                        })
+                                                        .hint_text(tab.filter_hint())
                                                         .desired_width(fb_edit.width()),
                                                     );
 
@@ -13962,20 +13890,14 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
                                                 ui.add_space(10.0);
 
-                                                let mut current_letter = String::new();
+                                                let mut current_letter = None;
                                                 for (tid, tname, tava, is_grp) in items {
-                                                    let first_ch = tname
-                                                        .trim()
-                                                        .chars()
-                                                        .next()
-                                                        .unwrap_or('#')
-                                                        .to_uppercase()
-                                                        .to_string();
-                                                    if !want_group && first_ch != current_letter {
-                                                        current_letter = first_ch.clone();
+                                                    let letter = contacts::initial(&tname);
+                                                    if !want_group && current_letter != Some(letter) {
+                                                        current_letter = Some(letter);
                                                         ui.add_space(10.0);
                                                         ui.label(
-                                                            RichText::new(&current_letter)
+                                                            RichText::new(letter.to_string())
                                                                 .role(TextRole::Body)
                                                                 .color(pal.text_secondary)
                                                                 .strong(),
@@ -14004,11 +13926,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                                         &self.sticker_textures,
                                                         &mut self.loading_stickers,
                                                     );
-                                                    ui.painter().text(
-                                                        Pos2::new(r.left() + 60.0, r.center().y),
-                                                        egui::Align2::LEFT_CENTER,
-                                                        &tname,
+                                                    let mut name = egui::text::LayoutJob::simple_singleline(
+                                                        tname.clone(),
                                                         role_font(TextRole::Body),
+                                                        pal.text_primary,
+                                                    );
+                                                    name.wrap =
+                                                        egui::text::TextWrapping::truncate_at_width(row_w - 60.0 - 48.0);
+                                                    let name = ui.painter().layout_job(name);
+                                                    ui.painter().galley(
+                                                        Pos2::new(r.left() + 60.0, r.center().y - name.size().y / 2.0),
+                                                        name,
                                                         pal.text_primary,
                                                     );
                                                     ui.painter().text(
@@ -14038,8 +13966,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                                 }
                                             });
                                     }
-                                    ContactsSubTab::FriendRequests
-                                    | ContactsSubTab::GroupInvites => {
+                                    ContactsTab::FriendRequests
+                                    | ContactsTab::GroupInvites => {
                                         ui.vertical_centered(|ui| {
                                             ui.add_space(60.0);
                                             ui.label(
@@ -14060,7 +13988,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                                 )
                                                 .clicked()
                                             {
-                                                self.acct.dialogs.phone_modal_open = true;
+                                                self.acct.dialogs.phone.open = true;
                                             }
                                         });
                                     }
@@ -14087,6 +14015,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     }
                 }
             });
+    }
+
+    pub(super) fn contacts(&self) -> Contacts<'_> {
+        Contacts {
+            threads: &self.acct.thread_data.threads,
+            settings: &self.settings,
+            unlocked: &self.acct.dialogs.unlocked_hidden_threads,
+            friend_ids: &self.acct.profile.friend_ids,
+            send2me_id: &self.acct.profile.send2me_id,
+            own_uin: &self.user_uin,
+        }
     }
 
     pub(super) fn feed_enabled(&self) -> bool {
@@ -14163,14 +14102,14 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
     pub(super) fn render_feed_page(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
         if !self.feed_enabled() { return; }
         let content_w = root.available_rect_before_wrap().width();
-        let pane = crate::gui::responsive::list_pane_for_width(content_w, 292.0);
-        let collapsed = pane == crate::gui::responsive::ListPane::Collapsed;
+        let pane = crate::ui_core::workspace_layout::list_pane_for_width(content_w, 292.0);
+        let collapsed = pane == crate::ui_core::workspace_layout::ListPane::Collapsed;
         if !collapsed {
             self.feed_sidebar_open = false;
         }
         let sidebar_w = match pane {
-            crate::gui::responsive::ListPane::Docked(w) => Some(w),
-            crate::gui::responsive::ListPane::Collapsed => {
+            crate::ui_core::workspace_layout::ListPane::Docked(w) => Some(w),
+            crate::ui_core::workspace_layout::ListPane::Collapsed => {
                 self.feed_sidebar_open.then_some(content_w.max(1.0))
             }
         };

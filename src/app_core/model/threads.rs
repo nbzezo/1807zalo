@@ -114,6 +114,14 @@ pub struct JumpTarget {
 }
 
 impl ThreadDataState {
+    /// Put a new conversation at the top. The open one stays open.
+    pub fn add_first(&mut self, thread: Thread) {
+        if !self.threads.is_empty() {
+            self.selected_thread_index += 1;
+        }
+        self.threads.insert(0, thread);
+    }
+
     /// The message the reader jumped to, while it is highlighted. A jump that ended is forgotten.
     pub fn jump_target(&mut self, motion: crate::chat_motion::Motion) -> Option<JumpTarget> {
         let jump = self.quote_jump.as_ref()?;

@@ -132,3 +132,32 @@ pub fn filter_tabs_room(avail_w: f32, has_pinned: bool) -> f32 {
         avail_w
     }
 }
+
+/// Minimum width the detail pane keeps while the list stays docked beside it.
+pub const MIN_DETAIL_WIDTH: f32 = 380.0;
+/// Narrowest list width that still fits avatars, names and subtitles.
+pub const MIN_LIST_WIDTH: f32 = 220.0;
+
+/// Placement of a page's list pane for the width left after the navigation rail.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ListPane {
+    /// The list docks beside the content at this width.
+    Docked(f32),
+    /// The window is too narrow: the list hides behind a toggle button.
+    Collapsed,
+}
+
+/// Decide how the list pane fits into `content_w` pixels, preferring `preferred_w`.
+pub fn list_pane_for_width(content_w: f32, preferred_w: f32) -> ListPane {
+    if !content_w.is_finite() || content_w <= 0.0 {
+        return ListPane::Collapsed;
+    }
+    let preferred = preferred_w.max(MIN_LIST_WIDTH);
+    if content_w >= preferred + MIN_DETAIL_WIDTH {
+        ListPane::Docked(preferred)
+    } else if content_w >= MIN_LIST_WIDTH + MIN_DETAIL_WIDTH {
+        ListPane::Docked((content_w - MIN_DETAIL_WIDTH).max(MIN_LIST_WIDTH).min(preferred))
+    } else {
+        ListPane::Collapsed
+    }
+}

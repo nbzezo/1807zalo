@@ -516,6 +516,10 @@ impl Workspace {
     pub(super) fn save(&mut self, changed: Changed) {
         let changed = match changed {
             Changed::Nothing => return,
+            _ if self.wiping => {
+                self.unsaved = true;
+                return;
+            }
             Changed::One(id) => Some(HashSet::from([id])),
             Changed::These(ids) => Some(ids),
             Changed::All => None,

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::delivery::Delivery;
+use crate::account_manager::AccountStamp;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::worker::{WorkerCmd, KNOWN_THREADS, VANISH_THREADS, WORKER_TX};
 use crate::chat::Thread;
@@ -304,5 +305,19 @@ pub fn watch_vanishing(turn: &Turn, list: &[Thread]) {
     if let Ok(mut watch) = VANISH_THREADS.lock() {
         let vanishing = list.iter().filter(|t| t.vanish.as_ref().is_some_and(|v| v.enabled()));
         *watch = (turn.uin.to_owned(), turn.epoch, vanishing.map(|t| t.id.clone()).collect());
+    }
+}
+
+/// The same for one more conversation. It has to be known before the conversation is stored, or
+/// the next sweep misses it (#1260).
+pub fn watch_new_conversation(account: &AccountStamp, opened: &Thread) {
+    if !opened.vanish.as_ref().is_some_and(|v| v.enabled()) {
+        return;
+    }
+    if let Ok(mut watch) = VANISH_THREADS.lock() {
+        let (uin, epoch, watched) = &mut *watch;
+        if *uin == account.uin && *epoch == account.epoch && !watched.contains(&opened.id) {
+            watched.push(opened.id.clone());
+        }
     }
 }

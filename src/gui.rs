@@ -27,6 +27,7 @@ use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
 use crate::app_core::model::arrivals::{self, Admitted, Turn};
 use crate::app_core::model::composer::{self, DraftWrite, Drafts, FailedEdit, MentionCandidate, Submit, Switched};
+use crate::app_core::model::contacts::ContactsTab;
 use crate::app_core::model::inbox::{self, startup_selected_thread_index, Inbox, ListCache, ListQuery, ThreadFilter};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
@@ -965,13 +966,6 @@ enum FeedModalTab {
     Avatars,
     Packet50001,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ContactsSubTab {
-    Friends,
-    Groups,
-    FriendRequests,
-    GroupInvites,
-}
 
 /// An attachment download the GUI shows a progress notice for.
 pub(crate) struct ActiveDownload {
@@ -1308,7 +1302,6 @@ pub struct ZaloGuiApp {
     /// The window was closed while hidden, when only `logic` ran.
     close_requested_while_hidden: bool,
     hidden_pass_asked: bool,
-    phone_modal_input: String,
     in_chat_search_focus_pending: bool,
     /// Picker chọn thời gian tin nhắn tự xoá ở thread header (local-only).
     vanish_picker_open: bool,
@@ -1433,7 +1426,7 @@ pub struct ZaloGuiApp {
     feed_pkt_tab: u32,
     feed_pkt_page: u32,
     feed_pkt_count: u32,
-    contacts_sub_tab: ContactsSubTab,
+    contacts_sub_tab: ContactsTab,
     contacts_search_query: String,
     schedule_custom_input: String,
     phone_sync: crate::app_core::model::phone_sync::PhoneSync,
@@ -1690,7 +1683,6 @@ impl ZaloGuiApp {
             scroll_input: scroll_input::ScrollInput::default(),
             close_requested_while_hidden: false,
             hidden_pass_asked: false,
-            phone_modal_input: String::new(),
             in_chat_search_focus_pending: false,
             vanish_picker_open: false,
             stickers: Stickers::default(),
@@ -1791,7 +1783,7 @@ impl ZaloGuiApp {
             feed_pkt_tab: 0,
             feed_pkt_page: 1,
             feed_pkt_count: 20,
-            contacts_sub_tab: ContactsSubTab::Friends,
+            contacts_sub_tab: ContactsTab::Friends,
             contacts_search_query: String::new(),
             schedule_custom_input: String::new(),
             phone_sync: Default::default(),
@@ -3507,7 +3499,7 @@ impl ZaloGuiApp {
         self.sync_btn_rect = None;
         self.acct.dialogs.wipe_confirm_open = false;
         self.acct.dialogs.logout_confirm_open = false;
-        self.acct.dialogs.phone_modal_open = false;
+        self.acct.dialogs.phone.open = false;
         self.acct.dialogs.schedule_modal_open = false;
         self.reminder_modal_open = false;
         self.acct.dialogs.remind_custom_open = false;
@@ -5304,26 +5296,20 @@ impl ZaloGuiApp {
                 online,
                 is_oa,
             } => {
-                let looked_up = self.acct.dialogs.phone_lookup_result.as_mut();
-                if let Some(profile) = looked_up.filter(|profile| !is_oa && profile.user_id == user_id) {
-                    profile.friendship = status;
+                if !is_oa {
+                    self.acct.dialogs.phone.set_friendship(&user_id, status);
                 }
                 self.acct.thread_data.set_friend_status(user_id, status, online, is_oa);
             }
-            GuiEvent::PhoneLookupSuccess(res) => {
-                self.acct.dialogs.phone_lookup_loading = false;
-                self.acct.dialogs.phone_lookup_error = None;
-                self.acct.dialogs.phone_modal_open = true;
-                self.show_toast(format!("Đã tìm thấy tài khoản: {}", res.display_name));
-                self.acct.thread_data.friend_status_map
-                    .insert(res.user_id.clone(), res.friendship);
-                self.acct.dialogs.phone_lookup_result = Some(res);
-            }
-            GuiEvent::PhoneLookupFailed(err) => {
-                self.acct.dialogs.phone_lookup_loading = false;
-                self.acct.dialogs.phone_lookup_result = None;
-                self.acct.dialogs.phone_modal_open = true;
-                self.acct.dialogs.phone_lookup_error = Some(err);
+            GuiEvent::PhoneLookupFinished { origin, phone, result } => {
+                if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
+                    if let Some(told) = self.acct.dialogs.phone.answered(&phone, result) {
+                        self.show_toast(told);
+                    }
+                    if let Some(found) = &self.acct.dialogs.phone.found {
+                        self.acct.thread_data.friend_status_map.insert(found.user_id.clone(), found.friendship);
+                    }
+                }
             }
             GuiEvent::SendFailed { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::SendFailed {

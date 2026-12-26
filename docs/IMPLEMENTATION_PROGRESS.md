@@ -39,6 +39,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | β2 | Bản beta đầu tiên có `--gpui` trên Windows (đăng nhập, danh sách, đọc và gửi tin). Gói Windows nay build kèm `ui-gpui` | Đã phát hành [v0.29.0-beta.2](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.2) ngày 26/12/2026 từ `2910c4f`, chờ người dùng dùng thử |
 | S7.1 | Cửa sổ Cài đặt trên GPUI với các trang Cài đặt chung, Quyền riêng tư, Giao diện, Thông báo, Tin nhắn, Tiện ích, và ô tìm trong Cài đặt; mở bằng nút Cài đặt hoặc Ctrl+Shift+P. Các công tắc, lựa chọn, thanh trượt và màu dùng chung với egui | Xong |
 | S7.1b | Phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; đăng xuất, thêm và chuyển tài khoản từ màn hình chính. Danh sách chọn và bảng màu mở ngược lên khi gần mép dưới. Phần xử lý khoá, PIN, đồng bộ và nhập lịch sử dùng chung cho cả hai giao diện | Xong 26/12/2026 |
+| S7.2 | Danh bạ, tìm người theo số điện thoại, menu tài khoản, xoá dữ liệu tin nhắn cục bộ và nút Đồng bộ trên GPUI. Quy tắc của danh bạ và của việc tìm số dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -70,11 +71,17 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
 - [ ] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp (`show_reply`), sửa cho cả hai giao diện; xem `docs/log_bug.md`.
 - [ ] S7: tệp chờ gửi và bản ghi âm khi đổi hội thoại: hỏi người dùng giữ ở hội thoại cũ hay đi theo; xem `docs/log_bug.md`.
-- [ ] S7: đăng nhập lại đúng tài khoản đang mở thì GPUI dựng lại màn hình, bỏ tệp chờ, tin đang sửa và bản ghi âm; egui giữ lại. Làm cùng menu tài khoản.
+- [x] S7: đăng nhập lại đúng tài khoản đang mở thì GPUI dựng lại màn hình. Đã rà lại ở S7.2: không xảy ra, vì trên GPUI chỉ màn hình đăng nhập mới bắt đầu đăng nhập, lúc đó màn hình chính đã đóng và bản nháp đã lưu.
 - [x] S7: chặn gửi trong lúc đang đổi tài khoản (S7.1b).
 - [ ] S7: báo khi tin hẹn giờ tự gửi (`ScheduledListUpdated`), cùng hộp thoại hẹn giờ. GPUI đã gửi và hiện tin hẹn giờ, nhưng chưa có âm và câu báo.
 - [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
-- [ ] S7: menu tài khoản, đồng bộ, cài đặt, danh bạ, nhật ký, tra số điện thoại, quản lý thư mục và phân loại.
+- [x] S7.2: menu tài khoản, nút Đồng bộ, danh bạ, tra số điện thoại, xoá dữ liệu tin nhắn cục bộ trên GPUI.
+- [ ] S7.3: trang Nhật ký trên GPUI. Mục "Nhật ký & Hồ sơ Social" trong menu tài khoản đã mở đúng trang, trang còn báo chưa có.
+- [ ] S7.5: quản lý thư mục và phân loại trên GPUI.
+- [ ] S7.5: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa; xem `docs/log_bug.md`.
+- [ ] S7: số tin chưa đọc của tài khoản khác trong menu tài khoản, cùng việc bật lại thông báo của tài khoản khác.
+- [ ] S9.4: "Kiểm tra cập nhật" trong menu tài khoản mở trang Cập nhật của Cài đặt; trang đó làm ở S9.4.
+- [ ] S7: hỏi người dùng về các nút không có chức năng ở trang Danh bạ; xem `docs/log_bug.md`.
 - [x] S7.1b: phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; nút Đăng xuất.
 - [x] S7.1b: danh sách chọn và bảng chọn màu mở ngược lên khi gần mép dưới; bảng chọn màu có dòng số R G B. Khác egui có chủ ý: bỏ độ trong suốt (A), "Blending" và nút U8 của thư viện egui, vì màu giao diện luôn đục.
 - [ ] S10.1: chế độ "Hệ thống" trên Linux không báo giao diện sáng/tối: egui chọn Tối, GPUI chọn Sáng.
@@ -124,6 +131,7 @@ Ghi nhớ cho phiên sau:
 - S10: khi mở rộng từ khung hẹp, egui trên Windows kéo cửa sổ vào trong màn hình nếu tràn mép; GPUI mới chỉ đổi kích thước.
 - S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Lọc gói tin, tin đã xoá, hội thoại đang chờ xoá và ghi xuống máy ở `app_core/model/arrivals.rs` (`admit`, `DeleteMarks`, `hold_deleting`, `save_threads`).
 - S7.1b: biểu mẫu mật mã dùng chung ở `LockForm` (`app_core/model/lock.rs`), mã PIN ở `model/hidden_pin.rs`, đồng bộ điện thoại ở `model/phone_sync.rs`, câu báo nhập lịch sử ở `model/imports.rs`. GPUI: việc đồng bộ và nhập bản sao lưu của tài khoản nằm trong `Workspace::sync` (`views/sync_work.rs`), chạy tiếp khi đóng Cài đặt. Trong lúc chuyển tài khoản, gói tin được giữ (`begin_switch`, `end_switch`) và không gửi được gì.
+- S7.2: danh bạ ở `app_core/model/contacts.rs`, tìm số ở `model/phone_lookup.rs`; kết quả tìm số (`PhoneLookupFinished`) mang theo tài khoản và số đã hỏi. GPUI: trong lúc xoá dữ liệu cục bộ `Workspace::wiping` chặn mọi lần ghi; xoá xong thì dựng màn hình mới mà không cất bản nháp. Mục Dev Inspector của menu egui (chỉ hiện với `--dev`) không làm lại.
 - S9: `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).
 - S9.1: màn hình đăng nhập GPUI chưa có dải cuộc gọi đến.
 - Lỗi có sẵn của bản egui: sửa được thì sửa ngay trong phiên, và ghi vào [log_bug.md](log_bug.md) kèm trạng thái đã sửa hay chưa. GPUI không lặp lại các lỗi đó.
