@@ -353,7 +353,8 @@ impl ZaloGuiApp {
                 if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     submit = Some(ui.input(|input| input.modifiers.shift));
                 }
-                if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                // egui takes the focus away on Escape before the field is drawn.
+                if (response.has_focus() || response.lost_focus()) && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 let text = self.tasks_ui.data.quick.text.trim().to_owned();
@@ -485,7 +486,7 @@ impl ZaloGuiApp {
         }
         let enabled = !self.tasks_ui.data.loading;
         response.context_menu(|ui| {
-            ui.set_min_width(200.0);
+            ui.set_width(200.0);
             if controls::menu_item(ui, pal, Some(lucide::PENCIL), "Đổi tên", None, enabled, false).clicked() {
                 self.tasks_ui.data.view.list_name = Some((Some(list.id), list.name.clone()));
                 ui.close();
@@ -635,7 +636,7 @@ impl ZaloGuiApp {
         let columns = &mut view.columns;
         let catalog = &self.acct.profile.shared_labels.catalog;
         let threads = &self.acct.thread_data.threads;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let width = (ui.available_width() - 120.0).clamp(160.0, 420.0);
             let search = controls::search_field(ui, pal, &mut filter.query, "Tìm tiêu đề, mô tả, checklist (/)", "Tìm công việc", width);
             if focus_search {
@@ -1492,7 +1493,7 @@ fn name_box(ui: &mut egui::Ui, text: &mut String, hint: &str, id: Id) -> Option<
         let name = text.trim().to_owned();
         return Some((!name.is_empty()).then_some(name));
     }
-    (response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape))).then_some(None)
+    ((response.has_focus() || response.lost_focus()) && ui.input(|input| input.key_pressed(egui::Key::Escape))).then_some(None)
 }
 
 /// What a list row dragged between sections carries.
@@ -1790,7 +1791,7 @@ fn task_row(
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if env.shape.depth > 0 {
-                        ui.add_space(SUBTASK_INDENT - 10.0);
+                        ui.allocate_exact_size(Vec2::new(SUBTASK_INDENT - 10.0, 20.0), Sense::hover());
                     }
                     if env.shape.nest && env.shape.depth == 0 {
                         match (env.shape.family.subtasks, series.id) {
@@ -1802,7 +1803,10 @@ fn task_row(
                                     actions.fold = Some(id);
                                 }
                             }
-                            _ => ui.add_space(14.0),
+                            // Not `add_space`, which leaves out the gap after it.
+                            _ => {
+                                ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::hover());
+                            }
                         }
                     }
                     if env.pickable {
@@ -1900,7 +1904,7 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
     let Some(id) = series.id else {
         return;
     };
-    ui.set_min_width(200.0);
+    ui.set_width(200.0);
     let enabled = !env.loading;
     let target = vec![(id, series.revision)];
     let recurring = series.content.repeat != TaskRepeat::Once;

@@ -20,7 +20,11 @@ actions!(
         SearchChat,
         PasteFiles,
         TakeScreenshot,
-        ShowPrivacy
+        ShowPrivacy,
+        ToggleTaskCapture,
+        NewTask,
+        SaveTask,
+        DuplicateTask
     ]
 );
 
@@ -37,6 +41,12 @@ pub const SHORTCUT_SHEET_KEYS: &str = if cfg!(target_os = "macos") { "cmd-/" } e
 pub const QUICK_SWITCH_KEYS: &str = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
 pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
 pub const SEARCH_CHAT_KEYS: &str = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
+/// Keys of the box that adds a task from anywhere.
+pub const TASK_CAPTURE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-j" } else { "ctrl-j" };
+/// Keys of the Tasks page.
+pub const NEW_TASK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" };
+pub const SAVE_TASK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" };
+pub const DUPLICATE_TASK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-d" } else { "ctrl-d" };
 /// Keys of a screenshot; the first one is told to the user.
 const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
     ["alt-a", "cmd-shift-a", "cmd-shift-x"]
@@ -74,6 +84,10 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-f", SearchChat, None),
         KeyBinding::new(PRIVACY_KEYS, ShowPrivacy, None),
         KeyBinding::new("ctrl-shift-p", ShowPrivacy, None),
+        KeyBinding::new(TASK_CAPTURE_KEYS, ToggleTaskCapture, None),
+        KeyBinding::new(NEW_TASK_KEYS, NewTask, None),
+        KeyBinding::new(SAVE_TASK_KEYS, SaveTask, None),
+        KeyBinding::new(DUPLICATE_TASK_KEYS, DuplicateTask, None),
     ]);
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));

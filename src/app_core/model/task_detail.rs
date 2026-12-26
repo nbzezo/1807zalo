@@ -81,6 +81,8 @@ pub struct TaskDetail {
     pub events: Option<(i64, Vec<TaskEvent>)>,
     pub events_tab: EventsTab,
     pub comment_text: String,
+    /// The task an unsent comment or subtask was typed for.
+    typed_for: Option<i64>,
     /// The save on its way was started by the pane itself: it stays open after it.
     pub(super) autosaving: bool,
     watched: Option<Watched>,
@@ -98,6 +100,17 @@ impl TaskDetail {
         self.focus_check = None;
         self.related_query.clear();
         self.label_query.clear();
+    }
+
+    /// Whether what is typed below the task belongs to `id`. If not, it is dropped.
+    pub(super) fn wrote_for(&mut self, id: Option<i64>) -> bool {
+        let same = id.is_some() && self.typed_for == id;
+        self.typed_for = id;
+        if !same {
+            self.comment_text.clear();
+            self.after_query.clear();
+        }
+        same
     }
 
     /// The account changes: put an unsaved editor aside for its owner.

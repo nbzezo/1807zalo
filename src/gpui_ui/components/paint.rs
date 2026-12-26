@@ -26,7 +26,7 @@ pub(in crate::gpui_ui) fn line(points: &[Point<Pixels>], width: Pixels, color: H
 }
 
 /// "X" that closes a floating window, in the text color of the button around it.
-pub(super) fn close_cross() -> impl IntoElement {
+pub fn close_cross() -> impl IntoElement {
     let paint = |bounds: gpui::Bounds<Pixels>, (), window: &mut Window, _: &mut gpui::App| {
         let color = window.text_style().color;
         let (arm, width) = (pt_px(5.0, window), pt_px(1.0, window));
@@ -146,7 +146,7 @@ fn arc(progress: f32, side: f32, color: Hsla) -> impl IntoElement {
 }
 
 /// Dashed rounded outline along the edge of the positioned parent.
-pub(super) fn dashed_outline(color: Hsla, radius: f32) -> impl IntoElement {
+pub fn dashed_outline(color: Hsla, radius: f32) -> impl IntoElement {
     let paint = move |bounds: gpui::Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut gpui::App| {
         let r = pt_px(radius, window);
         let zero = gpui::px(0.0);

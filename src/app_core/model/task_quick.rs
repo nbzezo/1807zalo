@@ -154,6 +154,8 @@ pub struct QuickAdd {
     pub refocus: bool,
     /// Open the task in the detail pane once the save on its way is back.
     pub(super) open_after: bool,
+    /// The line on its way. What was typed after it stays in its box.
+    pub(super) sent: String,
     pub capture: Option<Capture>,
     /// A save of the Ctrl+J box is on its way; `true` keeps the box open after it.
     pub capture_pending: Option<bool>,
@@ -195,23 +197,31 @@ impl QuickAdd {
     pub(super) fn stored(&mut self, subtask: bool) {
         let open_after = std::mem::take(&mut self.open_after);
         let capture = self.capture_pending.take();
+        let sent = std::mem::take(&mut self.sent);
+        let is_sent = |text: &str| text.trim() == sent;
         if subtask {
-            self.subtask_text.clear();
+            if is_sent(&self.subtask_text) {
+                self.subtask_text.clear();
+            }
             self.subtask_refocus = true;
             return;
         }
         match capture {
-            Some(true) => {
+            Some(keep) if keep || self.capture.as_ref().is_some_and(|capture| !is_sent(&capture.text)) => {
                 if let Some(capture) = self.capture.as_mut() {
-                    capture.text.clear();
+                    if is_sent(&capture.text) {
+                        capture.text.clear();
+                    }
                     capture.when_off = false;
                     capture.error.clear();
                     capture.refocus = true;
                 }
             }
-            Some(false) => self.capture = None,
+            Some(_) => self.capture = None,
             None => {
-                self.clear_line();
+                if is_sent(&self.text) {
+                    self.clear_line();
+                }
                 self.refocus = !open_after;
                 if open_after {
                     self.slot = None;

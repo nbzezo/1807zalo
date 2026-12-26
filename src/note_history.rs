@@ -280,6 +280,7 @@ impl HistoryPage {
     }
 }
 
+#[derive(Clone)]
 pub struct HistorySelection {
     account: String,
     nonce: u64,

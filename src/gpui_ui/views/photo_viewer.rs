@@ -168,7 +168,8 @@ impl PhotoViewer {
             }
         }
         let small = if photo.thumb_url.is_empty() {
-            Shown::Missing
+            // A picture of a file on this machine, which has no address.
+            pictures::kept(&photo.tex_key, cx).map_or(Shown::Missing, Shown::Ready)
         } else {
             pictures::picture(photo.tex_key.clone(), &photo.thumb_url, cx)
         };

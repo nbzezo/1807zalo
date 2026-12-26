@@ -28,7 +28,8 @@ pub struct Shown {
 }
 
 impl Shown {
-    fn new(tasks: &[PersonalTask], index: usize, at: Option<i64>, now: i64) -> Self {
+    /// Task `index` of `tasks`, or its occurrence `at`.
+    pub fn new(tasks: &[PersonalTask], index: usize, at: Option<i64>, now: i64) -> Self {
         let projected = at.and_then(|at| project(&tasks[index], at).ok());
         let deadline = deadline_group(projected.as_ref().unwrap_or(&tasks[index]), now, &Local);
         Self { index, at, projected, deadline, from_message: tasks[index].content.source.is_some() }

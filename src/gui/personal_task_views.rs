@@ -189,13 +189,7 @@ impl ZaloGuiApp {
         for offset in 0..days {
             let day = first + chrono::Duration::days(offset);
             let x = grid_left + offset as f32 * day_width;
-            use chrono::Datelike;
-            let label = match scale {
-                TimelineScale::Day => Some(format!("{}\n{}", day.day(), ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][day.weekday().num_days_from_monday() as usize])),
-                TimelineScale::Week => (day.weekday() == chrono::Weekday::Mon).then(|| day.format("%d/%m").to_string()),
-                TimelineScale::Month => (day.day() == 1).then(|| format!("Th{}", day.month())),
-            };
-            if let Some(label) = label {
+            if let Some(label) = scale.label(day) {
                 let color = if day == today { pal.primary } else { pal.text_muted };
                 painter.text(Pos2::new(x + 2.0, header.center().y), egui::Align2::LEFT_CENTER, label, role_font_weighted(TextRole::Caption, Weight::Regular), color);
             }

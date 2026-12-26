@@ -277,3 +277,24 @@ fn wide_content_does_not_shrink_a_right_panel() {
     }
     assert_eq!(central.right(), 660.0);
 }
+
+#[test]
+fn a_date_draft_keeps_the_time_and_reads_what_is_typed() {
+    use chrono::{Datelike, NaiveDate};
+    use zalo_rust::ui_core::date_pick::{format_field, DateDraft};
+    let day = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+    let today = day(26);
+    let text = |date: NaiveDate, hour, minute| format_field(date.and_hms_opt(hour, minute, 0).unwrap());
+    let mut draft = DateDraft::of(&text(day(20), 9, 30), today);
+    assert_eq!((draft.day(), draft.time.as_str()), (Some(day(20)), "09:30"));
+    let picked = draft.at_kept_time(day(22));
+    assert_eq!(draft.pick(Some(picked)), text(day(22), 9, 30), "another day keeps the time");
+    assert_eq!(draft.type_time("14:15".into(), today), Some(text(day(22), 14, 15)));
+    assert_eq!(draft.type_time("mai 8h".into(), today), Some(text(day(27), 8, 0)));
+    assert_eq!(draft.type_time("mai họp".into(), today), None, "words that are no time");
+    assert_eq!(draft.day(), Some(day(27)), "the value stays while the box is unreadable");
+    draft.turn_month(true);
+    assert_eq!((draft.month.year(), draft.month.month()), (2027, 1));
+    assert_eq!(draft.pick(None), "");
+    assert!(draft.time.is_empty() && draft.day().is_none());
+}

@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     deferred, div, Context, EventEmitter, HoverListenerMode, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Task, Window,
@@ -29,10 +30,12 @@ pub enum ToastAction {
     Reveal(String),
     /// Save a photo or video again.
     SaveAgain { url: String, file_name: String },
+    /// Delete a task that was just made.
+    DeleteTask { account: String, id: i64, revision: i64 },
 }
 
 fn stays_longer(action: &ToastAction) -> bool {
-    matches!(action, ToastAction::Reveal(_))
+    matches!(action, ToastAction::Reveal(_) | ToastAction::DeleteTask { .. })
 }
 
 impl EventEmitter<ToastAction> for Toasts {}
@@ -46,6 +49,8 @@ pub struct Toasts {
     countdown: Option<Task<()>>,
     /// The main screen is below.
     pub signed_in: bool,
+    /// Toasts rise from the lower corner, on pages whose controls are at the top.
+    pub at_bottom: bool,
 }
 
 fn lifetime(toast: &ToastEntry<ToastAction>) -> Option<u64> {
@@ -56,7 +61,7 @@ impl Toasts {
     /// `slide` is how long a toast takes to appear; `None` without animations.
     pub fn new(slide: Option<Duration>, cx: &Context<Self>) -> Self {
         let epoch = cx.background_executor().now();
-        Self { queue: ToastQueue::default(), epoch, hovered: None, slide, countdown: None, signed_in: false }
+        Self { queue: ToastQueue::default(), epoch, hovered: None, slide, countdown: None, signed_in: false, at_bottom: false }
     }
 
     /// See [`ToastQueue::push`]; errors stay until dismissed.
@@ -72,7 +77,12 @@ impl Toasts {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        self.queue.push(text, kind, action, self.now(cx));
+        let now = self.now(cx);
+        if matches!(action, Some(ToastAction::DeleteTask { .. })) {
+            self.queue.push_urgent(text, kind, action, now);
+        } else {
+            self.queue.push(text, kind, action, now);
+        }
         if self.countdown.is_none() && self.counts_down() {
             self.countdown = Some(cx.spawn(async move |toasts, cx| loop {
                 cx.background_executor().timer(TICK).await;
@@ -136,6 +146,7 @@ impl Toasts {
                 let (look, glyph, text) = match action {
                     ToastAction::Reveal(_) => (ToastButton::Plain, lucide::FOLDER_OPEN, "Mở thư mục"),
                     ToastAction::SaveAgain { .. } => (ToastButton::Danger, lucide::REFRESH, TOAST_RETRY_LABEL),
+                    ToastAction::DeleteTask { .. } => (ToastButton::Accent, lucide::UNDO_2, "Hoàn tác"),
                 };
                 let action = action.clone();
                 card.action(
@@ -163,7 +174,8 @@ impl Toasts {
             .child(card)
             .on_hover(hover)
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent);
-        slot.top(pt(-SLIDE * (1.0 - self.arrived(toast, now))))
+        let slide = if self.at_bottom { SLIDE } else { -SLIDE };
+        slot.top(pt(slide * (1.0 - self.arrived(toast, now))))
     }
 
     /// How far the toast has slid into place, from 0 to 1. A repeated toast slides again.
@@ -178,11 +190,19 @@ impl Render for Toasts {
         if self.queue.entries().iter().any(|toast| self.arrived(toast, now) < 1.0) {
             window.request_animation_frame();
         }
-        let cards = self.queue.entries().iter().rev().map(|toast| self.card(toast, now, cx));
+        let mut cards: Vec<_> =
+            self.queue.entries().iter().map(|toast| self.card(toast, now, cx).into_any_element()).collect();
+        if !self.at_bottom {
+            cards.reverse();
+        }
         let stack = div().flex().flex_col().items_end().gap(pt(8.0)).children(cards);
         let corner = div()
             .absolute()
-            .top(pt(if self.signed_in { TOP_SIGNED_IN } else { TOP }))
+            .map(|el| match (self.at_bottom, self.signed_in) {
+                (true, _) => el.bottom(pt(16.0)),
+                (false, true) => el.top(pt(TOP_SIGNED_IN)),
+                (false, false) => el.top(pt(TOP)),
+            })
             .right(pt(16.0))
             .left(pt(16.0))
             .child(stack);

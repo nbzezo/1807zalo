@@ -12,6 +12,7 @@ pub mod composer_bar;
 pub mod control_metrics;
 pub mod count_pill;
 pub mod date_pick;
+pub mod detail_pane;
 pub mod document_viewer;
 pub mod emoji;
 pub mod feed;

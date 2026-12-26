@@ -1,11 +1,12 @@
 //! Attachment tiles of a file grid.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window,
+    div, img, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage,
+    RenderOnce, SharedString, Styled, StyledImage, Window,
 };
 
 use super::paint::dashed_outline;
@@ -24,6 +25,8 @@ pub struct FileTile {
     kind: SharedString,
     name: SharedString,
     detail: SharedString,
+    /// Drawn in place of the kind.
+    picture: Option<Arc<RenderImage>>,
     on_open: ClickHandler,
     /// The room for ✕ is kept even without it.
     on_remove: Option<ClickHandler>,
@@ -42,9 +45,16 @@ impl FileTile {
             kind: kind.into(),
             name: name.into(),
             detail: detail.into(),
+            picture: None,
             on_open: Rc::new(on_open),
             on_remove: None,
         }
+    }
+
+    /// Small copy of the image that is attached.
+    pub fn picture(mut self, picture: Option<Arc<RenderImage>>) -> Self {
+        self.picture = picture;
+        self
     }
 
     pub fn on_remove(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -68,7 +78,10 @@ impl RenderOnce for FileTile {
             .role_text(TextRole::Caption)
             .strong()
             .text_color(pal.text_secondary)
-            .child(self.kind);
+            .map(|el| match self.picture {
+                Some(picture) => el.child(img(picture).size_full().rounded(pt(6.0)).object_fit(ObjectFit::Fill)),
+                None => el.child(self.kind),
+            });
         let remove = self.on_remove.map(|remove| {
             let name = format!("Gỡ tệp {}", self.name);
             Press::new((self.id.clone(), "remove"), name.clone())

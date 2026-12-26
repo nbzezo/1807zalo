@@ -114,7 +114,7 @@ fn reads_follow_each_other_and_wait_for_an_error_to_be_seen() {
     assert!(matches!(tasks.wanted_read(), Some(TaskJob::Lists)));
     tasks.catalog_loaded = true;
     assert!(tasks.wanted_read().is_none());
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     assert!(matches!(tasks.wanted_read(), Some(TaskJob::Events { id: 1 })));
     answer(&mut tasks, TaskJob::Events { id: 1 }, Err("đĩa".into()));
     assert_eq!(tasks.error, "đĩa");
@@ -145,7 +145,7 @@ fn another_account_never_sees_the_questions_of_the_last_one() {
     let mut tasks = showing(vec![named(1, "A")]);
     tasks.enter_account(ME, 1);
     assert!(!tasks.is_foreign(ME, 1) && tasks.is_foreign(ME, 2) && tasks.is_foreign("2002", 1));
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     retitle(&mut tasks, "B");
     tasks.confirm_delete = DeleteAsk::new(&[&tasks.tasks[0]], &[]);
     tasks.view.open_list(3);
@@ -168,7 +168,7 @@ fn another_account_never_sees_the_questions_of_the_last_one() {
 #[test]
 fn the_pane_saves_itself_after_a_pause_and_stays_open() {
     let mut tasks = showing(vec![named(1, "A")]);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     assert!(settle(&mut tasks, PaneInput::default(), 0.0).job.is_none(), "nothing changed");
     retitle(&mut tasks, "B");
     let step = settle(&mut tasks, PaneInput::default(), 1.0);
@@ -186,7 +186,7 @@ fn the_pane_saves_itself_after_a_pause_and_stays_open() {
 fn saving_by_hand_closes_the_pane() {
     let mut tasks = showing(Vec::new());
     let new = PersonalTask { id: None, revision: 0, ..named(0, "Mới") };
-    tasks.detail.install(TaskEditor::new_import(new));
+    tasks.open_editor(TaskEditor::new_import(new));
     assert_eq!(settle(&mut tasks, PaneInput::default(), 9.0).wait, None, "a new task is never saved on its own");
     let job = settle(&mut tasks, PaneInput { save: true, ..PaneInput::default() }, 9.0).job.unwrap();
     let effects = answer(&mut tasks, job, Ok(TaskReply::Saved(named(5, "Mới"))));
@@ -198,13 +198,13 @@ fn saving_by_hand_closes_the_pane() {
 fn closing_saves_a_stored_task_and_asks_about_a_new_one() {
     let close = || PaneInput { close: true, ..PaneInput::default() };
     let mut tasks = showing(Vec::new());
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     assert!(settle(&mut tasks, close(), 0.0).closed);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     retitle(&mut tasks, "B");
     let step = settle(&mut tasks, close(), 0.0);
     assert!(step.job.is_some() && !step.closed);
-    tasks.detail.install(TaskEditor::new_import(PersonalTask { id: None, ..named(0, "Mới") }));
+    tasks.open_editor(TaskEditor::new_import(PersonalTask { id: None, ..named(0, "Mới") }));
     let source =
         MessageSource { thread_id: "t".into(), message_id: "m".into(), file_id: None, display_name: String::new() };
     let step = settle(&mut tasks, PaneInput { source: Some(source.clone()), ..PaneInput::default() }, 0.0);
@@ -216,7 +216,7 @@ fn closing_saves_a_stored_task_and_asks_about_a_new_one() {
 #[test]
 fn closing_while_an_own_save_runs_waits_for_it() {
     let mut tasks = showing(vec![named(1, "A")]);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     retitle(&mut tasks, "B");
     settle(&mut tasks, PaneInput::default(), 0.0);
     let job = settle(&mut tasks, PaneInput::default(), 2.0).job.unwrap();
@@ -232,7 +232,7 @@ fn closing_while_an_own_save_runs_waits_for_it() {
 fn a_rejected_save_is_told_in_the_pane_and_forgets_what_was_to_follow() {
     let child = with(2, "Con", |task| task.content.parent_id = Some(1));
     let mut tasks = showing(vec![named(1, "A"), child]);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     tasks.detail.editor.as_mut().unwrap().task.content.state = TaskState::Completed;
     assert!(settle(&mut tasks, PaneInput { save: true, ..PaneInput::default() }, 0.0).job.is_none());
     assert!(matches!(tasks.follow_ask, Some(FollowAsk::Editor { .. })));
@@ -251,7 +251,7 @@ fn a_rejected_save_is_told_in_the_pane_and_forgets_what_was_to_follow() {
 fn completing_from_the_pane_can_take_the_subtasks_along() {
     let child = with(2, "Con", |task| task.content.parent_id = Some(1));
     let mut tasks = showing(vec![named(1, "A"), child]);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     tasks.detail.editor.as_mut().unwrap().task.content.state = TaskState::Completed;
     settle(&mut tasks, PaneInput { save: true, ..PaneInput::default() }, 0.0);
     assert!(tasks.answer_follow_up(FollowChoice::Neither).is_none());
@@ -267,10 +267,10 @@ fn completing_from_the_pane_can_take_the_subtasks_along() {
 fn leaving_the_page_closes_a_clean_pane_and_asks_about_a_changed_one() {
     let mut tasks = showing(vec![named(1, "A")]);
     assert_eq!(tasks.may_leave(ME, true, None), Leave::Free);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     assert_eq!(tasks.may_leave(ME, false, Some("bận")), Leave::Stay("bận"));
     assert_eq!(tasks.may_leave(ME, false, None), Leave::PaneClosed);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     retitle(&mut tasks, "B");
     assert_eq!(tasks.may_leave(ME, false, None), Leave::Asks);
     assert!(tasks.detail.confirm_discard && tasks.leave_for_other(ME).is_err());
@@ -373,7 +373,7 @@ fn trying_a_quick_add_again_leaves_the_open_draft_alone() {
     quick(&mut tasks, &line("Gọi khách"));
     tasks.came(ME, Err("đĩa".into()), true, None);
     assert!(!tasks.error.is_empty() && tasks.quick.text == "Gọi khách");
-    tasks.detail.install(TaskEditor::new_import(PersonalTask { id: None, ..named(0, "Đang viết") }));
+    tasks.open_editor(TaskEditor::new_import(PersonalTask { id: None, ..named(0, "Đang viết") }));
     let again = tasks.retry.clone().unwrap();
     let effects = answer(&mut tasks, again, Ok(TaskReply::Saved(named(7, "Gọi khách"))));
     assert_eq!(toasts(&effects), ["Đã tạo “Gọi khách”."]);
@@ -407,7 +407,7 @@ fn the_capture_box_closes_stays_open_or_shows_the_error() {
 #[test]
 fn a_subtask_is_added_below_the_open_task() {
     let mut tasks = showing(vec![named(1, "A")]);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     tasks.quick.subtask_text = "Con".into();
     let place = TaskPlace { parent: Some(1), ..TaskPlace::default() };
     let TaskJob::Save { task, .. } = quick(&mut tasks, &QuickLine { place, ..line("Con") }) else { panic!("no save") };
@@ -481,7 +481,7 @@ fn moving_a_task_asks_about_the_ones_that_wait_for_it() {
 #[test]
 fn the_open_task_is_changed_only_in_its_pane() {
     let mut tasks = showing(vec![named(1, "A"), named(2, "B")]);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     let (job, told) = tasks.spare_open_task(TaskJob::Complete { id: 1, revision: 1, completed: true });
     assert!(job.is_none() && told.is_some());
     let patch = TaskPatch::Priority(TaskPriority::High);
@@ -506,7 +506,7 @@ fn deleting_names_what_goes_along() {
     assert_eq!((ask.title(), ask.targets.as_slice()), ("Xóa công việc này?", &[(1, 1)][..]));
     assert!(DeleteAsk::new(&[], &all).is_none());
     let mut tasks = showing(all.to_vec());
-    tasks.detail.install(TaskEditor::new(tasks.tasks[0].clone()));
+    tasks.open_editor(TaskEditor::new(tasks.tasks[0].clone()));
     tasks.view.picked.extend([1, 2]);
     let reply =
         TaskReply::Removed { deleted: vec![1], files: vec![copy("a.png")], skipped: vec!["B giữ lại".into()] };
@@ -725,7 +725,7 @@ fn the_calendar_steps_by_what_it_shows_and_widths_belong_to_an_account() {
 #[test]
 fn late_files_are_cleaned_up_unless_a_note_or_draft_uses_them() {
     let mut tasks = showing(Vec::new());
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     let nonce = tasks.detail.nonce;
     tasks.files.pick_started(ME, nonce, true);
     assert!(tasks.is_picking(ME) && matches!(tasks.may_leave(ME, false, None), Leave::Stay(_)));
@@ -794,7 +794,7 @@ fn a_task_loads_a_bounded_number_of_previews_once() {
 #[test]
 fn a_task_being_saved_takes_no_files_and_sends_no_second_save() {
     let mut tasks = showing(vec![named(1, "A")]);
-    tasks.detail.install(TaskEditor::new(named(1, "A")));
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
     retitle(&mut tasks, "B");
     let nonce = tasks.detail.nonce;
     tasks.files.pick_started(ME, nonce, true);
@@ -869,9 +869,21 @@ fn a_stored_task_round_trips_through_the_pane() {
     let TaskJob::Save { task, token } = job else { panic!("no save") };
     let saved = stored.save_once(&task, 100, &token).unwrap();
     tasks.came(ME, Ok(TaskReply::Saved(saved.clone())), true, None);
-    tasks.detail.install(TaskEditor::new(saved));
+    tasks.open_editor(TaskEditor::new(saved));
     retitle(&mut tasks, "Gọi lại");
     let step = settle(&mut tasks, PaneInput { save: true, ..PaneInput::default() }, 0.0);
     let Some(TaskJob::Save { task, token }) = step.job else { panic!("no save") };
     assert_eq!(stored.save_once(&task, 200, &token).unwrap().content.title, "Gọi lại");
+}
+
+#[test]
+fn an_unsent_comment_stays_with_its_task() {
+    let mut tasks = Tasks::default();
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
+    tasks.detail.comment_text = "Cho A".into();
+    tasks.quick.subtask_text = "Con của A".into();
+    tasks.open_editor(TaskEditor::new(named(1, "A")));
+    assert_eq!(tasks.detail.comment_text, "Cho A", "the same task again");
+    tasks.open_editor(TaskEditor::new(named(2, "B")));
+    assert!(tasks.detail.comment_text.is_empty() && tasks.quick.subtask_text.is_empty());
 }

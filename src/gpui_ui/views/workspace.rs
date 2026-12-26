@@ -39,7 +39,7 @@ use crate::chat::{
 };
 use crate::gpui_ui::components::context_menu::MenuState;
 use crate::gpui_ui::components::notice::empty_state;
-use crate::gpui_ui::components::press::ClickHandler;
+use crate::gpui_ui::components::press::{usable, ClickHandler};
 use crate::gpui_ui::files::Files;
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
@@ -74,6 +74,7 @@ use super::planned::PlannedWork;
 use super::selected_text::SelectsText;
 use super::stickers::StickerBox;
 use super::sync_work::SyncWork;
+use super::tasks_page::TasksPage;
 use super::thread_removal::{Removals, ThreadAsk};
 use super::thread_scripts::ScriptWork;
 
@@ -127,6 +128,10 @@ pub enum WorkspaceEvent {
     ShowPhoto(Rc<[GalleryPhoto]>, usize),
     /// A document to look at, and how it was looked at last.
     ShowDocument(Arc<Document>, DocumentView),
+    /// The box that adds a task from anywhere.
+    CaptureTask,
+    /// A task was made from one line, which can be undone.
+    TaskMade { text: String, account: String, id: i64, revision: i64 },
 }
 
 /// Something opening or closing over time, such as the navigation.
@@ -234,6 +239,7 @@ pub struct Workspace {
     pub(super) contacts: ContactsPage,
     pub(super) feed: FeedPage,
     pub(super) library: LibraryPage,
+    pub(super) tasks: TasksPage,
     /// Width of the navigation when last drawn.
     nav_width: f32,
     /// The stored messages are being deleted: nothing may be written meanwhile.
@@ -348,6 +354,7 @@ impl Workspace {
             contacts: ContactsPage::new(window, cx),
             feed: FeedPage::new(window, cx),
             library: LibraryPage::new(window, cx),
+            tasks: TasksPage::new(window, cx),
             nav_width: 0.0,
             wiping: false,
             unsaved: false,
@@ -594,6 +601,10 @@ impl Workspace {
     /// asks for its PIN first.
     pub fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if let Some(index) = self.data.threads.iter().position(|thread| thread.id == id) {
+            if !self.may_leave_task(false, cx) {
+                return false;
+            }
+            self.leave_tasks(cx);
             self.page = Page::Messages;
             self.open_thread(index, cx);
             self.reveal_selected();
@@ -830,6 +841,10 @@ impl Workspace {
     }
 
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page != Page::Tasks && !self.may_leave_task(false, cx) {
+            return;
+        }
+        self.leave_tasks(cx);
         match page {
             Page::Messages => self.filter = ThreadFilter::All,
             Page::Cloud => {
@@ -848,6 +863,12 @@ impl Workspace {
         if page == Page::Feed {
             self.load_posts(cx);
         }
+    }
+
+    /// Show "Công việc", whatever is open there.
+    pub(super) fn show_tasks_page(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Tasks;
+        cx.notify();
     }
 
     /// Show the conversations again, narrowed as before.
@@ -870,6 +891,7 @@ impl Workspace {
         self.info.picks_vanish = false;
         self.clear_feed(cx);
         self.leave_library(cx);
+        self.pause_tasks(cx);
         if self.page == Page::Contacts {
             self.page = Page::Messages;
         }
@@ -968,6 +990,7 @@ impl Render for Workspace {
         pictures::start_frame(cx);
         self.chat.texts.clear_drawn();
         self.group_work.frame += 1;
+        self.follow_tasks(cx);
         let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {
             let _ = view.update(cx, |view, cx| view.settle_texts(window, cx));
@@ -990,6 +1013,8 @@ impl Render for Workspace {
             self.render_contacts(columns, window, cx)
         } else if self.page == Page::Feed {
             self.render_feed(columns, window, cx)
+        } else if self.page == Page::Tasks {
+            self.render_tasks(columns, window, cx)
         } else {
             div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing).into_any_element()
         };
@@ -999,7 +1024,7 @@ impl Render for Workspace {
             .relative()
             .flex()
             .size_full()
-            .child(self.render_nav(columns, window, cx))
+            .child(usable(self.render_nav(columns, window, cx), self.tasks.data.detail.editor.is_none()).flex_none())
             .when(with_list, |el| el.child(self.render_list(columns, window, cx)))
             .child(page)
             .children(info.map(|placed| self.render_info(placed, window, cx)).unwrap_or_default())

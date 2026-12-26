@@ -325,6 +325,14 @@ impl Tasks {
         }
     }
 
+    /// Show `editor` in the detail pane.
+    pub fn open_editor(&mut self, editor: TaskEditor) {
+        if !self.detail.wrote_for(editor.task.id) {
+            self.quick.subtask_text.clear();
+        }
+        self.detail.install(editor);
+    }
+
     /// The save of a line typed in one of the boxes.
     ///
     /// # Errors
@@ -347,6 +355,7 @@ impl Tasks {
             return Err(NOT_SENT.into());
         }
         self.quick.open_after = line.open;
+        self.quick.sent.clone_from(&line.text);
         Ok(())
     }
 
@@ -926,7 +935,9 @@ impl Tasks {
             None => self.tasks.push(task.clone()),
         }
         if by_editor {
-            if std::mem::take(&mut self.detail.autosaving) {
+            let typed_on = self.detail.editor.as_ref().is_some_and(TaskEditor::edited_since_sent);
+            // What was typed meanwhile is not stored yet, so the pane stays with it.
+            if std::mem::take(&mut self.detail.autosaving) || typed_on {
                 if let Some(editor) = self.detail.editor.as_mut() {
                     editor.accept_saved(task);
                 }

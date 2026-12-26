@@ -5,7 +5,7 @@
 
 use std::cmp::Ordering;
 
-use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 
 use crate::labels::Label;
 use crate::personal_tasks::{PersonalTask, TaskKind, TaskPriority, TaskState};
@@ -627,6 +627,20 @@ impl TimelineScale {
             TimelineScale::Day => 36.0,
             TimelineScale::Week => 14.0,
             TimelineScale::Month => 5.0,
+        }
+    }
+
+    /// What the header says over `day`: every day with its weekday below, else only the first day
+    /// of a week or month.
+    pub fn label(self, day: NaiveDate) -> Option<String> {
+        let weekday = day.weekday();
+        match self {
+            Self::Day => {
+                let name = super::date_pick::WEEKDAYS[weekday.num_days_from_monday() as usize];
+                Some(format!("{}\n{name}", day.day()))
+            }
+            Self::Week => (weekday == chrono::Weekday::Mon).then(|| day.format("%d/%m").to_string()),
+            Self::Month => (day.day() == 1).then(|| format!("Th{}", day.month())),
         }
     }
 }

@@ -31,6 +31,8 @@ const TURN: Duration = Duration::from_millis(150);
 #[derive(Clone, Copy)]
 pub enum MenuLook {
     Page,
+    /// Rows like those of a popover, with more room between them.
+    Popover,
     /// The height of its rows, and how far it still is from its place while it opens.
     Message { height: f32, slide: f32 },
 }
@@ -39,7 +41,7 @@ impl MenuLook {
     /// Room around the rows, inside the border.
     fn pad(self) -> f32 {
         match self {
-            Self::Page => MENU_PAD,
+            Self::Page | Self::Popover => MENU_PAD,
             Self::Message { .. } => 9.0,
         }
     }
@@ -47,7 +49,7 @@ impl MenuLook {
     /// The same in the second menu.
     fn nested_pad(self) -> f32 {
         match self {
-            Self::Page => MENU_PAD,
+            Self::Page | Self::Popover => MENU_PAD,
             Self::Message { .. } => 5.0,
         }
     }
@@ -55,14 +57,22 @@ impl MenuLook {
     /// Room between a menu and the one opened from it.
     fn gap(self) -> f32 {
         match self {
-            Self::Page => 3.0,
+            Self::Page | Self::Popover => 3.0,
             Self::Message { .. } => 4.0,
+        }
+    }
+
+    /// Room between two rows.
+    fn row_gap(self) -> f32 {
+        match self {
+            Self::Popover => 6.0,
+            Self::Page | Self::Message { .. } => 1.0,
         }
     }
 
     fn screen_margin(self) -> f32 {
         match self {
-            Self::Page => SCREEN_MARGIN,
+            Self::Page | Self::Popover => SCREEN_MARGIN,
             Self::Message { .. } => 8.0,
         }
     }
@@ -79,7 +89,7 @@ impl MenuLook {
     fn card(self, pad: f32, window: &Window, cx: &App) -> Div {
         let card = surface(pad, window, cx);
         match self {
-            Self::Page => card,
+            Self::Page | Self::Popover => card,
             Self::Message { .. } => {
                 let pal = palette(cx);
                 card.rounded(pt(8.0)).bg(pal.bg_popover).shadow(message_menu_shadow(&pal, window))
@@ -91,8 +101,8 @@ impl MenuLook {
     fn left(self, at: f32, width: f32, (start, end): (f32, f32)) -> f32 {
         match self {
             // Without room at the right, the menu opens to the left of the pointer.
-            Self::Page if at + width > end => at - width,
-            Self::Page => at,
+            Self::Page | Self::Popover if at + width > end => at - width,
+            Self::Page | Self::Popover => at,
             Self::Message { .. } => at.min(end - width - self.screen_margin()).max(start + self.screen_margin()),
         }
     }
@@ -277,7 +287,7 @@ pub fn menu_popup(
     let unit = pt_px(1.0, window);
     let left = look.left(at.x / unit, look.card_width(width), (start, end)) * unit;
     let popup = match look {
-        MenuLook::Page => anchored().position(point(left, at.y)),
+        MenuLook::Page | MenuLook::Popover => anchored().position(point(left, at.y)),
         MenuLook::Message { height, slide } => {
             let margin = look.screen_margin();
             let top = (at.y / unit).min(below - height - margin).max(above + margin);
@@ -337,7 +347,7 @@ fn menu_card(
     look.card(look.pad(), window, cx)
         .occlude()
         .w(pt(look.card_width(width)))
-        .gap(pt(1.0))
+        .gap(pt(look.row_gap()))
         .track_focus(&focus)
         .on_mouse_down_out(move |event, window, cx| {
             if !nested_area.get().is_some_and(|area| area.contains(&event.position)) {
@@ -406,6 +416,18 @@ fn nested_row(
             .child(icon(sub.glyph, 13.0).mr(pt(6.5)))
             .child(div().flex_1().child(sub.text))
             .child(sign("⏵", 13.0)),
+        MenuLook::Popover => button
+            .w_full()
+            .h(pt(20.0))
+            .pl(pt(2.0))
+            .pr(pt(5.0))
+            .whitespace_nowrap()
+            .role_text(TextRole::Body)
+            .text_color(pal.text_primary)
+            .when(open, |el| el.bg(pal.bg_selected))
+            .hover(|style| style.bg(pal.bg_hover))
+            .child(div().flex_1().child(sub.text))
+            .child(sign("⏵", 13.0)),
         MenuLook::Message { .. } => message_row(button, Some(sub.glyph), sub.text, pal.text_primary, pal.bg_hover)
             .when(open, |el| el.bg(pal.bg_hover))
             .child(div().flex_1())
@@ -422,7 +444,7 @@ fn nested_row(
             .relative()
             .occlude()
             .w(pt(look.nested_width(sub.width)))
-            .gap(pt(1.0))
+            .gap(pt(look.row_gap()))
             .track_focus(&focus)
             .on_hover(move |over, _, cx| {
                 if *over {

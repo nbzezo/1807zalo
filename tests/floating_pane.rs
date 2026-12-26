@@ -2,7 +2,8 @@
 //! "Phóng to", and how wide its contents may grow.
 
 use eframe::egui::{Pos2, Rect, Vec2};
-use zalo_rust::gui::responsive::{floating_pane_rect, readable_margin, MIN_FLOATING_PANE};
+use zalo_rust::gui::responsive::{floating_pane_rect, MIN_FLOATING_PANE};
+use zalo_rust::ui_core::detail_pane::readable_margin;
 
 const PAD: f32 = 16.0;
 

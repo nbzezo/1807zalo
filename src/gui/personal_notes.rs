@@ -1726,7 +1726,7 @@ impl ZaloGuiApp {
                                 for (index, file) in page.files.iter().enumerate() {
                                     ui.push_id((&file.source.thread_id, &file.source.message_id, index), |ui| {
                                         let detail = file_detail(file);
-                                        let kind = controls::file_kind(&file.source.display_name, false);
+                                        let kind = crate::ui_core::media::file_kind(&file.source.display_name, false);
                                         let active = chooser.selected == Some(index);
                                         let row = chooser_row(ui, pal, None, &file.source.display_name, Some((&kind, &detail)), active, !chooser.loading);
                                         if row.clicked() { chooser.selected = Some(index); }
@@ -1997,14 +1997,14 @@ impl ZaloGuiApp {
                                 ui.push_id(("note_attachment", index), |ui| {
                                     let response = match file {
                                         NoteAttachment::Conversation { source } => {
-                                            let kind = controls::file_kind(&source.display_name, false);
+                                            let kind = crate::ui_core::media::file_kind(&source.display_name, false);
                                             let tile = controls::FileTile { kind: &kind, name: &source.display_name, detail: "Tệp trong hội thoại · Mở", texture: None };
                                             let response = controls::file_tile(ui, pal, width, &tile, true);
                                             if response.open { source_to_open = Some(source.clone()); }
                                             response
                                         }
                                         NoteAttachment::LocalCopy { relative_path, display_name, is_image } => {
-                                            let kind = controls::file_kind(display_name, *is_image);
+                                            let kind = crate::ui_core::media::file_kind(display_name, *is_image);
                                             let detail = if *is_image { "Ảnh · Xem lớn" } else { "Mở tệp" };
                                             let tile = controls::FileTile { kind: &kind, name: display_name, detail, texture: previews.get(relative_path) };
                                             let response = controls::file_tile(ui, pal, width, &tile, true);
