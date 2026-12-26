@@ -575,7 +575,6 @@ pub(super) fn avatar_color_for(name: &str, is_group: bool) -> Color32 {
 }
 
 pub(super) use crate::text_norm::truncate_chars;
-pub(super) use crate::vn_search::{fold_vn_search, matches_vn_query};
 
 fn paint_circular_image(
     painter: &egui::Painter,

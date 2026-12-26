@@ -183,6 +183,7 @@ impl Workspace {
         }
         self.list = ListContent { rows, hits, strangers, pin_entered, items, tabs, pinned, folders };
         self.list_contacts(cx);
+        self.list_feed(cx);
         cx.notify();
     }
 

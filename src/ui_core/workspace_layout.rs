@@ -161,3 +161,11 @@ pub fn list_pane_for_width(content_w: f32, preferred_w: f32) -> ListPane {
         ListPane::Collapsed
     }
 }
+
+/// Width of a centred reading column inside `avail` pixels with `pad` on each side.
+pub fn reading_column_width(avail: f32, pad: f32, max_w: f32) -> f32 {
+    if !avail.is_finite() || avail <= 0.0 {
+        return max_w.clamp(0.0, 320.0);
+    }
+    (avail - pad * 2.0).max(avail.min(240.0)).min(max_w)
+}

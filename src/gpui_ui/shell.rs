@@ -368,7 +368,7 @@ impl Shell {
         self.switching = WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok());
         if self.switching {
             if let Some(workspace) = &self.workspace {
-                workspace.update(cx, |workspace, _| workspace.begin_switch());
+                workspace.update(cx, |workspace, cx| workspace.begin_switch(cx));
             }
         } else {
             account_bind::finish_switch(seq);
@@ -601,6 +601,9 @@ impl Shell {
             | GuiEvent::ComposerStickerSuggestions { .. }) => {
                 self.on_loaded(cx, |view, cx| view.stickers_came(event, cx));
             }
+            event @ (GuiEvent::SocialProfileLoaded(..)
+            | GuiEvent::SocialAvatarsLoaded(..)
+            | GuiEvent::SocialTimelineLoaded(..)) => self.on_loaded(cx, |view, cx| view.feed_came(event, cx)),
             GuiEvent::StickerImageReady { key, image } => pictures::loaded(key, image, cx),
             GuiEvent::StickerImageFailed { key, permanent } => pictures::failed(&key, permanent, cx),
             GuiEvent::BackupImageFetched { scope, key, result } if scope.is_current() => match result {
@@ -869,10 +872,10 @@ impl Shell {
         self.show_workspace(list.account.clone(), window, cx);
         self.load_list(Box::new(list), window, cx);
         if let Some(workspace) = &self.workspace {
-            workspace.update(cx, |workspace, _| {
+            workspace.update(cx, |workspace, cx| {
                 workspace.keep_split(split);
                 if self.switching {
-                    workspace.begin_switch();
+                    workspace.begin_switch(cx);
                 }
             });
         }

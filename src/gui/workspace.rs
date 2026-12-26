@@ -3638,18 +3638,8 @@ impl ZaloGuiApp {
                                             false,
                                         )
                                         .clicked()
-                                            && self.enter_page(Page::Feed)
                                         {
-                                            self.feed_modal_tab = FeedModalTab::Profile;
-                                            self.feed_target_uid = d_id.clone();
-                                            self.feed_loading_profile = true;
-                                            self.feed_profile_error = None;
-                                            self.trigger_feed_timeline_load();
-                                            if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
-                                                let _ = tx.send(WorkerCmd::FetchSocialProfile { permit,
-                                                    target_uid: d_id.clone(),
-                                                });
-                                            }
+                                            self.open_feed_profile(d_id);
                                         }
 
                                         let ext_id = Id::unique(("drw_sec_ext", d_id.as_str()));
@@ -5828,15 +5818,8 @@ impl ZaloGuiApp {
             self.show_toast(format!("Đã mở cuộc trò chuyện với {}", m.name));
         }
 
-        if let Some(uid) = view_profile_member.filter(|_| self.enter_page(Page::Feed)) {
-            self.feed_modal_tab = FeedModalTab::Profile;
-            self.feed_target_uid = uid.clone();
-            self.feed_loading_profile = true;
-            self.feed_profile_error = None;
-            self.trigger_feed_timeline_load();
-            if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
-                let _ = tx.send(WorkerCmd::FetchSocialProfile { permit, target_uid: uid });
-            }
+        if let Some(uid) = view_profile_member {
+            self.open_feed_profile(&uid);
         }
     }
 
@@ -11793,7 +11776,7 @@ impl ZaloGuiApp {
             }
         }
 
-        if let Some(fp) = self.feed_friend_profiles.iter().find(|fp| {
+        if let Some(fp) = self.feed.friends.iter().find(|fp| {
             (!uid.is_empty() && fp.uid == uid)
                 || (uid.is_empty()
                     && (fp.display_name.trim().eq_ignore_ascii_case(clean_name)
@@ -12407,7 +12390,7 @@ impl ZaloGuiApp {
             return;
         }
         if self.enter_page(Page::Feed) {
-            self.trigger_feed_timeline_load();
+            self.ask_feed(crate::app_core::model::feed::Feed::request_posts);
         }
     }
 

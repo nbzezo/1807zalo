@@ -22,6 +22,7 @@ pub(super) mod search_box;
 pub mod segmented;
 pub mod select;
 pub mod slider;
+pub mod tab_bar;
 pub mod tile;
 pub mod toast;
 pub mod toggle;

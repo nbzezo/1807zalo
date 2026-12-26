@@ -622,7 +622,8 @@ pub enum GuiEvent {
         /// Executable the update replaced, started once this process ends.
         program: std::path::PathBuf,
     },
-    SocialProfileLoaded(feed_lifecycle::FeedPermit, Result<crate::feed::SocialUserProfile, String>),
+    /// The profile asked for by this account id.
+    SocialProfileLoaded(feed_lifecycle::FeedPermit, String, Result<crate::feed::SocialUserProfile, String>),
     SocialAvatarsLoaded(feed_lifecycle::FeedPermit, Result<Vec<crate::feed::FeedMedia>, String>),
     SocialTimelineLoaded(
         feed_lifecycle::FeedPermit,

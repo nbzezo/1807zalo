@@ -808,7 +808,9 @@ impl crate::session::Session {
             .map(|l| l.avatar.clone())
             .unwrap_or_default();
 
-        let my_profile_opt = self.get_my_social_profile().await.ok();
+        let my_profile = self.get_my_social_profile().await;
+        let mut reached = my_profile.is_ok();
+        let my_profile_opt = my_profile.ok();
         if let Some(ref mp) = my_profile_opt {
             if (!is_placeholder_author_name(&mp.display_name, &my_uid)
                 || is_placeholder_author_name(&my_name, &my_uid))
@@ -823,7 +825,9 @@ impl crate::session::Session {
         if cancelled() {
             return Err(anyhow!("Đã dừng tải Nhật ký"));
         }
-        if let Ok(my_photos) = self.get_my_social_avatar_list(1, 20).await {
+        let my_photos = self.get_my_social_avatar_list(1, 20).await;
+        reached |= my_photos.is_ok();
+        if let Ok(my_photos) = my_photos {
             if !my_photos.is_empty() {
                 let my_ts_ms = my_profile_opt
                     .as_ref()
@@ -896,10 +900,12 @@ impl crate::session::Session {
             return Err(anyhow!("Đã dừng tải Nhật ký"));
         }
         let batch_ids: Vec<String> = ordered_uids.into_iter().take(400).collect();
-        let mut profiles = self
-            .get_friend_social_profiles_batch(&batch_ids)
-            .await
-            .unwrap_or_default();
+        let friends = self.get_friend_social_profiles_batch(&batch_ids).await;
+        reached |= friends.is_ok() && !batch_ids.is_empty();
+        if !reached {
+            return Err(friends.err().unwrap_or_else(|| anyhow!("không gọi được máy chủ Nhật ký")));
+        }
+        let mut profiles = friends.unwrap_or_default();
 
         let mut missing_or_incomplete: Vec<String> = Vec::new();
         let mut missing_seen: HashSet<String> = HashSet::new();

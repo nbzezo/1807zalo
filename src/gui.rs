@@ -36,7 +36,7 @@ use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, E
 use crate::app_core::model::sending::{self, Outgoing};
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::threads::{save_read_point, QuoteJump, SeenReport, ThreadDataState};
-use crate::app_core::{attachments, exit, feed_lifecycle, worker, UiWaker};
+use crate::app_core::{attachments, exit, worker, UiWaker};
 #[cfg(target_os = "linux")]
 use crate::app_core::tray;
 #[cfg(windows)]
@@ -960,13 +960,6 @@ pub(crate) struct VideoPlayerModal {
     pub play_on_download: bool,
     pub cached_path: Option<std::path::PathBuf>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FeedModalTab {
-    Profile,
-    Avatars,
-    Packet50001,
-}
-
 /// An attachment download the GUI shows a progress notice for.
 pub(crate) struct ActiveDownload {
     pub(crate) origin: crate::account_manager::AccountStamp,
@@ -1399,7 +1392,7 @@ pub struct ZaloGuiApp {
     dev_tab: DevTab,
     selected_log: Option<LogEntry>,
     scanner_findings: Vec<ScanFinding>,
-    feed_permit: Option<feed_lifecycle::FeedPermit>,
+    feed: crate::app_core::model::feed::Feed,
     /// Page next to the navigation rail. `Cloud` is the chat entered through "Cloud của tôi";
     /// selecting the Cloud thread from the message list keeps "Tất cả tin nhắn" active.
     page: navigation::Page,
@@ -1409,23 +1402,6 @@ pub struct ZaloGuiApp {
     feed_sidebar_open: bool,
     /// Narrow windows: the Danh bạ menu is open full-width instead of the list.
     contacts_sidebar_open: bool,
-    feed_modal_tab: FeedModalTab,
-    feed_target_uid: String,
-    feed_loading_profile: bool,
-    feed_profile: Option<crate::feed::SocialUserProfile>,
-    feed_profile_error: Option<String>,
-    feed_loading_avatars: bool,
-    feed_avatars: Vec<crate::feed::FeedMedia>,
-    feed_avatars_error: Option<String>,
-    feed_loading_timeline: bool,
-    feed_items: Vec<crate::feed::FeedItem>,
-    feed_friend_profiles: Vec<crate::feed::SocialUserProfile>,
-    feed_search_query: String,
-    feed_pkt_owner_id: String,
-    feed_pkt_viewer_id: String,
-    feed_pkt_tab: u32,
-    feed_pkt_page: u32,
-    feed_pkt_count: u32,
     contacts_sub_tab: ContactsTab,
     contacts_search_query: String,
     schedule_custom_input: String,
@@ -1761,28 +1737,11 @@ impl ZaloGuiApp {
             dev_tab: DevTab::Logs,
             selected_log: None,
             scanner_findings: Vec::new(),
-            feed_permit: None,
+            feed: Default::default(),
             page: navigation::Page::Messages,
             overlays: overlay::OverlayStack::default(),
             feed_sidebar_open: false,
             contacts_sidebar_open: false,
-            feed_modal_tab: FeedModalTab::Profile,
-            feed_target_uid: String::new(),
-            feed_loading_profile: false,
-            feed_profile: None,
-            feed_profile_error: None,
-            feed_loading_avatars: false,
-            feed_avatars: Vec::new(),
-            feed_avatars_error: None,
-            feed_loading_timeline: false,
-            feed_items: Vec::new(),
-            feed_friend_profiles: Vec::new(),
-            feed_search_query: String::new(),
-            feed_pkt_owner_id: String::new(),
-            feed_pkt_viewer_id: String::new(),
-            feed_pkt_tab: 0,
-            feed_pkt_page: 1,
-            feed_pkt_count: 20,
             contacts_sub_tab: ContactsTab::Friends,
             contacts_search_query: String::new(),
             schedule_custom_input: String::new(),
@@ -3490,9 +3449,8 @@ impl ZaloGuiApp {
         self.acct.thread_data.incoming_popup = None;
         self.clear_toast();
         self.settings_modal_open = false;
-        if matches!(self.page, Page::Contacts | Page::Feed) {
-            self.page = Page::Messages;
-        }
+        self.clear_feed_state();
+        self.leave_page(Page::Contacts);
         self.saved_modal_open = false;
         self.profile_menu_open = false;
         self.sync_popover_open = false;
@@ -5795,44 +5753,14 @@ impl ZaloGuiApp {
                 self.allow_quit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            GuiEvent::SocialProfileLoaded(permit, res) => {
-                if !self.accept_feed_result(&permit) { return EventFlow::Next; }
-                self.feed_loading_profile = false;
-                match res {
-                    Ok(prof) => {
-                        self.feed_profile = Some(prof);
-                        self.feed_profile_error = None;
-                    }
-                    Err(e) => {
-                        self.feed_profile_error = Some(e);
-                    }
-                }
+            GuiEvent::SocialProfileLoaded(permit, uid, res) => {
+                self.with_feed(|feed, reader| feed.profile_came(&permit, &uid, res, reader));
             }
             GuiEvent::SocialAvatarsLoaded(permit, res) => {
-                if !self.accept_feed_result(&permit) { return EventFlow::Next; }
-                self.feed_loading_avatars = false;
-                match res {
-                    Ok(photos) => {
-                        self.feed_avatars = photos;
-                        self.feed_avatars_error = None;
-                    }
-                    Err(e) => {
-                        self.feed_avatars_error = Some(e);
-                    }
-                }
+                self.with_feed(|feed, reader| feed.photos_came(&permit, res, reader));
             }
             GuiEvent::SocialTimelineLoaded(permit, res) => {
-                if !self.accept_feed_result(&permit) { return EventFlow::Next; }
-                self.feed_loading_timeline = false;
-                match res {
-                    Ok((profiles, items)) => {
-                        self.feed_friend_profiles = profiles;
-                        self.feed_items = items;
-                    }
-                    Err(e) => {
-                        self.feed_profile_error = Some(e);
-                    }
-                }
+                self.with_feed(|feed, reader| feed.posts_came(&permit, res, reader));
             }
             GuiEvent::MuteSnapshotSynced { mute_map, .. } => {
                 apply_mute_snapshot(&mut self.settings, &mut self.acct.thread_data.threads, mute_map);

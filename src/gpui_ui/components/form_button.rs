@@ -48,6 +48,7 @@ pub struct FormButton {
     second_line: Option<SharedString>,
     role: TextRole,
     ink: Option<Hsla>,
+    edge: Option<Hsla>,
     width: Option<f32>,
     full: bool,
     left: bool,
@@ -70,6 +71,7 @@ impl FormButton {
             second_line: None,
             role: TextRole::Body,
             ink: None,
+            edge: None,
             width: None,
             full: false,
             left: false,
@@ -151,6 +153,11 @@ impl FormButton {
     /// Color of the text and the icon.
     pub fn ink(mut self, color: Hsla) -> Self {
         self.ink = Some(color);
+        self
+    }
+
+    pub fn edge(mut self, color: Hsla) -> Self {
+        self.edge = Some(color);
         self
     }
 
@@ -242,7 +249,7 @@ impl RenderOnce for FormButton {
             .text_color(self.ink.unwrap_or(ink))
             .bg(fill)
             .border(pt(1.0))
-            .border_color(edge)
+            .border_color(self.edge.unwrap_or(edge))
             .when(self.enabled && matches!(self.look, Look::Primary | Look::Danger | Look::Solid(_)), |el| {
                 el.hover(|style| style.border_color(pal.primary))
             })
@@ -251,9 +258,9 @@ impl RenderOnce for FormButton {
             })
             .map(|el| {
                 let glyph = self.glyph.map(|glyph| icon(glyph, size).when(self.letter, |el| el.mt(pt(2.0))));
-                let text = div().child(self.text);
-                let Some(second) = self.second_line else { return el.children(glyph).child(text) };
-                let first = div().flex().items_center().gap(pt(size * 0.5)).children(glyph).child(text);
+                let text = (!self.text.is_empty()).then(|| div().child(self.text));
+                let Some(second) = self.second_line else { return el.children(glyph).children(text) };
+                let first = div().flex().items_center().gap(pt(size * 0.5)).children(glyph).children(text);
                 el.child(div().flex().flex_col().child(first).child(second))
             })
     }

@@ -8926,7 +8926,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             return;
                         }
                         let _ =
-                            gui_tx_clone.send(GuiEvent::SocialProfileLoaded(permit.clone(), res));
+                            gui_tx_clone.send(GuiEvent::SocialProfileLoaded(permit.clone(), target_uid, res));
                     })
                     .await;
             });

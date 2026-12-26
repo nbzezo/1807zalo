@@ -1,7 +1,4 @@
-#[path = "../src/app_core/feed_lifecycle.rs"]
-mod feed_lifecycle;
-
-use feed_lifecycle::{request_permit, FeedPermit};
+use zalo_rust::app_core::feed_lifecycle::{request_permit, FeedPermit};
 use std::cell::Cell;
 
 #[tokio::test]
@@ -83,23 +80,9 @@ async fn active_request_finishes_normally_and_cancel_is_sticky() {
 }
 
 #[test]
-fn ui_gates_scan_and_render_before_feed_work() {
+fn a_page_that_is_switched_off_is_not_laid_out() {
     let source = include_str!("../src/gui/modals.rs");
-    let trigger = source
-        .split("pub(super) fn trigger_feed_timeline_load")
-        .nth(1)
-        .expect("trigger");
-    let guard = trigger.find("!self.feed_enabled()").expect("enabled guard");
-    assert!(
-        guard
-            < trigger
-                .find("collect_friend_shared_media_from_threads")
-                .expect("scan")
-    );
-    let render = source
-        .split("pub(super) fn render_feed_page")
-        .nth(1)
-        .expect("render");
+    let render = source.split("pub(super) fn render_feed_page").nth(1).expect("render");
     assert!(
         render.find("!self.feed_enabled()").expect("render guard")
             < render.find("root.available_rect_before_wrap()").expect("layout")

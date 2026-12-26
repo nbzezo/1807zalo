@@ -5,6 +5,7 @@ pub mod cards;
 pub mod composer;
 pub mod contacts;
 pub mod delivery;
+pub mod feed;
 pub mod hidden_pin;
 pub mod imports;
 pub mod inbox;

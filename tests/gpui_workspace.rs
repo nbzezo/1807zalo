@@ -2153,7 +2153,7 @@ fn conversations_that_come_while_another_account_opens_are_taken_when_it_fails(c
     let count = |app: &App| app.read(|workspace, _| workspace.stored_counts().1);
     let before = count(&app);
     let workspace = app.workspace().unwrap();
-    app.cx.update(|_, cx| workspace.update(cx, |workspace, _| workspace.begin_switch()));
+    app.cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.begin_switch(cx)));
     app.send(live("101", "An", vec![arriving("9001")]));
     assert_eq!(count(&app), before, "held back");
     app.send(GuiEvent::AccountSwitchFailed { message: "Không mở được".into(), current: origin() });

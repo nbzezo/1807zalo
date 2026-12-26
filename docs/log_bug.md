@@ -246,3 +246,31 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: nếu tin đã được lưu xuống máy ở nhóm sai thì vẫn còn ở nhóm đó, và có thể thiếu ở nhóm đúng.
   - Nguyên nhân: với tin thường, bản lưu không giữ mã nhóm gốc, nên không biết chắc nhóm nào đúng; tự chuyển có thể làm hỏng tin đang đúng chỗ.
   - Trạng thái: **chưa sửa**, làm ở S7.5: khi máy chủ gửi lại tin kèm mã nhóm rõ ràng thì chuyển tin về nhóm đó.
+- [x] **Nhật ký: mở hồ sơ người này lại thấy hồ sơ người khác** (ghi 26/12/2026, S7.3)
+  - Hiện tượng: hồ sơ của người xem trước còn hiện tới khi tải xong; câu trả lời đến muộn có thể thay hồ sơ đang xem, hoặc hiện lại sau khi đã chọn "tất cả mọi người".
+  - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nhật ký: tải lỗi mà không báo gì** (ghi 26/12/2026, S7.3)
+  - Hiện tượng: bài viết, kho ảnh hay hồ sơ tải lỗi thì trang chỉ trống, mất mạng lúc làm mới còn xoá các bài đang có. Nay có dòng báo lỗi ngắn và giữ các bài đang có.
+  - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nhật ký: nút "Làm mới" có thể bị khoá mãi** (ghi 26/12/2026, S7.3)
+  - Hiện tượng: đổi tài khoản giữa lúc đang tải thì trạng thái "đang tải" không được bỏ.
+  - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nhật ký: ảnh của hội thoại ẩn hiện trên trang** (ghi 26/12/2026, S7.3)
+  - Hiện tượng: ảnh gửi trong hội thoại ẩn bằng PIN, tên và bài của người đó vẫn hiện trên Nhật ký, kể cả sau khi khoá lại. Nay chỉ hiện sau khi nhập PIN; khoá ứng dụng thì trang được xoá và dừng tải.
+  - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nhật ký: tìm không ra lại báo người này chưa có bài viết** (ghi 26/12/2026, S7.3)
+  - Hiện tượng: nay báo "Không có bài viết nào khớp với từ khóa".
+  - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nhật ký: người đang xem không được tô trong danh sách bạn bè** (ghi 26/12/2026, S7.3)
+  - Hiện tượng: xảy ra khi mã người dùng có đuôi `_…`.
+  - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nhật ký: dòng trạng thái dài chạy xuống dưới nút "Xem tất cả mọi người"** (ghi 26/12/2026, S7.3)
+  - Hiện tượng: nay chữ xuống dòng trước nút.
+  - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.

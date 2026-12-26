@@ -6,6 +6,7 @@ use gpui_component::ActiveTheme;
 
 use super::settings::{SettingsEvent, SettingsWindow};
 use super::settings_rows::{act, button, caption, card, divider, label, line, pill, ring, rows, titled, LINE, ROW_GAP};
+use crate::app_core::model::feed::is_on;
 use crate::app_core::model::settings_page::{
     font_choice, font_choices, is_animation_speed, is_text_size, reset_appearance, sample_inks, CustomColor, Slider,
     Switch, ANIMATION_SPEEDS, TEXT_SIZES, THEME_MODES,
@@ -49,7 +50,7 @@ impl SettingsWindow {
 
     fn feed(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
-        let on = self.settings.read(cx).feed_enabled_by_uin.get(&self.uin).copied().unwrap_or(true);
+        let on = is_on(self.settings.read(cx), &self.uin);
         let change = cx.listener(move |view, _, _, cx| {
             let uin = view.uin.clone();
             view.change(cx, |settings| {

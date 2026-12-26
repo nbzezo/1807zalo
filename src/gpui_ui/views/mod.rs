@@ -8,6 +8,7 @@ mod chat_strips;
 pub mod composer;
 mod composer_view;
 mod contacts;
+mod feed;
 pub mod hidden_pin;
 mod inbox;
 pub mod incoming;

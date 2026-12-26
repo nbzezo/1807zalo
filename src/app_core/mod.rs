@@ -8,7 +8,7 @@ pub(crate) mod desktop;
 pub(crate) mod drive_files;
 pub mod events;
 pub mod exit;
-pub(crate) mod feed_lifecycle;
+pub mod feed_lifecycle;
 pub mod model;
 pub mod settings;
 pub mod sticker_packs;

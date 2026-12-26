@@ -1,10 +1,12 @@
 use super::corner_popup::{self, CardAction};
 use super::*;
 use crate::app_core::model::contacts::{self, Contacts};
+use crate::app_core::model::feed::{self, Feed, FeedTab, Reader};
 use crate::app_core::model::hidden_pin::{self, PinTask};
 use crate::app_core::model::imports;
 use crate::app_core::model::phone_lookup;
 use crate::app_core::model::phone_sync::{self, PhoneSync, SyncTone};
+use crate::ui_core::feed as feed_layout;
 use crate::app_core::model::settings_page::{
     add_quick_reply, font_choice, font_choices, is_animation_speed, is_text_size, language_code, reset_appearance,
     reset_quick_replies, sample_inks, Choice, CustomColor, Slider, Switch, ANIMATION_SPEEDS, MAX_QUICK_REPLIES,
@@ -1031,9 +1033,7 @@ impl ZaloGuiApp {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            if self.enter_page(Page::Feed) {
-                                self.trigger_feed_timeline_load();
-                            }
+                            self.nav_open_feed();
                             close_menu = true;
                         }
 
@@ -11352,16 +11352,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             });
         keep_card_above_scrim(ctx, &scrim.response, &card.response);
 
-        if action_view_profile && self.enter_page(Page::Feed) {
-            let uid = sheet.uid.clone();
-            self.feed_modal_tab = FeedModalTab::Profile;
-            self.feed_target_uid = uid.clone();
-            self.feed_loading_profile = true;
-            self.feed_profile_error = None;
-            self.trigger_feed_timeline_load();
-            if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
-                let _ = tx.send(WorkerCmd::FetchSocialProfile { permit, target_uid: uid });
-            }
+        if action_view_profile && self.open_feed_profile(&sheet.uid) {
             close_sheet = true;
         } else if action_open_dm {
             let uid = sheet.uid.clone();
@@ -14029,84 +14020,99 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
     }
 
     pub(super) fn feed_enabled(&self) -> bool {
-        self.settings
-            .feed_enabled_by_uin
-            .get(&self.user_uin)
-            .copied()
-            .unwrap_or(true)
+        feed::is_on(&self.settings, &self.user_uin)
     }
 
-    pub(super) fn feed_request_permit(&mut self) -> Option<feed_lifecycle::FeedPermit> {
-        feed_lifecycle::request_permit(
-            self.feed_enabled(),
-            &self.user_uin,
-            self.active_account_epoch,
-            &mut self.feed_permit,
-        )
+    /// Work with the feed as the signed-in account.
+    pub(super) fn with_feed<R>(&mut self, act: impl FnOnce(&mut Feed, &Reader) -> R) -> R {
+        let mut feed = std::mem::take(&mut self.feed);
+        let reader = Reader {
+            uin: &self.user_uin,
+            epoch: self.active_account_epoch,
+            settings: &self.settings,
+            unlocked: &self.acct.dialogs.unlocked_hidden_threads,
+            name: &self.user_name,
+            avatar: self.user_avatar.as_deref(),
+            threads: &self.acct.thread_data.threads,
+            members: &self.acct.thread_data.group_members_map,
+        };
+        let done = act(&mut feed, &reader);
+        self.feed = feed;
+        done
     }
 
-    pub(super) fn accept_feed_result(&self, permit: &feed_lifecycle::FeedPermit) -> bool {
-        self.feed_enabled()
-            && permit.account == self.user_uin
-            && permit.epoch == self.active_account_epoch
-            && self
-                .feed_permit
-                .as_ref()
-                .is_some_and(|current| permit.matches(current))
+    /// Do the same and send what has to be asked for.
+    pub(super) fn ask_feed<C: IntoIterator<Item = WorkerCmd>>(&mut self, act: impl FnOnce(&mut Feed, &Reader) -> C) {
+        let commands = self.with_feed(act);
+        if let Some(tx) = WORKER_TX.get() {
+            for command in commands {
+                let _ = tx.send(command);
+            }
+        }
+    }
+
+    /// Open the page at the profile and the posts of `uid`.
+    pub(super) fn open_feed_profile(&mut self, uid: &str) -> bool {
+        let opened = self.enter_page(Page::Feed);
+        if opened {
+            self.feed_sidebar_open = false;
+            self.ask_feed(|feed, reader| feed.show_profile(uid, reader));
+        }
+        opened
     }
 
     pub(super) fn clear_feed_state(&mut self) {
-        if let Some(permit) = self.feed_permit.take() {
-            permit.cancel();
-        }
         self.leave_page(Page::Feed);
         self.feed_sidebar_open = false;
-        self.feed_modal_tab = FeedModalTab::Profile;
-        self.feed_target_uid = String::new();
-        self.feed_loading_profile = false;
-        self.feed_profile = None;
-        self.feed_profile_error = None;
-        self.feed_loading_avatars = false;
-        self.feed_avatars = Vec::new();
-        self.feed_avatars_error = None;
-        self.feed_loading_timeline = false;
-        self.feed_items = Vec::new();
-        self.feed_friend_profiles = Vec::new();
-        self.feed_search_query = String::new();
-        self.feed_pkt_owner_id = String::new();
-        self.feed_pkt_viewer_id = String::new();
-        self.feed_pkt_tab = 0;
-        self.feed_pkt_page = 1;
-        self.feed_pkt_count = 20;
+        self.feed.clear();
     }
 
-    pub(super) fn trigger_feed_timeline_load(&mut self) {
-        if !self.feed_enabled() || self.feed_loading_timeline {
-            return;
+    /// Texture of a feed picture, asked for the first time it is drawn.
+    fn feed_texture(&mut self, prefix: &str, url: &str) -> (String, Option<egui::TextureHandle>) {
+        let key = format!("{prefix}_{}", crate::crypto::md5_hex(url));
+        if !self.sticker_textures.contains_key(&key) && self.loading_stickers.insert(key.clone()) {
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::FetchStickerImage {
+                    scope: super::backup_media_scope(),
+                    key: key.clone(),
+                    url: url.to_owned(),
+                });
+            }
         }
-        let Some(permit) = self.feed_request_permit() else {
-            return;
-        };
-        self.feed_loading_timeline = true;
-        let (friend_uids, shared_media_by_uid) =
-            collect_friend_shared_media_from_threads(&self.acct.thread_data.threads, &self.user_uin);
-        if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::FetchTimelineFeed {
-                permit,
-                friend_uids,
-                shared_media_by_uid,
-            });
+        let texture = self.sticker_textures.get(&key).filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2);
+        let texture = texture.cloned();
+        if texture.is_some() {
+            crate::gui::mark_texture_used(&key);
         }
+        (key, texture)
+    }
+
+    /// Open a feed picture, already shown as `tex_key`, in the image viewer.
+    fn open_feed_picture(&mut self, tex_key: String, url: String, title: String, sender: String) {
+        let hd = self.request_hd_texture(&url);
+        self.acct.dialogs.image_viewer = Some(ImageViewerModal {
+            tex_key,
+            hd_tex_key: hd,
+            full_url: url,
+            title,
+            sender,
+            time: String::new(),
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+            gallery: Vec::new(),
+            gallery_index: 0,
+        });
     }
 
     pub(super) fn render_feed_page(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
         if !self.feed_enabled() { return; }
         let content_w = root.available_rect_before_wrap().width();
-        let pane = crate::ui_core::workspace_layout::list_pane_for_width(content_w, 292.0);
+        let pane = crate::ui_core::workspace_layout::list_pane_for_width(content_w, feed_layout::FRIENDS_WIDTH);
         let collapsed = pane == crate::ui_core::workspace_layout::ListPane::Collapsed;
         if !collapsed {
             self.feed_sidebar_open = false;
         }
+        self.with_feed(|feed, reader| feed.leave_hidden(reader));
         let sidebar_w = match pane {
             crate::ui_core::workspace_layout::ListPane::Docked(w) => Some(w),
             crate::ui_core::workspace_layout::ListPane::Collapsed => {
@@ -14143,18 +14149,18 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         .corner_radius(CornerRadius::same(8))
                         .min_size(Vec2::new(82.0, 28.0));
                         if ui
-                            .add_enabled(!self.feed_loading_timeline, refresh_btn)
+                            .add_enabled(!self.feed.loading_posts, refresh_btn)
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            self.trigger_feed_timeline_load();
+                            self.ask_feed(Feed::request_posts);
                         }
                     });
                 });
                 ui.add_space(10.0);
 
                 // Search bar (matching Chat / Contacts sidebar search box)
-                let has_q = !self.feed_search_query.is_empty();
+                let has_q = !self.feed.query.is_empty();
                 let (sbox_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
                 ui.painter()
@@ -14195,7 +14201,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 );
                 edit_ui.set_clip_rect(edit_rect.intersect(ui.clip_rect()));
                 edit_ui.add(
-                    egui::TextEdit::singleline(&mut self.feed_search_query)
+                    egui::TextEdit::singleline(&mut self.feed.query)
                         .id(Id::unique("feed_sidebar_search"))
                         .frame(PLAIN_TEXT_FRAME)
                         .clip_text(true)
@@ -14204,7 +14210,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 );
                 ui.add_space(10.0);
 
-                let all_selected = self.feed_target_uid.is_empty();
+                let all_selected = self.feed.target().is_empty();
                 let all_btn = egui::Button::new(
                     RichText::new(format!("{}  Nhật ký tất cả mọi người", lucide::GLOBE))
                         .role(TextRole::Label)
@@ -14232,8 +14238,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .clicked()
                 {
-                    self.feed_target_uid.clear();
-                    self.feed_profile = None;
+                    self.feed.show_everyone();
                     self.feed_sidebar_open = false;
                 }
 
@@ -14243,7 +14248,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 ui.label(
                     RichText::new(format!(
                         "BẠN BÈ TRÊN TƯỜNG NHÀ ({})",
-                        self.feed_friend_profiles.len()
+                        self.with_feed(|feed, reader| feed.counts(reader).0)
                     ))
                     .role(TextRole::Caption)
                     .color(pal.text_muted)
@@ -14251,33 +14256,14 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 );
                 ui.add_space(6.0);
 
-                let q_low = self.feed_search_query.trim().to_lowercase();
-                let q_fold = fold_vn_search(&q_low);
-                let profiles_snap = self.feed_friend_profiles.clone();
+                let rows = self.with_feed(|feed, reader| feed.friend_rows(reader));
                 egui::ScrollArea::vertical()
                     .id_salt("feed_friends_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        for prof in &profiles_snap {
-                            let (resolved_name, resolved_ava) = resolve_feed_author_identity(
-                                &prof.uid,
-                                &prof.display_name,
-                                &prof.zalo_name,
-                                &prof.avatar_url,
-                                &self.user_uin,
-                                &self.user_name,
-                                self.user_avatar.as_deref(),
-                                &profiles_snap,
-                                &self.acct.thread_data.threads,
-                                &self.acct.thread_data.group_members_map,
-                            );
-                            if !matches_vn_query(&resolved_name, &q_low, &q_fold)
-                                && !matches_vn_query(&prof.status, &q_low, &q_fold)
-                            {
-                                continue;
-                            }
-                            let is_sel = self.feed_target_uid == prof.uid;
+                        for row in rows {
+                            let is_sel = row.selected;
                             let (row_rect, row_resp) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), 52.0),
                                 Sense::click(),
@@ -14303,16 +14289,16 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             paint_user_avatar(
                                 ui.painter(),
                                 (av_c, 18.0),
-                                &resolved_name,
+                                &row.name,
                                 false,
-                                (!resolved_ava.is_empty()).then_some(resolved_ava.as_str()),
+                                (!row.avatar.is_empty()).then_some(row.avatar.as_str()),
                                 &self.sticker_textures,
                                 &mut self.loading_stickers,
                             );
                             ui.painter().text(
                                 Pos2::new(row_rect.left() + 52.0, row_rect.top() + 17.0),
                                 egui::Align2::LEFT_CENTER,
-                                truncate_chars(&resolved_name, 22),
+                                truncate_chars(&row.name, 22),
                                 role_font(TextRole::Body),
                                 if is_sel && pal.is_dark {
                                     Color32::WHITE
@@ -14320,19 +14306,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     pal.text_primary
                                 },
                             );
-                            let sub_raw = prof.status.replace('\n', " ");
-                            let sub_trim = sub_raw.trim();
-                            let sub_line = if !sub_trim.is_empty() {
-                                truncate_chars(sub_trim, 24).into_owned()
-                            } else if !prof.sdob.is_empty() {
-                                format!("Sinh nhật: {}", prof.sdob)
-                            } else {
-                                "Xem tường cá nhân".to_string()
-                            };
                             ui.painter().text(
                                 Pos2::new(row_rect.left() + 52.0, row_rect.top() + 36.0),
                                 egui::Align2::LEFT_CENTER,
-                                sub_line,
+                                truncate_chars(&row.about, 24),
                                 role_font(TextRole::Caption),
                                 if is_sel && pal.is_dark {
                                     pal.text_on_selected_muted
@@ -14341,11 +14318,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 },
                             );
                             if row_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                self.feed_target_uid = prof.uid.clone();
-                                let mut resolved_prof = prof.clone();
-                                resolved_prof.display_name = resolved_name;
-                                resolved_prof.avatar_url = resolved_ava;
-                                self.feed_profile = Some(resolved_prof);
+                                self.ask_feed(|feed, reader| feed.pick(&row.uid, &row.name, &row.avatar, reader));
                                 self.feed_sidebar_open = false;
                             }
                         }
@@ -14376,15 +14349,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     Pos2::new(hdr_rect.left() + hdr_pad, hdr_rect.top() + 10.0),
                     Pos2::new(hdr_rect.right() - hdr_pad, hdr_rect.bottom() - 10.0),
                 );
-                let feed_tabs = [
-                    (FeedModalTab::Profile, lucide::GLOBE, "Nhật Ký"),
-                    (FeedModalTab::Avatars, lucide::IMAGE, "Kho Ảnh Cá Nhân"),
-                    (
-                        FeedModalTab::Packet50001,
-                        lucide::FILE_TEXT,
-                        "Dữ liệu kỹ thuật Nhật ký",
-                    ),
-                ];
                 ui.scope_builder(egui::UiBuilder::new().max_rect(tab_inner), |ui| {
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -14407,18 +14371,17 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 self.feed_sidebar_open = true;
                             }
                         }
-                        let active = feed_tabs
+                        let active = FeedTab::ALL
                             .iter()
-                            .position(|(tab, _, _)| *tab == self.feed_modal_tab)
+                            .position(|tab| *tab == self.feed.tab)
                             .unwrap_or(0);
-                        let labels: Vec<(&str, &str)> =
-                            feed_tabs.iter().map(|(_, icon, title)| (*icon, *title)).collect();
+                        let labels = FeedTab::ALL.map(|tab| (tab.icon(), tab.title()));
                         let picked = crate::gui::responsive::responsive_tab_bar(
                             ui,
                             &labels,
                             active,
-                            34.0,
-                            13.2,
+                            crate::ui_core::tab_bar::TAB_HEIGHT,
+                            crate::ui_core::tab_bar::TAB_TEXT,
                             crate::gui::responsive::TabBarColors {
                                 active_fill: pal.primary,
                                 active_text: Color32::WHITE,
@@ -14428,20 +14391,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 border: pal.border,
                             },
                         );
-                        if let Some(tab) = picked.and_then(|i| feed_tabs.get(i)).map(|(tab, _, _)| *tab) {
-                                self.feed_modal_tab = tab;
-                                if tab == FeedModalTab::Avatars
-                                    && self.feed_avatars.is_empty()
-                                    && !self.feed_loading_avatars
-                                {
-                                    self.feed_loading_avatars = true;
-                                    if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
-                                        let _ = tx.send(WorkerCmd::FetchMySocialAvatars { permit,
-                                            page: 1,
-                                            count: 20,
-                                        });
-                                    }
-                                }
+                        if let Some(tab) = picked.and_then(|i| FeedTab::ALL.get(i)) {
+                            self.ask_feed(|feed, reader| feed.show_tab(*tab, reader));
                         }
                     });
                 });
@@ -14451,23 +14402,23 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let avail = ui.available_width();
-                        let col_pad = if avail < 520.0 { 10.0 } else { 24.0 };
+                        let col_pad = feed_layout::column_margin(avail);
                         let feed_col_w =
-                            crate::gui::responsive::reading_column_width(avail, col_pad, 680.0);
+                            crate::ui_core::workspace_layout::reading_column_width(avail, col_pad, feed_layout::COLUMN_WIDTH);
                         let side_pad = ((avail - feed_col_w) * 0.5).max(0.0);
                         ui.add_space(18.0);
                         ui.horizontal(|ui| {
                             ui.add_space(side_pad);
                             ui.vertical(|ui| {
                                 ui.set_width(feed_col_w);
-                                match self.feed_modal_tab {
-                                    FeedModalTab::Profile => {
+                                match self.feed.tab {
+                                    FeedTab::Posts => {
                                         self.render_feed_timeline_column(ui, pal, feed_col_w);
                                     }
-                                    FeedModalTab::Avatars => {
+                                    FeedTab::Photos => {
                                         self.render_feed_avatars_column(ui, pal, feed_col_w);
                                     }
-                                    FeedModalTab::Packet50001 => {
+                                    FeedTab::Packet => {
                                         self.render_feed_packet_column(ui, pal, feed_col_w);
                                     }
                                 }
@@ -14480,19 +14431,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
     fn render_feed_timeline_column(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, col_w: f32) {
         // 1. Selected Friend Header Banner (if filtering by a specific friend)
-        if let Some(prof) = self.feed_profile.clone() {
-            let (prof_name, prof_ava) = resolve_feed_author_identity(
-                &prof.uid,
-                &prof.display_name,
-                &prof.zalo_name,
-                &prof.avatar_url,
-                &self.user_uin,
-                &self.user_name,
-                self.user_avatar.as_deref(),
-                &self.feed_friend_profiles,
-                &self.acct.thread_data.threads,
-                &self.acct.thread_data.group_members_map,
-            );
+        let post_count = self.with_feed(|feed, reader| feed.counts(reader).1);
+        if let Some(prof) = self.feed.profile.clone() {
+            let (prof_name, prof_ava) = self.with_feed(|feed, reader| feed.profile_identity(&prof, reader));
             egui::Frame::new()
                 .fill(pal.bg_elevated)
                 .stroke(Stroke::new(1.0_f32, pal.border))
@@ -14501,46 +14442,23 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 .stroke_inside()
                 .show(ui, |ui| {
                     ui.set_width(col_w - 36.0);
-                    if !prof.cover_url.is_empty() && !prof.cover_url.ends_with("/default") {
-                        let ckey = format!("cov_{}", crate::crypto::md5_hex(&prof.cover_url));
-                        if !self.sticker_textures.contains_key(&ckey)
-                            && self.loading_stickers.insert(ckey.clone())
-                        {
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::FetchStickerImage {
-                                    scope: super::backup_media_scope(),
-                                    key: ckey.clone(),
-                                    url: prof.cover_url.clone(),
-                                });
-                            }
-                        }
-                        if let Some(tex) = self.sticker_textures.get(&ckey) {
-                            crate::gui::mark_texture_used(&ckey);
+                    if let Some(cover) = feed::cover(&prof) {
+                        let (ckey, tex) = self.feed_texture("cov", cover);
+                        if let Some(tex) = tex {
                             let w = ui.available_width().max(120.0);
                             let ts = tex.resolution_vec2();
-                            let uv = feed_cover_uv(ts.x, ts.y, w, 180.0);
+                            let uv = feed_cover_uv(ts.x, ts.y, w, feed_layout::COVER_HEIGHT);
                             let resp = ui.add(
-                                egui::Image::new(tex)
+                                egui::Image::new(&tex)
                                     .uv(uv)
-                                    .fit_to_exact_size(Vec2::new(w, 180.0))
+                                    .fit_to_exact_size(Vec2::new(w, feed_layout::COVER_HEIGHT))
                                     .maintain_aspect_ratio(false)
                                     .corner_radius(CornerRadius::same(10))
                                     .sense(Sense::click()),
                             );
                             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                let hd = self.request_hd_texture(&prof.cover_url);
-                                self.acct.dialogs.image_viewer = Some(ImageViewerModal {
-                                    tex_key: ckey,
-                                    hd_tex_key: hd,
-                                    full_url: prof.cover_url.clone(),
-                                    title: format!("Ảnh bìa của {prof_name}"),
-                                    sender: prof_name.clone(),
-                                    time: String::new(),
-                                    zoom: 1.0,
-                                    pan: Vec2::ZERO,
-                                    gallery: Vec::new(),
-                                    gallery_index: 0,
-                                });
+                                let title = format!("Ảnh bìa của {prof_name}");
+                                self.open_feed_picture(ckey, cover.to_owned(), title, prof_name.clone());
                             }
                             ui.add_space(12.0);
                         }
@@ -14557,7 +14475,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             &mut self.loading_stickers,
                         );
                         ui.add_space(6.0);
+                        let button_room = if feed_layout::is_narrow_column(col_w) { 40.0 } else { 160.0 };
                         ui.vertical(|ui| {
+                            ui.set_max_width((ui.available_width() - button_room).max(80.0));
                             ui.label(
                                 RichText::new(crate::text_norm::nfc(&prof_name))
                                     .role(TextRole::Title)
@@ -14572,21 +14492,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 );
                             }
                             ui.label(
-                                RichText::new(format!(
-                                    "UID: {}  ·  Ngày sinh: {}",
-                                    prof.uid,
-                                    if prof.sdob.is_empty() {
-                                        "Ẩn"
-                                    } else {
-                                        &prof.sdob
-                                    }
-                                ))
+                                RichText::new(feed::profile_details(&prof))
                                 .role(TextRole::Caption)
                                 .color(pal.text_muted),
                             );
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let narrow_col = col_w < 460.0;
+                            let narrow_col = feed_layout::is_narrow_column(col_w);
                             let back_btn = egui::Button::new(
                                 RichText::new(if narrow_col {
                                     lucide::GLOBE.to_string()
@@ -14605,8 +14517,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                self.feed_target_uid.clear();
-                                self.feed_profile = None;
+                                self.feed.show_everyone();
                             }
                         });
                     });
@@ -14627,14 +14538,14 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         RichText::new(format!(
                             "{}  Dòng thời gian Nhật ký ({} bài đăng)",
                             lucide::GLOBE,
-                            self.feed_items.len()
+                            post_count
                         ))
                         .role(TextRole::Body)
                         .color(pal.text_primary)
                         .strong(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let narrow_col = col_w < 460.0;
+                        let narrow_col = feed_layout::is_narrow_column(col_w);
                         let btn = egui::Button::new(
                             RichText::new(if narrow_col {
                                 lucide::IMAGE.to_string()
@@ -14654,16 +14565,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             .on_hover_text_named("Kho ảnh cá nhân")
                             .clicked()
                         {
-                            self.feed_modal_tab = FeedModalTab::Avatars;
-                            if self.feed_avatars.is_empty() && !self.feed_loading_avatars {
-                                self.feed_loading_avatars = true;
-                                if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
-                                    let _ = tx.send(WorkerCmd::FetchMySocialAvatars { permit,
-                                        page: 1,
-                                        count: 20,
-                                    });
-                                }
-                            }
+                            self.ask_feed(|feed, reader| feed.show_tab(FeedTab::Photos, reader));
                         }
                     });
                 });
@@ -14671,70 +14573,27 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
         ui.add_space(14.0);
 
-        if self.feed_loading_timeline && self.feed_items.is_empty() {
-            ui.label(
-                RichText::new("Đang đồng bộ Nhật ký & bài đăng của bạn bè…")
-                    .role(TextRole::Body)
-                    .color(pal.text_secondary),
-            );
+        for (failed, text) in [
+            (self.feed.profile_failed, feed::PROFILE_FAILED),
+            (self.feed.posts_failed, feed::POSTS_FAILED),
+        ] {
+            if failed {
+                ui.label(RichText::new(text).role(TextRole::Body).color(pal.danger_text));
+                ui.add_space(14.0);
+            }
+        }
+        if self.feed.loading_posts && self.feed.items.is_empty() {
+            ui.label(RichText::new(feed::LOADING).role(TextRole::Body).color(pal.text_secondary));
             return;
         }
 
-        let q_low = self.feed_search_query.trim().to_lowercase();
-        let q_fold = fold_vn_search(&q_low);
-        let target_filter = crate::feed::clean_feed_uid(&self.feed_target_uid);
+        let rows = self.with_feed(|feed, reader| feed.post_rows(reader));
+        let nothing_shown = rows.is_empty() && post_count > 0;
         let mut clicked_image: Option<(String, String, String, String)> = None;
-        let mut select_author: Option<(String, String, String)> = None;
+        let mut select_author: Option<feed::PostRow> = None;
 
-        let items_len = self.feed_items.len();
-        let mut rendered_count = 0;
-        for idx in 0..items_len {
-            let item = self.feed_items[idx].clone();
-            let item_uid = crate::feed::clean_feed_uid(&item.author.uid);
-            let (resolved_author_name, resolved_author_ava) = resolve_feed_author_identity(
-                &item_uid,
-                &item.author.display_name,
-                "",
-                &item.author.avatar_url,
-                &self.user_uin,
-                &self.user_name,
-                self.user_avatar.as_deref(),
-                &self.feed_friend_profiles,
-                &self.acct.thread_data.threads,
-                &self.acct.thread_data.group_members_map,
-            );
-            if !target_filter.is_empty() && item_uid != target_filter {
-                let matches_name = self
-                    .feed_profile
-                    .as_ref()
-                    .map(|p| {
-                        let p_uid = crate::feed::clean_feed_uid(&p.uid);
-                        p_uid == target_filter
-                            && (p.display_name
-                                .trim()
-                                .eq_ignore_ascii_case(resolved_author_name.trim())
-                                || p.zalo_name
-                                    .trim()
-                                    .eq_ignore_ascii_case(resolved_author_name.trim()))
-                    })
-                    .unwrap_or(false);
-                if !matches_name {
-                    continue;
-                }
-            }
-            if !matches_vn_query(&resolved_author_name, &q_low, &q_fold)
-                && !matches_vn_query(&item.content, &q_low, &q_fold)
-            {
-                continue;
-            }
-            rendered_count += 1;
-            let resolved_date = resolve_shared_media_date_str(
-                &item.feed_id,
-                &item_uid,
-                &item.media_list,
-                &item.date_str,
-                &self.acct.thread_data.threads,
-            );
+        for row in rows {
+            let Some(item) = self.feed.items.get(row.index).cloned() else { continue };
 
             egui::Frame::new()
                 .fill(pal.bg_elevated)
@@ -14751,26 +14610,21 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         paint_user_avatar(
                             ui.painter(),
                             (av_r.center(), 21.0),
-                            &resolved_author_name,
+                            &row.name,
                             false,
-                            (!resolved_author_ava.is_empty())
-                                .then_some(resolved_author_ava.as_str()),
+                            (!row.avatar.is_empty()).then_some(row.avatar.as_str()),
                             &self.sticker_textures,
                             &mut self.loading_stickers,
                         );
                         if av_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            select_author = Some((
-                                item_uid.clone(),
-                                resolved_author_name.clone(),
-                                resolved_author_ava.clone(),
-                            ));
+                            select_author = Some(row.clone());
                         }
                         ui.add_space(4.0);
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
                                 let name_resp = ui.add(
                                     egui::Label::new(
-                                        RichText::new(crate::text_norm::nfc(&resolved_author_name))
+                                        RichText::new(crate::text_norm::nfc(&row.name))
                                             .role(TextRole::Title)
                                             .color(pal.primary_hover)
                                             .strong(),
@@ -14781,11 +14635,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .clicked()
                                 {
-                                    select_author = Some((
-                                        item_uid.clone(),
-                                        resolved_author_name.clone(),
-                                        resolved_author_ava.clone(),
-                                    ));
+                                    select_author = Some(row.clone());
                                 }
                                 if let Some(badge) = &item.status_badge {
                                     ui.label(
@@ -14796,7 +14646,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 }
                             });
                             ui.label(
-                                RichText::new(&resolved_date)
+                                RichText::new(&row.date)
                                     .role(TextRole::Caption)
                                     .color(pal.text_muted),
                             );
@@ -14820,29 +14670,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         let avail_w = ui.available_width();
                         if media_cnt == 1 {
                             let m = &item.media_list[0];
-                            let mkey = format!("fmed_{}", crate::crypto::md5_hex(&m.thumbnail));
-                            if !self.sticker_textures.contains_key(&mkey)
-                                && self.loading_stickers.insert(mkey.clone())
-                            {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::FetchStickerImage {
-                                        scope: super::backup_media_scope(),
-                                        key: mkey.clone(),
-                                        url: m.thumbnail.clone(),
-                                    });
-                                }
-                            }
-                            let tex_size = self
-                                .sticker_textures
-                                .get(&mkey)
-                                .map(|t| t.resolution_vec2())
-                                .filter(|s| s.x > 2.0 && s.y > 2.0);
-                            let disp = feed_single_image_size(
+                            let (mkey, tex) = self.feed_texture("fmed", &m.thumbnail);
+                            let tex_size = tex.as_ref().map(|t| t.resolution_vec2().into());
+                            let disp = Vec2::from(feed_layout::single_photo_size(
                                 tex_size,
-                                (m.width, m.height),
-                                avail_w,
-                                420.0,
-                            );
+                                [m.width, m.height],
+                                [avail_w, feed_layout::PHOTO_HEIGHT],
+                            ));
                             let mut clicked_single = false;
                             ui.horizontal(|ui| {
                                 let safe_w = if avail_w.is_finite() { avail_w } else { disp.x };
@@ -14850,12 +14684,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 if left_pad > 0.0 {
                                     ui.add_space(left_pad);
                                 }
-                                if let Some(tex) = self
-                                    .sticker_textures
-                                    .get(&mkey)
-                                    .filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2)
-                                {
-                                    crate::gui::mark_texture_used(&mkey);
+                                if let Some(tex) = &tex {
                                     let resp = ui.add(
                                         egui::Image::new(tex)
                                             .fit_to_exact_size(disp)
@@ -14902,53 +14731,23 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     mkey,
                                     m.url.clone(),
                                     item.content.clone(),
-                                    resolved_author_name.clone(),
+                                    row.name.clone(),
                                 ));
                             }
                         } else {
-                            let visible_count = media_cnt.min(6);
-                            let cols = feed_grid_columns(visible_count);
-                            let gap = 6.0_f32;
-                            let safe_w = if avail_w.is_finite() {
-                                avail_w.max(96.0)
-                            } else {
-                                420.0
-                            };
-                            let cell_w =
-                                ((safe_w - gap * (cols as f32 - 1.0)) / cols as f32).max(96.0);
-                            let cell_h = if cols == 2 {
-                                (cell_w * 0.78).min(260.0)
-                            } else {
-                                cell_w
-                            };
+                            let visible_count = media_cnt.min(feed_layout::MAX_PHOTOS);
+                            let cols = feed_layout::photo_columns(visible_count);
+                            let gap = feed_layout::PHOTO_GAP;
+                            let [cell_w, cell_h] = feed_layout::photo_tile(visible_count, avail_w);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = gap;
-                                for row in item.media_list.iter().take(6).collect::<Vec<_>>().chunks(cols) {
+                                for line in item.media_list.iter().take(feed_layout::MAX_PHOTOS).collect::<Vec<_>>().chunks(cols) {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
-                                        for m in row {
-                                            let mkey = format!(
-                                                "fmed_{}",
-                                                crate::crypto::md5_hex(&m.thumbnail)
-                                            );
-                                            if !self.sticker_textures.contains_key(&mkey)
-                                                && self.loading_stickers.insert(mkey.clone())
-                                            {
-                                                if let Some(tx) = WORKER_TX.get() {
-                                                    let _ = tx.send(WorkerCmd::FetchStickerImage {
-                                                        scope: super::backup_media_scope(),
-                                                        key: mkey.clone(),
-                                                        url: m.thumbnail.clone(),
-                                                    });
-                                                }
-                                            }
+                                        for m in line {
+                                            let (mkey, tex) = self.feed_texture("fmed", &m.thumbnail);
                                             let tile_size = Vec2::new(cell_w, cell_h);
-                                            let resp = if let Some(tex) = self
-                                                .sticker_textures
-                                                .get(&mkey)
-                                                .filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2)
-                                            {
-                                                crate::gui::mark_texture_used(&mkey);
+                                            let resp = if let Some(tex) = &tex {
                                                 let ts = tex.resolution_vec2();
                                                 let uv = feed_cover_uv(ts.x, ts.y, cell_w, cell_h);
                                                 let resp = ui.add(
@@ -14992,7 +14791,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                                     mkey,
                                                     m.url.clone(),
                                                     item.content.clone(),
-                                                    resolved_author_name.clone(),
+                                                    row.name.clone(),
                                                 ));
                                             }
                                         }
@@ -15066,7 +14865,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             ui.add_space(14.0);
         }
 
-        if rendered_count == 0 && !self.feed_items.is_empty() {
+        if nothing_shown {
             ui.add_space(28.0);
             egui::Frame::new()
                 .fill(pal.bg_elevated)
@@ -15078,13 +14877,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.set_width(col_w - 48.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("Người dùng này chưa có bài viết nào trên Nhật ký")
+                            RichText::new(self.feed.nothing_shown())
                                 .role(TextRole::Title)
                                 .color(pal.text_secondary)
                                 .strong(),
                         );
                         ui.add_space(10.0);
-                        if !target_filter.is_empty() {
+                        if !self.feed.target().is_empty() {
                             let all_b = egui::Button::new(
                                 RichText::new("Xem Nhật ký tất cả mọi người")
                                     .role(TextRole::Label)
@@ -15099,62 +14898,18 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                self.feed_target_uid.clear();
-                                self.feed_profile = None;
+                                self.feed.show_everyone();
                             }
                         }
                     });
                 });
         }
 
-        if let Some((uid, fallback_name, fallback_ava)) = select_author {
-            self.feed_target_uid = uid.clone();
-            if let Some(mut p) = self
-                .feed_friend_profiles
-                .iter()
-                .find(|p| crate::feed::clean_feed_uid(&p.uid) == uid)
-                .cloned()
-            {
-                if crate::feed::is_placeholder_author_name(&p.display_name, &p.uid) {
-                    p.display_name = fallback_name;
-                }
-                if p.avatar_url.trim().is_empty() && !fallback_ava.is_empty() {
-                    p.avatar_url = fallback_ava;
-                }
-                self.feed_profile = Some(p);
-            } else {
-                self.feed_profile = Some(crate::feed::SocialUserProfile {
-                    uid: uid.clone(),
-                    username: String::new(),
-                    display_name: fallback_name,
-                    zalo_name: String::new(),
-                    avatar_url: fallback_ava,
-                    cover_url: String::new(),
-                    gender: 0,
-                    sdob: String::new(),
-                    status: String::new(),
-                    is_friend: true,
-                    last_action_time: None,
-                });
-                if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
-                    let _ = tx.send(WorkerCmd::FetchSocialProfile { permit, target_uid: uid });
-                }
-            }
+        if let Some(author) = select_author {
+            self.ask_feed(|feed, reader| feed.pick(&author.uid, &author.name, &author.avatar, reader));
         }
-        if let Some((tkey, full_u, title, sender)) = clicked_image {
-            let hd = self.request_hd_texture(&full_u);
-            self.acct.dialogs.image_viewer = Some(ImageViewerModal {
-                tex_key: tkey,
-                hd_tex_key: hd,
-                full_url: full_u,
-                title,
-                sender,
-                time: String::new(),
-                zoom: 1.0,
-                pan: Vec2::ZERO,
-                gallery: Vec::new(),
-                gallery_index: 0,
-            });
+        if let Some((tex_key, url, title, sender)) = clicked_image {
+            self.open_feed_picture(tex_key, url, title, sender);
         }
     }
 
@@ -15171,7 +14926,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.label(
                         RichText::new(format!(
                             "Kho ảnh Nhật ký cá nhân ({} ảnh)",
-                            self.feed_avatars.len()
+                            self.feed.photos.len()
                         ))
                         .role(TextRole::Title)
                         .color(pal.text_primary)
@@ -15179,70 +14934,44 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     );
                     if ui
                         .add_enabled(
-                            !self.feed_loading_avatars,
+                            !self.feed.loading_photos,
                             egui::Button::new(RichText::new("Làm mới").role(TextRole::Label)),
                         )
                         .clicked()
                     {
-                        self.feed_loading_avatars = true;
-                        if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
-                            let _ = tx.send(WorkerCmd::FetchMySocialAvatars { permit, page: 1, count: 20 });
-                        }
+                        self.ask_feed(Feed::request_photos);
                     }
                 });
                 ui.add_space(10.0);
-                let avatars_snap = self.feed_avatars.clone();
+                if self.feed.photos_failed {
+                    ui.label(RichText::new(feed::PHOTOS_FAILED).role(TextRole::Body).color(pal.danger_text));
+                    ui.add_space(10.0);
+                }
+                let photos = self.feed.photos.clone();
                 ui.horizontal_wrapped(|ui| {
-                    for item in &avatars_snap {
-                        let tkey = format!("fava_{}", crate::crypto::md5_hex(&item.thumbnail));
-                        if !self.sticker_textures.contains_key(&tkey)
-                            && self.loading_stickers.insert(tkey.clone())
-                        {
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::FetchStickerImage {
-                                    scope: super::backup_media_scope(),
-                                    key: tkey.clone(),
-                                    url: item.thumbnail.clone(),
-                                });
-                            }
-                        }
-                        let resp = if let Some(tex) = self
-                            .sticker_textures
-                            .get(&tkey)
-                            .filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2)
-                        {
-                            crate::gui::mark_texture_used(&tkey);
+                    for item in &photos {
+                        let (tkey, tex) = self.feed_texture("fava", &item.thumbnail);
+                        let resp = if let Some(tex) = &tex {
                             let ts = tex.resolution_vec2();
-                            let uv = feed_cover_uv(ts.x, ts.y, 130.0, 130.0);
+                            let uv = feed_cover_uv(ts.x, ts.y, feed_layout::TILE, feed_layout::TILE);
                             ui.add(
                                 egui::Image::new(tex)
                                     .uv(uv)
-                                    .fit_to_exact_size(Vec2::splat(130.0))
+                                    .fit_to_exact_size(Vec2::splat(feed_layout::TILE))
                                     .maintain_aspect_ratio(false)
                                     .corner_radius(CornerRadius::same(8))
                                     .sense(Sense::click()),
                             )
                         } else {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(130.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(feed_layout::TILE), Sense::click());
                             ui.painter()
                                 .rect_filled(r, CornerRadius::same(8), pal.bg_input);
                             draw_icon_image(ui.painter(), r.center(), 20.0, pal.text_muted);
                             resp
                         };
                         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            let hd = self.request_hd_texture(&item.url);
-                            self.acct.dialogs.image_viewer = Some(ImageViewerModal {
-                                tex_key: tkey,
-                                hd_tex_key: hd,
-                                full_url: item.url.clone(),
-                                title: format!("Ảnh Nhật ký ({})", item.photo_id),
-                                sender: self.user_name.clone(),
-                                time: String::new(),
-                                zoom: 1.0,
-                                pan: Vec2::ZERO,
-                                gallery: Vec::new(),
-                                gallery_index: 0,
-                            });
+                            let title = format!("Ảnh Nhật ký ({})", item.photo_id);
+                            self.open_feed_picture(tkey, item.url.clone(), title, self.user_name.clone());
                         }
                     }
                 });
@@ -15262,74 +14991,26 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     ui.label("Owner UID:");
                     ui.add_sized(
                         [140.0, 26.0],
-                        egui::TextEdit::singleline(&mut self.feed_pkt_owner_id),
+                        egui::TextEdit::singleline(&mut self.feed.packet_owner),
                     );
                     ui.label("Viewer UID:");
                     ui.add_sized(
                         [140.0, 26.0],
-                        egui::TextEdit::singleline(&mut self.feed_pkt_viewer_id),
+                        egui::TextEdit::singleline(&mut self.feed.packet_viewer),
                     );
                 });
                 ui.add_space(6.0);
-                let owner_u64 = self.feed_pkt_owner_id.trim().parse::<u64>().unwrap_or(0);
-                let viewer_u64 = self.feed_pkt_viewer_id.trim().parse::<u64>().unwrap_or(0);
-                let payload = crate::feed::packet::build_get_feed_payload(
-                    owner_u64,
-                    viewer_u64,
-                    self.feed_pkt_tab,
-                    self.feed_pkt_page,
-                    self.feed_pkt_count,
-                );
-                let req_pkt = crate::feed::packet::build_request_packet(
-                    crate::feed::packet::CMD_FEED_TIMELINE,
-                    crate::feed::packet::SUBCMD_GET_FEED,
-                    &payload,
-                );
-                let hex_str: String = req_pkt
-                    .iter()
-                    .map(|b| format!("{b:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let hex_str = self.feed.packet_hex();
                 ui.code(&hex_str);
                 if ui
                     .button(format!("{} Sao chép Hex Packet", lucide::COPY))
                     .clicked()
                 {
                     ui.ctx().copy_text(hex_str);
-                    self.show_toast("Đã sao chép gói tin Command 50001 vào clipboard");
+                    self.show_toast(feed::PACKET_COPIED);
                 }
             });
     }
-}
-
-/// Fit a single feed photo inside `(max_w, max_h)` while preserving its aspect ratio.
-fn feed_single_image_size(
-    tex_size: Option<Vec2>,
-    meta_dims: (u32, u32),
-    max_w: f32,
-    max_h: f32,
-) -> Vec2 {
-    let safe_max_w = if max_w.is_finite() && max_w > 1.0 {
-        max_w
-    } else {
-        420.0
-    };
-    let safe_max_h = if max_h.is_finite() && max_h > 1.0 {
-        max_h
-    } else {
-        420.0
-    };
-    let intrinsic = tex_size
-        .filter(|s| s.x.is_finite() && s.y.is_finite() && s.x > 2.0 && s.y > 2.0)
-        .or_else(|| {
-            (meta_dims.0 > 0 && meta_dims.1 > 0)
-                .then(|| Vec2::new(meta_dims.0 as f32, meta_dims.1 as f32))
-        });
-    let Some(dims) = intrinsic else {
-        return Vec2::new(safe_max_w.min(360.0), safe_max_h.min(240.0));
-    };
-    let scale = (safe_max_w / dims.x).min(safe_max_h / dims.y).min(2.0);
-    Vec2::new((dims.x * scale).max(1.0), (dims.y * scale).max(1.0))
 }
 
 /// Compute center-crop UV coordinates so an image fills `target_w x target_h` without stretching.
@@ -15356,257 +15037,6 @@ fn feed_cover_uv(tex_w: f32, tex_h: f32, target_w: f32, target_h: f32) -> Rect {
         let start = (1.0 - span) * 0.5;
         Rect::from_min_max(Pos2::new(0.0, start), Pos2::new(1.0, start + span))
     }
-}
-
-/// Choose feed collage columns so 2 or 4 photos sit two-wide and 3/5/6 sit three-wide.
-fn feed_grid_columns(count: usize) -> usize {
-    match count {
-        0..=2 | 4 => 2,
-        _ => 3,
-    }
-}
-
-fn is_usable_feed_avatar(url: &str) -> bool {
-    let trimmed = url.trim();
-    !trimmed.is_empty()
-        && !trimmed.ends_with("/default")
-        && !trimmed.contains("default_avatar")
-        && !trimmed.contains("avatar_default")
-        && (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
-}
-
-/// Resolve a feed author's display name and avatar URL against local profiles, threads, and member caches.
-#[allow(clippy::too_many_arguments)]
-fn resolve_feed_author_identity(
-    uid: &str,
-    raw_display_name: &str,
-    raw_zalo_name: &str,
-    raw_avatar_url: &str,
-    my_uin: &str,
-    my_name: &str,
-    my_avatar: Option<&str>,
-    profiles: &[crate::feed::SocialUserProfile],
-    threads: &[Thread],
-    group_members_map: &HashMap<String, Vec<crate::chat::SidebarMember>>,
-) -> (String, String) {
-    let clean_uid = crate::feed::clean_feed_uid(uid);
-    let clean_my_uin = crate::feed::clean_feed_uid(my_uin);
-
-    let mut best_name = if !crate::feed::is_placeholder_author_name(raw_display_name, &clean_uid) {
-        raw_display_name.trim().to_string()
-    } else if !crate::feed::is_placeholder_author_name(raw_zalo_name, &clean_uid) {
-        raw_zalo_name.trim().to_string()
-    } else {
-        String::new()
-    };
-
-    let mut best_ava = if is_usable_feed_avatar(raw_avatar_url) {
-        crate::feed::normalize_social_media_url(raw_avatar_url)
-    } else {
-        String::new()
-    };
-
-    if clean_uid == "0" || (!clean_my_uin.is_empty() && clean_uid == clean_my_uin) {
-        if best_name.is_empty() && !crate::feed::is_placeholder_author_name(my_name, &clean_my_uin)
-        {
-            best_name = my_name.trim().to_string();
-        }
-        if best_ava.is_empty() {
-            if let Some(ava) = my_avatar.filter(|u| is_usable_feed_avatar(u)) {
-                best_ava = crate::feed::normalize_social_media_url(ava);
-            }
-        }
-    }
-
-    if (best_name.is_empty() || best_ava.is_empty()) && !clean_uid.is_empty() {
-        if let Some(prof) = profiles
-            .iter()
-            .find(|p| crate::feed::clean_feed_uid(&p.uid) == clean_uid)
-        {
-            if best_name.is_empty() {
-                if !crate::feed::is_placeholder_author_name(&prof.display_name, &clean_uid) {
-                    best_name = prof.display_name.trim().to_string();
-                } else if !crate::feed::is_placeholder_author_name(&prof.zalo_name, &clean_uid) {
-                    best_name = prof.zalo_name.trim().to_string();
-                } else if !crate::feed::is_placeholder_author_name(&prof.username, &clean_uid) {
-                    best_name = prof.username.trim().to_string();
-                }
-            }
-            if best_ava.is_empty() && is_usable_feed_avatar(&prof.avatar_url) {
-                best_ava = crate::feed::normalize_social_media_url(&prof.avatar_url);
-            }
-        }
-    }
-
-    if (best_name.is_empty() || best_ava.is_empty()) && !clean_uid.is_empty() {
-        if let Some(t) = threads
-            .iter()
-            .find(|t| !t.is_group && crate::feed::clean_feed_uid(&t.id) == clean_uid)
-        {
-            if best_name.is_empty()
-                && !t.name.contains("Cloud của tôi")
-                && !crate::feed::is_placeholder_author_name(&t.name, &clean_uid)
-            {
-                best_name = t.name.trim().to_string();
-            }
-            if best_ava.is_empty() {
-                if let Some(ava) = t.avatar.as_deref().filter(|u| is_usable_feed_avatar(u)) {
-                    best_ava = crate::feed::normalize_social_media_url(ava);
-                }
-            }
-        }
-    }
-
-    if (best_name.is_empty() || best_ava.is_empty()) && !clean_uid.is_empty() {
-        let all_members = group_members_map
-            .values()
-            .flatten()
-            .chain(threads.iter().flat_map(|t| t.presentation.members.iter()));
-        for m in all_members {
-            if crate::feed::clean_feed_uid(&m.id) != clean_uid {
-                continue;
-            }
-            if best_name.is_empty() && !crate::feed::is_placeholder_author_name(&m.name, &clean_uid)
-            {
-                best_name = m.name.trim().to_string();
-            }
-            if best_ava.is_empty() {
-                if let Some(ava) = m.avatar.as_deref().filter(|u| is_usable_feed_avatar(u)) {
-                    best_ava = crate::feed::normalize_social_media_url(ava);
-                }
-            }
-            if !best_name.is_empty() && !best_ava.is_empty() {
-                break;
-            }
-        }
-    }
-
-    if best_name.is_empty() {
-        best_name = "Người dùng Zalo".to_string();
-    }
-
-    (best_name, best_ava)
-}
-
-/// Resolve the true timestamp string for a chat-derived `shared_media_` card when `m.ts` exists.
-fn resolve_shared_media_date_str(
-    feed_id: &str,
-    author_uid: &str,
-    media_list: &[crate::feed::FeedMedia],
-    default_date: &str,
-    threads: &[Thread],
-) -> String {
-    if !feed_id.starts_with("shared_media_") {
-        return default_date.to_string();
-    }
-    let clean_uid = crate::feed::clean_feed_uid(author_uid);
-    if let Some(thread) = threads
-        .iter()
-        .find(|t| !t.is_group && crate::feed::clean_feed_uid(&t.id) == clean_uid)
-    {
-        let mut best_ts: i64 = 0;
-        for med in media_list {
-            if let Some(msg) = thread.messages.iter().find(|m| m.id == med.photo_id) {
-                let norm = crate::clock::normalize_ts_ms(msg.ts);
-                if norm > best_ts {
-                    best_ts = norm;
-                }
-            }
-        }
-        if best_ts > 0 {
-            let formatted = crate::feed::format_vn_timestamp_ms(best_ts);
-            if !formatted.is_empty() {
-                return formatted;
-            }
-        }
-    }
-    default_date.to_string()
-}
-
-/// Collect incoming 1-1 friend photos for feed preview without attributing outgoing user photos to friends.
-fn collect_friend_shared_media_from_threads(
-    threads: &[Thread],
-    my_uin: &str,
-) -> (Vec<String>, HashMap<String, Vec<crate::feed::FeedMedia>>) {
-    let mut friend_uids = Vec::new();
-    let mut shared_media_by_uid: HashMap<String, Vec<crate::feed::FeedMedia>> = HashMap::new();
-    let clean_my_uin = crate::feed::clean_feed_uid(my_uin);
-    for t in threads {
-        let tid = crate::feed::clean_feed_uid(&t.id);
-        let looks_like_group = tid.starts_with("group_")
-            || (tid.starts_with('g')
-                && tid.len() > 1
-                && tid[1..].chars().all(|c| c.is_ascii_digit()));
-        if t.is_group
-            || tid.is_empty()
-            || tid == "0"
-            || (!clean_my_uin.is_empty() && tid == clean_my_uin)
-            || looks_like_group
-            || t.name.contains("Cloud của tôi")
-        {
-            continue;
-        }
-        friend_uids.push(tid.clone());
-        let mut photos = Vec::new();
-        for m in t.messages.iter().rev() {
-            if m.is_outgoing
-                || m.kind == crate::message_model::MessageKind::Delete
-                || m.sender.trim() == "Tôi"
-                || m.sender.trim() == "Zalo"
-            {
-                continue;
-            }
-            let trimmed_text = m.text.trim();
-            if trimmed_text == "[Tin nhắn đã thu hồi]"
-                || trimmed_text.starts_with("[Đã thu hồi]")
-            {
-                continue;
-            }
-            let wire_sender = m
-                .wire_ref
-                .sender
-                .as_ref()
-                .and_then(|v| {
-                    v.as_str()
-                        .map(crate::feed::clean_feed_uid)
-                        .or_else(|| v.as_u64().map(|n| n.to_string()))
-                        .or_else(|| v.as_i64().map(|n| n.to_string()))
-                })
-                .unwrap_or_default();
-            if wire_sender == "0" || (!clean_my_uin.is_empty() && wire_sender == clean_my_uin) {
-                continue;
-            }
-            let is_photo = m.link_src.as_deref() == Some("Hình ảnh Zalo")
-                || trimmed_text == "[Hình ảnh]"
-                || trimmed_text.starts_with("[Hình ảnh] ");
-            if !is_photo {
-                continue;
-            }
-            if let Some(thumb) = m
-                .link_thumb
-                .as_deref()
-                .or(m.link_url.as_deref())
-                .filter(|u| !u.is_empty())
-            {
-                let full = m.link_url.as_deref().unwrap_or(thumb).to_string();
-                photos.push(crate::feed::FeedMedia {
-                    photo_id: m.id.clone(),
-                    media_type: "image".to_string(),
-                    url: full,
-                    thumbnail: thumb.to_string(),
-                    width: 0,
-                    height: 0,
-                });
-                if photos.len() >= 6 {
-                    break;
-                }
-            }
-        }
-        if !photos.is_empty() {
-            shared_media_by_uid.insert(tid, photos);
-        }
-    }
-    (friend_uids, shared_media_by_uid)
 }
 
 fn sync_image_print_preview_texture(ctx: &egui::Context, modal: &mut ImagePrintModal) {

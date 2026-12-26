@@ -7,6 +7,7 @@
 
 use super::theme::ResponseA11yExt;
 use crate::ui_core::control_metrics::MIN_HIT_TARGET;
+use crate::ui_core::tab_bar::{tab_label_mode, TabLabelMode, TAB_GAP, TAB_ICON_W, TAB_PAD_X};
 use crate::ui_core::workspace_layout::MIN_CHAT_WIDTH;
 use eframe::egui::{
     self, Color32, CursorIcon, FontId, Pos2, Rect, CornerRadius, Sense, Stroke, Ui, Vec2,
@@ -154,54 +155,6 @@ pub fn chat_stream_height(avail_h: f32, reserved_bottom_h: f32) -> f32 {
 /// `rows` is the row count of the text laid out with the input's real font and wrap width.
 pub fn composer_visible_lines(rows: usize) -> usize {
     rows.clamp(1, 5)
-}
-
-/// Width of a centred reading column inside `avail` pixels with `pad` on each side.
-pub fn reading_column_width(avail: f32, pad: f32, max_w: f32) -> f32 {
-    if !avail.is_finite() || avail <= 0.0 {
-        return max_w.clamp(0.0, 320.0);
-    }
-    (avail - pad * 2.0).max(avail.min(240.0)).min(max_w)
-}
-
-/// How much text the tabs of a tab bar can show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TabLabelMode {
-    /// Icon and label on every tab.
-    Full,
-    /// Only the active tab keeps its label; the others show icons with tooltips.
-    ActiveOnly,
-    /// Icons only, labels in tooltips.
-    IconsOnly,
-}
-
-/// Horizontal padding inside one tab button.
-pub const TAB_PAD_X: f32 = 14.0;
-/// Gap between tab buttons.
-pub const TAB_GAP: f32 = 8.0;
-/// Width of an icon-only tab button.
-pub const TAB_ICON_W: f32 = 40.0;
-
-/// Pick the richest label mode whose total width fits in `avail`.
-///
-/// `full_widths` are the widths of each tab drawn with icon and label (padding included).
-pub fn tab_label_mode(avail: f32, full_widths: &[f32], active: usize) -> TabLabelMode {
-    let n = full_widths.len();
-    if n == 0 {
-        return TabLabelMode::Full;
-    }
-    let gaps = TAB_GAP * (n.saturating_sub(1)) as f32;
-    let full: f32 = full_widths.iter().sum::<f32>() + gaps;
-    if full <= avail {
-        return TabLabelMode::Full;
-    }
-    let active_w = full_widths.get(active).copied().unwrap_or(TAB_ICON_W);
-    let active_only = active_w + TAB_ICON_W * (n.saturating_sub(1)) as f32 + gaps;
-    if active_only <= avail {
-        TabLabelMode::ActiveOnly
-    } else {
-        TabLabelMode::IconsOnly
-    }
 }
 
 /// Colours for [`responsive_tab_bar`].

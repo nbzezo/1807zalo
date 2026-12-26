@@ -40,6 +40,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S7.1 | Cửa sổ Cài đặt trên GPUI với các trang Cài đặt chung, Quyền riêng tư, Giao diện, Thông báo, Tin nhắn, Tiện ích, và ô tìm trong Cài đặt; mở bằng nút Cài đặt hoặc Ctrl+Shift+P. Các công tắc, lựa chọn, thanh trượt và màu dùng chung với egui | Xong |
 | S7.1b | Phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; đăng xuất, thêm và chuyển tài khoản từ màn hình chính. Danh sách chọn và bảng màu mở ngược lên khi gần mép dưới. Phần xử lý khoá, PIN, đồng bộ và nhập lịch sử dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 | S7.2 | Danh bạ, tìm người theo số điện thoại, menu tài khoản, xoá dữ liệu tin nhắn cục bộ và nút Đồng bộ trên GPUI. Quy tắc của danh bạ và của việc tìm số dùng chung cho cả hai giao diện | Xong 26/12/2026 |
+| S7.3 | Trang Nhật ký trên GPUI: bài viết, hồ sơ một người, kho ảnh cá nhân, dữ liệu kỹ thuật, tìm kiếm, bôi đen chép chữ. Phần xử lý (`app_core/model/feed.rs`) dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -76,7 +77,8 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S7: báo khi tin hẹn giờ tự gửi (`ScheduledListUpdated`), cùng hộp thoại hẹn giờ. GPUI đã gửi và hiện tin hẹn giờ, nhưng chưa có âm và câu báo.
 - [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
 - [x] S7.2: menu tài khoản, nút Đồng bộ, danh bạ, tra số điện thoại, xoá dữ liệu tin nhắn cục bộ trên GPUI.
-- [ ] S7.3: trang Nhật ký trên GPUI. Mục "Nhật ký & Hồ sơ Social" trong menu tài khoản đã mở đúng trang, trang còn báo chưa có.
+- [x] S7.3: trang Nhật ký trên GPUI.
+- [ ] S7.5: bấm ảnh, ảnh bìa trên trang Nhật ký GPUI mở trình xem ảnh; mở Nhật ký một người từ khung thông tin và danh sách thành viên.
 - [ ] S7.5: quản lý thư mục và phân loại trên GPUI.
 - [ ] S7.5: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa; xem `docs/log_bug.md`.
 - [ ] S7.5: chuyển tin đã lưu nhầm nhóm về đúng nhóm khi máy chủ gửi lại tin kèm mã nhóm; xem `docs/log_bug.md`.

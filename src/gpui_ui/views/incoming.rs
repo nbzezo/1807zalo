@@ -106,8 +106,9 @@ impl Workspace {
     }
 
     /// Another account is being opened: hold back conversations that come until that worked or failed.
-    pub fn begin_switch(&mut self) {
+    pub fn begin_switch(&mut self, cx: &mut Context<Self>) {
         self.switching = true;
+        self.clear_feed(cx);
     }
 
     /// The other account could not be opened: take what came meanwhile.

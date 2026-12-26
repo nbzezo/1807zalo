@@ -14,6 +14,7 @@ use zalo_rust::account_bind::finish_switch;
 use zalo_rust::account_manager::{account_epoch, active_uin, set_active_uin, AccountStamp};
 use zalo_rust::app_core::attachments::{PreparedAttachment, PreparedBatch};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
+use zalo_rust::app_core::feed_lifecycle::FeedPermit;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
@@ -21,6 +22,7 @@ use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
 use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig};
 use zalo_rust::chat::{ChatMessage, FriendshipStatus, LinkMetadata, PhoneLookupResult, StickerItem, Thread};
 use zalo_rust::connection_state::{board, ConnEvent};
+use zalo_rust::feed::{FeedItem, SocialUserProfile};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
@@ -31,6 +33,7 @@ use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::login::unix_now;
 use zalo_rust::message_edit::EditFailStage;
 use zalo_rust::socket::LinkStatus;
+use zalo_rust::ui_core::navigation::Page;
 
 const UIN: &str = "1000000000001";
 
@@ -930,4 +933,144 @@ fn writing_to_someone_hidden_asks_for_the_pin_with_the_focus(cx: &mut TestAppCon
     assert!(!asks(cx), "the digits went to the dialog");
     let view = workspace(&shell, cx);
     assert_eq!(cx.read(|cx| view.read(cx).selected().map(str::to_owned)).as_deref(), Some("An"));
+}
+
+fn feed_permits(commands: &mut UnboundedReceiver<WorkerCmd>) -> (Vec<FeedPermit>, Vec<String>) {
+    let (mut posts, mut profiles) = (Vec::new(), Vec::new());
+    while let Ok(command) = commands.try_recv() {
+        match command {
+            WorkerCmd::FetchTimelineFeed { permit, .. } => posts.push(permit),
+            WorkerCmd::FetchSocialProfile { target_uid, .. } => profiles.push(target_uid),
+            _ => {}
+        }
+    }
+    (posts, profiles)
+}
+
+fn hanh_and_binh() -> (Vec<SocialUserProfile>, Vec<FeedItem>) {
+    let person =
+        |uid: &str, name: &str| SocialUserProfile::from_json(uid, &serde_json::json!({ "displayName": name })).unwrap();
+    let post = |uid: &str, name: &str| -> FeedItem {
+        serde_json::from_value(serde_json::json!({
+            "feed_id": uid, "author": { "uid": uid, "display_name": name, "avatar_url": "" }, "date_str": "",
+            "content": "Chào", "status_badge": null, "media_list": [], "comments": [], "timestamp_ms": 0,
+            "reaction": { "like_count": 0, "comment_count": 0, "is_liked": false, "top_reactions": [] },
+        }))
+        .unwrap()
+    };
+    (vec![person("501", "Hạnh"), person("502", "Bình")], vec![post("501", "Hạnh"), post("502", "Bình")])
+}
+
+#[gpui::test]
+fn the_feed_shows_the_posts_and_one_person(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    set_active_uin(UIN);
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| view.open_page(Page::Feed, cx));
+    cx.run_until_parked();
+    let (posts, _) = feed_permits(&mut commands);
+    assert_eq!(posts.len(), 1);
+    events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.listed_posts(), ["Hạnh", "Bình"]);
+        assert_eq!(view.listed_friends(), ["Hạnh", "Bình"]);
+    });
+    // The first friend of the list beside the posts.
+    cx.simulate_click(point(px(330.0), px(260.0)), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.listed_posts(), ["Hạnh"]);
+        assert_eq!(view.shown_profile(), Some("Hạnh"));
+    });
+    assert!(feed_permits(&mut commands).1.is_empty(), "the profile is known");
+}
+
+#[gpui::test]
+fn the_search_of_the_feed_narrows_friends_and_posts(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    set_active_uin(UIN);
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| view.open_page(Page::Feed, cx));
+    let (posts, _) = feed_permits(&mut commands);
+    events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
+    cx.run_until_parked();
+    let query = view.read_with(cx, |view, _| view.feed_query().clone());
+    cx.update(|window, cx| query.update(cx, |field, cx| field.set_value("binh", window, cx)));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.listed_posts(), ["Bình"]);
+        assert_eq!(view.listed_friends(), ["Bình"]);
+    });
+}
+
+#[gpui::test]
+fn the_feed_is_dropped_when_it_is_switched_off_or_the_account_changes(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    set_active_uin(UIN);
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let leave: [fn(&mut Workspace, &mut gpui::Context<Workspace>); 3] =
+        [|view, cx| view.leave_feed(cx), |view, cx| view.lock(cx), |view, cx| view.begin_switch(cx)];
+    for leave in leave {
+        view.update(cx, |view, cx| view.open_page(Page::Feed, cx));
+        let (posts, _) = feed_permits(&mut commands);
+        assert_eq!(posts.len(), 1);
+        view.update(cx, leave);
+        assert!(posts[0].is_cancelled());
+        events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.page(), Page::Messages);
+            assert!(view.listed_posts().is_empty());
+        });
+    }
+}
+
+#[gpui::test]
+fn locking_the_hidden_conversations_takes_the_person_off_the_feed(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    set_active_uin(UIN);
+    let settings = serde_json::from_value(serde_json::json!({ "hidden_threads": ["501"] })).unwrap();
+    let (shell, events, cx) = open_shell(settings, cx);
+    let view = workspace(&shell, cx);
+    let hanh = Thread { id: "501".into(), name: "Hạnh".into(), messages: vec![incoming("77")], ..Thread::default() };
+    let epoch = account_epoch();
+    events.send(GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch, threads: vec![hanh] }).unwrap();
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.unlock_thread("501".into(), cx);
+        view.open_page(Page::Feed, cx);
+    });
+    let (posts, _) = feed_permits(&mut commands);
+    events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
+    cx.run_until_parked();
+    cx.simulate_click(point(px(330.0), px(260.0)), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert_eq!(view.shown_profile(), Some("Hạnh")));
+    view.update(cx, |view, cx| view.lock_hidden(cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.page(), Page::Feed);
+        assert_eq!(view.shown_profile(), None);
+        assert_eq!(view.listed_posts(), ["Bình"]);
+        assert_eq!(view.listed_friends(), ["Bình"]);
+    });
+}
+
+#[gpui::test]
+fn a_dropped_feed_forgets_what_was_searched_for(cx: &mut TestAppContext) {
+    let _commands = worker();
+    set_active_uin(UIN);
+    let (shell, _, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| view.open_page(Page::Feed, cx));
+    let query = view.read_with(cx, |view, _| view.feed_query().clone());
+    cx.update(|window, cx| query.update(cx, |field, cx| field.set_value("binh", window, cx)));
+    cx.run_until_parked();
+    view.update(cx, |view, cx| view.lock(cx));
+    view.update(cx, |view, cx| view.open_page(Page::Feed, cx));
+    cx.run_until_parked();
+    assert_eq!(query.read_with(cx, |field, _| field.value().to_string()), "");
 }

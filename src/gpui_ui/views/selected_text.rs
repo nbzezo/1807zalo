@@ -105,11 +105,20 @@ impl Texts {
 
     /// `ink` and `fill`: colors of selected letters and what is behind them.
     pub fn of(&self, msg: &ChatMessage, cx: &App) -> MessageTexts {
+        self.with_id(message_id(msg), cx)
+    }
+
+    /// Texts outside of the messages, by a name no other has.
+    pub fn named(&self, name: String, cx: &App) -> MessageTexts {
+        self.with_id((name, 0), cx)
+    }
+
+    fn with_id(&self, id: MessageId, cx: &App) -> MessageTexts {
         let pal = palette(cx);
         MessageTexts {
             drawn: self.drawn.clone(),
             ranges: self.ranges.clone(),
-            id: message_id(msg),
+            id,
             next: Rc::default(),
             ink: pal.primary,
             fill: pal.bg_selected,

@@ -18,6 +18,7 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{
     publish_known_threads, watch_new_conversation, watch_vanishing, DeleteMarks, Turn,
 };
+use crate::app_core::model::feed::is_on;
 use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
@@ -54,6 +55,7 @@ use super::chat::{send, Chat};
 use super::chat_search::ChatSearch;
 use super::composer::ComposeBox;
 use super::contacts::ContactsPage;
+use super::feed::FeedPage;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Changed, Seat};
 use super::stickers::StickerBox;
@@ -189,6 +191,7 @@ pub struct Workspace {
     pub(super) filter: ThreadFilter,
     page: Page,
     pub(super) contacts: ContactsPage,
+    pub(super) feed: FeedPage,
     /// Width of the navigation when last drawn.
     nav_width: f32,
     /// The stored messages are being deleted: nothing may be written meanwhile.
@@ -285,6 +288,7 @@ impl Workspace {
             filter: ThreadFilter::All,
             page: Page::Messages,
             contacts: ContactsPage::new(window, cx),
+            feed: FeedPage::new(window, cx),
             nav_width: 0.0,
             wiping: false,
             unsaved: false,
@@ -682,9 +686,7 @@ impl Workspace {
 
     /// The page of friends' posts was switched off.
     pub fn leave_feed(&mut self, cx: &mut Context<Self>) {
-        if self.page == Page::Feed {
-            self.page = Page::Messages;
-        }
+        self.clear_feed(cx);
         self.refresh(cx);
     }
 
@@ -725,7 +727,7 @@ impl Workspace {
     }
 
     pub(super) fn shows_feed(&self, cx: &App) -> bool {
-        self.settings.read(cx).feed_enabled_by_uin.get(&self.account.uin).copied().unwrap_or(true)
+        is_on(self.settings.read(cx), &self.account.uin)
     }
 
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -744,6 +746,9 @@ impl Workspace {
         self.page = page;
         self.refresh(cx);
         self.list_contacts(cx);
+        if page == Page::Feed {
+            self.load_posts(cx);
+        }
     }
 
     /// Show the conversations again, narrowed as before.
@@ -760,7 +765,8 @@ impl Workspace {
         self.compose.paste_menu.update(cx, |menu, cx| menu.forget(cx));
         self.deselect_text(cx);
         self.end_chat_search(cx);
-        if matches!(self.page, Page::Contacts | Page::Feed) {
+        self.clear_feed(cx);
+        if self.page == Page::Contacts {
             self.page = Page::Messages;
         }
         self.refresh(cx);
@@ -875,6 +881,8 @@ impl Render for Workspace {
             self.render_chat(width, window, cx).into_any_element()
         } else if self.page == Page::Contacts {
             self.render_contacts(columns, window, cx)
+        } else if self.page == Page::Feed {
+            self.render_feed(columns, window, cx)
         } else {
             div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing).into_any_element()
         };
