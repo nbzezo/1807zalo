@@ -85,6 +85,8 @@ pub enum Op {
     },
     MergeUp(usize),
     Convert(usize, BlockKind),
+    /// Backspace at the start of the text: plain text again, with the cursor still there.
+    DropKind(usize),
     /// A kind picked in the "/" menu.
     Slash(usize, BlockKind),
     Move(usize, isize),
@@ -187,7 +189,8 @@ impl BlockEdit {
     }
 
     fn shortcut(&mut self, block: &mut NoteBlock, index: usize) -> Option<Op> {
-        let found = note_blocks::shortcut(&block.text)?;
+        // Code keeps its "# " and "- ".
+        let found = note_blocks::shortcut(&block.text).filter(|_| block.kind != BlockKind::Code)?;
         if found.kind == block.kind && found.kind != BlockKind::Text {
             return None;
         }
@@ -291,6 +294,10 @@ impl BlockEdit {
             Op::Split { index, from, to } => self.split(blocks, index, from, to),
             Op::MergeUp(index) => self.merge_up(blocks, index),
             Op::Convert(index, kind) => self.convert(blocks, index, kind),
+            Op::DropKind(index) => {
+                self.convert(blocks, index, BlockKind::Text);
+                self.focus = Some((index, Some(0)));
+            }
             Op::Color(index, color) => blocks[index].color = color,
             Op::Paste { index, from, to, text } => self.paste(blocks, index, (from, to), &text),
             Op::Slash(index, kind) => {

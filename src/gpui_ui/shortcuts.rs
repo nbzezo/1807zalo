@@ -29,6 +29,16 @@ actions!(
 #[action(namespace = app, no_json)]
 pub struct OpenPage(pub Page);
 
+/// Put this Markdown mark around the selected text of a note, or take it off.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = note, no_json)]
+pub struct MarkText(pub &'static str);
+
+/// Move the block of a note with the text cursor this many places.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = note, no_json)]
+pub struct MoveBlock(pub isize);
+
 /// Keys as GPUI spells them, with Cmd for Ctrl on macOS where egui does so.
 pub const QUIT_KEYS: &str = "ctrl-q";
 pub const LOCK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-l" } else { "ctrl-l" };
@@ -50,6 +60,13 @@ pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
 pub const NEXT_UNREAD_KEYS: &str = "alt-shift-down";
+
+/// Keys for the marks of note text.
+const MARK_KEYS: [(&str, &str); 4] = if cfg!(target_os = "macos") {
+    [("cmd-b", "**"), ("cmd-i", "*"), ("cmd-e", "`"), ("cmd-shift-x", "~~")]
+} else {
+    [("ctrl-b", "**"), ("ctrl-i", "*"), ("ctrl-e", "`"), ("ctrl-shift-x", "~~")]
+};
 
 /// Keys of the pages, from the first to the last.
 pub const PAGE_KEYS: [&str; 6] = if cfg!(target_os = "macos") {
@@ -77,6 +94,9 @@ pub(super) fn bind(cx: &mut App) {
     ]);
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));
+    let in_note = Some("NoteBlocks > Input");
+    cx.bind_keys(MARK_KEYS.map(|(keys, mark)| KeyBinding::new(keys, MarkText(mark), in_note)));
+    cx.bind_keys([("alt-shift-up", -1), ("alt-shift-down", 1)].map(|(k, by)| KeyBinding::new(k, MoveBlock(by), in_note)));
     let pages = PAGE_KEYS.into_iter().zip(1..).filter_map(|(keys, digit)| Some((keys, page_for_digit(digit, true)?)));
     cx.bind_keys(pages.map(|(keys, page)| KeyBinding::new(keys, OpenPage(page), None)));
 }

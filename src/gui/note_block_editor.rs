@@ -329,7 +329,7 @@ fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, bloc
     }
     let plain = ui.input(|input| !input.modifiers.any());
     if plain && from == 0 && to == 0 && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Backspace)) {
-        return Some(if block.kind == BlockKind::Text { Op::MergeUp(index) } else { Op::Convert(index, BlockKind::Text) });
+        return Some(if block.kind == BlockKind::Text { Op::MergeUp(index) } else { Op::DropKind(index) });
     }
     if plain && from == 0 && to == 0 && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp)) {
         return Some(Op::FocusPrev(index));
