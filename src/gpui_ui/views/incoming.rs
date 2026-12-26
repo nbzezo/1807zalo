@@ -6,6 +6,7 @@ use gpui::{Context, Window};
 
 use super::chat::is_shown;
 use super::chat::send;
+use super::message_ops::PinAnswer;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
@@ -17,6 +18,7 @@ use crate::app_core::model::arrivals::{
 use crate::app_core::model::composer::FailedEdit;
 use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::inbox::ThreadFilter;
+use crate::app_core::model::message_actions::shared_with;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, ReactionNotice};
 use crate::app_core::model::phone_sync::{phone_sync_completion_message, PhoneSync};
 use crate::app_core::model::sending::{sent_sticker, Unsent};
@@ -32,6 +34,7 @@ use crate::gpui_ui::main_window;
 use crate::history_sync::PhoneSyncReport;
 use crate::outgoing::sent_message;
 use crate::outgoing_mentions;
+use crate::pin_pending::PinState;
 use crate::reactions::{save_banner_mark_later, ReactionEvent};
 
 /// How the window is while something arrives.
@@ -73,7 +76,7 @@ pub(super) enum Changed {
 }
 
 impl Changed {
-    fn one(id: String, changed: bool) -> Self {
+    pub(super) fn one(id: String, changed: bool) -> Self {
         if changed {
             Self::One(id)
         } else {
@@ -272,6 +275,20 @@ impl Workspace {
                 self.sync.phone = PhoneSync { progress: 0.0, status: told.clone(), report: Some(report) };
                 cx.emit(WorkspaceEvent::Told(told));
                 changed
+            }
+            GuiEvent::ForwardFinished { origin, target_name, error } if ours(&origin) => {
+                let (told, shared) = shared_with(&target_name, error.as_deref());
+                cx.emit(if shared { WorkspaceEvent::Told(told) } else { WorkspaceEvent::Failed(told) });
+                Changed::Nothing
+            }
+            GuiEvent::MessageActionTold { origin, text, failed } if ours(&origin) => {
+                cx.emit(if failed { WorkspaceEvent::Failed(text) } else { WorkspaceEvent::Told(text) });
+                Changed::Nothing
+            }
+            GuiEvent::MessagePinResult { origin, thread_id, msg_id, pin, topic_id, error, seq } if ours(&origin) => {
+                let topic_id = if pin { topic_id } else { String::new() };
+                let result = error.map_or(Ok(PinState { pinned: pin, topic_id }), Err);
+                self.pin_answered(PinAnswer { thread_id, msg_id, seq, result }, cx)
             }
             GuiEvent::VanishExpired { thread_id, expired_ids } => {
                 let changed = self.data.expire_messages(&thread_id, &expired_ids);

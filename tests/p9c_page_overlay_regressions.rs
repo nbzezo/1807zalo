@@ -142,7 +142,7 @@ fn one_handler_runs_before_the_shortcuts_and_closes_the_top_overlay() {
         assert!(close.contains(&format!("Overlay::{variant}")), "{variant} has no close path");
     }
     let nav = body(&ws, "handle_navigation_shortcuts");
-    assert!(nav.contains("let digits_allowed = self.overlays.is_empty()"));
+    assert!(nav.contains("let digits_allowed = self.overlays.allow_pages()"));
 }
 
 // ---------- Page value ----------
@@ -277,4 +277,15 @@ fn chat_only_overlays_do_not_hold_esc_on_other_pages_and_self_managed_windows_ke
     assert!(handler.contains("self.app_lock_setup_open(ctx) || self.current_release_open || self.update_modal_open"));
     let current = body(&ws, "current_page");
     assert!(current.contains("self.page == Page::Cloud && !self.cloud_nav_selected()"));
+}
+
+#[test]
+fn small_windows_beside_the_page_leave_its_keys_alone() {
+    let mut stack = OverlayStack::default();
+    assert!(stack.allow_pages());
+    stack.open(Overlay::Reactions);
+    stack.open(Overlay::EditHistory);
+    assert!(stack.allow_pages());
+    stack.open(Overlay::Forward);
+    assert!(!stack.allow_pages());
 }

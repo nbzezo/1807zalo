@@ -279,3 +279,24 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: menu nhớ vị trí của mục trong danh sách thay vì mã tin.
   - Vị trí: `src/gui/cloud_library.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Cửa sổ "Cảm xúc" và "Lịch sử sửa" không đóng bằng phím Esc** (ghi 26/12/2026, S7.5a)
+  - Hiện tượng: phải bấm dấu X; phím Esc lại đóng thứ khác đang mở phía sau.
+  - Vị trí: `src/ui_core/overlay.rs`, `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Thả cảm xúc, thu hồi hoặc xoá tin thất bại mà không báo gì** (ghi 26/12/2026, S7.5a)
+  - Hiện tượng: chỉ hiện "Đang thu hồi tin nhắn…" rồi thôi; xoá nhiều tin mà chỉ xoá được một phần cũng không báo. Nay hiện thông báo kèm lý do.
+  - Nguyên nhân: lý do được ghi vào dòng trạng thái chỉ vẽ trong trang đồng bộ.
+  - Vị trí: `src/app_core/worker.rs`, `src/gui.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Chọn nhiều tin: đếm cả tin không còn** (ghi 26/12/2026, S7.5a)
+  - Hiện tượng: tin đã chọn bị thu hồi hẳn hoặc hết hạn thì vẫn được đếm; bấm xoá thì không có gì xảy ra.
+  - Vị trí: `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **"Khoá lại ngay" vẫn để hiện nội dung của hội thoại ẩn** (ghi 26/12/2026, S7.5a)
+  - Hiện tượng: cửa sổ "Cảm xúc", "Lịch sử sửa" hoặc "Chia sẻ" đang mở không đóng theo.
+  - Vị trí: `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **Kết bạn và xác nhận đồng bộ: một số kết quả không hiện ra** (ghi 26/12/2026, S7.5a)
+  - Hiện tượng: ví dụ "Không thể gửi lời mời kết bạn…" chỉ ghi vào dòng trạng thái không ai thấy.
+  - Vị trí: các chỗ gửi `SendProgress` trong `src/app_core/worker.rs`.
+  - Trạng thái: **chưa sửa**, làm ở S7.5d cùng khung thông tin và hồ sơ.

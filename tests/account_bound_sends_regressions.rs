@@ -77,7 +77,13 @@ fn every_send_result_carries_and_is_filtered_by_its_account() {
 #[test]
 fn gui_and_background_producers_stamp_their_sends() {
     let mut sites = 0;
-    for p in ["src/gui.rs", "src/gui/modals.rs", "src/gui/stickers.rs", "src/gui/workspace.rs"] {
+    for p in [
+        "src/gui.rs",
+        "src/gui/modals.rs",
+        "src/gui/stickers.rs",
+        "src/gui/workspace.rs",
+        "src/app_core/model/message_actions.rs",
+    ] {
         let s = src(p);
         for v in SENDS {
             let pat = format!("WorkerCmd::{v} {{");

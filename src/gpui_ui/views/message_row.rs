@@ -13,6 +13,7 @@ use super::message_cards::{
 };
 use super::message_media::{album, album_width, Bleed, FileCard, Ink, Photo};
 use super::message_oa::{oa_card, oa_width};
+use super::message_ops::GUTTER;
 use super::message_place::{location_card, mark_card};
 use super::rich_text::{RichText, TimePlace, GAP};
 use super::selected_text::MessageTexts;
@@ -68,6 +69,9 @@ impl Workspace {
         let msg = thread.messages.get(first)?;
         let pal = palette(cx);
         let words = self.chat.texts.of(msg, cx);
+        let notice_only = is_system_notice_message(msg);
+        let picking = self.is_picking();
+        let width = if picking { width - GUTTER } else { width };
         let divider = row.divider.then(|| {
             div().w_full().flex().justify_center().pb(pt(10.0)).when(row.pos > 0, |el| el.pt(pt(10.0))).child(
                 div()
@@ -81,7 +85,7 @@ impl Workspace {
                     .child(words.written(format_time_divider_label(msg))),
             )
         });
-        let (content, end) = if is_system_notice_message(msg) {
+        let (content, end) = if notice_only {
             let line = div().w_full().flex().justify_center().pb(pt(6.0)).child(notice(msg, width, &words, cx));
             let poll = self.chat.polls.get(&first).map(|poll| {
                 let card = self.poll_card(poll, words.clone(), cx);
@@ -115,7 +119,13 @@ impl Workspace {
                 div().absolute().left(pt(-3.0)).w(pt(end + 6.0)).top(pt(-3.0)).bottom(pt(-3.0)).rounded(pt(8.0));
             frame.border(pt(2.0)).border_color(edge).bg(pal.primary.opacity(0.12 * target.strength))
         });
-        Some(div().w_full().children(divider).child(content.relative().children(mark)))
+        let content = content.relative().children(mark);
+        if !picking {
+            return Some(div().w_full().children(divider).child(content));
+        }
+        let pick = if notice_only { None } else { self.pick_mark(&row.messages, window, cx) };
+        let content = div().relative().w_full().pl(pt(GUTTER)).child(content).children(pick);
+        Some(div().w_full().children(divider).child(content))
     }
 
     /// The bubble, and how far to the right it goes.
@@ -135,6 +145,8 @@ impl Workspace {
         let (pad_x, pad_y) = density.bubble_padding();
         let widest = (max_width(shape.width) - 24.0).max(90.0);
         let missing = Self::missing(cx);
+        let asked = msg.clone();
+        let who = Self::on_click(cx, move |view, _, cx| view.ask_reactors(&asked, cx));
 
         let mut content = Content::of(msg);
         let mut sticker = None;
@@ -348,7 +360,7 @@ impl Workspace {
         let (time_beside, time_foot) = if time_place == TimePlace::Foot { (None, time) } else { (time, None) };
         let translated = translation(msg, &pal, words);
         let (marks, edge_marks) = if on_edge { (None, reactions) } else { (reactions, None) };
-        let marks = marks.map(|marks| marks.draw(&pal, missing.clone(), window, cx).pt(pt(GAP + 3.0)));
+        let marks = marks.map(|marks| marks.draw(&pal, who.clone(), window, cx).pt(pt(GAP + 3.0)));
         let unsent = (out && can_retry(msg)).then(|| {
             let (first, second) = (msg.id.clone(), msg.id.clone());
             let again = Self::on_click(cx, move |view, _, cx| view.send_again(&first, cx));
@@ -398,7 +410,7 @@ impl Workspace {
             .children(unsent)
             .children(left);
         let edge_marks = edge_marks.map(|marks| {
-            let marks = marks.draw(&palette(cx), missing, window, cx);
+            let marks = marks.draw(&palette(cx), who, window, cx);
             marks.absolute().right(pt(10.0)).bottom(pt(-Reactions::OVERHANG))
         });
         let bubble = div()

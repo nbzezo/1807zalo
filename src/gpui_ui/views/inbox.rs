@@ -10,6 +10,7 @@ use gpui::{
 };
 use gpui_component::{v_virtual_list, Selectable};
 
+use super::label_filter::{label_filter, LabelPick};
 use super::thread_row::{RowShape, HIT_HEIGHT};
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::model::inbox::{
@@ -22,11 +23,10 @@ use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::popup::popover;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::search_box::SearchBox;
-use crate::gpui_ui::components::select::{drop_down, option_row};
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, sign, text_width, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, soft_stroke, soft_tint, solid, white};
+use crate::gpui_ui::theme::{palette, pt, pt_px, soft_stroke, soft_tint, white};
 use crate::message_search::SearchState;
 use crate::store::{parse_search_query, SearchHas};
 use crate::ui_core::count_pill::{badge_count_label, badge_pill_width};
@@ -475,71 +475,19 @@ impl Workspace {
 
     /// Narrows the list to some labels.
     fn label_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let text = match self.picked_labels.len() {
-            0 => "Phân loại".to_owned(),
-            picked => format!("Phân loại ({picked})"),
+        let (view, picks) = (cx.entity(), cx.entity());
+        let shown = move |cx: &App| {
+            let view = view.read(cx);
+            (view.labels.as_ref().map_or(Vec::new(), |labels| labels.catalog.clone()), view.picked_labels.clone())
         };
-        let view = cx.entity();
-        drop_down("label-filter", "Phân loại", text, 100.0, move |close, window, cx| {
-            let pal = palette(cx);
-            let (catalog, picked) = {
-                let view = view.read(cx);
-                let labels = view.labels.as_ref().map_or(&[][..], |labels| labels.catalog.as_slice());
-                (labels.iter().map(|l| (l.id, l.name.clone(), l.color)).collect::<Vec<_>>(), view.picked_labels.clone())
-            };
-            let all = view.clone();
-            let clear = move |_: &mut Window, cx: &mut App| {
-                all.update(cx, |view, cx| {
-                    view.picked_labels.clear();
+        label_filter("label-filter", self.picked_labels.len(), shown, move |pick, _, cx| {
+            picks.update(cx, |view, cx| match pick {
+                LabelPick::Manage => cx.emit(WorkspaceEvent::Missing),
+                LabelPick::Clear | LabelPick::Flip(_) => {
+                    pick.apply(&mut view.picked_labels);
                     view.refresh(cx);
-                });
-            };
-            let mut rows =
-                vec![option_row("label-all", "Tất cả", picked.is_empty(), clear, window, cx).into_any_element()];
-            for (id, name, color) in catalog {
-                let (on, view) = (picked.contains(&id), view.clone());
-                let flip: ClickHandler = Rc::new(move |_, _, cx| {
-                    view.update(cx, |view, cx| {
-                        if on {
-                            view.picked_labels.retain(|picked| *picked != id);
-                        } else {
-                            view.picked_labels.push(id);
-                        }
-                        view.refresh(cx);
-                    });
-                });
-                let check = div().flex().flex_none().items_center().justify_center().size(pt(14.0)).rounded(pt(4.0));
-                let check = check.border(pt(1.0)).map(|el| {
-                    if on {
-                        el.bg(pal.primary)
-                            .border_color(pal.primary)
-                            .text_color(pal.primary_fg)
-                            .child(icon(lucide::CHECK, 11.0))
-                    } else {
-                        el.border_color(pal.text_secondary)
-                    }
-                });
-                let row = Press::new(("label", id as u64), name.clone())
-                    .toggle(Role::CheckBox, on)
-                    .on_click(Some(flip))
-                    .render(window, cx)
-                    .w_full()
-                    .h(pt(20.0))
-                    .mt(pt(6.0))
-                    .gap(pt(4.0))
-                    .whitespace_nowrap()
-                    .child(div().w(pt(16.0)).pl(pt(2.0)).child(div().size(pt(8.0)).rounded(pt(4.0)).bg(solid(color))))
-                    .child(check)
-                    .child(name);
-                rows.push(row.into_any_element());
-            }
-            let (view, close) = (view.clone(), close.clone());
-            let manage = FormButton::plain("labels-manage", "Quản lý phân loại").on_click(move |_, window, cx| {
-                view.update(cx, |_, cx| cx.emit(WorkspaceEvent::Missing));
-                close(window, cx);
+                }
             });
-            rows.push(div().flex().mt(pt(6.0)).child(manage).into_any_element());
-            rows
         })
     }
 

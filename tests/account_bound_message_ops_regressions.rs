@@ -79,7 +79,7 @@ fn every_message_op_result_is_stamped_and_filtered() {
 #[test]
 fn gui_stamps_every_message_op() {
     let mut sites = 0;
-    for p in ["src/gui.rs", "src/gui/workspace.rs", "src/app_core/model/cards.rs", "src/gui/reactions_dialog.rs", "src/gui/modals.rs", "src/gui/messages.rs"] {
+    for p in ["src/gui.rs", "src/gui/workspace.rs", "src/app_core/model/cards.rs", "src/app_core/model/message_actions.rs", "src/gui/reactions_dialog.rs", "src/gui/modals.rs", "src/gui/messages.rs"] {
         let s = src(p);
         for (v, _) in OPS {
             let pat = format!("WorkerCmd::{v} {{");
@@ -135,7 +135,7 @@ fn stopped_text_never_overwrites_a_draft() {
 #[test]
 fn round_two_fixes() {
     let gui = src("src/gui.rs");
-    let pin = between(&gui, "GuiEvent::MessagePinResult {\n                origin: _,", "let msg = format!(\"⚠️ Không ghim được");
+    let pin = between(&gui, "GuiEvent::MessagePinResult {\n                origin: _,", "let msg = message_actions::pin_failed(");
     assert!(pin.contains("self.pin_tracker.settle("), "a refused call settles to the confirmed state, topic kept (tests/pin_pending_regressions.rs)");
     let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("WorkerCmd::FetchPoll { origin, poll_id } => {"));

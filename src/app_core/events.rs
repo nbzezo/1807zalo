@@ -585,6 +585,12 @@ pub enum GuiEvent {
         reason: String,
     },
     StatusUpdate(String),
+    /// How an action on messages (react, recall, delete) ended when no other event tells it.
+    MessageActionTold {
+        origin: crate::account_manager::AccountStamp,
+        text: String,
+        failed: bool,
+    },
     /// Progress of a send, shown only to the activation that started it.
     SendProgress {
         origin: crate::account_manager::AccountStamp,

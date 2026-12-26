@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, AnyElement, App, AppContext, Context, DispatchPhase, Empty, Entity, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseDownEvent, MouseEvent, MouseMoveEvent, ParentElement, Render, ScrollEvent, Styled,
-    Subscription, Task, Window, WindowAppearance,
+    canvas, div, AnyElement, AnyView, App, AppContext, Context, DispatchPhase, Empty, Entity, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseEvent, MouseMoveEvent, ParentElement, Render,
+    ScrollEvent, Styled, Subscription, Task, Window, WindowAppearance,
 };
 
 use super::bridge::{self, EventSource};
@@ -29,10 +29,13 @@ use super::views::incoming::Seat;
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
 use super::views::logout;
+use super::views::message_ops::MessageAsk;
+use super::views::message_windows::{HistoryWindow, ReactorWindow, WindowClosed};
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::settings::{SettingsEvent, SettingsWindow};
+use super::views::share_dialog::{ShareClosed, ShareDialog};
 use super::views::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
 use super::{fonts, main_window, pictures, shortcut_sheet};
 use crate::account_bind;
@@ -114,6 +117,8 @@ pub struct Shell {
     /// Finds accounts by phone number. Keeps its last answer while closed.
     phone: Option<Entity<PhoneDialog>>,
     folder: Option<Entity<FolderDialog>>,
+    /// Shares a message, or shows who reacted to one or what it said before.
+    about_message: Option<(Overlay, AnyView)>,
     /// A dialog for a file or folder is open.
     picking: bool,
     events: Rc<EventSource>,
@@ -188,6 +193,7 @@ impl Shell {
             account_menu: None,
             phone: None,
             folder: None,
+            about_message: None,
             picking: false,
             events: events.clone(),
             importing: false,
@@ -271,6 +277,7 @@ impl Shell {
             WorkspaceEvent::Warned(text) => shell.toast(text.clone(), ToastKind::Warning, cx),
             WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
             WorkspaceEvent::AskFolder => shell.ask_folder(window, cx),
+            WorkspaceEvent::AskMessage(ask) => shell.ask_message(ask.clone(), window, cx),
             WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), PinFor::Opening, window, cx),
             WorkspaceEvent::AskPinToShow(id) => shell.ask_pin(id.clone(), PinFor::Showing, window, cx),
         })
@@ -289,6 +296,7 @@ impl Shell {
         self.workspace = Some(workspace);
         self.phone = None;
         self.folder = None;
+        self.about_message = None;
         if let Some(list) = early {
             self.stored_list(list, window, cx);
         }
@@ -435,6 +443,7 @@ impl Shell {
             self.workspace = None;
             self.phone = None;
             self.folder = None;
+            self.about_message = None;
             set_backup_media_scope("");
             window.set_window_title(&window_title(0));
         }
@@ -507,6 +516,7 @@ impl Shell {
             self.workspace = None;
             self.phone = None;
             self.folder = None;
+            self.about_message = None;
             window.set_window_title(&window_title(0));
             self.show_login(window, cx);
         } else if self.login.as_ref().is_some_and(|login| login.read(cx).model().qr.has_code) {
@@ -799,6 +809,7 @@ impl Shell {
         self.hidden_pin.is_some()
             || self.lock_setup.is_some()
             || self.folder.is_some()
+            || self.overlays.contains(Overlay::Forward)
             || questions.into_iter().any(|question| self.overlays.contains(question))
     }
 
@@ -931,6 +942,60 @@ impl Shell {
         self.folder = Some(dialog);
         self.overlays.open(Overlay::CloudFolder);
         cx.notify();
+    }
+
+    /// Open what the user wants to know about a message, or do with it.
+    fn ask_message(&mut self, ask: MessageAsk, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        if let Some((open, _)) = &self.about_message {
+            self.close_overlay(*open, window, cx);
+        }
+        let (overlay, view) = match ask {
+            MessageAsk::Share(message) => {
+                let dialog = cx.new(|cx| ShareDialog::new(*message, workspace, window, cx));
+                let close = |shell: &mut Self,
+                             _: &Entity<ShareDialog>,
+                             _: &ShareClosed,
+                             window: &mut Window,
+                             cx: &mut Context<Self>| {
+                    shell.close_overlay(Overlay::Forward, window, cx);
+                };
+                cx.subscribe_in(&dialog, window, close).detach();
+                (Overlay::Forward, AnyView::from(dialog))
+            }
+            MessageAsk::Reactors { thread_id, msg_id } => {
+                let list = cx.new(|cx| ReactorWindow::new((thread_id, msg_id), workspace, window, cx));
+                let close = |shell: &mut Self,
+                             _: &Entity<ReactorWindow>,
+                             _: &WindowClosed,
+                             window: &mut Window,
+                             cx: &mut Context<Self>| {
+                    shell.close_overlay(Overlay::Reactions, window, cx);
+                };
+                cx.subscribe_in(&list, window, close).detach();
+                (Overlay::Reactions, AnyView::from(list))
+            }
+            MessageAsk::History { msg_id, text } => {
+                let list = cx.new(|cx| HistoryWindow::new(msg_id, text, &workspace, window, cx));
+                let close = |shell: &mut Self,
+                             _: &Entity<HistoryWindow>,
+                             _: &WindowClosed,
+                             window: &mut Window,
+                             cx: &mut Context<Self>| {
+                    shell.close_overlay(Overlay::EditHistory, window, cx);
+                };
+                cx.subscribe_in(&list, window, close).detach();
+                (Overlay::EditHistory, AnyView::from(list))
+            }
+        };
+        self.about_message = Some((overlay, view));
+        self.overlays.open(overlay);
+        cx.notify();
+    }
+
+    /// The window about a message that is open.
+    pub fn about_message<T: 'static>(&self) -> Option<Entity<T>> {
+        self.about_message.as_ref()?.1.clone().downcast().ok()
     }
 
     pub fn folder_dialog(&self) -> Option<&Entity<FolderDialog>> {
@@ -1110,6 +1175,9 @@ impl Shell {
             }
             SettingsEvent::LockHiddenChats => {
                 self.on_workspace(cx, |view, cx| view.lock_hidden(cx));
+                if let Some((open, _)) = &self.about_message {
+                    self.close_overlay(*open, window, cx);
+                }
                 self.toast("Đã khoá lại các cuộc trò chuyện ẩn", ToastKind::Info, cx);
             }
             SettingsEvent::ManagePin(task) => self.ask_pin(String::new(), PinFor::Managing(*task), window, cx),
@@ -1258,6 +1326,7 @@ impl Shell {
                 }
                 self.folder.take().is_some()
             }
+            Overlay::Forward | Overlay::Reactions | Overlay::EditHistory => self.about_message.take().is_some(),
             Overlay::Settings => {
                 let view = self.settings_window.take();
                 if let Some(workspace) = &self.workspace {
@@ -1309,7 +1378,7 @@ impl Shell {
 
     /// Change the main screen when no dialog is open above it.
     fn on_page(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Workspace, &mut Context<Workspace>)) {
-        if self.overlays.is_empty() {
+        if self.overlays.allow_pages() {
             self.on_workspace(cx, change);
         }
     }
@@ -1329,7 +1398,9 @@ impl Shell {
             self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
-                if workspace.escape_composer(cx)
+                if workspace.escape_floats(cx)
+                    || workspace.escape_picking(cx)
+                    || workspace.escape_composer(cx)
                     || workspace.clear_search(window, cx)
                     || workspace.close_chat_search(cx)
                 {
@@ -1363,6 +1434,9 @@ impl Shell {
             Overlay::ProfileMenu => self.account_menu.clone().map(IntoElement::into_any_element),
             Overlay::PhoneLookup => self.phone.clone().map(IntoElement::into_any_element),
             Overlay::CloudFolder => self.folder.clone().map(IntoElement::into_any_element),
+            Overlay::Forward | Overlay::Reactions | Overlay::EditHistory => {
+                self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element())
+            }
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
             Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),
@@ -1410,7 +1484,7 @@ impl Shell {
     }
 
     fn open_page(&mut self, OpenPage(page): &OpenPage, _: &mut Window, cx: &mut Context<Self>) {
-        if self.overlays.is_empty() {
+        if self.overlays.allow_pages() {
             self.on_workspace(cx, |workspace, cx| {
                 if workspace.page() != *page {
                     workspace.open_page(*page, cx);

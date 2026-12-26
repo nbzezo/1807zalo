@@ -12,6 +12,7 @@ pub mod imports;
 pub mod inbox;
 pub mod lock;
 pub mod login;
+pub mod message_actions;
 pub mod messages;
 pub mod phone_lookup;
 pub mod phone_sync;

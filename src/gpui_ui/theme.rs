@@ -199,6 +199,18 @@ pub(super) fn settings_shadow(window: &Window) -> Vec<BoxShadow> {
     vec![shadow]
 }
 
+/// Elevation of the dialog that shares a message.
+pub(super) fn share_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    let mut shadow = shadow(if pal.is_dark { 160 } else { 45 }, 14.0, 36.0, window);
+    shadow.spread_radius = pt_px(4.0, window);
+    vec![shadow]
+}
+
+/// Veil behind that dialog.
+pub(super) fn share_scrim(pal: &Palette) -> Hsla {
+    Hsla::from_rgba([0, 0, 0, if pal.is_dark { 170 } else { 115 }])
+}
+
 /// Elevation of a round button over the messages.
 pub(super) fn raised_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow(if pal.is_dark { 80 } else { 35 }, 2.0, 8.0, window)]

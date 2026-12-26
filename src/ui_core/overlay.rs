@@ -22,6 +22,8 @@ pub enum Overlay {
     WipeConfirm,
     CloudFolder,
     Forward,
+    Reactions,
+    EditHistory,
     MentionProfile,
     ImageViewer,
     MapViewer,
@@ -64,6 +66,11 @@ impl OverlayStack {
 
     pub fn contains(&self, overlay: Overlay) -> bool {
         self.order.contains(&overlay)
+    }
+
+    /// Whether the keys that change the page work: only small windows beside the page are open.
+    pub fn allow_pages(&self) -> bool {
+        self.order.iter().all(|open| matches!(open, Overlay::Reactions | Overlay::EditHistory))
     }
 
     /// Overlay that Esc closes now.

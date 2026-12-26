@@ -127,8 +127,8 @@ fn the_gui_routes_pin_answers_through_the_tracker() {
     assert!(reset.contains("self.pin_tracker.clear();"));
     let ws = src("src/gui/workspace.rs");
     let toggle = after(&ws, "BubbleAction::TogglePin | BubbleAction::ToggleStar => {", 4000);
-    assert!(toggle.contains("self.pin_tracker.toggle("), "a toggle asks the tracker before sending");
-    assert!(toggle.contains(".desired(&thread_id, &real.id)"), "the bubble shows the wanted state");
+    // `ThreadDataState::toggle_pin` asks the tracker (tests/message_actions_model.rs).
+    assert!(toggle.contains("toggle_pin(&mut self.pin_tracker"), "a toggle asks the tracker before sending");
     assert!(toggle.contains("self.send_pin_call("), "sending goes through the helper that settles a failed send");
     let bar = after(&ws, "if let Some(uidx) = unpin_idx {", 800);
     assert!(bar.contains("self.pin_tracker.want_unpinned("), "the pin bar unpin joins a running call");

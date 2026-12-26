@@ -164,8 +164,9 @@ impl Workspace {
     /// The box with its banners, in a column of the chat `width` wide.
     pub(super) fn composer(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
+        let picking = self.picking_bar(cx);
         if self.is_restricted() {
-            return div()
+            let notice = div()
                 .flex()
                 .flex_none()
                 .justify_center()
@@ -177,6 +178,7 @@ impl Workspace {
                 .role_text(TextRole::Body)
                 .text_color(pal.text_secondary)
                 .child(restricted_notice(&self.settings.read(cx).language));
+            return div().flex().flex_col().flex_none().gap(pt(6.0)).children(picking).child(notice);
         }
         let hint = self.data.selected().map_or(String::new(), |open| {
             input_hint(&open.name, open.is_group, !self.compose.model.pending_attachments.is_empty())
@@ -195,6 +197,7 @@ impl Workspace {
             .flex_col()
             .flex_none()
             .gap(pt(6.0))
+            .children(picking)
             .children(self.reply_banner(window, cx))
             .children(self.edit_banner(window, cx))
             .children(self.voice_banner(window, cx))

@@ -75,7 +75,6 @@ impl ZaloGuiApp {
             color: crate::labels::DEFAULT_LABELS[0].1,
             ..Default::default()
         };
-        self.acct.profile.forward_category.clear();
         if !crate::account_manager::is_safe_uin(&self.user_uin) {
             return;
         }
@@ -127,8 +126,9 @@ impl ZaloGuiApp {
                 self.acct.profile.shared_labels
                     .selected
                     .retain(|id| catalog.iter().any(|l| l.id == *id));
-                self.acct.profile.forward_category
-                    .retain(|id| catalog.iter().any(|l| l.id == *id));
+                if let Some(share) = &mut self.acct.dialogs.share {
+                    share.labels.retain(|id| catalog.iter().any(|l| l.id == *id));
+                }
                 self.acct.profile.shared_labels.catalog = catalog;
                 self.acct.profile.shared_labels.threads = threads;
                 self.acct.profile.shared_labels.folders = folders;
@@ -152,12 +152,9 @@ impl ZaloGuiApp {
             .unwrap_or(&[])
     }
 
-    pub(super) fn render_label_filter(&mut self, ui: &mut egui::Ui, forward: bool) {
-        let selected = if forward {
-            &mut self.acct.profile.forward_category
-        } else {
-            &mut self.acct.profile.shared_labels.selected
-        };
+    pub(super) fn render_label_filter(&mut self, ui: &mut egui::Ui, share: Option<&mut Vec<i64>>) {
+        let forward = share.is_some();
+        let selected = share.unwrap_or(&mut self.acct.profile.shared_labels.selected);
         let before = selected.clone();
         egui::ComboBox::from_id_salt(("shared_label_filter", forward))
             .selected_text(if selected.is_empty() {

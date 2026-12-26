@@ -32,6 +32,7 @@ use crate::app_core::model::inbox::{self, startup_selected_thread_index, Inbox, 
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
 use crate::app_core::model::delivery::{mask_notification, Delivery, Reader};
+use crate::app_core::model::message_actions;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, Reacted};
 use crate::app_core::model::sending::{self, Outgoing};
 use crate::app_core::model::stickers::Stickers;
@@ -1257,7 +1258,6 @@ pub struct ZaloGuiApp {
     thread_filter: ThreadFilter,
     status_msg: String,
 
-    forward_tab: u8,
     filter_starred_only: bool,
     pub(crate) send_hd_original: bool,
     active_call: Option<ActiveCallOverlay>,
@@ -1631,7 +1631,6 @@ impl ZaloGuiApp {
             notes_ui: personal_notes::NotesUi::default(),
             tasks_ui: personal_tasks::TasksUi::default(),
             thread_filter: ThreadFilter::All,
-            forward_tab: 0,
             filter_starred_only: false,
             send_hd_original: true,
             active_call: None,
@@ -3470,9 +3469,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.video_player = None;
         self.acct.dialogs.doc_viewer = None;
         self.acct.workspace.doc_viewer_textures = None;
-        self.acct.dialogs.forward_msg = None;
-        self.acct.dialogs.forward_selected_ids.clear();
-        self.acct.dialogs.forward_note.clear();
+        self.acct.dialogs.share = None;
         self.acct.dialogs.reactions_dialog = None;
         self.acct.dialogs.pending_delete_thread = None;
         self.acct.dialogs.pending_leave_group = None;
@@ -4050,56 +4047,26 @@ impl ZaloGuiApp {
     /// Open dialogs include the search box, which may hold a hidden-chat PIN of the old account.
     /// A same-account refresh is never passed here by `LoginSuccess`: it keeps drafts and composer.
     /// Send one board pin call; a call that cannot reach the worker settles as refused.
-    pub(super) fn send_pin_call(
-        &mut self,
-        thread_id: &str,
-        is_group: bool,
-        msg: ChatMessage,
-        send: crate::pin_pending::PinSend,
-    ) {
-        let msg_id = msg.id.clone();
-        let cmd = WorkerCmd::PinMessage {
-            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-            thread_id: thread_id.to_string(),
-            is_group,
-            msg,
-            pin: send.pin,
-            topic_id: send.topic_id,
-            seq: send.seq,
-        };
-        if !WORKER_TX.get().is_some_and(|tx| tx.send(cmd).is_ok()) {
-            let settle = self.pin_tracker.settle(thread_id, &msg_id, send.seq, Err(()));
-            self.apply_pin_settle(thread_id, &msg_id, settle);
+    pub(super) fn send_pin_call(&mut self, command: WorkerCmd) {
+        let WorkerCmd::PinMessage { origin: _, thread_id, msg, seq, .. } = &command else { return };
+        let (thread_id, msg_id, seq) = (thread_id.clone(), msg.id.clone(), *seq);
+        if !WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+            let settle = self.pin_tracker.settle(&thread_id, &msg_id, seq, Err(()));
+            self.apply_pin_settle(&thread_id, &msg_id, settle);
         }
     }
 
     /// Apply the tracker's decision for a board pin answer.
     fn apply_pin_settle(&mut self, thread_id: &str, msg_id: &str, settle: crate::pin_pending::Settle) {
-        use crate::pin_pending::Settle;
-        match settle {
-            Settle::Ignore => {}
-            Settle::Apply(state) => {
-                if let Some(m) = self
-                    .acct.thread_data.threads
-                    .iter_mut()
-                    .find(|t| t.id == thread_id)
-                    .and_then(|t| t.messages.iter_mut().find(|m| m.id == msg_id))
-                {
-                    m.is_pinned = state.pinned;
-                    m.board_topic_id = state.topic_id;
-                }
-                self.chat_data_version.bump();
-                self.persist_threads_async();
-            }
-            Settle::Next(send) => {
-                let target = self.acct.thread_data.threads.iter().find(|t| t.id == thread_id).and_then(|t| {
-                    t.messages.iter().find(|m| m.id == msg_id).map(|m| (t.is_group, m.clone()))
-                });
-                match target {
-                    Some((is_group, msg)) => self.send_pin_call(thread_id, is_group, msg, send),
-                    None => self.pin_tracker.forget(thread_id, msg_id),
-                }
-            }
+        let origin = self.stamp();
+        let settled =
+            self.acct.thread_data.settle_pin(&mut self.pin_tracker, (thread_id, msg_id), settle, &origin);
+        if settled.changed {
+            self.chat_data_version.bump();
+            self.persist_threads_async();
+        }
+        if let Some(command) = settled.command {
+            self.send_pin_call(command);
         }
     }
 
@@ -4654,7 +4621,6 @@ impl ZaloGuiApp {
                 self.clear_feed_state();
                 self.is_logged_in = false;
                 self.acct.profile.shared_labels = shared_labels::SharedLabelsUi::default();
-                self.acct.profile.forward_category.clear();
                 self.map_viewer = None;
                 if was_logged_in || !self.login.qr.has_code {
                     self.reset_qr_loading(format!(
@@ -5020,16 +4986,15 @@ impl ZaloGuiApp {
                 }
             }
             GuiEvent::ForwardFinished { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
-            GuiEvent::ForwardFinished { origin: _, target_name, error } => match error {
-                None => {
-                    self.show_toast(format!("Đã chuyển tiếp tới {target_name}"));
-                    self.status_msg = format!("Đã chuyển tiếp tới {target_name}");
+            GuiEvent::ForwardFinished { origin: _, target_name, error } => {
+                let (told, shared) = message_actions::shared_with(&target_name, error.as_deref());
+                self.status_msg = told.clone();
+                if shared {
+                    self.show_toast(told);
+                } else {
+                    self.show_error_toast(told, None);
                 }
-                Some(err) => {
-                    self.show_error_toast(format!("Chuyển tiếp tới {target_name} thất bại: {err}"), None);
-                    self.status_msg = format!("Chuyển tiếp thất bại: {err}");
-                }
-            },
+            }
             GuiEvent::ScreenshotCaptured { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::ScreenshotCaptured {
                 origin: _,
@@ -5443,6 +5408,11 @@ impl ZaloGuiApp {
             GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::SendProgress { origin: _, text } => {
                 self.status_msg = text;
+            }
+            GuiEvent::MessageActionTold { origin, text, .. } => {
+                if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
+                    self.show_toast(text);
+                }
             }
             GuiEvent::StatusUpdate(msg) => {
                 self.status_msg = msg;
@@ -6002,7 +5972,7 @@ impl ZaloGuiApp {
                 let stale = settle == crate::pin_pending::Settle::Ignore;
                 self.apply_pin_settle(&thread_id, &msg_id, settle);
                 if let Some(err) = error.filter(|_| !stale) {
-                    let msg = format!("⚠️ Không ghim được tin nhắn: {err}");
+                    let msg = message_actions::pin_failed(&err);
                     self.status_msg = msg.clone();
                     self.show_toast(msg);
                 }
@@ -8973,7 +8943,6 @@ impl ZaloGuiApp {
         self.clear_chat_view_caches();
         self.clear_feed_state();
         self.acct.profile.shared_labels = shared_labels::SharedLabelsUi::default();
-        self.acct.profile.forward_category.clear();
         self.flush_group_note_pending();
         self.status_msg = "Đang chuyển tài khoản…".into();
         self.queue_switch(target_uin);

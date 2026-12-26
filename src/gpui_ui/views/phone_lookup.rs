@@ -1,8 +1,8 @@
 //! Finds a Zalo account by its phone number, to write to it or to make friends.
 
 use gpui::{
-    div, AnyElement, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, Styled, Subscription, Window,
+    div, AnyElement, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Hsla, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -220,6 +220,6 @@ impl Render for PhoneDialog {
             .children(self.answer(cx));
         let close = cx.listener(|_, _, _, cx| cx.emit(PhoneDialogClosed));
         let card = FloatingWindow::new("phone-window", TITLE, content, close).framed(width);
-        div().absolute().inset_0().track_focus(&self.focus).child(card)
+        card.track_focus(&self.focus)
     }
 }

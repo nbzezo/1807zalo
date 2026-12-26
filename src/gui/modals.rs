@@ -4,6 +4,7 @@ use crate::app_core::model::contacts::{self, Contacts};
 use crate::app_core::model::feed::{self, Feed, FeedTab, Reader};
 use crate::app_core::model::hidden_pin::{self, PinTask};
 use crate::app_core::model::imports;
+use crate::app_core::model::message_actions::{ShareKind, SharePreview, ShareTab};
 use crate::app_core::model::phone_lookup;
 use crate::app_core::model::phone_sync::{self, PhoneSync, SyncTone};
 use crate::ui_core::feed as feed_layout;
@@ -5530,6 +5531,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         && settings_btn_secondary(ui, "Khoá lại ngay", pal).clicked()
                     {
                         self.acct.dialogs.unlocked_hidden_threads.clear();
+                        self.acct.dialogs.share = None;
+                        self.acct.dialogs.reactions_dialog = None;
+                        self.acct.dialogs.edit_history_open = None;
                         let cur_hidden = self
                             .acct.thread_data.threads
                             .get(self.acct.thread_data.selected_thread_index)
@@ -10607,129 +10611,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
     }
 
     pub(super) fn render_forward_dialog(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(ref fwd_msg) = self.acct.dialogs.forward_msg else {
+        let Some(share) = &self.acct.dialogs.share else {
             return;
         };
-
-        let is_photo_msg = fwd_msg.kind == crate::message_model::MessageKind::Photo
-            || fwd_msg.text.trim().starts_with("[Hình ảnh]");
-        let is_file_msg = fwd_msg.kind == crate::message_model::MessageKind::File
-            || fwd_msg.text.trim().starts_with("[Tập tin]");
-        let is_sticker_msg = fwd_msg.sticker_id.is_some()
-            || fwd_msg.kind == crate::message_model::MessageKind::Sticker;
-        let photo_tkey = if is_photo_msg {
-            photo_primary_url(fwd_msg).map(crate::gui::thumb_cache_key)
-        } else {
-            None
-        };
-        let preview_title = if is_photo_msg {
-            "Chia sẻ hình ảnh".to_string()
-        } else if is_sticker_msg {
-            "Chia sẻ nhãn dán".to_string()
-        } else if is_file_msg {
-            "Chia sẻ tập tin".to_string()
-        } else {
-            truncate_chars(fwd_msg.text.trim(), 72).into_owned()
-        };
-        let preview_sub = if is_photo_msg {
-            fwd_msg
-                .text
-                .trim()
-                .strip_prefix("[Hình ảnh]")
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| truncate_chars(s, 64).into_owned())
-        } else if is_file_msg {
-            fwd_msg
-                .text
-                .trim()
-                .strip_prefix("[Tập tin]")
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| truncate_chars(s, 64).into_owned())
-        } else {
-            None
-        };
-
-        let q_trim = self.acct.dialogs.forward_filter.trim();
-        let q_lower = q_trim.to_lowercase();
-        let name_query = crate::vn_search::NameQuery::new(q_trim);
-
-        struct FwdCandidate {
-            id: String,
-            name: String,
-            avatar: Option<String>,
-            is_group: bool,
-            is_cloud: bool,
-            has_activity: bool,
-            is_placeholder: bool,
-            last_ts_ms: i64,
-            cat_dots: Vec<Color32>,
-        }
-
-        let mut candidates: Vec<FwdCandidate> = self
-            .acct.thread_data.threads
-            .iter()
-            .filter_map(|t| {
-                let hidden_locked = self.is_thread_hidden(&t.id, t.presentation.hidden)
-                    && !self.acct.dialogs.unlocked_hidden_threads.contains(&t.id);
-                if hidden_locked {
-                    return None;
-                }
-                let is_cloud = t.name.contains("Cloud của tôi");
-                let has_activity = !t.messages.is_empty()
-                    || !t.preview.trim().is_empty()
-                    || is_cloud;
-                let is_placeholder = crate::chat::is_placeholder_thread_name(&t.name, &t.id);
-                if is_placeholder && !has_activity {
-                    return None;
-                }
-                match self.forward_tab {
-                    1 if !t.is_group => return None,
-                    2 if t.is_group || is_cloud || t.presentation.is_oa == Some(true) => {
-                        return None;
-                    }
-                    _ => {}
-                }
-                let label_ids = self.thread_label_ids(&t.id);
-                if !crate::labels::matches_any(label_ids, &self.acct.profile.forward_category) {
-                    return None;
-                }
-                if !q_lower.is_empty()
-                    && !name_query.matches(&t.name)
-                    && !t.id.to_lowercase().contains(&q_lower)
-                {
-                    return None;
-                }
-                let cat_dots = self.acct.profile.shared_labels.catalog.iter()
-                    .filter(|label| label_ids.contains(&label.id)).map(|label| rgb(label.color)).collect();
-                let last_ts_ms = t
-                    .messages
-                    .last()
-                    .map(|m| crate::clock::normalize_ts_ms(m.ts))
-                    .unwrap_or(0);
-                Some(FwdCandidate {
-                    id: t.id.clone(),
-                    name: t.name.clone(),
-                    avatar: t.avatar.clone(),
-                    is_group: t.is_group,
-                    is_cloud,
-                    has_activity,
-                    is_placeholder,
-                    last_ts_ms,
-                    cat_dots,
-                })
-            })
-            .collect();
-
-        candidates.sort_by(|a, b| {
-            b.is_cloud
-                .cmp(&a.is_cloud)
-                .then_with(|| b.has_activity.cmp(&a.has_activity))
-                .then_with(|| a.is_placeholder.cmp(&b.is_placeholder))
-                .then_with(|| b.last_ts_ms.cmp(&a.last_ts_ms))
-                .then_with(|| a.name.cmp(&b.name))
+        let SharePreview { kind, title: preview_title, detail: preview_sub } = share.preview();
+        let photo_tkey = (kind == ShareKind::Photo)
+            .then(|| photo_primary_url(&share.message).map(crate::gui::thumb_cache_key))
+            .flatten();
+        let labels = &self.acct.profile.shared_labels;
+        let labels = (labels.catalog.as_slice(), &labels.threads);
+        let unlocked = &self.acct.dialogs.unlocked_hidden_threads;
+        let candidates = share.targets(&self.acct.thread_data.threads, labels, |t| {
+            self.is_thread_hidden(&t.id, t.presentation.hidden) && !unlocked.contains(&t.id)
         });
+        let Some(mut share) = self.acct.dialogs.share.take() else { return };
 
         let screen = ctx.content_rect();
         let mut close_modal = false;
@@ -10828,7 +10723,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 pal.text_muted,
                             );
                             ui.add(
-                                egui::TextEdit::singleline(&mut self.acct.dialogs.forward_filter)
+                                egui::TextEdit::singleline(&mut share.filter)
                                     .frame(PLAIN_TEXT_FRAME)
                                     .desired_width((inner_w - 48.0).max(120.0))
                                     .hint_text("Tìm kiếm…"),
@@ -10839,12 +10734,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
 
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
-                    for (tab_idx, tab_lbl) in [
-                        (0_u8, "Gần đây"),
-                        (1_u8, "Nhóm trò chuyện"),
-                        (2_u8, "Bạn bè"),
-                    ] {
-                        let active = self.forward_tab == tab_idx;
+                    for tab in ShareTab::ALL {
+                        let tab_lbl = tab.label();
+                        let active = share.tab == tab;
                         let txt_col = if active {
                             pal.primary
                         } else {
@@ -10880,12 +10772,12 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             ui.painter().rect_filled(bar, CornerRadius::same(2), pal.primary);
                         }
                         if tresp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            self.forward_tab = tab_idx;
+                            share.tab = tab;
                         }
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        self.render_label_filter(ui, true);
+                        self.render_label_filter(ui, Some(&mut share.labels));
                     });
                 });
                 context_menu_divider(ui, pal);
@@ -10910,8 +10802,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         } else {
                             let row_w = (ui.available_width() - 4.0).max(200.0);
                             for c in &candidates {
-                                let selected =
-                                    self.acct.dialogs.forward_selected_ids.iter().any(|s| s == &c.id);
+                                let selected = share.picked.contains(&c.id);
                                 let (row_r, row_resp) =
                                     ui.allocate_exact_size(Vec2::new(row_w, 48.0), Sense::click());
                                 if selected || row_resp.hovered() {
@@ -10975,20 +10866,20 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 }
 
                                 let mut right_reserve = 12.0_f32;
-                                let shown = c.cat_dots.len().min(4);
-                                let extra_width = if c.cat_dots.len() > shown { 28.0 } else { 0.0 };
+                                let shown = c.labels.len().min(4);
+                                let extra_width = if c.labels.len() > shown { 28.0 } else { 0.0 };
                                 right_reserve += shown as f32 * 12.0 + extra_width;
                                 let dots_left = row_r.right() - right_reserve;
-                                for (index, dot_col) in c.cat_dots.iter().take(shown).enumerate() {
+                                for (index, dot_col) in c.labels.iter().take(shown).enumerate() {
                                     ui.painter().circle_filled(
                                         Pos2::new(dots_left + index as f32 * 12.0, row_r.center().y),
                                         4.5,
-                                        *dot_col,
+                                        rgb(*dot_col),
                                     );
                                 }
-                                if c.cat_dots.len() > shown {
+                                if c.labels.len() > shown {
                                     ui.painter().text(Pos2::new(dots_left + shown as f32 * 12.0, row_r.center().y),
-                                        egui::Align2::LEFT_CENTER, format!("+{}", c.cat_dots.len() - shown),
+                                        egui::Align2::LEFT_CENTER, format!("+{}", c.labels.len() - shown),
                                         role_font(TextRole::Caption), pal.text_secondary);
                                 }
                                 if c.is_group {
@@ -11020,13 +10911,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 );
 
                                 if row_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                    if let Some(pos) =
-                                        self.acct.dialogs.forward_selected_ids.iter().position(|s| s == &c.id)
-                                    {
-                                        self.acct.dialogs.forward_selected_ids.remove(pos);
-                                    } else {
-                                        self.acct.dialogs.forward_selected_ids.push(c.id.clone());
-                                    }
+                                    share.toggle(&c.id);
                                 }
                             }
                         }
@@ -11062,15 +10947,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     CornerRadius::same(6),
                                     pal.soft_tint(pal.primary),
                                 );
-                                let ic = if is_photo_msg {
-                                    lucide::IMAGE
-                                } else if is_sticker_msg {
-                                    lucide::SMILE
-                                } else if is_file_msg {
-                                    lucide::FILE_TEXT
-                                } else {
-                                    lucide::FORWARD
-                                };
+                                let ic = kind.glyph();
                                 draw_lucide_icon(
                                     ui.painter(),
                                     thumb_r.center(),
@@ -11102,7 +10979,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 ui.add_space(8.0);
                 ui.add_sized(
                     [inner_w, 34.0],
-                    egui::TextEdit::singleline(&mut self.acct.dialogs.forward_note)
+                    egui::TextEdit::singleline(&mut share.note)
                         .align(egui::Align2::LEFT_CENTER)
                         .hint_text("Nhập tin nhắn…"),
                 );
@@ -11111,16 +10988,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 context_menu_divider(ui, pal);
                 ui.add_space(6.0);
 
-                let sel_cnt = self.acct.dialogs.forward_selected_ids.len();
-                let share_lbl = if sel_cnt > 0 {
-                    format!("Chia sẻ ({sel_cnt})")
-                } else {
-                    "Chia sẻ".to_string()
-                };
+                let sel_cnt = share.picked.len();
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_enabled_ui(sel_cnt > 0, |ui| {
-                            if settings_btn_primary(ui, share_lbl, pal).clicked() {
+                            if settings_btn_primary(ui, share.button(), pal).clicked() {
                                 submit_share = true;
                             }
                         });
@@ -11135,61 +11007,19 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         }
 
         if submit_share && !self.send_gate_closed() {
-            let selected_targets: Vec<(String, bool, String)> = self
-                .acct.dialogs.forward_selected_ids
-                .iter()
-                .filter_map(|sid| {
-                    self.acct.thread_data.threads
-                        .iter()
-                        .find(|t| &t.id == sid)
-                        .map(|t| (t.id.clone(), t.is_group, t.name.clone()))
-                })
-                .collect();
-            let note_text = self.acct.dialogs.forward_note.trim().to_string();
-            if let (Some(msg), Some(tx)) = (self.acct.dialogs.forward_msg.take(), WORKER_TX.get()) {
-                let count = selected_targets.len();
-                let single_name = selected_targets.first().map(|(_, _, n)| n.clone());
-                for (target_id, target_is_group, target_name) in selected_targets {
-                    let _ = tx.send(WorkerCmd::Forward {
-                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                        target_id: target_id.clone(),
-                        target_is_group,
-                        msg: msg.clone(),
-                        target_name,
-                    });
-                    if !note_text.is_empty() {
-                        let _ = tx.send(WorkerCmd::SendMessage {
-                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                            client_id: None,
-                            to_id: target_id,
-                            text: note_text.clone(),
-                            is_group: target_is_group,
-                            mentions: Vec::new(),
-                        });
+            if let Some((commands, told)) = share.send(&self.acct.thread_data.threads, &self.stamp()) {
+                if let Some(tx) = WORKER_TX.get() {
+                    for command in commands {
+                        let _ = tx.send(command);
                     }
                 }
-                let toast_txt = if count == 1 {
-                    format!(
-                        "Đang chuyển tiếp tới {}…",
-                        single_name.unwrap_or_else(|| "hội thoại".to_string())
-                    )
-                } else {
-                    format!("Đang chuyển tiếp tới {count} hội thoại…")
-                };
-                self.show_toast(toast_txt.clone());
-                self.status_msg = toast_txt;
-                self.acct.dialogs.forward_selected_ids.clear();
-                self.acct.dialogs.forward_note.clear();
-                self.acct.dialogs.forward_filter.clear();
-                self.acct.profile.forward_category.clear();
-                ctx.request_repaint();
+                self.show_toast(told.clone());
+                self.status_msg = told;
             }
-        } else if close_modal {
-            self.acct.dialogs.forward_msg = None;
-            self.acct.dialogs.forward_selected_ids.clear();
-            self.acct.dialogs.forward_note.clear();
-            self.acct.dialogs.forward_filter.clear();
-            self.acct.profile.forward_category.clear();
+            close_modal = true;
+        }
+        if !close_modal {
+            self.acct.dialogs.share = Some(share);
         }
     }
 

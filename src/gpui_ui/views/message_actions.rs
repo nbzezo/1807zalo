@@ -10,11 +10,12 @@ use gpui::{
 };
 
 use super::chat::send;
+use super::message_ops::MessageAsk;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::desktop::open_external_url;
 use crate::app_core::textures::backup_media_scope;
 use crate::app_core::worker::WorkerCmd;
-use crate::chat::ChatMessage;
+use crate::chat::{ChatMessage, CLEAR_REACTION_CODE};
 use crate::chat_motion::{menu_moving, menu_slide, reaction_motion};
 use crate::gpui_ui::components::context_menu::{menu_popup, Close, MenuLook, MenuRow, SubMenu};
 use crate::gpui_ui::components::menu::MenuItem;
@@ -141,7 +142,8 @@ impl Workspace {
                     }
                     return;
                 }
-                let answers = event.click_count == 2 && view.settings.read(cx).double_click_to_reply;
+                let answers =
+                    event.click_count == 2 && !view.is_picking() && view.settings.read(cx).double_click_to_reply;
                 let spot = view.chat.actions.at(event.position, |spot| answers && spot.answers);
                 if let Some(message) = spot.and_then(|id| view.message_with(&id).cloned()) {
                     view.reply_to(message, cx);
@@ -159,6 +161,7 @@ impl Workspace {
         let over = |hitbox: &Hitbox| hitbox.is_hovered_at(at, window);
         let reached = window.is_window_hovered()
             && !menu_has_focus(window)
+            && !self.is_picking()
             && !self.message_menu.read(cx).is_open()
             && (over(messages) || self.chat.actions.floats.borrow().iter().any(over));
         let bar = reached.then(|| {
@@ -180,7 +183,7 @@ impl Workspace {
 
     /// Open the menu of the message at `position`.
     fn open_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.chat.actions.at(position, |_| true) {
+        if let Some(id) = self.chat.actions.at(position, |_| true).filter(|_| !self.is_picking()) {
             // The menu keeps the focus it takes.
             window.prevent_default();
             cx.stop_propagation();
@@ -270,6 +273,17 @@ impl Workspace {
             MenuChoice::HideTranslation => self.show_translation(msg, None, cx),
             MenuChoice::Translating => {}
             MenuChoice::Translate => self.translate(msg, AUTO_SOURCE, cx),
+            MenuChoice::ClearReaction => self.react(msg, CLEAR_REACTION_CODE),
+            MenuChoice::Forward => self.share(msg, cx),
+            MenuChoice::TogglePin => self.toggle_message_pin(msg, cx),
+            MenuChoice::ToggleStar => self.toggle_star(msg, cx),
+            MenuChoice::StartMultiSelect => self.start_picking(msg, cx),
+            MenuChoice::ShowEditHistory => {
+                let (msg_id, text) = (msg.id.clone(), msg.text.clone());
+                cx.emit(WorkspaceEvent::AskMessage(MessageAsk::History { msg_id, text }));
+            }
+            MenuChoice::Recall => self.recall(msg, cx),
+            MenuChoice::DeleteForMe => self.delete_for_me(msg),
             _ => cx.emit(WorkspaceEvent::Missing),
         }
     }
@@ -329,7 +343,11 @@ impl Workspace {
             let button = round(button).text_color(pal.text_secondary);
             button.hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary))
         };
-        let heart = Press::new("bar-heart", "Thả tim").on_click(Some(Self::missing(cx))).render(window, cx);
+        let reacted = |reaction: &'static str| {
+            let msg = msg.clone();
+            Self::on_click(cx, move |view, _, _| view.react(&msg, reaction))
+        };
+        let heart = Press::new("bar-heart", "Thả tim").on_click(Some(reacted("❤️"))).render(window, cx);
         let heart = round(heart).group("bar-heart").when(bar.picker.is_some(), |el| el.bg(pal.bg_hover)).children(
             pictures::reaction("❤️", cx)
                 .map(|picture| img(picture).size(pt(14.0)).group_hover("bar-heart", |style| style.size(pt(16.0)))),
@@ -341,7 +359,9 @@ impl Workspace {
         let answered = msg.clone();
         let answer = Self::on_click(cx, move |view, _, cx| view.reply_to(answered.clone(), cx));
         let reply = action("bar-reply", "Trả lời", lucide::QUOTE, answer, window, cx);
-        let forward = action("bar-forward", "Chia sẻ", lucide::FORWARD, Self::missing(cx), window, cx);
+        let shared = msg.clone();
+        let share = Self::on_click(cx, move |view, _, cx| view.share(&shared, cx));
+        let forward = action("bar-forward", "Chia sẻ", lucide::FORWARD, share, window, cx);
         // The menu opens below the button.
         let corner = (place.left + BAR_PAD.0 + 3.0 * (BAR_BUTTON + BAR_GAP), place.top + BAR_PAD.1 + BAR_BUTTON);
         let corner = gpui::point(corner.0 * unit, corner.1 * unit);
@@ -365,7 +385,7 @@ impl Workspace {
             .rounded(pt(8.0))
             .shadow(hover_bar_shadow(&pal, window))
             .children([heart, reply, forward, more]);
-        let picker = self.reaction_picker(bar, view, window, cx);
+        let picker = self.reaction_picker(bar, msg, view, window, cx);
         Some(div().absolute().top_0().left_0().child(deferred(div().child(buttons).children(picker))))
     }
 
@@ -393,12 +413,17 @@ impl Workspace {
     fn reaction_picker(
         &self,
         bar: &HoverBar<MessageId>,
+        msg: &ChatMessage,
         view: Area,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let (place, expanded) = (bar.picker_place(view)?, bar.picker?);
         let pal = palette(cx);
+        let react = |reaction: &'static str, cx: &Context<Self>| {
+            let msg = msg.clone();
+            Self::on_click(cx, move |view, _, _| view.react(&msg, reaction))
+        };
         let cell = |id: usize, name: &'static str, area: Area, click, window: &mut Window, cx: &mut Context<Self>| {
             let button = Press::new(("picker", id), name).tooltip(Some(name.into())).on_click(Some(click));
             let button = button.radius(area.height() * 0.5).render(window, cx).absolute();
@@ -415,7 +440,7 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .map(|(at, (emoji, key, name))| {
-                let cell = cell(at, name, place.quick_cell(at), Self::missing(cx), window, cx).group(key);
+                let cell = cell(at, name, place.quick_cell(at), react(emoji, cx), window, cx).group(key);
                 match pictures::reaction(emoji, cx) {
                     Some(picture) => {
                         cell.child(img(picture).size(pt(26.0)).group_hover(key, |style| style.size(pt(31.0))))
@@ -438,7 +463,7 @@ impl Workspace {
         let more = MORE_REACTIONS.into_iter().enumerate().filter(|_| expanded);
         let more: Vec<_> = more
             .map(|(at, (emoji, name))| {
-                cell(last + 1 + at, name, place.more_cell(at), Self::missing(cx), window, cx).child(emoji)
+                cell(last + 1 + at, name, place.more_cell(at), react(emoji, cx), window, cx).child(emoji)
             })
             .collect();
         let line = expanded.then(|| {
@@ -461,7 +486,7 @@ fn menu_rows(
     cx: &mut App,
 ) -> Vec<MenuRow> {
     let pal = palette(cx);
-    let missing = || pick(Box::new(|_, _, cx| cx.emit(WorkspaceEvent::Missing)));
+    let react = |reaction: &'static str| pick(Box::new(move |view, msg, _| view.react(msg, reaction)));
     let reactions: Vec<_> = REACTION_LIST
         .into_iter()
         .enumerate()
@@ -469,7 +494,7 @@ fn menu_rows(
             let enters = reaction_motion(at, age, scale);
             let button = Press::new(("menu-reaction", at), name).tooltip(Some(name.into())).radius(4.0);
             let button =
-                button.on_click(Some(missing())).render(window, cx).px(pt(10.0)).py(pt(6.0)).opacity(enters.opacity);
+                button.on_click(Some(react(emoji))).render(window, cx).px(pt(10.0)).py(pt(6.0)).opacity(enters.opacity);
             let button = button.top(pt(enters.rise)).hover(|style| style.bg(pal.bg_hover));
             match pictures::reaction(emoji, cx) {
                 Some(picture) => button.child(img(picture).size(pt(18.0))),
@@ -480,7 +505,7 @@ fn menu_rows(
     let clear = clears.then(|| {
         const NAME: &str = "Bỏ thả cảm xúc";
         let button = Press::new("menu-unreact", NAME).tooltip(Some(NAME.into())).radius(4.0);
-        let button = button.on_click(Some(missing())).render(window, cx).px(pt(10.0)).py(pt(6.0));
+        let button = button.on_click(Some(react(CLEAR_REACTION_CODE))).render(window, cx).px(pt(10.0)).py(pt(6.0));
         button.text_color(pal.text_muted).hover(|style| style.bg(pal.bg_hover)).child(icon(lucide::X, 13.0).top_0())
     });
     let top = div().flex().items_center().gap(pt(4.0)).children(reactions).children(clear);

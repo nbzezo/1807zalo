@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    div, AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
@@ -29,8 +29,12 @@ pub struct FloatingWindow {
     content: AnyElement,
     /// Width and height of the card, when they do not follow its content.
     size: Option<(f32, f32)>,
+    /// Width of a card in the upper left corner, as high as its content.
+    corner: Option<f32>,
     /// Width of a card framed in the accent color.
     framed: Option<f32>,
+    /// Focus of the card. Kept off its surroundings, which would take clicks from what is there.
+    focus: Option<FocusHandle>,
     on_close: ClickHandler,
 }
 
@@ -41,12 +45,23 @@ impl FloatingWindow {
         content: impl IntoElement,
         on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), title: title.into(), content: content.into_any_element(), size: None, framed: None, on_close: Rc::new(on_close) }
+        Self { id: id.into(), title: title.into(), content: content.into_any_element(), size: None, corner: None, framed: None, focus: None, on_close: Rc::new(on_close) }
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
     }
 
     /// Card this wide, framed in the accent color.
     pub fn framed(mut self, width: f32) -> Self {
         self.framed = Some(width);
+        self
+    }
+
+    /// Card this wide in the upper left corner, with less room around its content.
+    pub fn in_corner(mut self, width: f32) -> Self {
+        self.corner = Some(width);
         self
     }
 
@@ -60,10 +75,10 @@ impl FloatingWindow {
 impl RenderOnce for FloatingWindow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        let (pad, header) = match (self.size, self.framed) {
-            (Some(_), _) => (5.0, 36.0),
-            (None, Some(_)) => (19.0, 52.0),
-            (None, None) => (PAD, HEADER),
+        let (pad, header) = match self.framed {
+            _ if self.size.is_some() || self.corner.is_some() => (5.0, 36.0),
+            Some(_) => (19.0, 52.0),
+            None => (PAD, HEADER),
         };
         let (line, radius) = if self.framed.is_some() { (pal.primary, 14.0) } else { (pal.border, 12.0) };
         let close = Press::new((self.id.clone(), "close"), CLOSE_HINT)
@@ -102,10 +117,15 @@ impl RenderOnce for FloatingWindow {
             .shadow(window_shadow(&pal, window))
             .text_color(pal.text_primary)
             .occlude()
+            .when_some(self.focus, |el, focus| el.track_focus(&focus))
             .when_some(self.size, |el, (width, height)| el.w(pt(width)).h(pt(height)))
-            .when_some(self.framed, |el, width| el.w(pt(width)))
+            .when_some(self.framed.or(self.corner), |el, width| el.w(pt(width)))
             .child(header)
             .child(content);
-        div().absolute().inset_0().flex().items_center().justify_center().child(card)
+        let place = div().absolute().inset_0().flex();
+        match self.corner {
+            Some(_) => place.items_start().p(pt(16.0)).child(card),
+            None => place.items_center().justify_center().child(card),
+        }
     }
 }

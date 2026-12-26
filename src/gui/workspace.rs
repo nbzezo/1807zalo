@@ -1634,7 +1634,7 @@ impl ZaloGuiApp {
                 if !sidebar_is_rail {
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
-                        self.render_label_filter(ui, false);
+                        self.render_label_filter(ui, None);
                     });
                 }
 
@@ -7676,7 +7676,7 @@ impl ZaloGuiApp {
                                                 || self.saved_modal_open
                                                 || self.reminder_modal_open
                                                 || self.folder_modal_open
-                                                || self.acct.dialogs.forward_msg.is_some()
+                                                || self.acct.dialogs.share.is_some()
                                                 || self.acct.dialogs.group_invite.is_some()
                                                 || self.acct.dialogs.mention_profile_sheet.is_some()
                                                 || self.acct.dialogs.image_viewer.is_some()
@@ -8132,12 +8132,7 @@ impl ZaloGuiApp {
                                     ctx.request_repaint();
                                 }
                                 BubbleAction::Forward => {
-                                    self.acct.dialogs.forward_msg = Some(m);
-                                    self.acct.dialogs.forward_filter.clear();
-                                    self.forward_tab = 0;
-                                    self.acct.profile.forward_category.clear();
-                                    self.acct.dialogs.forward_selected_ids.clear();
-                                    self.acct.dialogs.forward_note.clear();
+                                    self.acct.dialogs.share = Some(message_actions::Share::new(m));
                                 }
                                 BubbleAction::ShowReactions => {
                                     self.acct.dialogs.reactions_dialog = Some((thread_id.clone(), m.id.clone()));
@@ -8147,11 +8142,7 @@ impl ZaloGuiApp {
                                     // The count is never edited locally: the server echoes our own
                                     // reaction back as a `chat.reaction` event, which is the only
                                     // thing that updates the ledger (deduplicated by event id).
-                                    self.status_msg = if crate::chat::is_clear_reaction(r) {
-                                        "Đang bỏ thả cảm xúc…".into()
-                                    } else {
-                                        format!("Đã gửi cảm xúc {r}")
-                                    };
+                                    self.status_msg = message_actions::reaction_told(r);
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::React {
                                             origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
@@ -8163,59 +8154,26 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::TogglePin | BubbleAction::ToggleStar => {
-                                    let mut pin_send = None;
-                                    if let Some(real) = self
-                                        .acct.thread_data.threads
-                                        .get_mut(self.acct.thread_data.selected_thread_index)
-                                        .and_then(|t| t.messages.get_mut(idx))
-                                    {
-                                        if action == BubbleAction::TogglePin {
-                                            pin_send = self.pin_tracker.toggle(
-                                                &thread_id,
-                                                &real.id,
-                                                crate::pin_pending::PinState {
-                                                    pinned: real.is_pinned,
-                                                    topic_id: real.board_topic_id.clone(),
-                                                },
-                                            );
-                                            real.is_pinned = self
-                                                .pin_tracker
-                                                .desired(&thread_id, &real.id)
-                                                .unwrap_or(!real.is_pinned);
-                                            self.status_msg = if real.is_pinned {
-                                                "Đang ghim tin nhắn lên bảng tin nhóm…".into()
-                                            } else {
-                                                "Đang bỏ ghim tin nhắn…".into()
-                                            };
-                                        } else {
-                                            real.is_starred = !real.is_starred;
-                                            let (tid2, mid2) = (thread_id.clone(), real.id.clone());
-                                            let starred2 = real.is_starred;
-                                            self.status_msg = if real.is_starred {
-                                                "Đã lưu tin nhắn".into()
-                                            } else {
-                                                "Đã bỏ lưu tin nhắn".into()
-                                            };
-                                            // Đồng bộ 2 chiều star = saved (WaveA2).
-                                            let db = crate::store::db_path_for_account(&self.user_uin);
-                                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-                                            let (mid2, tid2) = (mid2.clone(), tid2.clone());
-                                            crate::store_jobs::shared().submit(db, "gui::star_saved", move |st| {
-                                                if starred2 {
-                                                    st.save_message_item(&mid2, &tid2, now).map(drop)
-                                                } else {
-                                                    st.unsave_message_item(&mid2).map(drop)
-                                                }
-                                            });
-                                            self.refresh_saved_items();
+                                    let which = (thread_id.as_str(), m.id.as_str(), m.ts);
+                                    if action == BubbleAction::TogglePin {
+                                        // Shown at once; `pin_tracker` runs one board call per message and settles it.
+                                        let origin = self.stamp();
+                                        let asked =
+                                            self.acct.thread_data.toggle_pin(&mut self.pin_tracker, which, &origin);
+                                        if let Some(asked) = asked {
+                                            self.status_msg = asked.told().into();
+                                            if let Some(command) = asked.command {
+                                                self.send_pin_call(command);
+                                            }
                                         }
+                                    } else if let Some(starred) =
+                                        self.acct.thread_data.toggle_star(which.0, which.1, which.2)
+                                    {
+                                        self.status_msg = message_actions::star_told(starred).into();
+                                        message_actions::save_star(&self.user_uin, &thread_id, &m.id, starred);
+                                        self.refresh_saved_items();
                                     }
-                                    // Remote pin goes through the group-board API; the local flag is
-                                    // optimistic; `pin_tracker` runs one call per message and settles it.
                                     self.chat_data_version.bump();
-                                    if let Some(send) = pin_send {
-                                        self.send_pin_call(&thread_id, is_group, m, send);
-                                    }
                                     self.persist_threads_async();
                                 }
                                 BubbleAction::EditMessage => {
@@ -8460,7 +8418,11 @@ impl ZaloGuiApp {
                         }
                     }
 
-                    if let Some(count) = self.acct.workspace.message_selection.as_ref().map(|sel| sel.len()) {
+                    let listed = self.acct.thread_data.threads.iter().find(|t| t.id == thread_id);
+                    let picked = self.acct.workspace.message_selection.as_ref();
+                    if let Some(count) =
+                        picked.map(|sel| listed.map_or(0, |t| sel.picked(&t.messages).len()))
+                    {
                         match render_multi_select_bar(ui, count, pal) {
                             MultiSelectBarAction::None => {}
                             MultiSelectBarAction::Cancel => self.acct.workspace.message_selection = None,
@@ -12681,7 +12643,7 @@ impl ZaloGuiApp {
         let alt_shift = egui::Modifiers { alt: true, shift: true, ..Default::default() };
         let page_keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
         let steps_allowed = super::navigation::thread_steps_allowed(page);
-        let digits_allowed = self.overlays.is_empty() && !egui::Popup::is_any_open(ctx);
+        let digits_allowed = self.overlays.allow_pages() && !egui::Popup::is_any_open(ctx);
         let (quick, sheet, step, digit) = ctx.input_mut(|i| {
             let quick = i.consume_key(egui::Modifiers::COMMAND, Key::K);
             let sheet = i.consume_key(egui::Modifiers::COMMAND, Key::Slash);
@@ -12760,7 +12722,9 @@ impl ZaloGuiApp {
             (self.sync_popover_open, Overlay::SyncPopover),
             (d.phone.open, Overlay::PhoneLookup),
             (d.schedule_modal_open, Overlay::Schedule),
-            (d.forward_msg.is_some(), Overlay::Forward),
+            (d.share.is_some(), Overlay::Forward),
+            (d.reactions_dialog.is_some(), Overlay::Reactions),
+            (d.edit_history_open.is_some(), Overlay::EditHistory),
             (d.mention_profile_sheet.is_some(), Overlay::MentionProfile),
             (d.doc_viewer.is_some(), Overlay::DocViewer),
             (d.image_viewer.is_some(), Overlay::ImageViewer),
@@ -12821,13 +12785,9 @@ impl ZaloGuiApp {
                 self.acct.dialogs.schedule_modal_open = false;
                 self.acct.dialogs.schedule_editing_id = None;
             }
-            Overlay::Forward => {
-                self.acct.dialogs.forward_msg = None;
-                self.acct.dialogs.forward_selected_ids.clear();
-                self.acct.dialogs.forward_note.clear();
-                self.acct.dialogs.forward_filter.clear();
-                self.acct.profile.forward_category.clear();
-            }
+            Overlay::Forward => self.acct.dialogs.share = None,
+            Overlay::Reactions => self.acct.dialogs.reactions_dialog = None,
+            Overlay::EditHistory => self.acct.dialogs.edit_history_open = None,
             Overlay::MentionProfile => self.acct.dialogs.mention_profile_sheet = None,
             Overlay::DocViewer => {
                 self.acct.dialogs.doc_viewer = None;

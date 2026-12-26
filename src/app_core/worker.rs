@@ -7173,13 +7173,13 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             resp_error_code(&resp).unwrap_or(0)
                         );
                         crate::logger::log_error("gui::react", &err_s);
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
+                        let _ = gui_tx_clone.send(GuiEvent::MessageActionTold { origin: origin.clone(), failed: true, text: format!(
                             "Thả cảm xúc thất bại: {err_s}"
                         ) });
                     }
                     Err(e) => {
                         crate::logger::log_error("gui::react", &e.to_string());
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
+                        let _ = gui_tx_clone.send(GuiEvent::MessageActionTold { origin: origin.clone(), failed: true, text: format!(
                             "Thả cảm xúc thất bại: {e}"
                         ) });
                     }
@@ -7228,9 +7228,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     }
                     gui_tx_clone.wake();
                 }
-                let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                let _ = gui_tx_clone.send(GuiEvent::MessageActionTold {
                     origin: origin.clone(),
                     text: crate::message_selection::batch_delete_summary(deleted, total),
+                    failed: deleted < total,
                 });
             });
         }
@@ -7252,7 +7253,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         || msg.id.starts_with("out_")
                         || msg.id.starts_with("local_"));
                 if local_only {
-                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: 
+                    let _ = gui_tx_clone.send(GuiEvent::MessageActionTold { origin: origin.clone(), failed: true, text: 
                         "Không thể thu hồi: tin nhắn chưa có mã máy chủ, vui lòng thử lại sau vài giây"
                             .into(),
                      });
@@ -7271,14 +7272,14 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             resp_error_code(&resp).unwrap_or(-1)
                         );
                         crate::logger::log_error("gui::recall", &err_s);
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
+                        let _ = gui_tx_clone.send(GuiEvent::MessageActionTold { origin: origin.clone(), failed: true, text: format!(
                             "Thu hồi thất bại trên máy chủ: {err_s}"
                         ) });
                     }
                     Err(e) => {
                         let err_s = e.to_string();
                         crate::logger::log_error("gui::recall", &err_s);
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
+                        let _ = gui_tx_clone.send(GuiEvent::MessageActionTold { origin: origin.clone(), failed: true, text: format!(
                             "Thu hồi thất bại trên máy chủ: {err_s}"
                         ) });
                     }
@@ -12546,7 +12547,7 @@ async fn delete_one_for_me(
         }
     };
     if report_failure {
-        let _ = gui_tx.send(GuiEvent::SendProgress { origin: origin.clone(), text: failure });
+        let _ = gui_tx.send(GuiEvent::MessageActionTold { origin: origin.clone(), text: failure, failed: true });
     }
     false
 }

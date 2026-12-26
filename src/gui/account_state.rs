@@ -41,16 +41,13 @@ pub(crate) struct AccountProfileState {
     pub(super) friend_ids: HashSet<String>,
     pub(super) send2me_id: String,
     pub(super) shared_labels: shared_labels::SharedLabelsUi,
-    pub(super) forward_category: Vec<i64>,
 }
 
 /// Dialogs, pickers and pending actions that point at one account's data.
 #[derive(Default)]
 pub(crate) struct OpenDialogsState {
-    pub(super) forward_msg: Option<ChatMessage>,
-    pub(super) forward_filter: String,
-    pub(super) forward_selected_ids: Vec<String>,
-    pub(super) forward_note: String,
+    /// The message being shared.
+    pub(super) share: Option<crate::app_core::model::message_actions::Share>,
     pub(super) mention_profile_sheet: Option<MentionProfileSheet>,
     /// (thread id, message id) whose reaction list is open.
     pub(super) reactions_dialog: Option<(String, String)>,

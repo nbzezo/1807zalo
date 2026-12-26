@@ -28,7 +28,10 @@ use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::account_menu::AccountMenuEvent;
 use zalo_rust::gpui_ui::views::login::LoginEvent;
+use zalo_rust::gpui_ui::views::message_ops::MessageAsk;
+use zalo_rust::gpui_ui::views::message_windows::{HistoryWindow, ReactorWindow};
 use zalo_rust::gpui_ui::views::settings::SettingsEvent;
+use zalo_rust::gpui_ui::views::share_dialog::ShareDialog;
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::login::unix_now;
 use zalo_rust::message_edit::EditFailStage;
@@ -1212,4 +1215,256 @@ fn locking_the_app_closes_the_folder_dialog(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.lock(cx));
     cx.run_until_parked();
     assert!(shell.read_with(cx, |shell, _| shell.folder_dialog().is_none()));
+}
+
+/// Pick from the menu of the only message with the keyboard, the message being at `y`.
+fn choose_for_message(y: f32, keys: &'static str, cx: &mut VisualTestContext) {
+    let at = point(px(690.0), px(y));
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    walk(cx, keys);
+}
+
+/// Where the only message is, found by picking it from its menu.
+fn message_place(view: &Entity<Workspace>, cx: &mut VisualTestContext) -> f32 {
+    let mut y = 100.0;
+    while y < 600.0 {
+        choose_for_message(y, "up up enter", cx);
+        if view.read_with(cx, |view, _| view.picked().is_some()) {
+            press(cx, "escape");
+            return y;
+        }
+        y += 10.0;
+    }
+    panic!("the message is nowhere")
+}
+
+/// What was asked of the server about messages.
+fn message_ops(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<String> {
+    sent(commands, |command| match command {
+        WorkerCmd::React { to_id, msg, reaction, .. } => Some(format!("react {to_id} {} {reaction}", msg.id)),
+        WorkerCmd::PinMessage { thread_id, msg, pin, .. } => Some(format!("pin {thread_id} {} {pin}", msg.id)),
+        WorkerCmd::DeleteForMe { to_id, msg, .. } => Some(format!("delete {to_id} {}", msg.id)),
+        WorkerCmd::DeleteForMeBatch { to_id, msgs, .. } => Some(format!("delete {} of {to_id}", msgs.len())),
+        WorkerCmd::Forward { target_id, msg, .. } => Some(format!("forward {} to {target_id}", msg.id)),
+        _ => None,
+    })
+}
+
+fn shown_message(view: &Entity<Workspace>, cx: &VisualTestContext) -> Option<ChatMessage> {
+    view.read_with(cx, |view, _| view.thread("101")?.messages.first().cloned())
+}
+
+#[gpui::test]
+fn the_menu_of_a_message_reacts_stars_and_deletes(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let y = message_place(&view, cx);
+    choose_for_message(y, "down enter", cx);
+    assert_eq!(message_ops(&mut commands), ["react 101 1001 👍"]);
+    choose_for_message(y, "up up up up up up up up enter", cx);
+    assert!(shown_message(&view, cx).unwrap().is_starred);
+    choose_for_message(y, "up enter", cx);
+    assert_eq!(message_ops(&mut commands), ["delete 101 1001"]);
+    assert!(shown_message(&view, cx).is_some(), "it stays until the server agrees");
+    let deleted = GuiEvent::MessageDeleted { origin: stamp(), thread_id: "101".into(), msg_id: "1001".into(), ts: 0 };
+    assert!(events.send(deleted).is_ok());
+    take_events(cx);
+    assert!(shown_message(&view, cx).is_none());
+}
+
+#[gpui::test]
+fn a_recalled_message_and_a_refused_pin_are_shown(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let y = message_place(&view, cx);
+    choose_for_message(y, "up up up up up up up up up enter", cx);
+    assert_eq!(message_ops(&mut commands), ["pin 101 1001 true"]);
+    assert!(shown_message(&view, cx).unwrap().is_pinned, "shown before the server answers");
+    let refused = |seq| GuiEvent::MessagePinResult {
+        origin: stamp(),
+        thread_id: "101".into(),
+        msg_id: "1001".into(),
+        pin: true,
+        topic_id: String::new(),
+        error: Some("mất mạng".into()),
+        seq,
+    };
+    for seq in 0..3 {
+        assert!(events.send(refused(seq)).is_ok());
+    }
+    take_events(cx);
+    assert!(!shown_message(&view, cx).unwrap().is_pinned, "taken back");
+    let (thread_id, msg_id) = ("101".to_owned(), "1001".to_owned());
+    assert!(events.send(GuiEvent::MessageRecalled { origin: stamp(), thread_id, msg_id, ts: 0 }).is_ok());
+    take_events(cx);
+    assert!(shown_message(&view, cx).unwrap().text.contains("thu hồi"));
+}
+
+#[gpui::test]
+fn picked_messages_are_deleted_after_a_question(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let picked = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.picked().map(|picked| picked.len()));
+    let y = message_place(&view, cx);
+    choose_for_message(y, "up up enter", cx);
+    assert_eq!(picked(cx), Some(1), "the message itself comes first");
+    let row = point(px(900.0), px(y));
+    cx.simulate_click(row, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(picked(cx), Some(0), "a click beside the bubble counts");
+    cx.simulate_click(row, Modifiers::none());
+    press(cx, "escape");
+    assert_eq!(picked(cx), None);
+    choose_for_message(y, "up up enter", cx);
+    let delete = point(px(885.0), px(563.0));
+    cx.simulate_click(delete, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(message_ops(&mut commands), [""; 0], "the first click only asks");
+    press(cx, "escape");
+    assert_eq!(picked(cx), Some(1), "Esc takes the question back first");
+    cx.simulate_click(delete, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_click(point(px(925.0), px(563.0)), Modifiers::none());
+    cx.run_until_parked();
+    let found = message_ops(&mut commands).pop();
+    assert_eq!(found.as_deref(), Some("delete 1 of 101"));
+    assert_eq!(picked(cx), None);
+}
+
+#[gpui::test]
+fn a_message_is_shared_from_the_dialog(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let dialog = |cx: &VisualTestContext| shell.read_with(cx, |shell, _| shell.about_message::<ShareDialog>());
+    let ask = |cx: &mut VisualTestContext| {
+        let message = Box::new(shown_message(&view, cx).unwrap());
+        view.update(cx, |_, cx| cx.emit(WorkspaceEvent::AskMessage(MessageAsk::Share(message))));
+        cx.run_until_parked();
+    };
+    ask(cx);
+    assert!(dialog(cx).is_some());
+    press(cx, "escape");
+    assert!(dialog(cx).is_none());
+    ask(cx);
+    cx.simulate_click(point(px(5.0), px(400.0)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(dialog(cx).is_none(), "a click beside the card closes it");
+    ask(cx);
+    cx.simulate_click(point(px(697.0), px(646.0)), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(message_ops(&mut commands), [""; 0], "nobody was picked");
+    cx.simulate_click(point(px(420.0), px(209.0)), Modifiers::none());
+    cx.run_until_parked();
+    let picked = dialog(cx).unwrap().read_with(cx, |dialog, _| dialog.share().picked.clone());
+    assert_eq!(picked.into_iter().collect::<Vec<_>>(), ["101"]);
+    cx.simulate_click(point(px(690.0), px(646.0)), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(message_ops(&mut commands), ["forward 1001 to 101"]);
+    assert!(dialog(cx).is_none());
+}
+
+#[gpui::test]
+fn who_reacted_is_listed_until_the_message_is_gone(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let (thread_id, msg_id) = ("101".to_owned(), "1001".to_owned());
+    view.update(cx, |_, cx| cx.emit(WorkspaceEvent::AskMessage(MessageAsk::Reactors { thread_id, msg_id })));
+    cx.run_until_parked();
+    let open =
+        |cx: &VisualTestContext| shell.read_with(cx, |shell, _| shell.about_message::<ReactorWindow>().is_some());
+    assert!(open(cx));
+    view.update(cx, |view, _| view.unreact("101", "1001"));
+    assert_eq!(message_ops(&mut commands), [format!("react 101 1001 {}", zalo_rust::chat::CLEAR_REACTION_CODE)]);
+    let deleted = GuiEvent::MessageDeleted { origin: stamp(), thread_id: "101".into(), msg_id: "1001".into(), ts: 0 };
+    assert!(events.send(deleted).is_ok());
+    take_events(cx);
+    assert!(!open(cx), "there is nothing left to show");
+}
+
+#[gpui::test]
+fn earlier_texts_of_a_message_are_read_from_the_store(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let ask = MessageAsk::History { msg_id: "1001".into(), text: "Chào bạn".into() };
+    view.update(cx, |_, cx| cx.emit(WorkspaceEvent::AskMessage(ask)));
+    cx.run_until_parked();
+    let history = shell.read_with(cx, |shell, _| shell.about_message::<HistoryWindow>()).unwrap();
+    assert_eq!(history.read_with(cx, |history, _| history.edits().map(<[_]>::len)), Some(0), "the store answered");
+    press(cx, "escape");
+    assert!(shell.read_with(cx, |shell, _| shell.about_message::<HistoryWindow>().is_none()));
+}
+
+#[gpui::test]
+fn a_failed_action_on_a_message_is_told(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let shown = |cx: &VisualTestContext| {
+        shell.read_with(cx, |shell, cx| shell.toasts().read(cx).texts().map(str::to_owned).collect::<Vec<_>>())
+    };
+    let told = |uin: &str| GuiEvent::MessageActionTold {
+        origin: AccountStamp::new(uin.to_owned(), account_epoch()),
+        text: "Thu hồi thất bại".into(),
+        failed: true,
+    };
+    assert!(events.send(told("2")).is_ok());
+    take_events(cx);
+    assert!(shown(cx).is_empty(), "of another account");
+    assert!(events.send(told(UIN)).is_ok());
+    take_events(cx);
+    assert_eq!(shown(cx), ["Thu hồi thất bại"]);
+}
+
+#[gpui::test]
+fn the_box_takes_text_beside_the_window_about_a_message(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let (thread_id, msg_id) = ("101".to_owned(), "1001".to_owned());
+    view.update(cx, |_, cx| cx.emit(WorkspaceEvent::AskMessage(MessageAsk::Reactors { thread_id, msg_id })));
+    cx.run_until_parked();
+    cx.simulate_click(point(px(700.0), px(626.0)), Modifiers::none());
+    cx.run_until_parked();
+    type_text(cx, "Ừ");
+    press(cx, "enter");
+    assert_eq!(texts(&mut commands).len(), 1);
+    assert!(shell.read_with(cx, |shell, _| shell.about_message::<ReactorWindow>().is_some()));
+}
+
+#[gpui::test]
+fn picking_ends_with_its_conversation_and_after_what_floats_above(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let binh = Thread { id: "102".into(), name: "Bình".into(), messages: vec![incoming("2001")], ..Thread::default() };
+    let threads = vec![binh];
+    let update = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads };
+    assert!(events.send(update).is_ok());
+    take_events(cx);
+    view.update(cx, |view, cx| view.open_by_id("101", cx));
+    cx.run_until_parked();
+    let picking = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.picked().is_some());
+    let y = message_place(&view, cx);
+    choose_for_message(y, "up up enter", cx);
+    assert!(picking(cx));
+    view.update(cx, |view, cx| view.open_by_id("102", cx));
+    view.update(cx, |view, cx| view.open_by_id("101", cx));
+    cx.run_until_parked();
+    assert!(!picking(cx));
+    choose_for_message(y, "up up enter", cx);
+    cx.simulate_click(point(px(724.0), px(666.0)), Modifiers::none());
+    cx.run_until_parked();
+    let panel = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.stickers().open);
+    assert!(panel(cx));
+    press(cx, "escape");
+    assert_eq!((panel(cx), picking(cx)), (false, true));
+    press(cx, "escape");
+    assert!(!picking(cx));
 }

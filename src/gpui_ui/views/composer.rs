@@ -359,6 +359,7 @@ impl Workspace {
             compose.wants_focus = false;
             self.stickers.model.forget_dismissed();
             self.stickers.model.compact();
+            self.ops.stop_picking();
         }
         self.data.selected_thread_index = index;
     }
@@ -516,9 +517,8 @@ impl Workspace {
         }
     }
 
-    /// Esc in the box: close what floats over it, else end an edit and drop the waiting files.
-    /// Returns whether there was any.
-    pub fn escape_composer(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Esc in the box: close what floats over it. Returns whether there was any.
+    pub fn escape_floats(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.can_compose(cx) {
             return false;
         }
@@ -534,6 +534,15 @@ impl Workspace {
         if self.shows_strip() {
             self.hide_strip(cx);
             return true;
+        }
+        false
+    }
+
+    /// Esc in the box with nothing over it: end an edit and drop the waiting files. Returns
+    /// whether there was any.
+    pub fn escape_composer(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.can_compose(cx) {
+            return false;
         }
         let model = &mut self.compose.model;
         let (edited, waited) = (model.editing_message.is_some(), !model.pending_attachments.is_empty());

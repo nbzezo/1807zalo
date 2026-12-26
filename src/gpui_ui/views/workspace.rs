@@ -59,6 +59,7 @@ use super::contacts::ContactsPage;
 use super::feed::FeedPage;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Changed, Seat};
+use super::message_ops::{MessageAsk, MessageOps};
 use super::stickers::StickerBox;
 use super::sync_work::SyncWork;
 
@@ -100,6 +101,8 @@ pub enum WorkspaceEvent {
     AskPinToShow(String),
     /// A folder of "Kho" needs a name, or its deletion a confirmation.
     AskFolder,
+    /// A dialog about a message is wanted.
+    AskMessage(MessageAsk),
 }
 
 /// Something opening or closing over time, such as the navigation.
@@ -225,6 +228,7 @@ pub struct Workspace {
     /// Jumps to a message that is being read, and the way back.
     pub(super) jumps: JumpState,
     pub(super) translations: Translations,
+    pub(super) ops: MessageOps,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
     _subscriptions: [Subscription; 5],
@@ -314,6 +318,7 @@ impl Workspace {
             chat_search,
             jumps: JumpState::default(),
             translations: Translations::default(),
+            ops: MessageOps::default(),
             message_menu,
             _subscriptions: [typed, entered, searched, changed, menu],
         }
@@ -556,6 +561,9 @@ impl Workspace {
         if !wiping && std::mem::take(&mut self.unsaved) {
             self.save(Changed::All);
         }
+        if !wiping {
+            self.save_stars();
+        }
     }
 
     /// The dialog that finds an account by its phone number was opened or closed.
@@ -768,6 +776,7 @@ impl Workspace {
     /// The app is being locked: hidden conversations need their PIN again.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.ops.stop_picking();
         self.pin_checked = Default::default();
         self.message_menu.update(cx, |menu, cx| menu.forget(cx));
         self.compose.paste_menu.update(cx, |menu, cx| menu.forget(cx));
