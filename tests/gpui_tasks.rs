@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::Root;
 use tokio::sync::mpsc::UnboundedReceiver;
 use zalo_rust::account_manager::{account_epoch, set_active_uin};
-use zalo_rust::app_core::events::{GuiEvent, GuiTx};
+use zalo_rust::app_core::events::{GuiEvent, GuiTx, UpdateCheckResult};
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::model::task_view::PageView;
@@ -382,6 +382,58 @@ fn an_unsaved_task_keeps_the_app_open(cx: &mut TestAppContext) {
     app.keys(QUIT_KEYS);
     assert!(app.has_pane());
     assert!(app.tasks(|tasks| tasks.detail.confirm_discard), "the user is asked");
+}
+
+/// The commands that download a release, sent since the last call.
+fn updates_asked(app: &mut App) -> usize {
+    let commands = std::iter::from_fn(|| app.commands.try_recv().ok());
+    commands.filter(|command| matches!(command, WorkerCmd::DownloadAndApplyUpdate { .. })).count()
+}
+
+#[gpui::test]
+fn an_unsaved_task_keeps_an_update_from_being_installed(cx: &mut TestAppContext) {
+    let mut app = open(Stored::new(), cx);
+    app.keys(NEW_KEYS);
+    app.type_text("Nháp");
+    let release = UpdateCheckResult {
+        current_version: "1.0.0".into(),
+        latest_version: "99.0.0".into(),
+        has_update: true,
+        release_title: String::new(),
+        release_notes: String::new(),
+        html_url: String::new(),
+        download_url: Some("https://example.com/tep".into()),
+        asset_name: Some("tep".into()),
+        asset_size: 1,
+        expected_sha256: Some("0".repeat(64)),
+        published_at: String::new(),
+    };
+    let install = |app: &mut App| {
+        let button = app.cx.debug_bounds("Cập nhật ngay").expect("the window is open").center();
+        app.cx.simulate_click(button, Modifiers::none());
+        app.cx.run_until_parked();
+    };
+    let found = GuiEvent::UpdateCheckFinished { result: Ok(release), silent: false };
+    assert!(app.events.send(found).is_ok());
+    app.wait(1);
+    install(&mut app);
+    assert_eq!(updates_asked(&mut app), 0, "the app would start again without the draft");
+    assert!(app.has_pane() && app.tasks(|tasks| tasks.detail.confirm_discard), "the user is asked");
+
+    // The draft came while the file was on its way: what is in place already waits for the answer.
+    let installed = GuiEvent::UpdateAppliedAndRestarting { version: "99.0.0".into(), program: "moi".into() };
+    assert!(app.events.send(installed).is_ok());
+    app.wait(1);
+    assert!(app.has_pane());
+    assert!(app.tasks(|tasks| tasks.detail.confirm_discard));
+    assert!(app.cx.debug_bounds("Cập nhật ngay").is_none(), "the question is not covered");
+    app.keys("tab enter");
+    assert!(!app.has_pane());
+    let button = app.cx.debug_bounds("Cập nhật mới v99.0.0").expect("in the title bar").center();
+    app.cx.simulate_click(button, Modifiers::none());
+    app.work();
+    install(&mut app);
+    assert_eq!(updates_asked(&mut app), 0, "it is in place already");
 }
 
 #[gpui::test]

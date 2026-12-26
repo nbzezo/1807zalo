@@ -692,11 +692,7 @@ impl ZaloGuiApp {
 
                     // Bottom Action 2: Theme / Settings Icon
                     // Bottom Action 2: Settings Modal Button
-                    let has_upd_badge = self
-                        .update_info
-                        .as_ref()
-                        .map(|u| u.has_update)
-                        .unwrap_or(false);
+                    let has_upd_badge = self.updates.newer().is_some();
                     let (set_rect, set_resp) =
                         ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::click());
                     if self.settings_modal_open {
@@ -728,18 +724,7 @@ impl ZaloGuiApp {
                             pal.accent_online,
                         );
                     }
-                    let set_tip = if let Some(ref u) = self.update_info {
-                        if u.has_update {
-                            format!(
-                                "Cài đặt Zalo (🚀 Có bản cập nhật mới v{})",
-                                u.latest_version
-                            )
-                        } else {
-                            format!("Cài đặt Zalo (v{})", env!("CARGO_PKG_VERSION"))
-                        }
-                    } else {
-                        format!("Cài đặt Zalo (v{})", env!("CARGO_PKG_VERSION"))
-                    };
+                    let set_tip = self.updates.settings_hint(false);
                     if set_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text_named(set_tip)
@@ -4352,7 +4337,7 @@ impl ZaloGuiApp {
                                             for SharedFile { msg_id: fmid, name: fname, url: furl, badge, about: sub_lbl, time: ftime } in
                                                 shared.files.iter().take(limit)
                                             {
-                                                let status = drive_lines.as_ref().and_then(|lines| lines.status(pal, &[fmid]));
+                                                let status = drive_lines.as_ref().and_then(|lines| lines.files.status(&[fmid]));
                                                 let upload = status.as_ref().and_then(|status| status.upload());
                                                 let button_w = if upload.is_some() { 40.0 } else { 0.0 };
                                                 let mut upload_rect = Rect::NOTHING;
@@ -4403,7 +4388,7 @@ impl ZaloGuiApp {
                                                                 );
                                                                 ui.horizontal(|ui| {
                                                                     if let Some(status) = &status {
-                                                                        ui.add(egui::Label::new(status.text()).truncate())
+                                                                        ui.add(egui::Label::new(drive_files::status_text(pal, status)).truncate())
                                                                             .on_hover_text(&status.line);
                                                                         return;
                                                                     }
@@ -6141,11 +6126,8 @@ impl ZaloGuiApp {
                     }
 
                     // 1c-0. GitHub Release Update Available Notification Banner
-                    if let Some(upd) = self.update_info.clone() {
-                        if upd.has_update
-                            && !self.update_banner_dismissed
-                            && self.settings.skipped_update_version != upd.latest_version
-                        {
+                    if let Some(msg_txt) = self.updates.banner(&self.settings) {
+                        if let Some(upd) = self.updates.newer().cloned() {
                             egui::Frame::new()
                                 .fill(pal.accent_online.linear_multiply(0.14))
                                 .stroke(Stroke::new(1.0_f32, pal.accent_online))
@@ -6153,27 +6135,6 @@ impl ZaloGuiApp {
                                 .stroke_inside()
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        let msg_txt = if self.update_downloading {
-                                            let (dl, tot) = self.update_progress.unwrap_or((0, 0));
-                                            if tot > 0 {
-                                                let pct = ((dl as f64 / tot as f64) * 100.0)
-                                                    .clamp(0.0, 100.0);
-                                                format!(
-                                                    "⏳ Đang tải bản cập nhật v{} từ GitHub ({pct:.0}%)…",
-                                                    upd.latest_version
-                                                )
-                                            } else {
-                                                format!(
-                                                    "⏳ Đang tải bản cập nhật v{} từ GitHub…",
-                                                    upd.latest_version
-                                                )
-                                            }
-                                        } else {
-                                            format!(
-                                                "🚀 Đã có bản cập nhật mới 1807zalo v{} trên GitHub Releases!",
-                                                upd.latest_version
-                                            )
-                                        };
                                         let banner_lbl = ui.label(
                                             RichText::new(msg_txt)
                                                 .role(TextRole::Label)
@@ -6192,62 +6153,38 @@ impl ZaloGuiApp {
                                                     .on_hover_text_named("Ẩn thanh thông báo cập nhật")
                                                     .clicked()
                                                 {
-                                                    self.update_banner_dismissed = true;
+                                                    self.updates.banner_hidden = true;
                                                 }
                                                 if ui
                                                     .small_button("Chi tiết").widen_hit(ui)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .clicked()
                                                 {
-                                                    self.update_modal_open = true;
-                                                            self.update_modal_deferred = false;
+                                                    self.updates.show(false);
                                                 }
-                                                if !self.update_downloading {
-                                                    if let (Some(dl_url), Some(asset_name)) =
-                                                        (upd.download_url.clone(), upd.asset_name.clone())
-                                                    {
-                                                        if ui
-                                                            .add(
-                                                                egui::Button::new(
-                                                                    RichText::new(format!(
-                                                                        "⬇ Cập nhật v{}",
-                                                                        upd.latest_version
-                                                                    ))
-                                                                    .role(TextRole::Label)
-                                                                    .color(Color32::WHITE)
-                                                                    .strong(),
-                                                                )
-                                                                .fill(pal.accent_online)
-                                                                .corner_radius(CornerRadius::same(5)),
+                                                if !self.updates.downloading
+                                                    && self.updates.has_file()
+                                                    && ui
+                                                        .add(
+                                                            egui::Button::new(
+                                                                RichText::new(format!(
+                                                                    "⬇ Cập nhật v{}",
+                                                                    upd.latest_version
+                                                                ))
+                                                                .role(TextRole::Label)
+                                                                .color(Color32::WHITE)
+                                                                .strong(),
                                                             )
-                                                            .on_hover_cursor(
-                                                                CursorIcon::PointingHand,
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            if !self.flush_all_personal_notes() { return; }
-                                                            self.update_downloading = true;
-                                                            self.update_progress =
-                                                                Some((0, upd.asset_size));
-                                                            self.update_modal_open = true;
-                                                            self.update_modal_deferred = false;
-                                                            if let Some(tx) = WORKER_TX.get() {
-                                                                let _ = tx.send(
-                                                                    WorkerCmd::DownloadAndApplyUpdate {
-                        release_notes: crate::release_notes::CachedRelease { version: upd.latest_version.clone(), body: upd.release_notes.clone(), url: upd.html_url.clone() },
-                                                                        download_url: dl_url,
-                                                                        asset_name,
-                                                                        target_version: upd
-                                                                            .latest_version
-                                                                            .clone(),
-                                                                        expected_sha256: upd
-                                                                            .expected_sha256
-                                                                            .clone(),
-                                                                    },
-                                                                );
-                                                            }
-                                                        }
-                                                    }
+                                                            .fill(pal.accent_online)
+                                                            .corner_radius(CornerRadius::same(5)),
+                                                        )
+                                                        .on_hover_cursor(
+                                                            CursorIcon::PointingHand,
+                                                        )
+                                                        .clicked()
+                                                {
+                                                    self.install_update();
+                                                    self.updates.show(false);
                                                 }
                                             },
                                         );
@@ -6858,7 +6795,7 @@ impl ZaloGuiApp {
                                             let any_chat_modal_open = self.settings_modal_open
                                                 || self.sync_popover_open
                                                 || self.acct.dialogs.phone.open
-                                                || self.update_modal_open
+                                                || self.updates.open
                                                 || self.page == Page::Feed
                                                 || self.acct.dialogs.schedule_modal_open
                                                 || self.saved_modal_open
@@ -7386,7 +7323,7 @@ impl ZaloGuiApp {
                                     });
                                     self.acct.dialogs.edit_history_open = Some((m.id.clone(), m.text.clone()));
                                 }
-                                BubbleAction::UploadToDrive => self.upload_files(vec![m.id.clone()]),
+                                BubbleAction::UploadToDrive => self.on_file_line(crate::app_core::model::drive_files::FileLineAction::Upload(vec![m.id.clone()])),
                                 BubbleAction::DriveFile(action) => self.on_file_line(action),
                                 BubbleAction::FetchAndKeep => {
                                     let title = m.link_title.as_deref().unwrap_or(&m.text);
@@ -7536,7 +7473,7 @@ impl ZaloGuiApp {
                                     self.play_voice_attachment(url, &file_name, &msg_id);
                                 }
                                 BubbleAction::OpenStoredFile { url, file_name, msg_id } => {
-                                    self.show_toast(format!("Đang mở \"{file_name}\"…"));
+                                    self.show_toast(crate::app_core::model::drive_files::opening(&file_name));
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::OpenStoredFile { url, msg_id, file_name });
                                     }
@@ -10971,17 +10908,8 @@ impl ZaloGuiApp {
             self.nav_toggle_sync_popover(ctx);
         }
 
-        let has_upd_badge = self
-            .update_info
-            .as_ref()
-            .map(|u| u.has_update)
-            .unwrap_or(false);
-        let set_tip = match self.update_info.as_ref() {
-            Some(u) if u.has_update => {
-                format!("Cài đặt Zalo (Có bản cập nhật mới v{})", u.latest_version)
-            }
-            _ => format!("Cài đặt Zalo (v{})", env!("CARGO_PKG_VERSION")),
-        };
+        let has_upd_badge = self.updates.newer().is_some();
+        let set_tip = self.updates.settings_hint(true);
         let set_resp = nav_source_row(
             ui,
             pal,
@@ -11145,7 +11073,7 @@ impl ZaloGuiApp {
         if self.ime_active || self.ime_just_committed || egui::Popup::is_any_open(ctx) {
             return;
         }
-        if self.app_lock_setup_open(ctx) || self.current_release_open || self.update_modal_open {
+        if self.app_lock_setup_open(ctx) || self.updates.notes_open || self.updates.open {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {

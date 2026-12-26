@@ -1,6 +1,7 @@
 //! State and rules of the screens, one module per area. A frontend draws them and passes on input.
 
 pub mod arrivals;
+pub mod backup_page;
 pub mod cards;
 pub mod cloud_library;
 pub mod composer;
@@ -8,6 +9,8 @@ pub mod contacts;
 pub mod delivery;
 pub mod document_previews;
 pub mod downloads;
+pub mod drive_files;
+pub mod drive_storage;
 pub mod feed;
 pub mod folders;
 pub mod friendship;
@@ -51,4 +54,5 @@ pub mod thread_info;
 pub mod thread_scripts;
 pub mod threads;
 pub mod translations;
+pub mod updates;
 pub mod videos;

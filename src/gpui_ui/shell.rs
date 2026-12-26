@@ -1,5 +1,6 @@
 //! Root view of the main window: owns the settings, the event stream and what is on screen.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +11,7 @@ use gpui::{
     FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseEvent, MouseMoveEvent,
     ParentElement, Render, ScrollEvent, Styled, Subscription, Task, Window, WindowAppearance,
 };
+use gpui_component::WindowExt;
 
 use super::bridge::{self, EventSource};
 use super::components::floating_window::FloatingWindow;
@@ -26,6 +28,7 @@ use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::{ToastAction, Toasts};
 use super::views::account_menu::{AccountMenu, AccountMenuEvent};
+use super::views::backup_welcome::RestoreWelcome;
 use super::views::composer::PastedBy;
 use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
@@ -50,6 +53,7 @@ use super::views::reminder_windows::{ReminderWindow, RemindersWindow};
 use super::views::saved_window::SavedWindow;
 use super::views::schedule_window::ScheduleWindow;
 use super::views::settings::{SettingsEvent, SettingsWindow};
+use super::views::settings_update::{notes_window, update_window, UpdateClicks};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
 use super::views::tasks_capture::{CaptureClosed, TaskCapture};
 use super::views::thread_removal::{RemovalAsk, RemovalWindow, ThreadAsk};
@@ -64,7 +68,7 @@ use crate::app_core::attachments::pick_single_file;
 use crate::app_core::desktop::{
     move_storage, pick_native_folder_dialog_result, reveal_in_file_manager, FolderPick, PickPurpose, PICK_BUSY,
 };
-use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
+use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent, UpdateCheckResult};
 use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, Turn};
 use crate::app_core::model::downloads::Told;
 use crate::app_core::model::hidden_pin::PinTask;
@@ -74,6 +78,7 @@ use crate::app_core::model::notes::Notes;
 use crate::app_core::model::other_accounts::OtherAccounts;
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
+use crate::app_core::model::updates::{Updates, PAGE_NOT_OPENED, VERSION};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
@@ -153,6 +158,13 @@ pub struct Shell {
     folder: Option<Entity<FolderDialog>>,
     label_window: Option<Entity<LabelWindow>>,
     folder_window: Option<Entity<FolderManager>>,
+    updates: Entity<Updates>,
+    /// What an update put in place, until the app starts again.
+    installed: Option<PathBuf>,
+    /// The account that signed in here for the first time and was not asked about a backup yet.
+    offers: Option<String>,
+    /// Asks it. Over everything else until answered.
+    welcome: Option<Entity<RestoreWelcome>>,
     /// Shares a message, shows who reacted to one or what it said before, or asks about a conversation.
     about_message: Option<(Overlay, AnyView)>,
     reminders: Option<Entity<RemindersWindow>>,
@@ -171,7 +183,7 @@ pub struct Shell {
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
     _tasks: [Task<()>; 2],
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl Shell {
@@ -215,7 +227,9 @@ impl Shell {
         let events = Rc::new(source);
         let toasts = cx.new(|cx| Toasts::new(slide, cx));
         let clicked = cx.subscribe(&toasts, |shell, _, action, cx| shell.toast_clicked(action, cx));
-        let files = cx.new(|_| Files::new(settings.clone()));
+        let files = cx.new(|_| Files::new(settings.clone()).telling(events.sender().clone()));
+        let updates = cx.new(|_| Updates::default());
+        let released = cx.observe(&updates, |_, _, cx| cx.notify());
         let told = cx.subscribe(&files, |shell, _, told, cx| shell.told(told.clone(), cx));
         let mut shell = Self {
             scrolling: Scrolling::new(settings.clone(), cx),
@@ -243,6 +257,10 @@ impl Shell {
             folder: None,
             label_window: None,
             folder_window: None,
+            updates,
+            installed: None,
+            offers: None,
+            welcome: None,
             about_message: None,
             reminders: None,
             picking: false,
@@ -255,7 +273,7 @@ impl Shell {
             font,
             focus,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
-            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits, clicked, told],
+            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits, clicked, told, released],
         };
         match account {
             Some(account) => shell.show_workspace(account, window, cx),
@@ -320,11 +338,15 @@ impl Shell {
         let settings = self.settings.clone();
         let stored_only = self.expired.as_ref() == Some(&account.uin);
         let files = self.files.clone();
-        let workspace = cx.new(|cx| Workspace::new(account, settings, files, stored_only, window, cx));
+        let news = (self.updates.clone(), self.events.sender().clone());
+        let workspace = cx.new(|cx| Workspace::new(account, settings, files, news, stored_only, window, cx));
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
             WorkspaceEvent::Settings => shell.toggle_settings(window, cx),
             WorkspaceEvent::SyncSettings => shell.open_settings_at(SettingsTab::Sync, window, cx),
+            WorkspaceEvent::BackupSettings => shell.open_settings_at(SettingsTab::Backup, window, cx),
+            WorkspaceEvent::StartAgain => shell.start_again(None, window, cx),
+            WorkspaceEvent::InstallUpdate => shell.install_update(window, cx),
             WorkspaceEvent::AccountMenu => shell.toggle_account_menu(window, cx),
             WorkspaceEvent::LookUp { ask } => shell.look_up_phone(*ask, window, cx),
             WorkspaceEvent::CaptureTask => shell.toggle_task_capture(&ToggleTaskCapture, window, cx),
@@ -371,6 +393,7 @@ impl Shell {
             let _ = tx.send(WorkerCmd::ReconcileOutbox { origin });
         }
         self.workspace = Some(workspace);
+        self.offer_restore(cx);
         self.files.update(cx, |files, _| files.leave_account());
         self.phone = None;
         self.folder = None;
@@ -928,6 +951,30 @@ impl Shell {
             event @ (GuiEvent::SocialProfileLoaded(..)
             | GuiEvent::SocialAvatarsLoaded(..)
             | GuiEvent::SocialTimelineLoaded(..)) => self.on_loaded(cx, |view, cx| view.feed_came(event, cx)),
+            GuiEvent::UpdateCheckFinished { result, silent } => self.update_checked(result, silent, cx),
+            GuiEvent::UpdateDownloadStatus { downloading, message } => {
+                self.change_updates(cx, |updates| updates.download_status(downloading, &message));
+                self.toast(message, ToastKind::Info, cx);
+            }
+            GuiEvent::UpdateDownloadProgress { downloaded, total } => {
+                self.change_updates(cx, |updates| updates.download_progress(downloaded, total));
+            }
+            GuiEvent::UpdateAppliedAndRestarting { version, program } => {
+                let told = self.change_updates(cx, |updates| updates.installed(&version));
+                self.toast(told, ToastKind::Info, cx);
+                self.installed = Some(program.clone());
+                self.start_again(Some(program), window, cx);
+            }
+            GuiEvent::OfferRestore { uin } => {
+                self.offers = Some(uin);
+                self.offer_restore(cx);
+            }
+            GuiEvent::DriveFiles { uin, event } => self.on_loaded(cx, |view, cx| view.drive_event(&uin, event, cx)),
+            event @ (GuiEvent::AutoBackupDue(_)
+            | GuiEvent::LocalBackupProgress { .. }
+            | GuiEvent::LocalBackupFinished { .. }) => {
+                self.on_loaded(cx, |view, cx| view.backup_event(event, cx));
+            }
             GuiEvent::StickerImageReady { key, image } => pictures::loaded(key, image, cx),
             GuiEvent::StickerImageFailed { key, permanent } => pictures::failed(&key, permanent, cx),
             GuiEvent::BackupImageFetched { scope, key, result } if scope.is_current() => match result {
@@ -1059,6 +1106,204 @@ impl Shell {
         }
     }
 
+    /// The window opened with the worker running: say what happened to a restored backup and look for
+    /// a new release.
+    pub(super) fn opened(&mut self, cx: &mut Context<Self>) {
+        if let Some(notice) = crate::local_backup::take_startup_notice() {
+            self.toast(notice, ToastKind::Info, cx);
+        }
+        self.change_updates(cx, |updates| updates.check(true));
+    }
+
+    pub fn updates(&self) -> &Entity<Updates> {
+        &self.updates
+    }
+
+    fn change_updates<R>(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Updates) -> R) -> R {
+        self.updates.update(cx, |updates, cx| {
+            cx.notify();
+            change(updates)
+        })
+    }
+
+    fn update_checked(
+        &mut self,
+        result: Result<UpdateCheckResult, String>,
+        silent: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let updates = self.updates.clone();
+        let told = self.settings.update(cx, |settings, cx| {
+            let told = updates.update(cx, |updates, cx| {
+                cx.notify();
+                updates.checked(result, silent, settings)
+            });
+            if told.store_settings {
+                settings.save_global();
+            }
+            told
+        });
+        if let Some(info) = self.updates.read(cx).newer().filter(|_| told.announce && main_window::has_desktop(cx)) {
+            crate::updater::notify_os_new_update(&info.latest_version, &info.current_version, &info.release_notes);
+        }
+        if let Some(text) = told.text {
+            self.toast(text, ToastKind::Info, cx);
+        }
+    }
+
+    /// Download the new release and put it in place, once nothing typed would be lost by the start
+    /// that follows. One that is in place already only starts.
+    fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_quit(Self::install_update, window, cx) {
+            return self.ask_before_update(window, cx);
+        }
+        if let Some(program) = self.installed.clone() {
+            return self.start_again(Some(program), window, cx);
+        }
+        let updates = self.updates.clone();
+        self.settings.update(cx, |settings, cx| {
+            let changed = updates.update(cx, |updates, cx| {
+                cx.notify();
+                updates.show(false);
+                updates.install(settings)
+            });
+            if changed {
+                settings.save_global();
+            }
+        });
+    }
+
+    /// End the app and start it again, once nothing typed would be lost. `program`: what an update
+    /// put in place.
+    fn start_again(&mut self, program: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let again = program.clone();
+        if self.may_quit(move |shell, window, cx| shell.start_again(again, window, cx), window, cx) {
+            main_window::start_again(program, cx);
+        } else {
+            self.ask_before_update(window, cx);
+        }
+    }
+
+    /// Something unsaved waits for the user, whose question the window about a release would cover.
+    fn ask_before_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_updates(cx, |updates| updates.open = false);
+        self.show_task_question(window, cx);
+    }
+
+    /// Ask the account on screen about a backup, if it is the one that just signed in.
+    fn offer_restore(&mut self, cx: &mut Context<Self>) {
+        if self.offers.is_some() && self.offers.as_deref() == self.account(cx) {
+            self.offers = None;
+            self.on_loaded(cx, |view, cx| view.offer_restore(cx));
+        }
+    }
+
+    /// Open or close what asks for a backup to restore. The lock hides it, and what was typed is
+    /// gone then.
+    fn follow_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asks = |view: &&Entity<Workspace>| view.read(cx).backup().welcome.is_some();
+        let asking = self.workspace.as_ref().filter(asks).filter(|_| !self.is_locked(cx)).cloned();
+        match asking {
+            Some(workspace) if self.welcome.is_none() => {
+                self.welcome = Some(cx.new(|cx| RestoreWelcome::new(workspace, window, cx)));
+            }
+            None if self.welcome.take().is_some() && !self.is_locked(cx) => self.focus.focus(window, cx),
+            _ => {}
+        }
+    }
+
+    pub fn welcome(&self) -> Option<&Entity<RestoreWelcome>> {
+        self.welcome.as_ref()
+    }
+
+    /// Whether a window about a release may open by itself now: nobody types.
+    fn may_interrupt(window: &mut Window, cx: &mut Context<Self>) -> bool {
+        !window.has_focused_input(cx)
+    }
+
+    /// The window about a new release or the notes of the running one, while it is open.
+    fn release_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_locked(cx) || self.switching {
+            return None;
+        }
+        let may_interrupt = Self::may_interrupt(window, cx);
+        let settings = self.settings.read(cx);
+        let (release, is_new) = match Updates::current_notes(settings) {
+            Some((release, new)) => (Some(release.clone()), new),
+            None => (None, false),
+        };
+        let updates = self.updates.read(cx);
+        let page_failed = || {
+            let shell = cx.weak_entity();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                let _ = shell.update(cx, |shell, cx| shell.toast(PAGE_NOT_OPENED, ToastKind::Info, cx));
+            })
+        };
+        if updates.notes_open || (is_new && may_interrupt && !updates.downloading) {
+            let window_of = {
+                let close: ClickHandler = Rc::new(cx.listener(|shell, _, _, cx| {
+                    shell.change_updates(cx, |updates| updates.notes_open = false);
+                }));
+                notes_window(release.as_ref(), close, page_failed(), window, cx)
+            };
+            if !updates.notes_open || is_new {
+                self.updates.update(cx, |updates, _| updates.notes_open = true);
+                self.focus.focus(window, cx);
+            }
+            if is_new {
+                self.settings.update(cx, |settings, _| {
+                    settings.viewed_release_versions.insert(VERSION.to_owned());
+                    settings.save_global();
+                });
+            }
+            return Some(window_of);
+        }
+        if !updates.open || (updates.waits && !may_interrupt) {
+            return None;
+        }
+        let clicks = UpdateClicks {
+            install: Rc::new(cx.listener(|shell, _, window, cx| shell.install_update(window, cx))),
+            later: Rc::new(cx.listener(|shell, _, _, cx| shell.close_update(cx))),
+            skip: Rc::new(cx.listener(|shell, _, _, cx| {
+                let updates = shell.updates.clone();
+                shell.settings.update(cx, |settings, cx| {
+                    updates.update(cx, |updates, _| updates.skip(settings));
+                    settings.save_global();
+                });
+                shell.close_update(cx);
+            })),
+            page_failed: page_failed(),
+        };
+        let shown = update_window(&self.updates, clicks, window, cx);
+        self.updates.update(cx, |updates, _| updates.waits = false);
+        shown
+    }
+
+    /// The button about a new release in the title bar.
+    fn update_button(&self, cx: &Context<Self>) -> Option<(String, String, bool, ClickHandler)> {
+        let updates = self.updates.read(cx);
+        let (text, busy) = updates.pill()?;
+        let show = cx.listener(|shell, _, _, cx| shell.change_updates(cx, |updates| updates.show(false)));
+        Some((text, updates.pill_hint(), busy, Rc::new(show)))
+    }
+
+    fn close_update(&self, cx: &mut Context<Self>) {
+        self.change_updates(cx, |updates| updates.open &= updates.downloading);
+    }
+
+    /// Esc closes the window about a release. Whether one was open.
+    fn escape_release(&self, cx: &mut Context<Self>) -> bool {
+        let updates = self.updates.read(cx);
+        if updates.notes_open {
+            self.change_updates(cx, |updates| updates.notes_open = false);
+        } else if updates.open && !updates.waits {
+            self.close_update(cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Hand something the worker loaded to the main screen.
     fn on_loaded(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Workspace, &mut Context<Workspace>)) {
         if let Some(workspace) = &self.workspace {
@@ -1073,9 +1318,13 @@ impl Shell {
     }
 
     /// Lock after sleep, or when nobody used the app for the time set.
+    /// News of a release that waited for someone to stop typing is looked at again.
     fn follow_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lock.update(cx, |lock, cx| lock.tick(cx)) {
             self.close_lock(window, cx);
+        }
+        if self.updates.read(cx).waits {
+            cx.notify();
         }
     }
 
@@ -1127,6 +1376,7 @@ impl Shell {
             return;
         }
         self.close_overlays(window, cx);
+        self.change_updates(cx, |updates| updates.open = false);
         self.toasts.update(cx, |toasts, cx| toasts.clear(cx));
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, cx| workspace.lock(cx));
@@ -1184,6 +1434,8 @@ impl Shell {
             Overlay::GroupInvite,
         ];
         self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).asks_about_tasks())
+            || self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).asks_about_files())
+            || self.welcome.is_some()
             || self.hidden_pin.is_some()
             || self.lock_setup.is_some()
             || self.folder.is_some()
@@ -1215,7 +1467,10 @@ impl Shell {
             AccountMenuEvent::Open(uin) => self.open_account(uin.clone(), window, cx),
             AccountMenuEvent::Add => self.add_account(window, cx),
             AccountMenuEvent::Manage => self.open_settings_at(SettingsTab::Account, window, cx),
-            AccountMenuEvent::Update => self.open_settings_at(SettingsTab::Update, window, cx),
+            AccountMenuEvent::Update => {
+                self.open_settings_at(SettingsTab::Update, window, cx);
+                self.change_updates(cx, |updates| updates.check(false));
+            }
             AccountMenuEvent::Feed => self.on_workspace(cx, |view, cx| view.open_page(Page::Feed, cx)),
             AccountMenuEvent::Refresh => {
                 if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::RefreshThreadsManual).is_ok()) {
@@ -1679,6 +1934,9 @@ impl Shell {
         if self.settings_window.is_some() {
             return self.close_overlay(Overlay::Settings, window, cx);
         }
+        if self.updates.read(cx).newer().is_some() {
+            return self.open_settings_at(SettingsTab::Update, window, cx);
+        }
         self.open_settings(window, cx);
     }
 
@@ -1763,6 +2021,7 @@ impl Shell {
                 self.close_overlay(Overlay::Settings, window, cx);
                 self.open_account(uin.clone(), window, cx);
             }
+            SettingsEvent::InstallUpdate => self.install_update(window, cx),
             SettingsEvent::AddAccount => self.add_account(window, cx),
             SettingsEvent::Warned(text) => self.toast(text.clone(), ToastKind::Warning, cx),
             SettingsEvent::Told(text) => self.toast(text.clone(), ToastKind::Info, cx),
@@ -2018,9 +2277,9 @@ impl Shell {
     fn allows_pages(&self, cx: &App) -> bool {
         let covered = self.workspace.as_ref().is_some_and(|workspace| {
             let workspace = workspace.read(cx);
-            workspace.info_covers_chat(cx) || workspace.asks_about_tasks()
+            workspace.info_covers_chat(cx) || workspace.asks_about_tasks() || workspace.asks_about_files()
         });
-        self.overlays.allow_pages() && !covered
+        self.overlays.allow_pages() && !covered && self.welcome.is_none()
     }
 
     /// Change the main screen when no dialog is open above it.
@@ -2049,7 +2308,9 @@ impl Shell {
             return;
         }
         self.on_workspace(cx, |workspace, cx| workspace.deselect_text(cx));
-        if let Some(top) = self.overlays.top() {
+        if !self.is_locked(cx) && (self.escape_release(cx) || self.welcome.is_some()) {
+            cx.stop_propagation();
+        } else if let Some(top) = self.overlays.top() {
             cx.stop_propagation();
             self.close_overlay(top, window, cx);
         } else {
@@ -2232,6 +2493,8 @@ pub(super) fn is_dark(settings: &AppSettings, system: WindowAppearance) -> bool 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locked = self.is_locked(cx);
+        self.follow_welcome(window, cx);
+        let release = self.release_window(window, cx);
         let signed_in = self.login.is_none() && self.workspace.is_some();
         let from_below = self.workspace.as_ref().is_some_and(|view| view.read(cx).toasts_from_below());
         self.toasts.update(cx, |toasts, _| {
@@ -2259,6 +2522,7 @@ impl Render for Shell {
                 show
             }),
             on_close: Rc::new(cx.listener(|shell, _, window, cx| shell.close_window(window, cx))),
+            update: self.update_button(cx).filter(|_| !locked),
         };
         let overlays = self.overlays.order().iter().filter_map(|overlay| self.overlay(*overlay, window, cx));
         div()
@@ -2307,6 +2571,8 @@ impl Render for Shell {
             .child(bar)
             .child(div().flex_1().min_h_0().child(screen))
             .children(overlays)
+            .children(self.welcome.clone())
+            .children(release)
             .when(!locked, |el| el.child(self.toasts.clone()))
             .child(watch_pointer(self.lock.clone()))
     }

@@ -92,10 +92,17 @@ fn gate_of(marker: &str) -> &'static str {
 
 #[test]
 fn the_gpui_worker_runs_the_jobs_it_can_show() {
-    for job in ["TriggerKind::OnInterval(", "background_accounts::supervise("] {
+    let shown = [
+        "TriggerKind::OnInterval(",
+        "background_accounts::supervise(",
+        "GuiEvent::AutoBackupDue(",
+        "gui_tx_upd.send(GuiEvent::UpdateCheckFinished",
+    ];
+    for job in shown {
         assert_eq!(gate_of(job), "{", "{job}");
     }
-    for job in ["GuiEvent::AutoBackupDue(", "drive_files::run(", "GuiEvent::LockWatchdogTick"] {
-        assert_eq!(gate_of(job), "if !messages_only {", "{job}");
-    }
+    let worker = include_str!("../src/app_core/worker.rs");
+    assert!(worker.contains("\n                tokio::spawn(super::drive_files::run("), "files go to Drive");
+    // That frontend follows the clock for its lock by itself.
+    assert_eq!(gate_of("GuiEvent::LockWatchdogTick"), "if !messages_only {");
 }

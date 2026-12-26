@@ -15,7 +15,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::VirtualListScrollHandle;
 
 use crate::account_manager::{account_epoch, AccountStamp};
-use crate::app_core::events::GuiEvent;
+use crate::app_core::events::{GuiEvent, GuiTx};
 use crate::app_core::model::arrivals::{
     publish_known_threads, watch_new_conversation, watch_vanishing, DeleteMarks, Turn,
 };
@@ -32,6 +32,7 @@ use crate::app_core::model::profile_sheet::{chat_opened, new_chat};
 use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::model::translations::Translations;
+use crate::app_core::model::updates::Updates;
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::PhoneLookupResult;
@@ -61,11 +62,13 @@ use crate::ui_core::toast::ToastKind;
 use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_breakpoints, WorkspaceBreakpoints};
 use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
 
+use super::backup_work::BackupWork;
 use super::chat::{send, Chat};
 use super::chat_search::ChatSearch;
 use super::cloud_library::LibraryPage;
 use super::composer::ComposeBox;
 use super::contacts::ContactsPage;
+use super::drive_work::DriveWork;
 use super::feed::FeedPage;
 use super::group_workspace::GroupWork;
 use super::inbox::ListContent;
@@ -84,8 +87,9 @@ use super::thread_removal::{Removals, ThreadAsk};
 use super::thread_scripts::ScriptWork;
 use crate::app_core::model::saved::SavedBox;
 
-/// Which conversations are in "Khác", handed from one main screen to the next.
-pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState);
+/// Which conversations are in "Khác" and whether the server told, handed from one main screen to the
+/// next.
+pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState, bool);
 
 /// Time the navigation takes to open at normal animation speed.
 const NAV_SLIDE_SECS: f32 = 0.16;
@@ -104,6 +108,12 @@ pub enum WorkspaceEvent {
     Settings,
     /// The settings about reading messages over.
     SyncSettings,
+    /// The settings about backups and files on Drive.
+    BackupSettings,
+    /// Close the app and start it again, to put a restored backup in place.
+    StartAgain,
+    /// Download the new release and put it in place.
+    InstallUpdate,
     /// The menu of the account was asked for.
     AccountMenu,
     /// Find an account by its phone number: the one in the search box at once if `ask`.
@@ -210,6 +220,12 @@ pub struct Workspace {
     pub(super) switching: bool,
     /// Reading messages over from elsewhere.
     pub(super) sync: SyncWork,
+    pub(super) backup: BackupWork,
+    pub(super) drive: DriveWork,
+    /// Newer releases, which every account shares.
+    pub(super) updates: Entity<Updates>,
+    /// Where work in the background tells its results.
+    pub(super) events: GuiTx,
     pub(super) delete_marks: DeleteMarks,
     /// What of the conversations was already written.
     pub(super) ledger: PersistLedger,
@@ -286,7 +302,7 @@ pub struct Workspace {
     pub(super) script_work: ScriptWork,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -297,6 +313,7 @@ impl Workspace {
         account: Account,
         settings: Entity<AppSettings>,
         files: Entity<Files>,
+        (updates, events): (Entity<Updates>, GuiTx),
         stored_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -324,6 +341,7 @@ impl Workspace {
         let searched = cx.observe(chat_search.field(), |view, _, cx| view.chat_search_typed(cx));
         let changed = cx.observe(&settings, |view, _, cx| view.refresh(cx));
         let saved = cx.observe(&files, |_, _, cx| cx.notify());
+        let released = cx.observe(&updates, |_, _, cx| cx.notify());
         let message_menu = cx.new(|cx| MenuState::new(window, cx));
         let menu = cx.observe(&message_menu, |_, _, cx| cx.notify());
         window.set_window_title(&window_title(0));
@@ -342,6 +360,10 @@ impl Workspace {
             archived: ArchivedMembershipState::default(),
             split_priority: SplitPriorityOptimisticState::default(),
             sync: SyncWork::default(),
+            backup: BackupWork::default(),
+            drive: DriveWork::default(),
+            updates,
+            events,
             switching: false,
             delete_marks: DeleteMarks::default(),
             ledger: PersistLedger::default(),
@@ -391,7 +413,7 @@ impl Workspace {
             group_work: GroupWork::default(),
             script_work: ScriptWork::default(),
             message_menu,
-            _subscriptions: [typed, entered, searched, changed, menu, saved],
+            _subscriptions: [typed, entered, searched, changed, menu, saved, released],
         }
     }
 
@@ -670,12 +692,15 @@ impl Workspace {
             friends,
             ..StoredList::default()
         };
-        (list, InboxSplit(std::mem::take(&mut self.archived), std::mem::take(&mut self.split_priority)))
+        let known = self.drive.files.are_tabs_known();
+        (list, InboxSplit(std::mem::take(&mut self.archived), std::mem::take(&mut self.split_priority), known))
     }
 
     /// Keep which conversations are in "Khác", which only the server knows.
     pub fn keep_split(&mut self, split: InboxSplit) {
-        InboxSplit(self.archived, self.split_priority) = split;
+        let InboxSplit(archived, split_priority, known) = split;
+        (self.archived, self.split_priority) = (archived, split_priority);
+        self.drive.files.tabs_known(known);
     }
 
     /// Open the conversation with the account found by its phone number.
@@ -907,6 +932,7 @@ impl Workspace {
     /// The app is being locked: hidden conversations need their PIN again.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.backup.page.forget_secrets();
         self.flush_group_notes(cx);
         self.cover_media(cx);
         self.ops.stop_picking();
@@ -1064,5 +1090,6 @@ impl Render for Workspace {
             .children(drop_places)
             .children(self.note_layers(note, columns, window, cx))
             .children(self.due_notice(cx))
+            .children(self.store_question(window, cx))
     }
 }

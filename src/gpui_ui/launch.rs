@@ -26,22 +26,26 @@ const APP_NAME: &str = "1807zalo";
 
 /// `instance` brings this window to the front when the app is launched a second time.
 pub fn run(session: Session, instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
-    let result = run_window(session, instance);
+    let again = main_window::Again::default();
+    let result = run_window(session, instance, again.clone());
     #[cfg(windows)]
     crate::app_core::worker::settle_app_settings();
     exit::settle_writes();
+    if let Some(program) = again.take() {
+        exit::relaunch(program.as_deref());
+    }
     result.map_err(|e| {
         logger::append_crash_log(&format!("GPUI_EXIT_ERR: {e:#}\n"));
         anyhow!("Không thể khởi chạy GUI: {e:#}")
     })
 }
 
-fn run_window(session: Session, instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
+fn run_window(session: Session, instance: Option<&mut InstanceGuard>, again: main_window::Again) -> anyhow::Result<()> {
     let wake = main_window::listen(instance);
     let failure = Rc::new(Cell::new(None));
     let failed = failure.clone();
     super::application()?.run(move |cx| {
-        if let Err(e) = start(session, wake, failed.clone(), cx) {
+        if let Err(e) = start(session, wake, again, failed.clone(), cx) {
             failed.set(Some(e));
             super::quit_soon(cx);
         }
@@ -52,6 +56,7 @@ fn run_window(session: Session, instance: Option<&mut InstanceGuard>) -> anyhow:
 fn start(
     mut session: Session,
     wake: main_window::Wake,
+    again: main_window::Again,
     failed: Rc<Cell<Option<anyhow::Error>>>,
     cx: &mut App,
 ) -> anyhow::Result<()> {
@@ -60,7 +65,8 @@ fn start(
     super::init(settings.palette(dark).convert(), &settings.font_family, cx)?;
     theme::set_zoom(settings.normalized_font_scale(), cx);
 
-    main_window::init(wake, cx);
+    main_window::init(wake, again, cx);
+    crate::updater::remove_previous();
 
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -96,6 +102,7 @@ fn start(
     let opened = cx.open_window(options, move |window, cx| {
         let shell = cx.new(|cx| Shell::new(start, source, window, cx));
         main_window::attach(shell.downgrade(), window, cx);
+        shell.update(cx, |shell, cx| shell.opened(cx));
         cx.new(|cx| Root::new(shell, window, cx))
     });
     let main = Rc::new(Cell::new(None));

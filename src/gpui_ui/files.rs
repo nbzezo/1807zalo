@@ -10,9 +10,10 @@ use crate::account_manager::{active_stamp, AccountStamp};
 use crate::app_core::desktop::reveal_in_file_manager;
 use crate::app_core::drive_files::{
     ask_video, fetch_to_play, in_background, is_fetched, play_file, play_file_of, remember_saved, video_file,
-    voice_file, Ask, VOICE_LIMIT,
+    voice_file, Ask, DriveFilesEvent, VOICE_LIMIT,
 };
-use crate::app_core::events::GuiEvent;
+use crate::app_core::events::{GuiEvent, GuiTx};
+use crate::app_core::model::drive_files::Reporter;
 use crate::app_core::model::downloads::{fetching_voice, not_fetched, Downloads, Reveal, Told};
 use crate::app_core::model::videos::{Click, VideoState, Videos, PLAYING};
 use crate::app_core::settings::AppSettings;
@@ -54,13 +55,31 @@ pub struct Files {
     downloads: Downloads,
     settings: Entity<AppSettings>,
     videos: Videos,
+    /// Told when a copy came to this machine.
+    events: Option<GuiTx>,
 }
 
 impl EventEmitter<Told> for Files {}
 
 impl Files {
     pub fn new(settings: Entity<AppSettings>) -> Self {
-        Self { downloads: Downloads::default(), settings, videos: Videos::default() }
+        Self { downloads: Downloads::default(), settings, videos: Videos::default(), events: None }
+    }
+
+    /// Tell what shows where files are, too, when a copy came to this machine.
+    pub fn telling(mut self, events: GuiTx) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// What tells it for the account `uin`, from any thread.
+    fn copied(&self, uin: String) -> impl FnOnce() + Send + 'static {
+        let events = self.events.clone();
+        move || {
+            if let Some(events) = events {
+                Reporter::new(&uin, events).send(DriveFilesEvent::Local);
+            }
+        }
     }
 
     /// Files on their way to the account `shown`, with how far each is.
@@ -167,11 +186,14 @@ impl Files {
             let _ = done.send(fetched);
         });
         cx.spawn(async move |files, cx| {
-            if let Some(Err(why)) = answer_of(answer, cx).await {
-                if active_stamp().uin == uin {
-                    let _ = files.update(cx, |_, cx| cx.emit(not_fetched(why)));
-                }
+            let Some(answer) = answer_of(answer, cx).await else { return };
+            if active_stamp().uin != uin {
+                return;
             }
+            let _ = files.update(cx, |files, cx| match answer {
+                Ok(()) => files.copied(uin)(),
+                Err(why) => cx.emit(not_fetched(why)),
+            });
         })
         .detach();
     }
@@ -207,6 +229,9 @@ impl Files {
             let _ = files.update(cx, |files, cx| {
                 if active_stamp().uin != uin {
                     return;
+                }
+                if fetched.is_ok() {
+                    files.copied(uin)();
                 }
                 let wanted = files.videos.ended(&url, transfer.stopped(), fetched.is_ok());
                 match fetched {
@@ -256,7 +281,7 @@ impl Files {
         };
         if let Some((uin, url, told)) = came {
             if let Told::Saved { path, .. } = &told {
-                remember_saved(&uin, &url, path, || {});
+                remember_saved(&uin, &url, path, self.copied(uin.clone()));
             }
             cx.emit(told);
         }

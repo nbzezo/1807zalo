@@ -286,6 +286,11 @@ impl Chat {
         self.guessed_at = px(0.0);
     }
 
+    /// The rows at these places may have another height.
+    pub fn measure_again(&self, places: impl Iterator<Item = usize>) {
+        places.for_each(|place| self.list.remeasure_items(place + 1..place + 2));
+    }
+
     /// Tell the list which rows came, went or changed.
     fn splice(&mut self, rows: &[RowSpec], messages: &[ChatMessage]) {
         let reading = self.reading_row();
@@ -558,7 +563,9 @@ impl Workspace {
         column
             .child(self.chat_header(width, window, cx))
             .children(self.friend_strip(width, window, cx))
+            .children(self.update_strip(window, cx))
             .children(self.starred_strip(cx))
+            .children(self.files_strip(cx))
             .children(self.chat_search_bar(width, window, cx))
             .children(self.stored_hits(window, cx))
             .children(self.return_bar(window, cx))
@@ -592,7 +599,9 @@ impl Workspace {
         let (motion, now) = (self.motion(cx), cx.background_executor().now());
         self.chat.begin_motion(motion, now, window);
         self.follow_jump(cx);
+        self.follow_files(cx);
         self.sync_rows(cx);
+        self.measure_file_lines();
         self.follow_typing(motion, now, window, cx);
         self.search_stored(cx);
         self.load_polls();

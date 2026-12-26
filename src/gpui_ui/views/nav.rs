@@ -22,7 +22,6 @@ use crate::ui_core::type_scale::TextRole;
 const RAIL_NEEDS: f32 = 500.0;
 const LIST_NEEDS: f32 = 400.0;
 
-const SETTINGS_HINT: &str = concat!("Cài đặt Zalo (v", env!("CARGO_PKG_VERSION"), ")");
 const SYNC_HINT: &str = "Trung tâm đồng bộ (Điện thoại, Nhóm & Cloud)";
 const FEED_HINT: &str = "Tường nhà / Nhật ký bạn bè";
 
@@ -184,9 +183,11 @@ impl Workspace {
             Self::nav_tool("nav-sync", SYNC_HINT, 11.0, Self::ask_for(cx, || WorkspaceEvent::SyncSettings), window, cx)
                 .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
                 .child(icon(lucide::REFRESH, 17.0));
+        let updates = self.updates.read(cx);
+        let (newer, hint) = (updates.newer().is_some(), updates.settings_hint(false));
         let settings = Self::nav_tool(
             "nav-settings",
-            SETTINGS_HINT,
+            hint,
             10.0,
             Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Settings)),
             window,
@@ -194,7 +195,8 @@ impl Workspace {
         )
         .hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary))
         .when(self.settings_open, |el| el.bg(pal.bg_selected).text_color(pal.primary))
-        .child(icon(lucide::SETTINGS, 17.5));
+        .child(icon(lucide::SETTINGS, 17.5))
+        .when(newer, |el| el.child(dot_at(32.0, 8.0, 4.2, pal.accent_online)));
         rows.extend([sync.into_any_element(), settings.into_any_element()]);
         rows
     }
@@ -202,14 +204,15 @@ impl Workspace {
     /// Button at the foot of the rail.
     fn nav_tool(
         id: &'static str,
-        hint: &'static str,
+        hint: impl Into<SharedString>,
         radius: f32,
         on_click: ClickHandler,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        Press::new(id, hint)
-            .tooltip(Some(hint.into()))
+        let hint = hint.into();
+        Press::new(id, hint.clone())
+            .tooltip(Some(hint))
             .radius(radius)
             .on_click(Some(on_click))
             .render(window, cx)
@@ -294,15 +297,17 @@ impl Workspace {
             cx,
         );
         rows.push(Self::fill_row(sync, icon(lucide::REFRESH, 16.0), "Đồng bộ", "", cx).into_any_element());
+        let updates = self.updates.read(cx);
+        let (newer, hint) = (updates.newer().is_some(), updates.settings_hint(true));
         let settings = Self::source_row(
             "nav-settings",
-            SETTINGS_HINT.into(),
+            hint.into(),
             Some(self.settings_open),
             Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Settings)),
             window,
             cx,
         );
-        rows.push(Self::fill_row(settings, icon(lucide::SETTINGS, 16.0), "Cài đặt", "", cx).into_any_element());
+        rows.push(Self::fill_row(settings, icon(lucide::SETTINGS, 16.0), "Cài đặt", if newer { "Mới" } else { "" }, cx).into_any_element());
         rows
     }
 

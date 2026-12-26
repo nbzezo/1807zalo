@@ -121,7 +121,7 @@ impl Workspace {
         command: impl FnOnce(Arc<BackupOperation>) -> WorkerCmd,
         cx: &mut Context<Self>,
     ) {
-        if self.sync.backup.is_busy() {
+        if !self.may_back_up() {
             return;
         }
         let account_id = self.account.uin.clone();
@@ -244,6 +244,7 @@ impl Workspace {
             cx.emit(WorkspaceEvent::Told(told));
             self.refresh(cx);
         }
+        self.turn_store_on(cx);
         cx.notify();
         None
     }

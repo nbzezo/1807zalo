@@ -422,6 +422,7 @@ impl Workspace {
             GuiEvent::ArchivedChatListSynced { uin: of, activation_gen, items, version }
                 if same_turn(&of, activation_gen) =>
             {
+                self.drive.files.tabs_known(true);
                 self.archived.apply_synced_list(items, version);
                 Changed::Nothing
             }

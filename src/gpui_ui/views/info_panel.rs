@@ -336,6 +336,9 @@ impl Workspace {
             parts.push(work.into_any_element());
             parts.push(gap(&pal).into_any_element());
         }
+        if let Some(files) = self.files_section(window, cx) {
+            parts.push(files.into_any_element());
+        }
         for list in [
             self.info_photos(id, shared, width, window, cx),
             self.info_files(id, shared, window, cx),
@@ -780,7 +783,7 @@ impl Workspace {
         let open = self.info.model.is_open(id, Section::Files);
         let limit = if open { self.info.model.limit(id, Section::Files) } else { 0 };
         let rows = shared.files.iter().take(limit).enumerate().map(|(place, file)| {
-            let SharedFile { name, url, badge, about, time, .. } = file;
+            let SharedFile { msg_id, name, url, badge, about, time } = file;
             let square = square(solid(badge.color())).role_text(TextRole::Label).text_color(white());
             let square = match badge.mark() {
                 None => square.child(play_triangle(13.5, 0.0, white())),
@@ -802,7 +805,12 @@ impl Workspace {
             let clock = icon(lucide::CLOCK, 10.5).text_color(pal.text_muted);
             let about = plain(TextRole::Caption, pal.text_muted, about.clone());
             let about = div().flex().items_center().gap(pt(8.0)).child(about).child(clock);
-            Self::info_entry(row, square, name, about, time, &pal)
+            let Some((state, upload)) = self.shared_file_state(msg_id, name, window, cx) else {
+                return Self::info_entry(row, square, name, about, time, &pal);
+            };
+            let row = Self::info_entry(row, square, name, state, "", &pal);
+            row.relative().pr(pt(if upload.is_some() { 40.0 } else { 0.0 }))
+                .children(upload.map(|upload| upload.absolute().right_0().top(pt(2.0))))
         });
         let rows: Vec<_> = rows.collect();
         let rows = (!shared.files.is_empty()).then(|| div().pb(pt(2.0)).children(rows).into_any_element());

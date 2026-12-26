@@ -421,6 +421,15 @@ pub fn previous_portable_path(program: &Path) -> PathBuf {
     program.with_extension("exe.old")
 }
 
+/// Remove the executable that an update of this one replaced, once the new one runs.
+pub fn remove_previous() {
+    if let Ok(program) = std::env::current_exe() {
+        for replaced in [previous_portable_path(&program), program.with_extension("old")] {
+            let _ = fs::remove_file(replaced);
+        }
+    }
+}
+
 /// Put the replaced executable back after the new one at `program` could not be started.
 /// Returns false when no previous executable was kept or it cannot be moved back.
 pub fn restore_previous_portable(program: &Path) -> bool {

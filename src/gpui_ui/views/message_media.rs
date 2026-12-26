@@ -7,15 +7,17 @@ use std::sync::Arc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, img, point, AnyElement, App, Bounds, ClickEvent, Div, Hsla, InteractiveElement, IntoElement,
+    canvas, div, img, point, AnyElement, App, Bounds, Div, Hsla, InteractiveElement, IntoElement,
     MouseButton, ObjectFit, ParentElement, PathBuilder, Pixels, RenderImage, SharedString, Stateful,
     StatefulInteractiveElement, Styled, StyledImage, Window,
 };
 
+use super::drive_work::card_line;
 use super::message_actions::Actions;
 use super::rich_text::{is_web, opens, GAP};
 use super::selected_text::MessageTexts;
 use crate::app_core::model::document_previews::CardPreview;
+use crate::app_core::model::drive_files::{FileLineAction, FileMarks, Status};
 use crate::app_core::model::videos::{VideoState, TRY_AGAIN};
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::{resolve_attachment_file_name, ChatMessage};
@@ -52,6 +54,8 @@ use crate::ui_core::type_scale::{self, TextRole};
 /// pointer is in the window, because GPUI keeps the last place of one that left.
 const MEDIA: &str = "media";
 
+const FROM_DRIVE: &str = "Tải ảnh từ Google Drive";
+
 /// What a click on a photo or file asks for.
 #[derive(Clone)]
 pub(super) enum MediaAsk {
@@ -71,6 +75,19 @@ pub(super) enum MediaAsk {
         msg_id: String,
         file_name: String,
     },
+    /// Open a document whose copy is on Drive.
+    Stored {
+        msg_id: String,
+        url: String,
+        file_name: String,
+    },
+    /// Look for a picture that did not load, on Drive too.
+    PictureAgain {
+        key: String,
+        url: String,
+    },
+    /// What the line about a file asks for.
+    Drive(FileLineAction),
 }
 
 pub(super) type AskHandler = Rc<dyn Fn(MediaAsk, &mut App)>;
@@ -90,6 +107,10 @@ pub(super) struct Ink<'a> {
     pub preview: CardPreview<'a, Arc<RenderImage>>,
     pub actions: &'a Actions,
     pub words: &'a MessageTexts,
+    /// What can be done with the files of the conversation.
+    pub marks: &'a FileMarks,
+    /// Where the file of the message is, for a document card.
+    pub state: Option<Status>,
 }
 
 impl Ink<'_> {
@@ -303,6 +324,10 @@ impl<'a> Photo<'a> {
         })
     }
 
+    fn asks_again(&self, ink: &Ink) -> ClickHandler {
+        ink.asks(MediaAsk::PictureAgain { key: self.key.clone(), url: self.url.to_owned() })
+    }
+
     /// Sizes of the box and of the photo in it, for a photo between two widths.
     fn sizes(&self, narrowest: f32, widest: f32) -> ([f32; 2], [f32; 2]) {
         let source = match &self.look {
@@ -346,17 +371,19 @@ impl<'a> Photo<'a> {
 
         let failed = matches!(self.look, Look::Failed);
         let restored = is_restored(self.url);
+        let on_drive = ink.marks.is_on_drive(&msg.id);
         let hint = match self.look {
             Look::Ready(_) | Look::Expired => "Bấm để xem ảnh phóng to trong ứng dụng",
             Look::Loading => "Đang tải ảnh · Bấm để xem ảnh phóng to",
             Look::Retrying => "Nhấn để thử tải lại ngay",
             Look::Failed if restored => "Lưu tệp ảnh đã khôi phục",
+            Look::Failed if on_drive => FROM_DRIVE,
             Look::Failed => "Ảnh lỗi hoặc đã hết hạn trên Zalo · Nhấn để thử tải lại",
         };
         let save = ink.saves(&photo_open_target(msg, self.url), photo_title(msg));
         let click = match self.look {
-            Look::Retrying => asks_again(&self.key),
-            Look::Failed if !restored => asks_again(&self.key),
+            Look::Retrying => self.asks_again(ink),
+            Look::Failed if !restored => self.asks_again(ink),
             Look::Failed => save.clone(),
             _ => ink.asks(self.viewed(photo_title(msg))),
         };
@@ -396,8 +423,11 @@ impl<'a> Photo<'a> {
                         words.child(centered_line(12.0, TextRole::Label, pal.link_text, "Lưu tệp ảnh đã khôi phục"))
                     }
                     Look::Failed => {
-                        let state = "Ảnh không khả dụng hoặc đã hết hạn";
-                        let again = "↻ Nhấn để thử tải lại";
+                        let (state, again) = if on_drive {
+                            ("Ảnh nằm trên Google Drive", "Nhấn để tải về")
+                        } else {
+                            ("Ảnh không khả dụng hoặc đã hết hạn", "↻ Nhấn để thử tải lại")
+                        };
                         words
                             .child(centered_line(10.0, TextRole::Label, ink.text.opacity(0.75), state))
                             .child(centered_line(29.0, TextRole::Caption, pal.link_text, again))
@@ -470,11 +500,6 @@ impl<'a> Photo<'a> {
 
 fn is_restored(url: &str) -> bool {
     url.starts_with("backup-media:")
-}
-
-fn asks_again(key: &str) -> ClickHandler {
-    let key = key.to_owned();
-    Rc::new(move |_: &ClickEvent, _, cx| pictures::ask_again(&key, cx))
 }
 
 /// The photo in more detail once it is loaded, and whether that is still on its way. `need`: pixels
@@ -568,12 +593,15 @@ fn album_photo(
 ) -> Option<Stateful<Div>> {
     let photo = Photo::of(msg, cx)?;
     let failed = matches!(photo.look, Look::Failed);
-    let hint = if failed {
+    let on_drive = ink.marks.is_on_drive(&msg.id);
+    let hint = if failed && on_drive {
+        FROM_DRIVE
+    } else if failed {
         "Ảnh không khả dụng · Nhấn để thử tải lại"
     } else {
         "Bấm để xem ảnh phóng to trong ứng dụng"
     };
-    let click = if failed { asks_again(&photo.key) } else { ink.asks(photo.viewed("Hình ảnh")) };
+    let click = if failed { photo.asks_again(ink) } else { ink.asks(photo.viewed("Hình ảnh")) };
     let save = ink.saves(&photo_open_target(msg, photo.url), msg.link_title.as_deref().unwrap_or("Hình ảnh"));
     let tile = Press::new("photo", hint)
         .tooltip(Some(hint.into()))
@@ -597,7 +625,10 @@ fn album_photo(
             let words = ink.text.opacity(0.65);
             tile.child(empty)
                 .child(centered_icon(up, lucide::IMAGE, 20.0, ink.text.opacity(0.4)))
-                .when(failed, |el| el.child(centered_line(14.0, TextRole::Caption, words, "Lỗi ảnh")))
+                .when(failed, |el| {
+                    let state = if on_drive { "Trên Drive" } else { "Lỗi ảnh" };
+                    el.child(centered_line(14.0, TextRole::Caption, words, state))
+                })
         }
     };
     let edge = rounded(div(), corners).absolute().inset(pt(-0.8)).border(pt(1.6)).border_color(ink.pal.primary);
@@ -682,6 +713,15 @@ impl<'a> FileCard<'a> {
             AttachmentKind::Image => image_file_preview_size(widest),
             _ => compute_video_thumb_size(width as usize, height as usize, widest),
         })
+    }
+
+    /// Whether the card shows a name and buttons, below which it says where the file is.
+    pub fn is_document(&self) -> bool {
+        match self.kind {
+            AttachmentKind::Image => self.preview.is_none(),
+            AttachmentKind::Video | AttachmentKind::Voice | AttachmentKind::Audio => false,
+            _ => self.msg.backup_media_ref.is_none(),
+        }
     }
 
     /// Whether the card draws the send time beside the file type.
@@ -936,6 +976,11 @@ impl<'a> FileCard<'a> {
         let buttons = self.buttons().into_iter().filter(|button| can_load || button.id != "preview").map(|button| {
             let first = button.id == "open";
             let act = match button.id {
+                "open" if ink.marks.is_on_drive(&self.msg.id) => ink.asks(MediaAsk::Stored {
+                    msg_id: self.msg.id.clone(),
+                    url: address.to_owned(),
+                    file_name: self.name.clone(),
+                }),
                 "open" if !address.is_empty() && !renewed => opens(address),
                 "preview" => ink.asks(MediaAsk::Preview {
                     msg_id: self.msg.id.clone(),
@@ -950,6 +995,9 @@ impl<'a> FileCard<'a> {
             button.draw(first, act, pal, window, cx)
         });
         let buttons: Vec<_> = buttons.collect();
+        let preview = self.preview(width, ink, window, cx);
+        let state = ink.state.as_ref();
+        let state = state.map(|state| card_line(state, (pal, self.msg.is_outgoing), |action| ink.asks(MediaAsk::Drive(action)), window, cx));
         div()
             .w_full()
             .flex()
@@ -957,7 +1005,8 @@ impl<'a> FileCard<'a> {
             .pb(pt(GAP + 4.0))
             .child(div().flex().items_start().gap(pt(10.0)).child(badge).child(words))
             .child(div().flex().flex_wrap().gap(pt(GAP)).pt(pt(GAP + 8.0)).children(buttons))
-            .children(self.preview(width, ink, window, cx))
+            .children(preview)
+            .children(state)
     }
 
     /// What is below the buttons of a document whose preview was asked for.

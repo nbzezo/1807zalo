@@ -16,6 +16,7 @@ use gpui_component::FocusTrapElement;
 use super::chat::send;
 use super::lock::LockView;
 use super::passcode_form::PasscodeForm;
+use super::settings_backup::BackupView;
 use super::settings_rows::{divider, label};
 use super::settings_sync::KEY_HINT;
 use super::sync_work::is_syncing;
@@ -28,7 +29,6 @@ use crate::app_core::model::settings_page::{
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::WorkerCmd;
 use crate::gpui_ui::components::field::TextField;
-use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, settings_shadow, soft_tint, view_size};
@@ -70,6 +70,8 @@ pub enum SettingsEvent {
     LockNow,
     /// The user wants to log out, which is asked once more.
     LogOut,
+    /// Download the new release and put it in place.
+    InstallUpdate,
     /// Open the saved account with this id.
     OpenAccount(String),
     AddAccount,
@@ -169,6 +171,7 @@ pub struct SettingsWindow {
     pub(super) backup_key: Entity<InputState>,
     pub(super) key_steps_open: bool,
     pub(super) media_open: bool,
+    pub(super) backup_view: BackupView,
     /// Pictures and files kept for speed are being deleted.
     pub(super) clearing: bool,
     /// Draws a page again while something it shows goes on.
@@ -251,10 +254,12 @@ impl SettingsWindow {
             }
         }));
         subscriptions.push(cx.observe(&workspace, |view, _, cx| {
-            if view.tab == SettingsTab::Sync {
+            if matches!(view.tab, SettingsTab::Sync | SettingsTab::Backup) {
                 cx.notify();
             }
         }));
+        let updates = workspace.read(cx).updates().clone();
+        subscriptions.push(cx.observe(&updates, |_, _, cx| cx.notify()));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut view = Self {
@@ -278,6 +283,7 @@ impl SettingsWindow {
             backup_key,
             key_steps_open: false,
             media_open: false,
+            backup_view: BackupView::default(),
             clearing: false,
             progress: None,
             #[cfg(windows)]
@@ -679,7 +685,7 @@ impl SettingsWindow {
             .child(footer.border_t(pt(1.0)).border_color(thin).child(leave))
     }
 
-    fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.tab {
             SettingsTab::General => self.general(window, cx),
             SettingsTab::Privacy => self.privacy(window, cx),
@@ -690,15 +696,8 @@ impl SettingsWindow {
             SettingsTab::Account => self.account(window, cx),
             SettingsTab::Sync => self.sync(window, cx),
             SettingsTab::DataStorage => self.storage(window, cx),
-            SettingsTab::Backup | SettingsTab::Update => {
-                let missing = empty_state(
-                    lucide::INFO,
-                    "Trang này chưa có trên giao diện mới",
-                    "Mở lại 1807zalo không kèm --gpui để dùng giao diện hiện tại.",
-                    cx,
-                );
-                vec![missing.into_any_element()]
-            }
+            SettingsTab::Backup => self.backup(window, cx),
+            SettingsTab::Update => self.update_page(window, cx),
         }
     }
 }
@@ -720,6 +719,11 @@ impl Render for SettingsWindow {
         if self.tab == SettingsTab::Sync {
             self.show_backup_key(window, cx);
         }
+        let question = if self.tab == SettingsTab::Backup {
+            self.restore_question(window, cx).or_else(|| self.month_question(window, cx))
+        } else {
+            None
+        };
         let pal = palette(cx);
         let (view_width, view_height) = view_size(window);
         let width = (view_width * 0.90).min(view_width - 16.0).clamp(280.0, 860.0);
@@ -780,6 +784,7 @@ impl Render for SettingsWindow {
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Closed)))
             .child(card)
+            .children(question)
             .focus_trap("settings-focus", &self.focus)
     }
 }

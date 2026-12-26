@@ -45,7 +45,7 @@ use crate::app_core::tray;
 use crate::app_core::windows_tray::{self, tray_notification_body, windows_close_action, WindowsCloseAction};
 use crate::app_core::desktop::reveal_in_file_manager;
 use crate::app_core::model::document_previews::DocumentPreviews;
-use crate::app_core::model::downloads::{fetching_voice, not_fetched, open_fetched, Downloads, Reveal, Told};
+use crate::app_core::model::downloads::{fetching_voice, Downloads, Reveal, Told};
 use crate::ui_core::title_bar::{lock_hint, LOCK_NEEDS_LOGIN};
 use crate::ui_core::login::{
     quick_guide,
@@ -1271,8 +1271,8 @@ pub struct ZaloGuiApp {
     backup_key: zeroize::Zeroizing<String>,
     backup_operation: Option<std::sync::Arc<BackupOperation>>,
     backup_status: String,
-    local_backup: backup_page::BackupPage,
-    drive_files: drive_files::DriveFiles,
+    local_backup: crate::app_core::model::backup_page::BackupPage,
+    drive_files: crate::app_core::model::drive_files::DriveFiles,
     settings_tab: SettingsTab,
     /// Text of the "Tìm trong Cài đặt…" box in the settings sidebar.
     settings_search_query: String,
@@ -1281,16 +1281,7 @@ pub struct ZaloGuiApp {
     storage_media_expanded: bool,
     notification_authorization: crate::native_notifications::AuthorizationState,
     settings: AppSettings,
-    update_checking: bool,
-    update_downloading: bool,
-    update_progress: Option<(u64, u64)>,
-    update_status: String,
-    update_info: Option<UpdateCheckResult>,
-    update_modal_open: bool,
-    update_banner_dismissed: bool,
-    update_notices: crate::release_notes::UpdateNotices,
-    update_modal_deferred: bool,
-    current_release_open: bool,
+    updates: crate::app_core::model::updates::Updates,
     dev_mode: bool,
     dev_panel_open: bool,
     dev_tab: DevTab,
@@ -1607,7 +1598,7 @@ impl ZaloGuiApp {
             backup_key: zeroize::Zeroizing::new(String::new()),
             backup_operation: None,
             backup_status: String::new(),
-            local_backup: backup_page::BackupPage::default(),
+            local_backup: Default::default(),
             drive_files: Default::default(),
             relaunch_on_exit: false,
             updated_program: None,
@@ -1617,16 +1608,7 @@ impl ZaloGuiApp {
             storage_media_expanded: false,
             notification_authorization: Default::default(),
             settings: loaded_settings,
-            update_checking: false,
-            update_downloading: false,
-            update_progress: None,
-            update_status: String::new(),
-            update_info: None,
-            update_modal_open: false,
-            update_banner_dismissed: false,
-            update_notices: crate::release_notes::UpdateNotices::default(),
-            update_modal_deferred: false,
-            current_release_open: false,
+            updates: Default::default(),
             dev_mode,
             dev_panel_open: false,
             dev_tab: DevTab::Logs,
@@ -1726,18 +1708,12 @@ impl ZaloGuiApp {
         }
 
         // Clean up any leftover `.old` executable from a previous in-place self-update
-        if let Ok(exe_path) = std::env::current_exe() {
-            let old_path = exe_path.with_extension("exe.old");
-            let _ = std::fs::remove_file(&old_path);
-            let old_unix = exe_path.with_extension("old");
-            let _ = std::fs::remove_file(&old_unix);
-        }
+        crate::updater::remove_previous();
 
         app.publish_known_threads();
         let gui_tx = GuiTx::new(tx, UiWaker::from(&cc.egui_ctx));
         #[cfg(windows)]
         worker::start_settings_writer(&gui_tx);
-        worker::set_receive_beta_updates(app.settings.receive_beta_updates);
         spawn_session_worker(session, gui_tx);
         ensure_cjk_font(&cc.egui_ctx, thread_texts(&app.acct.thread_data.threads));
 
@@ -1749,7 +1725,7 @@ impl ZaloGuiApp {
             } else {
                 login_model::send_request_qr();
             }
-            let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
+            app.updates.check(true);
         }
         app
     }
@@ -3066,7 +3042,7 @@ impl ZaloGuiApp {
         self.reminder_modal_open = false;
         self.folder_modal_open = false;
         self.acct.profile.shared_labels.close();
-        self.update_modal_open = false;
+        self.updates.open = false;
         self.dev_panel_open = false;
         self.acct.dialogs.image_viewer = None;
         self.acct.dialogs.image_print_modal = None;
@@ -3155,7 +3131,7 @@ impl ZaloGuiApp {
 
     pub(super) fn reset_archived_chat_state(&mut self, next_uin: Option<&str>) {
         self.archived_state.reset();
-        self.drive_inbox_known(false);
+        self.drive_files.tabs_known(false);
         self.split_priority_state.reset();
         self.settings.split_priority_inbox = crate::chat::resolve_split_priority_inbox_for_uin(
             next_uin,
@@ -3317,7 +3293,7 @@ impl ZaloGuiApp {
         self.backup_key = zeroize::Zeroizing::new(String::new());
         self.backup_file = None;
         self.backup_status.clear();
-        self.local_backup = backup_page::BackupPage::default();
+        self.local_backup = Default::default();
         self.reset_drive_files();
     }
 
@@ -3398,7 +3374,7 @@ impl ZaloGuiApp {
     /// A saved attachment also goes to Drive from where it lies.
     fn note_saved_attachment(&self, uin: &str, url: &str, told: &Told) {
         if let Told::Saved { path, .. } = told {
-            self.remember_saved_file(uin, url, path);
+            self.drive_reporter_for(uin).remember_saved(url, path);
         }
     }
 
@@ -3887,7 +3863,7 @@ impl ZaloGuiApp {
             }
             GuiEvent::AutoBackupDue(uin) => {
                 if self.is_logged_in && self.user_uin == uin && self.backup_operation.is_none() {
-                    self.run_backup(true);
+                    self.start_backup_job(crate::app_core::model::backup_page::Job::backup(true));
                 }
             }
             GuiEvent::OfferRestore { uin } => self.offer_restore(&uin),
@@ -5091,63 +5067,20 @@ impl ZaloGuiApp {
                 self.status_msg = msg.clone();
                 self.show_toast(msg);
             }
-            GuiEvent::UpdateCheckFinished { result, silent } => {
-                self.update_checking = false;
-                match result {
-                    Ok(info) => {
-                        if info.has_update {
-                            let msg = format!(
-                                "Đã có phiên bản mới v{} trên GitHub (hiện tại: v{})",
-                                info.latest_version, info.current_version
-                            );
-                            self.update_status = msg.clone();
-                            if self.update_notices.announce(&info.latest_version, silent, &self.settings.skipped_update_version) {
-                                self.show_toast(msg);
-                                self.update_modal_open = true;
-                                self.update_modal_deferred = silent;
-                                self.update_banner_dismissed = false;
-                                if self.settings.enable_notifications {
-                                    crate::updater::notify_os_new_update(&info.latest_version, &info.current_version, &info.release_notes);
-                                }
-                            }
-                        } else {
-                            self.update_status = format!(
-                                "Bạn đang sử dụng phiên bản mới nhất (v{})",
-                                info.current_version
-                            );
-                            if !silent {
-                                self.show_toast(self.update_status.clone());
-                            }
-                        }
-                        self.cache_release_notes(&info);
-                        self.update_info = Some(info);
-                    }
-                    Err(e) => {
-                        self.update_status = format!("Không kiểm tra được cập nhật: {e}");
-                        if !silent {
-                            self.show_toast(self.update_status.clone());
-                        }
-                    }
-                }
-            }
+            GuiEvent::UpdateCheckFinished { result, silent } => self.update_checked(result, silent),
             GuiEvent::UpdateDownloadStatus {
                 downloading,
                 message,
             } => {
-                self.update_downloading = downloading;
-                if !downloading {
-                    self.update_progress = None;
-                }
-                self.update_status = message.clone();
+                self.updates.download_status(downloading, &message);
                 self.show_toast(message);
             }
             GuiEvent::UpdateDownloadProgress { downloaded, total } => {
-                self.update_downloading = true;
-                self.update_progress = Some((downloaded, total));
+                self.updates.download_progress(downloaded, total);
             }
             GuiEvent::UpdateAppliedAndRestarting { version, program } => {
-                self.update_downloading = false;
-                self.show_toast(format!("✅ Đã cập nhật lên v{version} — Đang khởi động lại…"));
+                let told = self.updates.installed(&version);
+                self.show_toast(told);
                 self.updated_program = Some(program);
                 self.relaunch_on_exit = true;
                 self.allow_quit = true;
@@ -5277,7 +5210,7 @@ impl ZaloGuiApp {
                 ) {
                     return EventFlow::Next;
                 }
-                self.drive_inbox_known(true);
+                self.drive_files.tabs_known(true);
                 if self.archived_state.apply_synced_list(items, version) {
                     self.archived_ui_rev = self.archived_ui_rev.wrapping_add(1);
                     self.acct.thread_data.thread_list_cache = None;
@@ -6014,14 +5947,7 @@ impl eframe::App for ZaloGuiApp {
         self.settings.save();
         exit::settle_writes();
         if self.relaunch_on_exit {
-            let program = self.updated_program.as_deref();
-            if let Err(e) = crate::single_instance::relaunch(program) {
-                crate::logger::log_error("gui::relaunch", &e.to_string());
-                let restored = program.is_some_and(crate::updater::restore_previous_portable);
-                if !(restored && crate::single_instance::relaunch(program).is_ok()) {
-                    exit::warn("Chưa mở lại được", "Chưa tự mở lại được 1807zalo. Hãy mở lại ứng dụng.");
-                }
-            }
+            exit::relaunch(self.updated_program.as_deref());
         }
         std::process::exit(0);
     }
@@ -7037,24 +6963,11 @@ impl ZaloGuiApp {
                         }
 
                         if !self.lock.locked {
-                            if let Some(ref upd) = self.update_info {
-                                if title_bar_shows_update_pill(
-                                    self.lock.locked,
-                                    upd.has_update,
-                                    compact_title_bar,
-                                ) {
+                            if let Some((pill, busy)) = self.updates.pill() {
+                                if title_bar_shows_update_pill(self.lock.locked, true, compact_title_bar) {
                                     ui.add_space(6.0);
-                                    let badge_txt = if self.update_downloading {
-                                        let (dl, tot) = self.update_progress.unwrap_or((0, 0));
-                                        if tot > 0 {
-                                            let pct = ((dl as f64 / tot as f64) * 100.0).clamp(0.0, 100.0);
-                                            format!("{} Đang cập nhật {pct:.0}%", lucide::REFRESH)
-                                        } else {
-                                            format!("{} Đang tải cập nhật…", lucide::REFRESH)
-                                        }
-                                    } else {
-                                        format!("{} Cập nhật mới v{}", lucide::SPARKLES, upd.latest_version)
-                                    };
+                                    let glyph = if busy { lucide::REFRESH } else { lucide::SPARKLES };
+                                    let badge_txt = format!("{glyph} {pill}");
                                     let upd_pill = egui::Button::new(
                                         RichText::new(badge_txt)
                                             .role(TextRole::Label)
@@ -7066,15 +6979,10 @@ impl ZaloGuiApp {
                                     let r = ui
                                         .add(upd_pill)
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text_named(format!(
-                                            "Đã có phiên bản v{} trên GitHub Releases — Bấm để xem chi tiết & cập nhật tự động",
-                                            upd.latest_version
-                                        ));
+                                        .on_hover_text_named(self.updates.pill_hint());
                                     buttons_left_x = r.rect.left() - 8.0;
                                     if r.clicked() {
-                                        self.update_modal_open = true;
-                                    self.update_modal_deferred = false;
-                                        self.update_banner_dismissed = false;
+                                        self.updates.show(false);
                                     }
                                 }
                             }

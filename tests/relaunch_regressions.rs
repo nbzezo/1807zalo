@@ -18,7 +18,7 @@ fn args_for(current: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn relaunch_keeps_proxy_and_dev_flags_only() {
+fn relaunch_keeps_proxy_dev_and_frontend_flags_only() {
     let base = ["--gui", "--data-dir", "data"];
     assert_eq!(args_for(&[]), base);
     assert_eq!(
@@ -29,6 +29,7 @@ fn relaunch_keeps_proxy_and_dev_flags_only() {
         args_for(&["--proxy", "socks5://h:1", "--dev", "--gui"]),
         ["--gui", "--data-dir", "data", "--proxy", "socks5://h:1", "--dev"]
     );
+    assert_eq!(args_for(&["--gpui"]), ["--gui", "--data-dir", "data", "--gpui"], "the same frontend opens again");
     assert_eq!(
         args_for(&["--proxy=http://h:1", "--proxy"]),
         ["--gui", "--data-dir", "data", "--proxy=http://h:1"]

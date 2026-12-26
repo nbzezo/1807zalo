@@ -3,7 +3,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window,
+    ParentElement, SharedString, Stateful, Styled, Window,
 };
 use gpui_component::input::InputState;
 
@@ -113,7 +113,7 @@ pub(super) fn pill(
     pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let pal = palette(cx);
     let plain = if pal.is_dark { pal.bg_hover } else { pal.bg_input_track };
     let accent = if pal.is_dark { pal.primary_hover } else { pal.primary };

@@ -116,9 +116,14 @@ impl Workspace {
             let card = has_card(msg);
             let gap = self.settings.read(cx).conversation_density.message_gap(shape.continued, card);
             // Names the parts of this bubble apart from those of the others.
-            let (bubble, end) =
-                window.with_id(("bubble", place), |window| self.message_bubble(thread, msg, shape, &words, window, cx));
-            (div().w_full().pb(pt(gap)).child(bubble), end)
+            let state = self.files_below(&row.messages);
+            window.with_id(("bubble", place), |window| {
+                let (bubble, end, says_state) = self.message_bubble(thread, msg, shape, &words, window, cx);
+                let state = state.filter(|_| !says_state);
+                let line = state.map(|state| self.file_line(&state, msg.is_outgoing, window, cx));
+                let row = div().w_full().pb(pt(gap)).child(bubble);
+                (Self::with_file_line(row, line, window), end)
+            })
         };
         let mark = self.chat.jump.filter(|target| row.messages.contains(&target.index)).map(|target| {
             let edge = pal.primary.opacity(target.strength);
@@ -135,7 +140,7 @@ impl Workspace {
         Some(div().w_full().children(divider).child(content))
     }
 
-    /// The bubble, and how far to the right it goes.
+    /// The bubble, how far to the right it goes, and whether it says where its file is.
     fn message_bubble(
         &self,
         thread: &Thread,
@@ -144,7 +149,7 @@ impl Workspace {
         words: &MessageTexts,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Div, f32) {
+    ) -> (Div, f32, bool) {
         let out = msg.is_outgoing;
         let settings = self.settings.read(cx);
         let density = settings.conversation_density;
@@ -334,7 +339,10 @@ impl Workspace {
             preview: self.previews.card(&msg.id),
             actions: &self.chat.actions,
             words,
+            marks: self.file_marks(),
+            state: self.drive.lines.as_ref().and_then(|lines| lines.status(&[&msg.id])),
         };
+        let says_state = paint.state.is_some() && file.as_ref().is_some_and(FileCard::is_document);
         let body = match &content {
             Content::Gone(text) => div()
                 .w_full()
@@ -474,11 +482,11 @@ impl Workspace {
 
         let line = div().w_full().flex().items_start();
         if out {
-            return (line.justify_end().pr(pt(OUTGOING_MARGIN)).child(bubble), shape.width - OUTGOING_MARGIN);
+            return (line.justify_end().pr(pt(OUTGOING_MARGIN)).child(bubble), shape.width - OUTGOING_MARGIN, says_state);
         }
         let avatar = div().flex_none().w(pt(AVATAR)).mr(pt(AVATAR_GAP));
         let avatar = avatar.when(!shape.continues, |el| el.child(avatar_photo(sender, false, picture, AVATAR, cx)));
-        (line.child(avatar).child(bubble), start + inner + 2.0 * pad_x)
+        (line.child(avatar).child(bubble), start + inner + 2.0 * pad_x, says_state)
     }
 }
 

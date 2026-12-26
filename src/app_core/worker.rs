@@ -3172,9 +3172,8 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, false);
 }
 
-/// The worker for a frontend that has no calls, backups by themselves, search for updates, files on
-/// Drive or note reminders. It leaves those alone, because taking something due that nobody sees
-/// loses it. That frontend also follows the clock for its lock by itself.
+/// The worker for a frontend that has no calls. It leaves those alone, because taking a call that
+/// nobody sees loses it. That frontend also follows the clock for its lock by itself.
 #[cfg(feature = "ui-gpui")]
 pub(crate) fn spawn_message_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
@@ -4574,11 +4573,11 @@ async fn start_background_work(
                 }
 
                 // 3) Periodic GitHub Releases API update checker (polls every 30 minutes)
-                if !messages_only {
+                {
                     let gui_tx_upd = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut ticker = tokio::time::interval(Duration::from_secs(30 * 60));
-                        // First tick fires immediately; skip it because ZaloGuiApp::new already
+                        // First tick fires immediately; skip it because each frontend already
                         // dispatches an initial CheckForUpdates on startup.
                         ticker.tick().await;
                         loop {
@@ -4592,7 +4591,7 @@ async fn start_background_work(
                     });
                 }
 
-                if !messages_only {
+                {
                     let gui_tx_backup = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut ticker = tokio::time::interval(Duration::from_secs(5 * 60));
@@ -4616,9 +4615,7 @@ async fn start_background_work(
                     });
                 }
 
-                if !messages_only {
-                    tokio::spawn(super::drive_files::run(session.clone(), gui_tx.clone()));
-                }
+                tokio::spawn(super::drive_files::run(session.clone(), gui_tx.clone()));
 
                 // Inactive accounts keep a passive socket so they still notify (multi-account).
                 {

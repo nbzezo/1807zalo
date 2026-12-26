@@ -1,4 +1,5 @@
 use super::*;
+use crate::app_core::model::updates::{self as model, Updates};
 
 /// Render release notes as titled sections of bulleted entries: the bold lead sits on
 /// its own line and the explanation wraps under it with a hanging indent.
@@ -6,7 +7,7 @@ pub(super) fn render_notes(ui: &mut egui::Ui, body: &str, pal: &ThemePalette) {
     let sections = crate::release_notes::sections(body);
     if sections.is_empty() {
         ui.label(
-            RichText::new("Chưa có mô tả cho phiên bản này. Có thể xem trang phát hành trên GitHub.")
+            RichText::new(model::NO_NOTES)
                 .role(TextRole::Body)
                 .color(pal.text_secondary),
         );
@@ -80,48 +81,43 @@ fn render_note_item(ui: &mut egui::Ui, item: &crate::release_notes::NoteItem, pa
 }
 
 impl ZaloGuiApp {
-    pub(super) fn cache_release_notes(&mut self, info: &UpdateCheckResult) {
-        let release = crate::release_notes::CachedRelease {
-            version: info.latest_version.clone(),
-            body: info.release_notes.clone(),
-            url: info.html_url.clone(),
-        };
-        if self
-            .settings
-            .release_notes_cache
-            .iter()
-            .any(|cached| cached == &release)
-        {
-            return;
+    /// Download the new release and put it in place, once the notes are stored.
+    pub(super) fn install_update(&mut self) {
+        if self.flush_all_personal_notes() && self.updates.install(&mut self.settings) {
+            self.settings.save_global();
         }
-        self.settings
-            .release_notes_cache
-            .retain(|cached| cached.version != release.version);
-        self.settings.release_notes_cache.push(release);
-        self.settings.save_global();
+    }
+
+    pub(super) fn update_checked(&mut self, result: Result<UpdateCheckResult, String>, silent: bool) {
+        let told = self.updates.checked(result, silent, &mut self.settings);
+        if told.store_settings {
+            self.settings.save_global();
+        }
+        if let Some(info) = self.updates.newer().filter(|_| told.announce) {
+            crate::updater::notify_os_new_update(&info.latest_version, &info.current_version, &info.release_notes);
+        }
+        if let Some(text) = told.text {
+            self.show_toast(text);
+        }
     }
 
     fn render_current_release(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
-        let version = env!("CARGO_PKG_VERSION");
-        let release = self
-            .settings
-            .release_notes_cache
-            .iter()
-            .find(|release| release.is_installed(version))
-            .cloned();
-        let auto = release.is_some() && !self.settings.viewed_release_versions.contains(version);
-        if !self.current_release_open && !auto {
+        let version = model::VERSION;
+        let release = Updates::current_notes(&self.settings).map(|(release, new)| (release.clone(), new));
+        let auto = release.as_ref().is_some_and(|(_, new)| *new);
+        let release = release.map(|(release, _)| release);
+        if !self.updates.notes_open && !auto {
             return false;
         }
         if self.lock.locked
             || self.account_switch_in_flight
-            || (!self.current_release_open
+            || (!self.updates.notes_open
                 && auto
-                && (self.ime_active || ctx.egui_wants_keyboard_input() || self.update_downloading))
+                && (self.ime_active || ctx.egui_wants_keyboard_input() || self.updates.downloading))
         {
             return false;
         }
-        self.current_release_open = true;
+        self.updates.notes_open = true;
         let mut open = true;
         let mut close = false;
         egui::Window::new(format!("Có gì mới trong phiên bản {version}"))
@@ -134,15 +130,15 @@ impl ZaloGuiApp {
                 egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 180.0).max(48.0)).show(ui, |ui| {
                     if let Some(release) = &release {
                         render_notes(ui, &release.body, pal);
-                        if ui.button("Xem trên GitHub").clicked() && crate::app_core::desktop::open_external_url(&release.url).is_err() { self.show_toast("Chưa mở được trang phát hành. Hãy thử lại."); }
-                    } else { ui.label("Chưa lưu ghi chú cho phiên bản đang dùng. Hãy kiểm tra cập nhật khi có kết nối mạng."); }
+                        if ui.button("Xem trên GitHub").clicked() && crate::app_core::desktop::open_external_url(&release.url).is_err() { self.show_toast(model::PAGE_NOT_OPENED); }
+                    } else { ui.label(model::NOTES_NOT_KEPT); }
                 });
             });
         if release.is_some() && self.settings.viewed_release_versions.insert(version.into()) {
             self.settings.save_global();
         }
         close |= ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape));
-        self.current_release_open = open && !close;
+        self.updates.notes_open = open && !close;
         true
     }
 
@@ -154,15 +150,15 @@ impl ZaloGuiApp {
         if self.render_current_release(ctx, pal) {
             return;
         }
-        if !self.update_modal_open || self.lock.locked || self.account_switch_in_flight {
+        if !self.updates.open || self.lock.locked || self.account_switch_in_flight {
             return;
         }
-        if self.update_modal_deferred && (self.ime_active || ctx.egui_wants_keyboard_input()) {
+        if self.updates.waits && (self.ime_active || ctx.egui_wants_keyboard_input()) {
             return;
         }
-        self.update_modal_deferred = false;
-        let Some(info) = self.update_info.clone().filter(|info| info.has_update) else {
-            self.update_modal_open = false;
+        self.updates.waits = false;
+        let Some(info) = self.updates.newer().cloned() else {
+            self.updates.open = false;
             return;
         };
         let mut open = true;
@@ -187,17 +183,11 @@ impl ZaloGuiApp {
             .default_width(560.0_f32.min((screen.width() - 32.0).max(120.0)))
             .show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                ui.label(format!(
-                    "Đang dùng: v{} · Phiên bản mới: v{}",
-                    info.current_version, info.latest_version
-                ));
+                ui.label(Updates::versions(&info));
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(
-                            !self.update_downloading
-                                && info.download_url.is_some()
-                                && info.asset_name.is_some()
-                                && info.expected_sha256.is_some(),
+                            self.updates.can_install(),
                             egui::Button::new("Cập nhật ngay"),
                         )
                         .clicked()
@@ -205,14 +195,14 @@ impl ZaloGuiApp {
                         download = true;
                     }
                     if ui
-                        .add_enabled(!self.update_downloading, egui::Button::new("Để sau"))
+                        .add_enabled(!self.updates.downloading, egui::Button::new("Để sau"))
                         .clicked()
                     {
                         later = true;
                     }
                     if ui
                         .add_enabled(
-                            !self.update_downloading,
+                            !self.updates.downloading,
                             egui::Button::new("Bỏ qua bản này"),
                         )
                         .clicked()
@@ -222,25 +212,21 @@ impl ZaloGuiApp {
                     if ui.button("Xem trên GitHub").clicked()
                         && crate::app_core::desktop::open_external_url(&info.html_url).is_err()
                     {
-                        self.show_toast("Chưa mở được trang phát hành. Hãy thử lại.");
+                        self.show_toast(model::PAGE_NOT_OPENED);
                     }
                 });
                 if info.expected_sha256.is_none() {
-                    ui.label("Thiếu mã xác thực SHA-256; chưa thể tự cập nhật.");
+                    ui.label(model::NO_CHECKSUM);
                 }
-                if self.update_downloading {
+                if self.updates.downloading {
                     ui.spinner();
-                    if let Some((done, total)) = self.update_progress {
-                        ui.label(format!(
-                            "Đang tải: {} / {}",
-                            crate::storage_manager::format_bytes(done),
-                            crate::storage_manager::format_bytes(total)
-                        ));
+                    if let Some(line) = self.updates.download_line() {
+                        ui.label(line);
                     }
-                    ui.label("Ứng dụng sẽ xác thực tệp trước khi cài và khởi động lại.");
+                    ui.label(model::CHECKED_FIRST);
                 }
-                if !self.update_status.is_empty() {
-                    ui.label(&self.update_status);
+                if !self.updates.status.is_empty() {
+                    ui.label(&self.updates.status);
                 }
                 ui.separator();
                 ui.label(RichText::new("Có gì mới?").role(TextRole::Title));
@@ -253,42 +239,15 @@ impl ZaloGuiApp {
             keep_card_above_scrim(ctx, &scrim.response, &card.response);
         }
         if download {
-            if !self.flush_all_personal_notes() {
-                return;
-            }
-            if let (Some(download_url), Some(asset_name)) =
-                (info.download_url.clone(), info.asset_name.clone())
-            {
-                self.cache_release_notes(&info);
-                self.update_downloading = WORKER_TX.get().is_some_and(|tx| {
-                    tx.send(WorkerCmd::DownloadAndApplyUpdate {
-                        release_notes: crate::release_notes::CachedRelease {
-                            version: info.latest_version.clone(),
-                            body: info.release_notes.clone(),
-                            url: info.html_url.clone(),
-                        },
-                        download_url,
-                        asset_name,
-                        target_version: info.latest_version.clone(),
-                        expected_sha256: info.expected_sha256.clone(),
-                    })
-                    .is_ok()
-                });
-                if self.update_downloading {
-                    self.update_progress = Some((0, info.asset_size));
-                } else {
-                    self.update_status = "Chưa gửi được yêu cầu cập nhật. Hãy thử lại.".into();
-                }
-            }
+            self.install_update();
         }
         if skip {
-            self.settings.skipped_update_version = info.latest_version;
+            self.updates.skip(&mut self.settings);
             self.settings.save_global();
-            self.update_banner_dismissed = true;
         }
         let escape = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape));
-        if !self.update_downloading && (!open || later || skip || escape) {
-            self.update_modal_open = false;
+        if !self.updates.downloading && (!open || later || skip || escape) {
+            self.updates.open = false;
         }
     }
 }

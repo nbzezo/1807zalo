@@ -177,6 +177,7 @@ impl SettingsWindow {
         let pal = palette(cx);
         let backup = &self.workspace.read(cx).sync().backup;
         let (busy, may_stop, ready) = (backup.is_busy(), backup.may_stop(), backup.is_ready());
+        let other = self.workspace.read(cx).is_backing_up();
         let status = backup.status.clone();
         let file = backup
             .file
@@ -194,11 +195,11 @@ impl SettingsWindow {
             .hover(|style| style.underline())
             .child(label(KEY_GUIDE_NAME));
         let steps = self.key_steps(window, cx);
-        let pick = button("pick-backup", "Chọn bản sao lưu…").enabled(!busy).on_click(
+        let pick = button("pick-backup", "Chọn bản sao lưu…").enabled(!busy && !other).on_click(
             cx.listener(|view, _, _, cx| view.workspace.update(cx, |workspace, cx| workspace.pick_backup(cx))),
         );
         let quit = "Thoát Zalo Desktop hoàn toàn từ khay hệ thống trước khi bấm Tự tìm khóa.";
-        let find = button("find-key", "Tự tìm khóa").enabled(!busy && has_file).on_click(
+        let find = button("find-key", "Tự tìm khóa").enabled(!busy && !other && has_file).on_click(
             cx.listener(|view, _, _, cx| view.workspace.update(cx, |workspace, cx| workspace.find_backup_key(cx))),
         );
         let field = TextField::new(&self.backup_key, KEY_HINT).height(LINE).tight();
@@ -210,7 +211,7 @@ impl SettingsWindow {
             let stop = danger_button("stop-backup", "Dừng tác vụ").enabled(may_stop).on_click(stop);
             end = end.child(paint::spinner("backup-spinner", paint::SPINNER, pal.primary)).child(stop);
         } else {
-            let import = main_button("import-backup", "Nhập bản sao lưu").enabled(ready).on_click(
+            let import = main_button("import-backup", "Nhập bản sao lưu").enabled(ready && !other).on_click(
                 cx.listener(|view, _, _, cx| view.workspace.update(cx, |workspace, cx| workspace.import_backup(cx))),
             );
             end = end.child(import);

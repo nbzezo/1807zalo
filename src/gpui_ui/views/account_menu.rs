@@ -20,7 +20,6 @@ use crate::ui_core::count_pill::{badge_count_label, BADGE_PILL_HEIGHT};
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::TextRole;
 
-const VERSION: &str = concat!("(v", env!("CARGO_PKG_VERSION"), ")");
 /// Below the title bar, over the account in the navigation.
 const TOP: f32 = 44.0;
 const ACCOUNT_BOTTOM: f32 = 96.0;
@@ -81,7 +80,7 @@ impl AccountMenu {
     fn item(
         id: &'static str,
         glyph: &'static str,
-        text: &'static str,
+        text: impl Into<SharedString>,
         event: AccountMenuEvent,
         cx: &Context<Self>,
     ) -> FormButton {
@@ -197,8 +196,12 @@ impl Render for AccountMenu {
             let button = button.role(TextRole::Label).width(200.0).height(height).radius(7.0);
             button.on_click(move |event, window, cx| pick(event, window, cx))
         };
-        let update = Self::item("menu-update", lucide::REFRESH, "Kiểm tra cập nhật", AccountMenuEvent::Update, cx);
-        let update = update.second_line(VERSION).height(42.0);
+        let updates = self.workspace.read(cx).updates().read(cx);
+        let (newer, text) = (updates.newer().is_some(), updates.menu_text());
+        let glyph = if newer { lucide::SPARKLES } else { lucide::REFRESH };
+        let update = Self::item("menu-update", glyph, text.0, AccountMenuEvent::Update, cx);
+        let update = update.second_line(text.1).height(42.0);
+        let update = if newer { update.ink(pal.accent_online) } else { update };
         let items = div()
             .flex()
             .flex_col()
