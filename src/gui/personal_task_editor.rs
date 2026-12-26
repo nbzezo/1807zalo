@@ -786,14 +786,14 @@ impl ZaloGuiApp {
             ui.push_id(("task_attachment", index), |ui| {
                 let response = match file {
                     NoteAttachment::Conversation { source } => {
-                        let kind = controls::file_kind(&source.display_name, false);
+                        let kind = crate::ui_core::file_kind::file_kind(&source.display_name, false);
                         let tile = controls::FileTile { kind: &kind, name: &source.display_name, detail: "Tệp trong hội thoại", texture: None };
                         let response = controls::file_tile(ui, pal, width, &tile, true);
                         if response.open { jump = Some(source.clone()); }
                         response
                     }
                     NoteAttachment::LocalCopy { relative_path, display_name, is_image } => {
-                        let kind = controls::file_kind(display_name, *is_image);
+                        let kind = crate::ui_core::file_kind::file_kind(display_name, *is_image);
                         let detail = if *is_image { "Ảnh · Xem lớn" } else { "Mở tệp" };
                         let tile = controls::FileTile { kind: &kind, name: display_name, detail, texture: previews.get(relative_path) };
                         let response = controls::file_tile(ui, pal, width, &tile, true);

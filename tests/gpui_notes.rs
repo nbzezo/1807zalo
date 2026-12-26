@@ -1,0 +1,647 @@
+//! The page of notes of the GPUI frontend: the board, the open note and how it is stored, files,
+//! messages put into notes and reminders. The account is made up and its data is in a temporary
+//! folder; the worker is only the receiving end of a channel.
+#![cfg(feature = "gpui-tests")]
+
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+use gpui::{
+    point, px, AppContext, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+};
+use gpui_component::Root;
+use tokio::sync::mpsc::UnboundedReceiver;
+use zalo_rust::account_manager::account_epoch;
+use zalo_rust::app_core::events::{GuiEvent, GuiTx};
+use zalo_rust::app_core::model::lock::LockModel;
+use zalo_rust::app_core::model::notes::Notes;
+use zalo_rust::app_core::model::stored_list::{Account, StoredList};
+use zalo_rust::app_core::settings::AppSettings;
+use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
+use zalo_rust::app_lock::AppLockConfig;
+use zalo_rust::chat::{ChatMessage, Thread};
+use zalo_rust::gpui_ui::bridge::event_channel;
+use zalo_rust::gpui_ui::shell::{Shell, Start};
+use zalo_rust::gpui_ui::theme::Palette;
+use zalo_rust::gpui_ui::views::workspace::Workspace;
+use zalo_rust::login::unix_now;
+use zalo_rust::note_blocks::{BlockKind, NoteBlock};
+use zalo_rust::note_reminder_work::{ReminderJob, ReminderPreview, ReminderReply, ReminderRequest, ReminderWork};
+use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
+use zalo_rust::personal_notes::{NoteAttachment, NoteColor, NoteView, PersonalNote, PersonalNotes};
+use zalo_rust::store::{db_path_for_account, MessageStore};
+use zalo_rust::store_jobs;
+use zalo_rust::ui_core::navigation::Page;
+
+const NOW: i64 = 1_700_000_000_000;
+
+/// The commands of one test at a time, as the program has a single worker.
+fn worker() -> MutexGuard<'static, UnboundedReceiver<WorkerCmd>> {
+    static COMMANDS: OnceLock<Mutex<UnboundedReceiver<WorkerCmd>>> = OnceLock::new();
+    let commands = COMMANDS.get_or_init(|| {
+        let dir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        std::env::set_current_dir(dir.path()).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        assert!(WORKER_TX.set(tx).is_ok());
+        Mutex::new(rx)
+    });
+    let mut commands = commands.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    while commands.try_recv().is_ok() {}
+    commands
+}
+
+/// What is stored for `uin`, of one view of the board.
+fn stored(uin: &str, view: NoteView) -> Vec<PersonalNote> {
+    let store = MessageStore::open(&db_path_for_account(uin)).unwrap();
+    PersonalNotes::new(&store.conn, uin).unwrap().list(view, "", &[]).unwrap()
+}
+
+fn titles(notes: &[PersonalNote]) -> Vec<String> {
+    let mut titles: Vec<_> = notes.iter().map(|note| note.title.clone()).collect();
+    titles.sort();
+    titles
+}
+
+/// Store a note with this title and text. Returns its id.
+fn put(uin: &str, title: &str, text: &str, change: impl FnOnce(&mut PersonalNote)) -> i64 {
+    let store = MessageStore::open(&db_path_for_account(uin)).unwrap();
+    let mut note = PersonalNote::new(uin).unwrap();
+    note.title = title.into();
+    note.set_blocks(vec![NoteBlock::new(BlockKind::Text, text)]);
+    change(&mut note);
+    PersonalNotes::new(&store.conn, uin).unwrap().save(&note, NOW).unwrap().id.unwrap()
+}
+
+struct Screen<'a> {
+    uin: &'static str,
+    shell: Entity<Shell>,
+    events: GuiTx,
+    cx: &'a mut VisualTestContext,
+}
+
+/// The app on its page of notes, signed in as `uin`.
+fn open<'a>(uin: &'static str, cx: &'a mut TestAppContext) -> Screen<'a> {
+    cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
+    let (events, source) = event_channel();
+    let account = Account { uin: uin.into(), name: "Người dùng thử".into(), ..Account::default() };
+    let start = Start {
+        settings: AppSettings::default(),
+        account: Some(account.clone()),
+        expired: None,
+        lock: LockModel::new(AppLockConfig::default(), false, false, unix_now()),
+        has_accounts: true,
+    };
+    let mut shell = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| Shell::new(start, source, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(gpui::size(px(1020.0), px(700.0)));
+    cx.run_until_parked();
+    let message = ChatMessage {
+        id: "1001".into(),
+        client_message_id: "51001".into(),
+        sender: "An".into(),
+        text: "Mai họp lúc 9 giờ".into(),
+        ts: unix_now() * 1000,
+        ..ChatMessage::default()
+    };
+    let mut thread = Thread { id: "101".into(), name: "An".into(), messages: vec![message], ..Thread::default() };
+    thread.presentation.is_friend = Some(true);
+    let list = StoredList {
+        account,
+        epoch: account_epoch(),
+        threads: vec![thread],
+        labels: Some(Default::default()),
+        ..Default::default()
+    };
+    assert!(events.send(GuiEvent::StoredListLoaded(Box::new(list))).is_ok());
+    let mut screen = Screen { uin, shell: shell.unwrap(), events, cx };
+    screen.settle();
+    screen.keys("ctrl-5");
+    assert!(screen.notes(|notes| notes.board.loaded));
+    screen
+}
+
+impl Screen<'_> {
+    /// Let the store finish and the window take its answers.
+    fn settle(&mut self) {
+        for _ in 0..4 {
+            self.cx.run_until_parked();
+            assert!(store_jobs::shared().flush(Duration::from_secs(20)));
+            self.cx.executor().advance_clock(Duration::from_millis(1));
+            self.cx.run_until_parked();
+        }
+    }
+
+    /// Let `time` pass, as the note is stored a while after it changed.
+    fn wait(&mut self, time: Duration) {
+        self.cx.executor().advance_clock(time);
+        self.settle();
+    }
+
+    fn keys(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            self.cx.simulate_keystrokes(key);
+            self.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+        }
+        self.settle();
+    }
+
+    fn typed(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        self.cx.run_until_parked();
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        self.cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        self.settle();
+    }
+
+    fn event(&mut self, event: GuiEvent) {
+        assert!(self.events.send(event).is_ok());
+        self.settle();
+    }
+
+    fn workspace(&self) -> Entity<Workspace> {
+        self.cx.read(|cx| self.shell.read(cx).workspace().cloned()).expect("signed in")
+    }
+
+    fn page(&self) -> Page {
+        self.cx.read(|cx| self.shell.read(cx).workspace().unwrap().read(cx).page())
+    }
+
+    fn notes<R>(&self, read: impl FnOnce(&Notes) -> R) -> R {
+        let view = self.workspace();
+        self.cx.read(|cx| read(view.read(cx).notes()))
+    }
+
+    /// The open note as it is in the editor.
+    fn note(&self) -> Option<PersonalNote> {
+        self.notes(|notes| {
+            let draft = notes.editor.draft(self.uin).filter(|_| notes.editor.open);
+            draft.map(|draft| draft.note.clone())
+        })
+    }
+
+    fn cards(&self) -> Vec<String> {
+        self.notes(|notes| notes.board.cards().iter().map(|note| note.title.clone()).collect())
+    }
+
+    /// Open the only card of the board.
+    fn open_card(&mut self) {
+        self.click(300.0, 200.0);
+        assert!(self.note().is_some(), "the card opens");
+    }
+
+    /// Click in the column `x` from `from` down until `done`.
+    fn click_down(&mut self, x: f32, (from, to): (f32, f32), done: impl Fn(&Self) -> bool) {
+        let mut y = from;
+        while y < to {
+            self.click(x, y);
+            if done(self) {
+                return;
+            }
+            y += 8.0;
+        }
+        panic!("nothing in the column at {x}");
+    }
+}
+
+/// Buttons under an open note.
+const BUTTONS: f32 = 614.0;
+const REMINDER: f32 = 347.0;
+const TODO: f32 = 411.0;
+const COLOR: f32 = 443.0;
+const IMAGE: f32 = 475.0;
+const ARCHIVE: f32 = 539.0;
+const MORE: f32 = 571.0;
+
+#[gpui::test]
+fn the_board_shows_what_is_stored_and_narrows_it(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000101";
+    put(uin, "Đi chợ", "Rau cải", |_| {});
+    put(uin, "Kế hoạch", "Báo cáo", |_| {});
+    put(uin, "Cũ", "Xong", |note| note.archived = true);
+    put(uin, "Bỏ", "Thôi", |note| note.deleted_at_ms = Some(NOW));
+    let mut screen = open(uin, cx);
+    let mut cards = screen.cards();
+    cards.sort();
+    assert_eq!(cards, ["Kế hoạch", "Đi chợ"]);
+
+    screen.click(580.0, 101.0);
+    screen.typed("rau");
+    screen.settle();
+    assert_eq!(screen.cards(), ["Đi chợ"], "the text counts too");
+    screen.keys("ctrl-a backspace");
+    assert_eq!(screen.cards().len(), 2);
+
+    screen.click(321.0, 101.0);
+    assert_eq!(screen.cards(), ["Cũ"]);
+    screen.click(388.0, 101.0);
+    assert_eq!(screen.cards(), ["Bỏ"]);
+}
+
+#[gpui::test]
+fn a_new_note_is_stored_a_while_after_it_changed_and_when_it_closes(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000102";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-n");
+    assert!(screen.note().is_some_and(|note| note.id.is_none()));
+    screen.click(450.0, 209.0);
+    screen.typed("việc");
+    assert_eq!(screen.note().unwrap().title, "việc");
+    assert!(stored(uin, NoteView::All).is_empty(), "not at every key");
+    screen.wait(Duration::from_secs(3));
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["việc"]);
+    let id = screen.note().unwrap().id;
+    assert!(id.is_some(), "the open note knows that it is stored");
+
+    screen.typed(" nhà");
+    screen.keys("escape");
+    assert!(screen.note().is_none());
+    let notes = stored(uin, NoteView::All);
+    assert_eq!(titles(&notes), ["việc nhà"]);
+    assert_eq!(notes[0].id, id, "the same note, not one more");
+    assert_eq!(screen.cards(), ["việc nhà"]);
+}
+
+#[gpui::test]
+fn an_empty_new_note_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000103";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-n escape");
+    assert!(screen.note().is_none());
+    assert!(stored(uin, NoteView::All).is_empty());
+}
+
+#[gpui::test]
+fn typing_goes_on_while_the_note_is_being_stored(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000104";
+    put(uin, "Một", "Chữ", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    screen.click(450.0, 209.0);
+    screen.typed(" hai");
+    // Both within one turn: the store has not answered when the next letters come.
+    screen.cx.simulate_keystrokes("ctrl-s");
+    screen.cx.simulate_input(" ba");
+    screen.settle();
+    assert_eq!(screen.note().unwrap().title, "Một hai ba");
+    screen.wait(Duration::from_secs(3));
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["Một hai ba"]);
+    assert_eq!(screen.note().unwrap().title, "Một hai ba");
+}
+
+#[gpui::test]
+fn another_page_opens_once_the_note_is_stored(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000105";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-n");
+    screen.click(450.0, 209.0);
+    screen.typed("chưa lưu");
+    screen.keys("ctrl-1");
+    assert_eq!(screen.page(), Page::Messages);
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["chưa lưu"]);
+}
+
+#[gpui::test]
+fn signing_out_stores_what_was_typed(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000106";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-n");
+    screen.click(450.0, 209.0);
+    screen.typed("vừa gõ");
+    screen.event(GuiEvent::LoggedOut);
+    assert!(screen.cx.read(|cx| screen.shell.read(cx).workspace().is_none()));
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["vừa gõ"]);
+}
+
+#[gpui::test]
+fn the_buttons_under_a_note_change_it(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000107";
+    put(uin, "Kế hoạch", "Báo cáo", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    screen.click(TODO, BUTTONS);
+    assert_eq!(screen.note().unwrap().checklist.len(), 1);
+    screen.click(COLOR, BUTTONS);
+    screen.click(COLOR + 33.0, 651.0);
+    assert_ne!(screen.note().unwrap().color, NoteColor::Default);
+    screen.keys("escape");
+    assert!(screen.note().is_some(), "Escape closes the menu first");
+    screen.click(ARCHIVE, BUTTONS);
+    assert!(screen.note().unwrap().archived);
+    screen.keys("escape");
+    assert!(screen.note().is_none());
+    let kept = stored(uin, NoteView::Archive);
+    assert_eq!(titles(&kept), ["Kế hoạch"]);
+    assert_ne!(kept[0].color, NoteColor::Default);
+    assert!(screen.cards().is_empty(), "an archived note leaves the board");
+}
+
+#[gpui::test]
+fn the_trash_takes_a_note_and_gives_it_back(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000108";
+    put(uin, "Bỏ đi", "Không cần", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    screen.click(MORE, BUTTONS);
+    screen.click(MORE + 100.0, 672.0);
+    assert!(screen.note().unwrap().deleted_at_ms.is_some(), "it can still be read");
+    screen.keys("escape");
+    assert!(screen.cards().is_empty());
+    assert_eq!(titles(&stored(uin, NoteView::Trash)), ["Bỏ đi"]);
+
+    // The card in the trash has its two buttons on it.
+    screen.click(388.0, 101.0);
+    assert_eq!(screen.cards(), ["Bỏ đi"]);
+    screen.click(348.0, 240.0);
+    assert!(screen.cards().is_empty(), "given back");
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["Bỏ đi"]);
+}
+
+#[gpui::test]
+fn deleting_for_good_asks_first(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000109";
+    put(uin, "Bỏ đi", "Không cần", |note| note.deleted_at_ms = Some(NOW));
+    let mut screen = open(uin, cx);
+    screen.click(388.0, 101.0);
+    screen.click(290.0, 278.0);
+    assert!(screen.note().is_none(), "only the button was clicked");
+    assert!(screen.notes(|notes| notes.board.delete_ask.is_some()));
+    screen.keys("escape");
+    assert!(screen.notes(|notes| notes.board.delete_ask.is_none()));
+    assert_eq!(stored(uin, NoteView::Trash).len(), 1, "Escape keeps the note");
+}
+
+#[gpui::test]
+fn a_reminder_is_set_from_its_menu(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000110";
+    put(uin, "Gọi điện", "Cho An", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    assert_eq!(screen.notes(|notes| notes.editor.reminder_text().map(str::to_owned)).as_deref(), Some("+15m"), "the form is filled in");
+    screen.click(REMINDER, BUTTONS);
+    screen.click_down(REMINDER + 180.0, (650.0, 696.0), |screen| screen.note().unwrap().reminder.is_some());
+    screen.keys("escape");
+    assert!(screen.note().is_none());
+    assert!(stored(uin, NoteView::All)[0].reminder.is_some());
+}
+
+#[gpui::test]
+fn picked_files_go_into_the_note_that_asked(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let uin = "1000000000111";
+    put(uin, "Có tệp", "Ảnh", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    screen.click(IMAGE, BUTTONS);
+    let asked = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        WorkerCmd::PickNoteAttachments { task: false, account, nonce, .. } => Some((account, nonce)),
+        _ => None,
+    });
+    let (account, nonce) = asked.expect("the file dialog was asked for");
+    assert_eq!(account, uin);
+    assert!(screen.notes(|notes| notes.editor.picking.is_some()));
+    let file = |name: &str| NoteAttachment::LocalCopy {
+        relative_path: format!("notes/{name}"),
+        display_name: name.into(),
+        is_image: false,
+    };
+    let picked = |nonce, name| GuiEvent::NoteAttachmentsPicked {
+        task: false,
+        account: uin.into(),
+        nonce,
+        items: vec![(file(name), None)],
+        errors: Vec::new(),
+    };
+    screen.event(picked(nonce.wrapping_add(7), "khac.txt"));
+    assert!(screen.note().unwrap().attachments.is_empty(), "asked for by another note");
+    screen.event(picked(nonce, "bao-cao.txt"));
+    assert_eq!(screen.note().unwrap().attachments, [file("bao-cao.txt")]);
+    assert!(screen.notes(|notes| notes.editor.picking.is_none()));
+}
+
+#[gpui::test]
+fn every_page_can_be_searched_with_the_keyboard(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000112";
+    put(uin, "Đi chợ", "Rau cải", |_| {});
+    put(uin, "Kế hoạch", "Báo cáo quý", |_| {});
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-p");
+    assert!(screen.notes(|notes| notes.board.search.is_some()));
+    screen.keys("escape");
+    assert!(screen.notes(|notes| notes.board.search.is_none()));
+    screen.keys("ctrl-p");
+    screen.typed("quý");
+    screen.keys("enter");
+    assert!(screen.notes(|notes| notes.board.search.is_none()));
+    assert_eq!(screen.note().unwrap().title, "Kế hoạch");
+}
+
+#[gpui::test]
+fn a_message_goes_into_a_note_that_is_there(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000113";
+    put(uin, "Lịch họp", "Tuần này", |_| {});
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-1");
+    let mut y = 100.0;
+    while y < 600.0 && screen.page() == Page::Messages {
+        let at = point(px(690.0), px(y));
+        screen.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        screen.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        // From the end: delete, choose several, send later, appointment, task, note.
+        screen.keys("up up up up up up enter");
+        y += 12.0;
+    }
+    assert_eq!(screen.page(), Page::Notes);
+    let text = screen.notes(|notes| notes.import.as_ref().map(|import| import.import.text.clone()));
+    assert_eq!(text.as_deref(), Some("Mai họp lúc 9 giờ"));
+    assert!(screen.note().is_none(), "nothing is made before a note was chosen");
+    screen.click_down(600.0, (440.0, 560.0), |screen| screen.note().is_some());
+    let note = screen.note().unwrap();
+    assert_eq!(note.title, "Lịch họp");
+    assert_eq!(note.source.map(|source| source.message_id).as_deref(), Some("1001"));
+    screen.keys("escape");
+    assert_eq!(stored(uin, NoteView::All).len(), 1);
+}
+
+#[gpui::test]
+fn leaving_the_message_brings_the_conversation_back(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000114";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-shift-n");
+    assert!(screen.note().is_some());
+    screen.keys("escape ctrl-1 ctrl-shift-n");
+    assert_eq!(screen.page(), Page::Messages, "the note lies over the conversation");
+    assert!(screen.note().is_some());
+    screen.keys("escape");
+    assert!(screen.note().is_none());
+    assert_eq!(screen.page(), Page::Messages);
+}
+
+#[gpui::test]
+fn a_due_reminder_has_a_window_of_its_own_until_the_app_is_locked(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000115";
+    let id = put(uin, "Uống thuốc", "Sau bữa trưa", |_| {});
+    let mut screen = open(uin, cx);
+    let claim = NoteReminderClaim {
+        target: ReminderTarget::Note,
+        account_id: uin.into(),
+        item_id: id,
+        delivery_id: 1,
+        claimed_at_ms: NOW,
+    };
+    let work = ReminderWork::default();
+    let request = |account| work.request(account, account_epoch());
+    let preview = ReminderPreview { claim, title: "Uống thuốc".into(), body: "Sau bữa trưa".into(), due_at_ms: Some(NOW) };
+    let due = |request: ReminderRequest| GuiEvent::NoteReminder {
+        request,
+        job: ReminderJob::Poll,
+        result: Ok(ReminderReply::Pending(vec![preview.clone()])),
+    };
+    let windows = |screen: &Screen| {
+        let view = screen.workspace();
+        screen.cx.read(|cx| view.read(cx).reminder_window().is_some())
+    };
+    screen.event(due(request("999")));
+    assert!(!windows(&screen), "that was for another account");
+    screen.event(due(request(uin)));
+    assert!(windows(&screen));
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.lock(cx)));
+    screen.settle();
+    assert!(!windows(&screen), "nothing of a note is readable on a locked screen");
+}
+
+#[gpui::test]
+fn the_window_closes_after_the_note_was_stored(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000116";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-n");
+    screen.click(450.0, 209.0);
+    screen.typed("phút chót");
+    let held = screen.cx.read(|cx| screen.shell.read(cx).workspace().unwrap().read(cx).notes_hold_app());
+    assert!(held);
+    let view = screen.workspace();
+    let left = std::rc::Rc::new(std::cell::Cell::new(false));
+    let then = left.clone();
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.before_quitting(Box::new(move |_, _| then.set(true)), cx)));
+    assert!(!left.get(), "not before the store answered");
+    screen.settle();
+    assert!(left.get());
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["phút chót"]);
+}
+
+#[gpui::test]
+fn a_note_in_the_trash_only_reads_and_comes_back(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000117";
+    put(uin, "bỏ đi", "Không cần", |note| note.deleted_at_ms = Some(NOW));
+    let mut screen = open(uin, cx);
+    screen.click(388.0, 101.0);
+    screen.click(300.0, 205.0);
+    assert!(screen.note().is_some());
+    screen.typed("x");
+    screen.click(450.0, 260.0);
+    screen.typed("y");
+    screen.keys("escape");
+    // The card has the keys again now; those of the board do nothing here.
+    screen.keys("tab p e delete");
+    let kept = stored(uin, NoteView::Trash);
+    assert_eq!(titles(&kept), ["bỏ đi"]);
+    assert_eq!((kept[0].deleted_at_ms, kept[0].pinned, kept[0].archived), (Some(NOW), false, false));
+}
+
+#[gpui::test]
+fn a_message_goes_into_the_open_note_with_what_was_just_typed(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000118";
+    put(uin, "họp", "Tuần này", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    screen.click(450.0, 209.0);
+    screen.typed(" gấp");
+    screen.keys("ctrl-1");
+    let mut y = 100.0;
+    while y < 600.0 && screen.notes(|notes| notes.import.is_none()) {
+        let at = point(px(690.0), px(y));
+        screen.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        screen.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        // One row more than without an open note: "Trích vào ghi chú đang mở".
+        screen.keys("up up up up up up up enter");
+        y += 12.0;
+    }
+    assert!(screen.notes(|notes| notes.import.is_some()));
+    screen.click_down(600.0, (440.0, 560.0), |screen| screen.notes(|notes| notes.import.is_none()));
+    screen.keys("escape");
+    let notes = stored(uin, NoteView::All);
+    assert_eq!(titles(&notes), ["họp gấp"]);
+    assert_eq!(notes[0].source.as_ref().map(|source| source.message_id.as_str()), Some("1001"));
+}
+
+#[gpui::test]
+fn a_save_that_outlives_its_screen_does_not_hold_the_next(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000119";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-n");
+    screen.click(450.0, 209.0);
+    screen.typed("một");
+    // The next screen opens before the store had time to answer the one before.
+    let again = GuiEvent::LoginSuccess { name: "Người dùng thử".into(), uin: uin.into(), avatar: None };
+    assert!(screen.events.send(GuiEvent::LoggedOut).is_ok());
+    assert!(screen.events.send(again).is_ok());
+    screen.settle();
+    screen.keys("ctrl-5");
+    assert_eq!(screen.note().unwrap().title, "một", "the note is open where it was left");
+    screen.click(450.0, 209.0);
+    screen.typed(" hai");
+    screen.keys("escape");
+    assert!(screen.note().is_none(), "closing does not wait forever");
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["một hai"]);
+}
+
+#[gpui::test]
+fn files_that_come_after_the_session_ended_do_not_block_the_next(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let uin = "1000000000120";
+    put(uin, "Có tệp", "Ảnh", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    screen.click(IMAGE, BUTTONS);
+    let nonce = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        WorkerCmd::PickNoteAttachments { nonce, .. } => Some(nonce),
+        _ => None,
+    });
+    screen.event(GuiEvent::LoggedOut);
+    let nonce = nonce.expect("the file dialog was asked for");
+    screen.event(GuiEvent::NoteAttachmentsPicked {
+        task: false,
+        account: uin.into(),
+        nonce,
+        items: Vec::new(),
+        errors: Vec::new(),
+    });
+    screen.event(GuiEvent::LoginSuccess { name: "Người dùng thử".into(), uin: uin.into(), avatar: None });
+    assert!(screen.notes(|notes| notes.editor.picking.is_none()));
+    assert!(!screen.cx.read(|cx| screen.shell.read(cx).workspace().unwrap().read(cx).notes_hold_app()));
+}

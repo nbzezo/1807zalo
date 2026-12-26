@@ -10,6 +10,7 @@ use gpui::{
 use super::components::popup::TOAST_PRIORITY;
 use super::components::toast::{ToastButton, ToastCard};
 use super::theme::pt;
+use crate::personal_notes::PersonalNote;
 use crate::ui_core::lucide;
 use crate::ui_core::toast::{ToastEntry, ToastKind, ToastQueue, TOAST_RETRY_LABEL};
 
@@ -29,10 +30,14 @@ pub enum ToastAction {
     Reveal(String),
     /// Save a photo or video again.
     SaveAgain { url: String, file_name: String },
+    /// Put a note back as it was, unless it changed since.
+    UndoNote { before: Box<PersonalNote>, after_revision: i64 },
+    /// Store the open note again.
+    SaveNote,
 }
 
 fn stays_longer(action: &ToastAction) -> bool {
-    matches!(action, ToastAction::Reveal(_))
+    matches!(action, ToastAction::Reveal(_) | ToastAction::UndoNote { .. })
 }
 
 impl EventEmitter<ToastAction> for Toasts {}
@@ -46,6 +51,8 @@ pub struct Toasts {
     countdown: Option<Task<()>>,
     /// The main screen is below.
     pub signed_in: bool,
+    /// The page below has its buttons at the top: the toasts come up from the bottom.
+    pub from_below: bool,
 }
 
 fn lifetime(toast: &ToastEntry<ToastAction>) -> Option<u64> {
@@ -56,7 +63,7 @@ impl Toasts {
     /// `slide` is how long a toast takes to appear; `None` without animations.
     pub fn new(slide: Option<Duration>, cx: &Context<Self>) -> Self {
         let epoch = cx.background_executor().now();
-        Self { queue: ToastQueue::default(), epoch, hovered: None, slide, countdown: None, signed_in: false }
+        Self { queue: ToastQueue::default(), epoch, hovered: None, slide, countdown: None, signed_in: false, from_below: false }
     }
 
     /// See [`ToastQueue::push`]; errors stay until dismissed.
@@ -135,7 +142,10 @@ impl Toasts {
             Some(action) => {
                 let (look, glyph, text) = match action {
                     ToastAction::Reveal(_) => (ToastButton::Plain, lucide::FOLDER_OPEN, "Mở thư mục"),
-                    ToastAction::SaveAgain { .. } => (ToastButton::Danger, lucide::REFRESH, TOAST_RETRY_LABEL),
+                    ToastAction::SaveAgain { .. } | ToastAction::SaveNote => {
+                        (ToastButton::Danger, lucide::REFRESH, TOAST_RETRY_LABEL)
+                    }
+                    ToastAction::UndoNote { .. } => (ToastButton::Accent, lucide::UNDO_2, "Hoàn tác"),
                 };
                 let action = action.clone();
                 card.action(
@@ -163,7 +173,8 @@ impl Toasts {
             .child(card)
             .on_hover(hover)
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent);
-        slot.top(pt(-SLIDE * (1.0 - self.arrived(toast, now))))
+        let away = SLIDE * (1.0 - self.arrived(toast, now));
+        slot.top(pt(if self.from_below { away } else { -away }))
     }
 
     /// How far the toast has slid into place, from 0 to 1. A repeated toast slides again.
@@ -178,14 +189,17 @@ impl Render for Toasts {
         if self.queue.entries().iter().any(|toast| self.arrived(toast, now) < 1.0) {
             window.request_animation_frame();
         }
-        let cards = self.queue.entries().iter().rev().map(|toast| self.card(toast, now, cx));
+        let mut cards: Vec<_> = self.queue.entries().iter().rev().map(|toast| self.card(toast, now, cx)).collect();
+        if self.from_below {
+            cards.reverse();
+        }
         let stack = div().flex().flex_col().items_end().gap(pt(8.0)).children(cards);
-        let corner = div()
-            .absolute()
-            .top(pt(if self.signed_in { TOP_SIGNED_IN } else { TOP }))
-            .right(pt(16.0))
-            .left(pt(16.0))
-            .child(stack);
+        let corner = div().absolute().right(pt(16.0)).left(pt(16.0)).child(stack);
+        let corner = if self.from_below {
+            corner.bottom(pt(16.0))
+        } else {
+            corner.top(pt(if self.signed_in { TOP_SIGNED_IN } else { TOP }))
+        };
         deferred(corner).with_priority(TOAST_PRIORITY)
     }
 }

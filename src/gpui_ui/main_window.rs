@@ -1,6 +1,7 @@
 //! Life of the main window on the desktop: closing, hiding to the tray, coming back, quitting.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{AnyWindowHandle, App, AsyncApp, Global, WeakEntity, Window};
 use raw_window_handle::RawWindowHandle;
@@ -21,6 +22,9 @@ use crate::single_instance::{self, InstanceGuard};
 
 /// Raised by the tray and by a second launch, from their own threads.
 pub(super) type Wake = Arc<Notify>;
+
+/// How long the notes may take to be stored before the window comes up.
+const STORING: Duration = Duration::from_millis(500);
 
 struct Desktop {
     wake: Wake,
@@ -95,6 +99,9 @@ pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App
     let id = native_id(window);
     let closing = shell.clone();
     window.on_window_should_close(cx, move |window, cx| {
+        if !is_quitting(cx) && !closing.update(cx, |shell, cx| shell.closes_now(window, cx)).unwrap_or(true) {
+            return false;
+        }
         let close_to_tray = closing.update(cx, |shell, cx| shell.lock_before_hiding(window, cx)).unwrap_or(false);
         close_requested(close_to_tray, window, cx)
     });
@@ -151,6 +158,21 @@ pub(super) fn alert(alert: &Alert, has_focus: bool, cx: &mut App) {
     {
         let _ = has_focus;
         crate::os_notify::notify_chat_batch(&alert.banners);
+    }
+}
+
+/// Play the sound of something new, unless there is no desktop.
+pub(super) fn chime(cx: &App) {
+    if cx.has_global::<Desktop>() {
+        crate::media::play_notification_chime();
+    }
+}
+
+/// Bring the main window to the front, also out of the tray.
+pub(super) fn come_forward(cx: &App) {
+    if let Some(desktop) = cx.try_global::<Desktop>() {
+        single_instance::request_show();
+        desktop.wake.notify_one();
     }
 }
 
@@ -252,13 +274,25 @@ fn set_visible(window: Option<usize>, visible: bool) -> bool {
     false
 }
 
+/// Whether the app can end at once. Otherwise it does when the notes are stored, or its window
+/// comes up to say what is missing.
+async fn quits_from_tray(window: AnyWindowHandle, shell: &WeakEntity<Shell>, cx: &mut AsyncApp) -> bool {
+    let ask = |_, window: &mut Window, cx: &mut App| shell.update(cx, |shell, cx| shell.quits_now(window, cx));
+    if !matches!(window.update(cx, ask), Ok(Ok(false))) {
+        return true;
+    }
+    cx.background_executor().timer(STORING).await;
+    cx.update(|cx| come_forward(cx));
+    false
+}
+
 /// Follow the tray and other launches until the app quits.
 #[cfg(not(windows))]
-async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, _: WeakEntity<Shell>, cx: &mut AsyncApp) {
+async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: WeakEntity<Shell>, cx: &mut AsyncApp) {
     loop {
         wake.notified().await;
         #[cfg(target_os = "linux")]
-        if tray::take_quit_request() {
+        if tray::take_quit_request() && quits_from_tray(window, &shell, cx).await {
             return cx.update(quit);
         }
         if single_instance::take_show_request() {
@@ -281,7 +315,7 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
     loop {
         wake.notified().await;
         let action = tray.as_ref().and_then(Tray::take_action);
-        if action == Some(Action::Quit) {
+        if action == Some(Action::Quit) && quits_from_tray(window, &shell, cx).await {
             drop(tray);
             return cx.update(quit);
         }

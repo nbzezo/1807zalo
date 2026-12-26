@@ -7,49 +7,26 @@
 
 use super::theme::ResponseA11yExt;
 use crate::ui_core::control_metrics::MIN_HIT_TARGET;
+use crate::ui_core::detail_pane;
+use crate::ui_core::hover_bar::Area;
 use crate::ui_core::tab_bar::{tab_label_mode, TabLabelMode, TAB_GAP, TAB_ICON_W, TAB_PAD_X};
 use eframe::egui::{
     self, Color32, CursorIcon, FontId, Pos2, Rect, CornerRadius, Sense, Stroke, Ui, Vec2,
 };
 
 /// Smallest floating detail window (task or note editor).
-pub const MIN_FLOATING_PANE: Vec2 = Vec2::new(380.0, 320.0);
+pub const MIN_FLOATING_PANE: Vec2 = Vec2::new(detail_pane::MIN_FLOATING.0, detail_pane::MIN_FLOATING.1);
 
-/// Where a floating detail window sits inside the page area (the window minus the navigation
-/// rail), `pad` away from its edges.
-///
-/// `saved` is the window's last rect: it keeps its place and size, shrunk to `max_width` and
-/// moved back inside the page, so a window dragged wide or across the rail comes back in
-/// bounds. Without a usable `saved` rect the window takes `preferred` size, centered.
+/// [`detail_pane::floating_area`] for egui.
 pub fn floating_pane_rect(page: Rect, pad: f32, saved: Option<Rect>, preferred: Vec2, max_width: f32) -> Rect {
-    let bounds = page.shrink(pad.max(0.0));
-    if !(bounds.width() > 0.0 && bounds.height() > 0.0) {
-        return page;
-    }
-    let max = Vec2::new(if max_width.is_finite() { max_width.min(bounds.width()) } else { bounds.width() }, bounds.height());
-    let fit = |size: Vec2| size.min(max).max(MIN_FLOATING_PANE.min(max));
-    let usable = saved.filter(|rect| rect.is_finite() && rect.width() > 0.0 && rect.height() > 0.0);
-    match usable {
-        Some(rect) => {
-            let size = fit(rect.size());
-            let x = rect.min.x.min(bounds.max.x - size.x).max(bounds.min.x);
-            let y = rect.min.y.min(bounds.max.y - size.y).max(bounds.min.y);
-            Rect::from_min_size(Pos2::new(x, y), size)
-        }
-        None => {
-            let size = fit(if preferred.is_finite() { preferred } else { MIN_FLOATING_PANE });
-            Rect::from_center_size(bounds.center(), size)
-        }
-    }
+    let area = |rect: Rect| Area { left: rect.min.x, top: rect.min.y, right: rect.max.x, bottom: rect.max.y };
+    let to = detail_pane::floating_area(area(page), pad, saved.map(area), (preferred.x, preferred.y), max_width);
+    Rect::from_min_max(Pos2::new(to.left, to.top), Pos2::new(to.right, to.bottom))
 }
 
-/// Side margin that keeps a detail window's contents at most `max_content` wide, centered.
+/// [`detail_pane::readable_margin`], for the detail windows of egui.
 pub fn readable_margin(width: f32, pad: f32, max_content: f32) -> f32 {
-    let pad = pad.max(0.0);
-    if !(width.is_finite() && max_content.is_finite()) {
-        return pad;
-    }
-    ((width - max_content) * 0.5).max(pad)
+    detail_pane::readable_margin(width, pad, max_content)
 }
 
 /// Height reserved below the message list for the composer and its banners.

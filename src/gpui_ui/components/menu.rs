@@ -11,7 +11,7 @@ use gpui::{
 
 use super::chip::dot;
 use super::press::{ClickHandler, Press};
-use crate::gpui_ui::text::{icon, TextRoleExt};
+use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, soft_tint};
 use crate::ui_core::control_metrics::{CONTEXT_MENU_DOT_ROW, CONTEXT_MENU_ROW, CONTEXT_MENU_TEXT, CONTROL_HEIGHT};
 use crate::ui_core::lucide;
@@ -223,11 +223,12 @@ pub fn menu_divider(cx: &App) -> Div {
         .child(div().flex_1().h(pt(1.0)).bg(palette(cx).border))
 }
 
-/// What leads a left-column row: an icon or a color dot (task lists, labels).
-#[derive(Clone, Copy)]
+/// What leads a left-column row: an icon, a color dot (task lists, labels) or the emoji of a page.
+#[derive(Clone)]
 pub enum NavMark {
     Icon(&'static str),
     Dot(Hsla),
+    Emoji(SharedString),
 }
 
 /// Row of a page's left column ("Hôm nay 3").
@@ -239,18 +240,24 @@ pub struct NavItem {
     count: Option<usize>,
     alert: bool,
     selected: bool,
+    hint: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
 impl NavItem {
     pub fn new(id: impl Into<ElementId>, mark: NavMark, text: impl Into<SharedString>, selected: bool) -> Self {
-        Self { id: id.into(), mark, text: text.into(), count: None, alert: false, selected, on_click: None }
+        Self { id: id.into(), mark, text: text.into(), count: None, alert: false, selected, hint: None, on_click: None }
     }
 
     /// Number at the right; `alert` draws a non-zero one in the danger color (Quá hạn).
     pub fn count(mut self, count: usize, alert: bool) -> Self {
         self.count = Some(count);
         self.alert = alert && count > 0;
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -269,6 +276,9 @@ impl RenderOnce for NavItem {
         };
         let mark = match self.mark {
             NavMark::Dot(color) => dot(10.0, color).ml(pt(2.0)),
+            NavMark::Emoji(emoji) => {
+                div().flex().justify_center().w(pt(16.0)).whitespace_nowrap().child(written(emoji))
+            }
             NavMark::Icon(glyph) => icon(glyph, 15.0).ml(pt(0.5)).text_color(if self.selected {
                 pal.text_primary
             } else {
@@ -277,6 +287,7 @@ impl RenderOnce for NavItem {
         };
         Press::new(self.id, name)
             .toggle(Role::Button, self.selected)
+            .tooltip(self.hint)
             .on_click(self.on_click)
             .render(window, cx)
             .w_full()
@@ -295,7 +306,7 @@ impl RenderOnce for NavItem {
                 },
             )
             .child(div().flex_none().w(pt(24.0)).child(mark))
-            .child(div().flex_1().min_w_0().truncate().child(self.text))
+            .child(div().flex_1().min_w_0().truncate().child(written(self.text)))
             .children(self.count.map(|count| {
                 div()
                     .flex()

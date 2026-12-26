@@ -98,14 +98,21 @@ fn start(
         main_window::attach(shell.downgrade(), window, cx);
         cx.new(|cx| Root::new(shell, window, cx))
     });
-    cx.spawn(async move |cx| {
-        if let Err(e) = opened.await {
+    let main = Rc::new(Cell::new(None));
+    let known = main.clone();
+    cx.spawn(async move |cx| match opened.await {
+        Ok(window) => known.set(Some(window.window_id())),
+        Err(e) => {
             failed.set(Some(e));
             cx.update(|cx| cx.quit());
         }
     })
     .detach();
-    cx.on_window_closed(|cx, _| {
+    cx.on_window_closed(move |cx, id| {
+        // Small windows come and go beside the main one.
+        if main.get().is_some_and(|main| main != id) {
+            return;
+        }
         if !main_window::is_quitting(cx) {
             logger::append_crash_log("UNEXPECTED_EXIT: the main window was closed from outside\n");
         }

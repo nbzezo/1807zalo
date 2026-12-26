@@ -3837,12 +3837,10 @@ async fn start_background_work(
                                 continue;
                             }
                             let now_sec = crate::login::unix_now();
-                            if !messages_only {
-                                let _ = gui_tx_rem.send(GuiEvent::NoteReminderTick {
-                                    account: cur_uin.clone(),
-                                    epoch: crate::account_manager::account_epoch(),
-                                });
-                            }
+                            let _ = gui_tx_rem.send(GuiEvent::NoteReminderTick {
+                                account: cur_uin.clone(),
+                                epoch: crate::account_manager::account_epoch(),
+                            });
                             let due: Vec<crate::store::ReminderItem> =
                                 tokio::task::spawn_blocking(move || {
                                     let mut out = Vec::new();

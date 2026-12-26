@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::Selectable;
 
 use super::press::{ClickHandler, Press};
-use crate::gpui_ui::text::{icon, TextRoleExt};
+use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{hovered_fill, palette, pt};
 use crate::ui_core::control_metrics::{BUTTON_PAD_X, CONTROL_HEIGHT, ICON_SIZE};
 use crate::ui_core::type_scale::TextRole;
@@ -32,6 +32,7 @@ pub struct Button {
     kind: Kind,
     text: SharedString,
     hint: Option<SharedString>,
+    tooltip: Option<SharedString>,
     enabled: bool,
     open: bool,
     on_click: Option<ClickHandler>,
@@ -39,7 +40,7 @@ pub struct Button {
 
 impl Button {
     fn new(id: impl Into<ElementId>, kind: Kind, text: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind, text: text.into(), hint: None, enabled: true, open: false, on_click: None }
+        Self { id: id.into(), kind, text: text.into(), hint: None, tooltip: None, enabled: true, open: false, on_click: None }
     }
 
     /// The one main action of a page or panel (Tạo, Lưu).
@@ -60,6 +61,11 @@ impl Button {
     /// Keyboard shortcut drawn faintly after the text ("Lưu  Ctrl+S").
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 
@@ -107,6 +113,7 @@ impl RenderOnce for Button {
         Press::new(self.id, self.text.clone())
             .enabled(self.enabled)
             .fade_disabled()
+            .tooltip(self.tooltip)
             .radius(8.0)
             .on_click(self.on_click)
             .render(window, cx)
@@ -210,13 +217,27 @@ pub struct TextButton {
     id: ElementId,
     glyph: Option<&'static str>,
     text: SharedString,
+    hint: Option<SharedString>,
+    trailing: Option<&'static str>,
     enabled: bool,
     on_click: Option<ClickHandler>,
 }
 
 impl TextButton {
     pub fn new(id: impl Into<ElementId>, glyph: Option<&'static str>, text: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), glyph, text: text.into(), enabled: true, on_click: None }
+        Self { id: id.into(), glyph, text: text.into(), hint: None, trailing: None, enabled: true, on_click: None }
+    }
+
+    /// Tooltip that says what a click does.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Icon after the text.
+    pub fn trailing(mut self, glyph: &'static str) -> Self {
+        self.trailing = Some(glyph);
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -236,6 +257,7 @@ impl RenderOnce for TextButton {
         Press::new(self.id, self.text.clone())
             .enabled(self.enabled)
             .fade_disabled()
+            .tooltip(self.hint)
             .on_click(self.on_click)
             .render(window, cx)
             .gap(pt(3.0))
@@ -243,6 +265,7 @@ impl RenderOnce for TextButton {
             .role_text(TextRole::Label)
             .text_color(if self.enabled { pal.primary_text } else { pal.text_muted })
             .children(self.glyph.map(|glyph| icon(glyph, 12.0)))
-            .child(self.text)
+            .child(written(self.text))
+            .children(self.trailing.map(|glyph| icon(glyph, 12.0)))
     }
 }

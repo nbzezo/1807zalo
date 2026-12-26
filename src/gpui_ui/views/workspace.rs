@@ -43,6 +43,7 @@ use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::files::Files;
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
+use crate::gpui_ui::toasts::ToastAction;
 use crate::history_jump::JumpState;
 use crate::labels::LabelSet;
 use crate::login::unix_now;
@@ -54,6 +55,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
 use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::thread_row::window_title;
+use crate::ui_core::toast::ToastKind;
 use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_breakpoints, WorkspaceBreakpoints};
 use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
 
@@ -70,6 +72,7 @@ use super::info_panel::{InfoPanel, Placed};
 use super::label_manager::LabelWork;
 use super::map_pane::PlaceMap;
 use super::message_ops::{MessageAsk, MessageOps};
+use super::notes_page::NotesPage;
 use super::planned::PlannedWork;
 use super::selected_text::SelectsText;
 use super::stickers::StickerBox;
@@ -107,6 +110,8 @@ pub enum WorkspaceEvent {
     Warned(String),
     /// Something that did not work.
     Failed(String),
+    /// The same with a button that does something about it.
+    Offered { text: String, kind: ToastKind, action: ToastAction },
     /// Something came that the user should notice.
     Alert(Alert),
     /// The conversation with this id opens only with the PIN of hidden ones.
@@ -230,10 +235,11 @@ pub struct Workspace {
     /// Last text checked against that PIN, and the answer.
     pub(super) pin_checked: (String, bool),
     pub(super) filter: ThreadFilter,
-    page: Page,
+    pub(super) page: Page,
     pub(super) contacts: ContactsPage,
     pub(super) feed: FeedPage,
     pub(super) library: LibraryPage,
+    pub(super) notes: NotesPage,
     /// Width of the navigation when last drawn.
     nav_width: f32,
     /// The stored messages are being deleted: nothing may be written meanwhile.
@@ -348,6 +354,7 @@ impl Workspace {
             contacts: ContactsPage::new(window, cx),
             feed: FeedPage::new(window, cx),
             library: LibraryPage::new(window, cx),
+            notes: NotesPage::new(window, cx),
             nav_width: 0.0,
             wiping: false,
             unsaved: false,
@@ -829,7 +836,16 @@ impl Workspace {
         is_on(self.settings.read(cx), &self.account.uin)
     }
 
+    /// Show `page`, whatever is open on the one before.
+    pub(super) fn go_to_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.refresh(cx);
+    }
+
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.note_waits() {
+            return self.after_saving_note(Box::new(move |view, cx| view.open_page(page, cx)), cx);
+        }
         match page {
             Page::Messages => self.filter = ThreadFilter::All,
             Page::Cloud => {
@@ -847,6 +863,8 @@ impl Workspace {
         self.list_contacts(cx);
         if page == Page::Feed {
             self.load_posts(cx);
+        } else if page == Page::Notes {
+            self.reload_notes(cx);
         }
     }
 
@@ -870,6 +888,7 @@ impl Workspace {
         self.info.picks_vanish = false;
         self.clear_feed(cx);
         self.leave_library(cx);
+        self.lock_notes(cx);
         if self.page == Page::Contacts {
             self.page = Page::Messages;
         }
@@ -974,6 +993,7 @@ impl Render for Workspace {
         });
         let columns = self.columns(window, cx);
         self.nav_width = columns.nav_width;
+        let mut note = self.draw_note(columns, window, cx);
         let with_list = matches!(self.page, Page::Messages | Page::Cloud);
         let missing = empty_state(
             lucide::INFO,
@@ -983,13 +1003,15 @@ impl Render for Workspace {
         );
         let info = with_list.then(|| self.place_info(columns, window, cx)).flatten();
         let page = if with_list {
-            let taken = info.map_or(0.0, Placed::taken);
+            let taken = info.map_or(0.0, Placed::taken) + note.taken();
             let width = view_size(window).0 - columns.nav_width - columns.list_width - taken;
             self.render_chat(width, window, cx).into_any_element()
         } else if self.page == Page::Contacts {
             self.render_contacts(columns, window, cx)
         } else if self.page == Page::Feed {
             self.render_feed(columns, window, cx)
+        } else if self.page == Page::Notes {
+            self.render_notes(columns, &mut note, window, cx)
         } else {
             div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing).into_any_element()
         };
@@ -1003,8 +1025,10 @@ impl Render for Workspace {
             .when(with_list, |el| el.child(self.render_list(columns, window, cx)))
             .child(page)
             .children(info.map(|placed| self.render_info(placed, window, cx)).unwrap_or_default())
+            .children(note.take_column())
             .when(with_list && !columns.breakpoints.sidebar_is_rail, |el| el.child(self.list_edge(columns, cx)))
             .children(drop_places)
+            .children(self.note_layers(note, columns, window, cx))
             .children(self.due_notice(cx))
     }
 }

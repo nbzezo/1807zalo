@@ -20,7 +20,11 @@ actions!(
         SearchChat,
         PasteFiles,
         TakeScreenshot,
-        ShowPrivacy
+        ShowPrivacy,
+        NewOnPage,
+        FindOnPage,
+        SaveOnPage,
+        QuickNote
     ]
 );
 
@@ -46,6 +50,13 @@ const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
 const PASTE_KEYS: [&str; 2] = [if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" }, "shift-insert"];
 /// Keys of the privacy page of the settings.
 pub const PRIVACY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-p" } else { "ctrl-shift-p" };
+/// Keys that the page on screen answers: something new on it, a search in all of it, and storing
+/// what is open.
+pub const NEW_KEYS: &str = if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" };
+pub const FIND_KEYS: &str = if cfg!(target_os = "macos") { "cmd-p" } else { "ctrl-p" };
+pub const SAVE_KEYS: &str = "ctrl-s";
+/// Keys of a new note over any page.
+pub const QUICK_NOTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-n" } else { "ctrl-shift-n" };
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
@@ -74,6 +85,10 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-f", SearchChat, None),
         KeyBinding::new(PRIVACY_KEYS, ShowPrivacy, None),
         KeyBinding::new("ctrl-shift-p", ShowPrivacy, None),
+        KeyBinding::new(NEW_KEYS, NewOnPage, None),
+        KeyBinding::new(FIND_KEYS, FindOnPage, None),
+        KeyBinding::new(SAVE_KEYS, SaveOnPage, None),
+        KeyBinding::new(QUICK_NOTE_KEYS, QuickNote, None),
     ]);
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));
