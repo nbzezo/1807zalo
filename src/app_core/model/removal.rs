@@ -134,6 +134,11 @@ impl<T> Screen<'_, T> {
             marked: self.drafts.draft_threads.remove(id),
             files: Vec::new(),
         };
+        let waiting = self.composer.take_waiting(id);
+        unsent.files = waiting.files;
+        if let Some(recorder) = waiting.voice {
+            recorder.cancel();
+        }
         let mut replacement = None;
         if plan.was_open {
             let composer = &mut *self.composer;
@@ -198,8 +203,6 @@ pub struct Restored {
     pub opened: bool,
     /// Drafts to store.
     pub drafts: Vec<PersistDraft>,
-    /// Its waiting files had no place any more.
-    pub lost_files: bool,
 }
 
 impl<T> Deleting<T> {
@@ -262,11 +265,12 @@ impl<T> Deleting<T> {
                 Some(Switched::Other(left)) => left,
                 Some(Switched::Same) | None => None,
             };
-            return Restored { opened: true, drafts: left.into_iter().collect(), lost_files: false };
+            return Restored { opened: true, drafts: left.into_iter().collect() };
         }
+        composer.give_back(screen.data, &id, unsent.files);
         // What was typed in the box is not stored yet, and the box has another text now.
         let drafts = if was_open { vec![row] } else { Vec::new() };
-        Restored { opened: false, drafts, lost_files: !unsent.files.is_empty() }
+        Restored { opened: false, drafts }
     }
 }
 

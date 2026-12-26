@@ -86,11 +86,12 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S8: tạo ghi chú và công việc từ tin nhắn. Lý do: hai trang đó chưa chuyển sang.
 - [ ] S9: gọi lại từ tin cuộc gọi; in ảnh từ trình xem ảnh. Lý do: cửa sổ cuộc gọi và cửa sổ in là cửa sổ riêng, làm chung ở S9.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
+- [ ] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Lý do hoãn: đụng dữ liệu đã lưu; xem `docs/log_bug.md`.
 - [ ] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó. Lý do: trang Ghi chú và cửa sổ nhắc nằm ở phiên S8.2.
 - [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
 - [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
 - [x] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp, ở cả hai giao diện (S7.5d2).
-- [ ] S7: tệp chờ gửi và bản ghi âm khi đổi hội thoại: hỏi người dùng giữ ở hội thoại cũ hay đi theo; xem `docs/log_bug.md`.
+- [x] S7: tệp chờ gửi và bản ghi âm khi đổi hội thoại: người dùng chọn giữ ở hội thoại cũ (chuẩn bị β3); xem `docs/log_bug.md`.
 - [x] S7: đăng nhập lại đúng tài khoản đang mở thì GPUI dựng lại màn hình. Đã rà lại ở S7.2: không xảy ra, vì trên GPUI chỉ màn hình đăng nhập mới bắt đầu đăng nhập, lúc đó màn hình chính đã đóng và bản nháp đã lưu.
 - [x] S7: chặn gửi trong lúc đang đổi tài khoản (S7.1b).
 - [x] S7: báo bằng âm và câu báo khi tin hẹn giờ tự gửi (S7.5c, có test).

@@ -136,10 +136,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: đang trả lời một tin cũ rồi sang hội thoại khác hoặc thoát; quay lại thì chữ còn nhưng không còn là trả lời, nếu tin được trích chưa nạp lên màn hình. Phát hiện khi đọc mã.
   - Vị trí: `show_reply` trong `src/app_core/model/composer.rs`.
   - Trạng thái: **đã sửa** 26/12/2026 (S7.5d2) ở cả hai giao diện. Tin được trích chưa nạp thì đọc riêng từ máy.
-- [ ] **Tệp đang chờ gửi và bản ghi âm đi theo sang hội thoại khác** (ghi 25/12/2026, S6.2)
+- [x] **Tệp đang chờ gửi và bản ghi âm đi theo sang hội thoại khác** (ghi 25/12/2026, S6.2)
   - Hiện tượng: chọn ảnh hoặc ghi âm ở hội thoại A, chưa gửi mà mở hội thoại B rồi bấm gửi thì chúng được gửi cho B. Phát hiện khi đọc mã.
   - Vị trí: `Composer::switch` trong `src/app_core/model/composer.rs`, egui và GPUI giống nhau.
-  - Trạng thái: **chưa sửa**, vì sửa sẽ đổi cách dùng: cần người dùng chọn giữ tệp lại ở A hay vẫn đi theo như hiện nay.
+  - Trạng thái: **đã sửa** 26/12/2026 (chuẩn bị β3) ở cả hai giao diện, theo quyết định của người dùng: tệp ở lại hội thoại A, quay lại A thì hiện ra. Đang ghi âm mà rời A thì micro dừng, đoạn đã thu được giữ. Hội thoại có tệp giữ lại mang dấu "nháp". Tệp chọn ở A nhưng chuẩn bị xong khi đã sang B cũng vào A. Tắt ứng dụng hoặc đổi tài khoản thì mất, như trước.
 - [x] **Kết quả tìm nhãn dán cũ đè lên kết quả mới** (ghi 25/12/2026, S6.3)
   - Hiện tượng: gõ tiếp từ khoá khi lần tìm trước chưa xong, nếu câu trả lời cũ về sau thì bảng hiện nhãn dán của từ khoá cũ. Phát hiện khi đọc mã.
   - Vị trí: `StickerSearchResults` trong `src/gui.rs`, nay là `Stickers::found` trong `src/app_core/model/stickers.rs`. Test: `tests/sticker_model.rs`.
@@ -551,10 +551,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [x] **Mũi tên trên nút "Nhảy tới" của "Đã lưu" hiện thành ô vuông** (ghi 26/12/2026, S7.5d3)
   - Vị trí: `render_saved_modal` trong `src/gui/modals.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
-- [ ] **"Đã lưu" hiện cả tin của hội thoại đang ẩn** (ghi 26/12/2026, S7.5d3)
+- [x] **"Đã lưu" hiện cả tin của hội thoại đang ẩn** (ghi 26/12/2026, S7.5d3)
   - Hiện tượng: chưa nhập PIN vẫn đọc được 140 ký tự đầu của tin đã lưu thuộc hội thoại ẩn. Bấm "Nhảy tới" thì vẫn hỏi PIN.
   - Vị trí: `src/app_core/model/saved.rs`, dùng ở cả hai giao diện.
-  - Trạng thái: **chưa sửa**. Lý do: phải hỏi người dùng muốn giấu hẳn các tin đó hay chỉ che nội dung.
+  - Trạng thái: **đã sửa** 26/12/2026 (chuẩn bị β3) ở cả hai giao diện. Người dùng chọn giấu hẳn: tin và câu báo tới hạn chỉ hiện sau khi nhập PIN mở hội thoại đó.
 - [ ] **"Đã lưu" không xoá được hạn đã đặt** (ghi 26/12/2026, S7.5d3)
   - Hiện tượng: để trống ô hạn rồi bấm "Lưu" thì hạn cũ còn nguyên. Muốn bỏ hạn phải bỏ lưu rồi lưu lại tin.
   - Trạng thái: **chưa sửa**. Lý do: ô hạn luôn trống khi mở cửa sổ, nên nếu coi trống là xoá thì sửa ghi chú sẽ làm mất hạn; cần thêm nút, tức là đổi giao diện.
@@ -579,3 +579,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: phát hiện khi đọc mã, chưa tái hiện. Chỉ xảy ra khi danh sách mới có một trong hai nhóm; tin vẫn còn trên máy, mở lại ứng dụng thì thấy.
   - Vị trí: `drop_stale` trong `src/app_core/model/rehoming.rs`, `merge_alias` trong `src/app_core/model/delivery.rs`.
   - Trạng thái: **chưa sửa**. Lý do: rất hiếm, và sửa phải đổi cách nhận hai nhóm là một, dễ làm lỗi hai nhóm lẫn tin quay lại.
+- [ ] **Người liên hệ đổi mã định danh thì bản nháp và tệp chờ gửi không đi theo** (ghi 26/12/2026, chuẩn bị β3)
+  - Hiện tượng: phát hiện khi đọc mã, chưa tái hiện. Zalo đôi khi gửi cùng một người dưới mã khác; nếu lúc đó hội thoại không mở thì chữ đang soạn, tệp và đoạn ghi âm giữ ở đó không hiện nữa.
+  - Vị trí: `merge_alias` trong `src/app_core/model/delivery.rs`, `Drafts` và `Composer::waiting` trong `src/app_core/model/composer.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: phải đổi cả bản nháp đã lưu trên máy và nhãn, ghi chú gắn theo mã cũ, nên làm thành việc riêng, dự kiến trước β4.

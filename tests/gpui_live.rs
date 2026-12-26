@@ -396,17 +396,20 @@ fn only_ctrl_enter_sends_when_the_user_wants_it(cx: &mut TestAppContext) {
 fn files_wait_until_they_are_sent_or_dropped(cx: &mut TestAppContext) {
     let mut commands = worker();
     let (events, cx) = open(AppSettings::default(), cx);
-    let files = |cx: &mut VisualTestContext| {
+    let files = |to_id: &str, cx: &mut VisualTestContext| {
         let items = ["a.txt", "b.mp4"].map(|name| PreparedAttachment { path: name.into(), preview: None });
         let batch = PreparedBatch { items: items.into(), truncated: 0 };
-        assert!(events.send(GuiEvent::AttachmentsPrepared { origin: stamp(), batch }).is_ok());
+        assert!(events.send(GuiEvent::AttachmentsPrepared { origin: stamp(), to_id: to_id.into(), batch }).is_ok());
         take_events(cx);
     };
-    files(cx);
+    files("202", cx);
+    press(cx, "enter");
+    assert!(texts(&mut commands).is_empty(), "they were chosen for another conversation");
+    files("101", cx);
     press(cx, "escape");
     press(cx, "enter");
     assert!(texts(&mut commands).is_empty(), "Esc dropped them");
-    files(cx);
+    files("101", cx);
     cx.simulate_input("Báo cáo");
     press(cx, "enter");
     assert_eq!(texts(&mut commands), ["Báo cáo + 2"], "adding files puts the cursor into the box");
@@ -916,28 +919,28 @@ fn messages_of_other_accounts_are_counted_in_the_menu(cx: &mut TestAppContext) {
     for event in [came(OTHER, 3, &["Bình"]), came(OTHER, 2, &[]), came(UIN, 4, &["An"])] {
         assert!(events.send(event).is_ok());
     }
-    cx.run_until_parked();
+    take_events(cx);
     assert_eq!(unread(cx), 3, "neither muted conversations nor the account on screen count");
     assert_eq!(cx.read(|cx| shell.read(cx).other_accounts().read(cx).total()), 3);
 
     cx.simulate_click(point(px(60.0), px(50.0)), Modifiers::none());
-    cx.run_until_parked();
+    take_events(cx);
     assert!(cx.read(|cx| shell.read(cx).account_menu().is_some()));
     assert!(events.send(came(OTHER, 100, &["Bình"])).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     assert_eq!(unread(cx), 103, "also while the menu is open");
     std::fs::remove_file(saved).unwrap();
 
     let opened = GuiEvent::LoginSuccess { name: "Tài khoản hai".into(), uin: OTHER.into(), avatar: None };
     assert!(events.send(opened).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     assert_eq!(unread(cx), 0);
 
     assert!(events.send(came(UIN, 1, &["An"])).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     assert_eq!(cx.read(|cx| shell.read(cx).other_accounts().read(cx).unread(UIN)), 1);
     assert!(events.send(GuiEvent::LoggedOut).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     assert_eq!(cx.read(|cx| shell.read(cx).other_accounts().read(cx).total()), 0);
 }
 
@@ -3264,6 +3267,38 @@ fn save_two() -> MessageStore {
     store.save_message_item("gone", "999", 1).unwrap();
     store.set_saved_note_due("1001", "101", "gọi lại", 1).unwrap();
     store
+}
+
+/// The saved messages of a hidden conversation come out when the PIN opens it.
+#[gpui::test]
+fn saved_messages_behind_the_pin_are_left_out(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let _store = save_two();
+    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+    let settings = serde_json::from_value(serde_json::json!({
+        "hidden_threads": ["101"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    }));
+    let (shell, _events, cx) = open_shell(settings.unwrap(), cx);
+    let view = workspace(&shell, cx);
+    let shown = |cx: &VisualTestContext| {
+        let window = saved_window(&shell, cx).expect("open");
+        window.read_with(cx, |window, _| window.items().iter().map(|item| item.msg_id.clone()).collect::<Vec<_>>())
+    };
+    view.update(cx, |view, cx| view.open_saved(cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), ["gone"]);
+    assert!(!toasts(&shell, cx).iter().any(|told| told.contains("Báo giá")));
+
+    view.update(cx, |view, cx| view.open_by_id("101", cx));
+    cx.run_until_parked();
+    cx.simulate_input("1357");
+    press(cx, "enter");
+    cx.run_until_parked();
+    view.update(cx, |view, cx| view.open_saved(cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), ["1001", "gone"]);
+    assert!(toasts(&shell, cx).iter().any(|told| told.contains("Báo giá")), "the deadline is told now");
 }
 
 #[gpui::test]

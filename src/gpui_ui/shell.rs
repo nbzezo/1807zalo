@@ -363,7 +363,10 @@ impl Shell {
             self.overlays.close(Overlay::DocViewer);
         }
         let workspace = self.workspace.as_ref()?;
-        workspace.update(cx, |view, cx| view.forget_documents(cx));
+        workspace.update(cx, |view, cx| {
+            view.forget_documents(cx);
+            view.free_previews(cx);
+        });
         self.stickers = Some(workspace.update(cx, |view, _| view.take_stickers()));
         workspace.update(cx, |view, cx| Some((view.account().uin.clone(), view.put_drafts_aside(cx)?)))
     }

@@ -7341,7 +7341,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         .color(pal.text_secondary),
                 );
                 ui.add_space(6.0);
-                if self.acct.saved.messages.items.is_empty() {
+                let items = self.shown_saved(&self.acct.saved.messages.items);
+                if items.is_empty() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(30.0);
                         ui.label(egui::RichText::new(saved::NONE_YET).role(TextRole::Body).color(pal.text_muted));
@@ -7349,7 +7350,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     return;
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for item in self.acct.saved.messages.items.clone() {
+                    for item in items {
                         egui::Frame::new()
                             .fill(pal.bg_input)
                             .stroke(egui::Stroke::new(1.0_f32, pal.border))

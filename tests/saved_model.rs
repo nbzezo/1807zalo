@@ -1,6 +1,10 @@
 //! What the window of saved messages shows and stores, with nothing of a frontend.
 
-use zalo_rust::app_core::model::saved::{card, due_told, SavedBox};
+use std::collections::HashSet;
+
+use zalo_rust::app_core::model::saved::{card, due_told, shown, SavedBox};
+use zalo_rust::app_core::settings::AppSettings;
+use zalo_rust::chat::Thread;
 use zalo_rust::scheduler::format_schedule_time;
 use zalo_rust::store::SavedItem;
 
@@ -66,4 +70,28 @@ fn a_passed_deadline_is_told_with_the_start_of_the_message() {
     let gone = SavedItem { original_deleted: true, ..item() };
     assert!(!due_told(&gone).contains("Báo giá"), "the original was deleted");
     assert!(told.starts_with("⏰ Đã lưu tới hạn (") && told.ends_with(&format!("): {}", "a".repeat(60))), "{told}");
+}
+
+/// Hidden by the user on this computer, or by the server.
+#[test]
+fn a_message_behind_the_pin_is_left_out_until_it_is_entered() {
+    let (salt, hash) = zalo_rust::app_lock::create_hidden_pin_digest("1357").unwrap();
+    let settings = |pin: bool, hidden: &[&str]| -> AppSettings {
+        serde_json::from_value(serde_json::json!({
+            "hidden_threads": hidden, "hidden_chat_pin_enabled": pin,
+            "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+        }))
+        .unwrap()
+    };
+    let items = [item(), SavedItem { msg_id: "m2".into(), thread_id: "102".into(), ..item() }];
+    let ids = |settings: &AppSettings, unlocked: &HashSet<String>, threads: &[Thread]| {
+        shown(&items, settings, unlocked, threads).into_iter().map(|item| item.msg_id).collect::<Vec<_>>()
+    };
+    let locked = HashSet::new();
+    assert_eq!(ids(&settings(true, &["101"]), &locked, &[]), ["m2"], "its conversation need not be loaded");
+    assert_eq!(ids(&settings(true, &["101"]), &HashSet::from(["101".to_owned()]), &[]), ["m1", "m2"]);
+    assert_eq!(ids(&settings(false, &["101"]), &locked, &[]), ["m1", "m2"], "no PIN is set");
+    let mut marked = Thread { id: "102".into(), ..Thread::default() };
+    marked.presentation.hidden = true;
+    assert_eq!(ids(&settings(true, &[]), &locked, &[marked]), ["m1"]);
 }

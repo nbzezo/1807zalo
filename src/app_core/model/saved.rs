@@ -1,7 +1,10 @@
 //! Saved messages of an account, with the note and the deadline the user gives them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::inbox::is_hidden_locked;
+use crate::app_core::settings::AppSettings;
+use crate::chat::Thread;
 use crate::scheduler::{format_schedule_time, parse_custom_schedule_input};
 use crate::store::{db_path_for_account, SavedItem};
 use crate::text_norm::nfc;
@@ -63,6 +66,21 @@ pub fn card(item: &SavedItem, now: i64) -> SavedCard {
         note: (!item.note.is_empty()).then(|| item.note.clone()),
         due: (item.due_at > 0).then_some((due, late)),
     }
+}
+
+/// The messages that may be shown and told about. One of a conversation behind the PIN is left out
+/// until the PIN is entered; a deadline that passed meanwhile is told after that.
+pub fn shown(
+    items: &[SavedItem],
+    settings: &AppSettings,
+    unlocked: &HashSet<String>,
+    threads: &[Thread],
+) -> Vec<SavedItem> {
+    let is_open = |item: &&SavedItem| {
+        let marked = threads.iter().any(|thread| thread.id == item.thread_id && thread.presentation.hidden);
+        !is_hidden_locked(settings, unlocked, &item.thread_id, marked)
+    };
+    items.iter().filter(is_open).cloned().collect()
 }
 
 /// What is told about a saved message whose deadline has passed.

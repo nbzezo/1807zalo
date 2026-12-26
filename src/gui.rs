@@ -2466,7 +2466,7 @@ impl ZaloGuiApp {
             }
             (_, Ok(StoreRead::Saved(rows))) => self.acct.saved.messages.items = rows,
             (_, Ok(StoreRead::DueSaved(due))) => {
-                for s in due {
+                for s in self.shown_saved(&due) {
                     self.show_toast(crate::app_core::model::saved::due_told(&s));
                 }
             }
@@ -2564,6 +2564,12 @@ impl ZaloGuiApp {
     /// Tải lại hộp Đã lưu từ DB acc hiện tại (WaveA2).
     pub(super) fn refresh_saved_items(&mut self) {
         self.request_store_read(crate::store_reads::StoreReadKind::Saved);
+    }
+
+    /// The saved messages without those of hidden conversations that wait for the PIN.
+    pub(super) fn shown_saved(&self, items: &[crate::store::SavedItem]) -> Vec<crate::store::SavedItem> {
+        let unlocked = &self.acct.dialogs.unlocked_hidden_threads;
+        crate::app_core::model::saved::shown(items, &self.settings, unlocked, &self.acct.thread_data.threads)
     }
 
     /// Toast các tin đã lưu tới hạn (WaveA2). Gọi mỗi lần mở hộp Đã lưu / tick 2s.
@@ -4490,17 +4496,18 @@ impl ZaloGuiApp {
             GuiEvent::ScreenshotCaptured { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::ScreenshotCaptured {
                 origin: _,
+                to_id,
                 path,
                 width,
                 height,
                 image,
             } => {
-                self.queue_decoded_image(ctx, path, width, height, image);
+                self.queue_decoded_image(ctx, &to_id, path, width, height, image);
                 self.status_msg = format!("Đã chụp ảnh màn hình ({width}×{height} px)");
             }
             GuiEvent::AttachmentsPrepared { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
-            GuiEvent::AttachmentsPrepared { origin: _, batch } => {
-                self.queue_attachments(ctx, batch.items, batch.truncated);
+            GuiEvent::AttachmentsPrepared { origin: _, to_id, batch } => {
+                self.queue_attachments(ctx, &to_id, batch.items, batch.truncated);
             }
             GuiEvent::NoteHistory { request, result } => {
                 self.accept_note_history(ctx, request, result);
@@ -8439,11 +8446,12 @@ impl ZaloGuiApp {
         self.push_toast(msg.into(), ToastKind::Info, Some(ToastAction::Reveal(path)));
     }
 
-    /// Append files to the composer queue, skipping duplicates and anything past the cap,
+    /// Append files to the composer queue of `to_id`, skipping duplicates and anything past the cap,
     /// then toast a summary. `truncated` counts files already dropped upstream.
     fn queue_attachments(
         &mut self,
         ctx: &egui::Context,
+        to_id: &str,
         items: Vec<attachments::PreparedAttachment>,
         truncated: usize,
     ) {
@@ -8451,8 +8459,9 @@ impl ZaloGuiApp {
             let name = format!("attach_preview_{}", path.display());
             ctx.load_texture(name, egui_image(picture), TextureOptions::LINEAR)
         };
-        let (added, told) = self.acct.composer.queue_files(items, truncated, preview);
-        if added > 0 {
+        let acct = &mut self.acct;
+        let (shown, told) = acct.composer.queue_files_for(&acct.thread_data, to_id, items, truncated, preview);
+        if shown {
             self.composer_focus_pending = true;
         }
         self.show_toast(told);
@@ -8464,13 +8473,14 @@ impl ZaloGuiApp {
         let files = attachments::read_clipboard_file_list();
         if !files.is_empty() {
             if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::PrepareAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), paths: files });
+                let _ = tx.send(WorkerCmd::PrepareAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), to_id: self.selected_thread_id(), paths: files });
             }
             return true;
         }
         match read_clipboard_image_to_png(&self.user_uin) {
             Some((path, w, h, image)) => {
-                self.queue_decoded_image(ctx, path, w, h, image);
+                let to_id = self.selected_thread_id();
+                self.queue_decoded_image(ctx, &to_id, path, w, h, image);
                 true
             }
             None => false,
@@ -8481,6 +8491,7 @@ impl ZaloGuiApp {
     fn queue_decoded_image(
         &mut self,
         ctx: &egui::Context,
+        to_id: &str,
         path: std::path::PathBuf,
         width: u32,
         height: u32,
@@ -8488,6 +8499,7 @@ impl ZaloGuiApp {
     ) {
         self.queue_attachments(
             ctx,
+            to_id,
             vec![attachments::PreparedAttachment {
                 path,
                 preview: Some((width, height, image)),

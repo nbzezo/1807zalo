@@ -848,6 +848,7 @@ pub enum WorkerCmd {
     /// Open a native picker and queue the chosen files in the composer.
     PickAttachments {
         origin: crate::account_manager::AccountStamp,
+        to_id: String,
         mode: super::attachments::PickMode,
     },
     NoteHistory {
@@ -894,6 +895,7 @@ pub enum WorkerCmd {
     /// Decode previews for already-known paths (clipboard file list, drag-and-drop).
     PrepareAttachments {
         origin: crate::account_manager::AccountStamp,
+        to_id: String,
         paths: Vec<std::path::PathBuf>,
     },
     /// Upload and send queued files one after another. Still photos are moved together to
@@ -912,6 +914,7 @@ pub enum WorkerCmd {
     },
     TriggerScreenshot {
         origin: crate::account_manager::AccountStamp,
+        to_id: String,
     },
     SendVoice {
         origin: crate::account_manager::AccountStamp,
@@ -8232,21 +8235,21 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let _ = gui_tx_clone.send(GuiEvent::NoteAttachmentsPicked { task, account, nonce, items, errors });
             });
         }
-        WorkerCmd::PickAttachments { origin, mode } => {
+        WorkerCmd::PickAttachments { origin, to_id, mode } => {
             let gui_tx_clone = gui_tx.clone();
             tokio::task::spawn_blocking(move || {
                 let Some(paths) = super::attachments::pick_attachments(mode) else {
                     return;
                 };
                 let batch = super::attachments::prepare_batch(paths);
-                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared { origin: origin.clone(), batch });
+                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared { origin, to_id, batch });
             });
         }
-        WorkerCmd::PrepareAttachments { origin, paths } => {
+        WorkerCmd::PrepareAttachments { origin, to_id, paths } => {
             let gui_tx_clone = gui_tx.clone();
             tokio::task::spawn_blocking(move || {
                 let batch = super::attachments::prepare_batch(paths);
-                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared { origin: origin.clone(), batch });
+                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared { origin, to_id, batch });
             });
         }
         WorkerCmd::SendAttachments {
@@ -8393,10 +8396,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
             });
         }
-        WorkerCmd::TriggerScreenshot { origin } => {
+        WorkerCmd::TriggerScreenshot { origin, to_id } => {
             let gui_tx_clone = gui_tx.clone();
             tokio::task::spawn_blocking(move || {
-                capture_screen_interactive(origin, gui_tx_clone);
+                capture_screen_interactive(origin, to_id, gui_tx_clone);
             });
         }
         WorkerCmd::SendVoice {
@@ -12063,11 +12066,11 @@ fn extract_first_video_frame_from_file(path: &std::path::Path) -> Option<Vec<u8>
 }
 
 
-pub(crate) fn capture_screen_interactive(origin: crate::account_manager::AccountStamp, gui_tx: GuiTx) {
+pub(crate) fn capture_screen_interactive(origin: crate::account_manager::AccountStamp, to_id: String, gui_tx: GuiTx) {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        drop(origin);
+        drop((origin, to_id));
         let _ = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", "Start-Process ms-screenclip:"])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
@@ -12125,6 +12128,7 @@ pub(crate) fn capture_screen_interactive(origin: crate::account_manager::Account
                                     let _ = std::fs::remove_file(&temp_path);
                                     let _ = gui_tx.send(GuiEvent::ScreenshotCaptured {
                                         origin: origin.clone(),
+                                        to_id,
                                         path: final_path,
                                         width: w,
                                         height: h,

@@ -138,7 +138,7 @@ fn a_failed_delete_puts_all_back_and_opens_it_again() {
     app.composer.queue_files(vec![PreparedAttachment { path: PathBuf::from("ảnh"), preview: None }], 0, |_, _| ());
     let job = app.delete("b");
     let restored = app.fail(&job);
-    assert!(restored.opened && !restored.lost_files);
+    assert!(restored.opened);
     assert_eq!((app.ids(), app.opened()), (vec!["a", "b", "c"], "b"));
     assert_eq!(app.composer.input_message, "chưa gửi");
     assert_eq!(app.composer.replying_to.as_ref().map(|reply| reply.id.as_str()), Some("b-1"));
@@ -179,13 +179,53 @@ fn what_the_user_writes_meanwhile_stays_open() {
     let job = app.delete("a");
     app.composer.input_message = "của b".into();
     let restored = app.fail(&job);
-    assert!(!restored.opened && restored.lost_files);
+    assert!(!restored.opened && app.composer.waits_in("a"));
     let stored: Vec<_> = restored.drafts.iter().map(|row| (row.thread_id.as_str(), row.text.as_str())).collect();
     assert_eq!(stored, [("a", "của a")], "it was only in the box");
     assert_eq!((app.ids(), app.opened()), (vec!["a", "b"], "b"));
     assert_eq!(app.composer.input_message, "của b");
     app.open("a");
     assert_eq!(app.composer.input_message, "của a");
+    assert_eq!(app.composer.pending_attachments.len(), 1);
+}
+
+#[test]
+fn files_that_come_back_join_those_added_meanwhile() {
+    let queue = |app: &mut App, name: &str| {
+        let file = PreparedAttachment { path: PathBuf::from(name), preview: None };
+        app.composer.queue_files(vec![file], 0, |_, _| ());
+    };
+    let names = |app: &App| -> Vec<String> {
+        app.composer.pending_attachments.iter().map(|file| file.path.display().to_string()).collect()
+    };
+    for is_open in [true, false] {
+        let mut app = App::new(&["a", "b"]);
+        queue(&mut app, "cũ");
+        app.open("b");
+        let job = app.delete("a");
+        app.data.threads.push(thread("a", &["a-2"]));
+        app.open("a");
+        queue(&mut app, "mới");
+        if !is_open {
+            app.open("b");
+        }
+        app.fail(&job);
+        app.open("a");
+        assert_eq!(names(&app), ["cũ", "mới"], "open: {is_open}");
+    }
+}
+
+#[test]
+fn files_waiting_in_a_closed_conversation_go_and_come_back_with_it() {
+    let mut app = App::new(&["a", "b"]);
+    app.composer.queue_files(vec![PreparedAttachment { path: PathBuf::from("ảnh"), preview: None }], 0, |_, _| ());
+    app.open("b");
+    let job = app.delete("a");
+    assert!(!app.composer.waits_in("a"));
+    assert!(!app.fail(&job).opened && app.composer.waits_in("a"));
+    assert!(app.composer.pending_attachments.is_empty(), "b shows no file of a");
+    app.open("a");
+    assert_eq!(app.composer.pending_attachments.len(), 1);
 }
 
 #[test]

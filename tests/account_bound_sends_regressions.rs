@@ -122,7 +122,7 @@ fn round_one_fixes() {
     assert!(df.contains("Some(stale_send_failure(origin, client_id, thread_id, text))"));
     assert!(between(&worker, "fn stale_send_failure(", "\n}\n").contains("Tài khoản đã đổi, tin chưa được gửi."));
     assert!(worker.contains("if let Some(failed) = dropped_send_failure(&cmd) {"));
-    assert!(worker.contains("WorkerCmd::PickAttachments { origin, mode } => {"));
+    assert!(worker.contains("WorkerCmd::PickAttachments { origin, to_id, mode } => {"));
     assert!(worker.contains("unmarked.push((origin.clone(), db_path.clone(), item.id, None));"), "a sent-but-unmarked row is retried");
     let gui = src("src/gui.rs");
     assert!(gui.contains("GuiEvent::MessageScriptsDue { uin, epoch, pending } => {"));
@@ -137,7 +137,7 @@ fn round_one_fixes() {
 #[test]
 fn round_two_fixes() {
     let worker = src("src/app_core/worker.rs");
-    assert!(worker.contains("WorkerCmd::TriggerScreenshot { origin } => {"));
+    assert!(worker.contains("WorkerCmd::TriggerScreenshot { origin, to_id } => {"));
     assert!(worker.contains("WorkerCmd::ParseLinkPreview { origin, url } => {"));
     assert!(worker.contains("stale_origin(&s, &origin, \"link preview\")"));
     let att = between(&worker, "stale_origin(&s, &origin, \"attachment send\") {", "let layout");

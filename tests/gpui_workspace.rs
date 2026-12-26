@@ -122,6 +122,13 @@ impl App<'_> {
         self.cx.run_until_parked();
     }
 
+    /// Click the control `name` where it is, which differs between systems.
+    fn press(&mut self, name: &'static str) {
+        let place = self.cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn")).center();
+        self.cx.simulate_click(place, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
     fn right_click(&mut self, x: f32, y: f32) {
         self.cx.simulate_mouse_down(point(px(x), px(y)), MouseButton::Right, Modifiers::none());
         self.cx.simulate_mouse_up(point(px(x), px(y)), MouseButton::Right, Modifiers::none());
@@ -1969,6 +1976,8 @@ impl App<'_> {
     }
 }
 
+const CLOSE_TO_TRAY: &str = "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ";
+
 #[gpui::test]
 fn the_settings_window_changes_and_stores_what_is_clicked(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
@@ -1976,7 +1985,7 @@ fn the_settings_window_changes_and_stores_what_is_clicked(cx: &mut TestAppContex
     assert_eq!((app.top(), app.settings_tab()), (Some(Overlay::Settings), Some(SettingsTab::General)));
     assert_eq!(app.setting("close_to_tray"), true);
     let view = app.settings_window().unwrap();
-    app.click(870.0, 557.0);
+    app.press(CLOSE_TO_TRAY);
     assert_eq!(app.setting("close_to_tray"), false);
     assert!(!app.cx.read(|cx| view.read(cx).is_saved()));
     app.cx.executor().advance_clock(std::time::Duration::from_secs(5));
@@ -2047,7 +2056,7 @@ fn changes_not_stored_yet_are_stored_when_the_window_closes(cx: &mut TestAppCont
     app.click(24.0, 680.0);
     assert_eq!(app.setting("close_to_tray"), true);
     let view = app.settings_window().unwrap();
-    app.click(870.0, 557.0);
+    app.press(CLOSE_TO_TRAY);
     app.keys("escape");
     assert_eq!(app.setting("close_to_tray"), false);
     assert!(app.cx.read(|cx| view.read(cx).is_saved()));
@@ -2229,7 +2238,6 @@ fn label_names(app: &App) -> String {
 }
 
 const LABEL_FILTER: (f32, f32) = (272.0, 154.0);
-const LABELS_CLOSE: (f32, f32) = (718.0, 198.0);
 
 #[gpui::test]
 fn labels_are_added_edited_moved_and_deleted_in_their_window(cx: &mut TestAppContext) {
@@ -2292,13 +2300,13 @@ fn labels_are_added_edited_moved_and_deleted_in_their_window(cx: &mut TestAppCon
     app.keys("escape");
     assert_eq!(app.top(), None);
     app.click(LABEL_FILTER.0, LABEL_FILTER.1);
-    app.click(280.0, 379.0);
+    app.press("Quản lý phân loại");
     assert_eq!(app.top(), Some(Overlay::LabelManager));
-    app.click(LABELS_CLOSE.0, LABELS_CLOSE.1);
+    app.press("Đóng (Esc)");
     assert_eq!(app.top(), None);
     app.click(LABEL_FILTER.0, LABEL_FILTER.1);
-    app.click(280.0, 379.0);
-    app.click(718.0, 272.0);
+    app.press("Quản lý phân loại");
+    app.press("Xóa phân loại Gia đình");
     assert!(asks(&app));
     app.keys(LOCK_KEYS);
     assert_eq!((app.top(), asks(&app)), (None, false));

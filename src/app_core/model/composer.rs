@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::app_core::attachments::{merge_into_queue, PreparedAttachment, MAX_PENDING_ATTACHMENTS};
 use crate::app_core::model::threads::ThreadDataState;
+use crate::audio::VoiceRecorder;
 use crate::chat::{ChatMessage, SidebarMember};
 use crate::message_edit::{append, recover, EditFailStage, Place, Recovery};
 use crate::outbox::RecoveryBook;
@@ -65,6 +66,19 @@ pub struct PendingAttachment<T> {
     pub thumb: Option<T>,
 }
 
+/// What waits in a conversation that is not open, until it is opened again.
+pub struct Waiting<T> {
+    pub files: Vec<PendingAttachment<T>>,
+    /// Its microphone is off.
+    pub voice: Option<VoiceRecorder>,
+}
+
+impl<T> Default for Waiting<T> {
+    fn default() -> Self {
+        Self { files: Vec::new(), voice: None }
+    }
+}
+
 /// A scheduled message being changed in the box, and what was typed before it.
 pub struct ScheduledEdit {
     /// `None` once the message no longer waits: its text is stored as a new one.
@@ -89,7 +103,9 @@ pub struct Composer<T> {
     pub dismissed_mention_suggest_for: Option<String>,
     pub composer_mention_selected: usize,
     pub composer_sticker_selected: Option<usize>,
-    pub voice_recorder: Option<crate::audio::VoiceRecorder>,
+    pub voice_recorder: Option<VoiceRecorder>,
+    /// What waits in the other conversations, by their ids.
+    pub waiting: HashMap<String, Waiting<T>>,
     pub last_typing_sent_at: Option<(String, Instant)>,
     /// Drafts came before any conversation, so the one that opens first still has to show its own.
     pub awaits_conversation: bool,
@@ -110,6 +126,7 @@ impl<T> Default for Composer<T> {
             composer_mention_selected: 0,
             composer_sticker_selected: None,
             voice_recorder: None,
+            waiting: HashMap::new(),
             last_typing_sent_at: None,
             awaits_conversation: false,
         }
@@ -308,27 +325,98 @@ impl<T> Composer<T> {
         true
     }
 
+    /// Whether files or a recording wait in a conversation that is not open.
+    pub fn waits_in(&self, thread_id: &str) -> bool {
+        self.waiting.contains_key(thread_id)
+    }
+
+    /// Previews of all waiting files, also those of the conversations that are not open.
+    pub fn thumbs(&self) -> impl Iterator<Item = &T> {
+        let others = self.waiting.values().flat_map(|waiting| &waiting.files);
+        self.pending_attachments.iter().chain(others).filter_map(|file| file.thumb.as_ref())
+    }
+
+    /// Keep what waits for `thread_id`, which is not open.
+    pub(super) fn keep_waiting(&mut self, thread_id: &str, waiting: Waiting<T>) {
+        if !waiting.files.is_empty() || waiting.voice.is_some() {
+            self.waiting.insert(thread_id.to_owned(), waiting);
+        }
+    }
+
+    /// Put files back into their conversation, before those that were added there meanwhile.
+    pub(super) fn give_back(&mut self, data: &ThreadDataState, thread_id: &str, mut files: Vec<PendingAttachment<T>>) {
+        if files.is_empty() {
+            return;
+        }
+        let queue = if is_open(data, thread_id) {
+            &mut self.pending_attachments
+        } else {
+            &mut self.waiting.entry(thread_id.to_owned()).or_default().files
+        };
+        for file in std::mem::take(queue) {
+            if files.iter().all(|kept| kept.path != file.path) {
+                files.push(file);
+            }
+        }
+        *queue = files;
+    }
+
+    /// Take what waits for `thread_id`, which is not open.
+    pub(super) fn take_waiting(&mut self, thread_id: &str) -> Waiting<T> {
+        self.waiting.remove(thread_id).unwrap_or_default()
+    }
+
+    /// Show what waits in `to` in place of what waits in `from`. A running recording stops.
+    fn swap_waiting(&mut self, from: &str, to: &str) {
+        let files = std::mem::take(&mut self.pending_attachments);
+        let mut voice = self.voice_recorder.take();
+        if let Some(recorder) = &mut voice {
+            recorder.hold();
+        }
+        self.keep_waiting(from, Waiting { files, voice });
+        let Waiting { files, voice } = self.take_waiting(to);
+        (self.pending_attachments, self.voice_recorder) = (files, voice);
+    }
+
+    /// Add files that were chosen for `thread_id`, which may not be open any more. Returns whether
+    /// the box shows new ones and the words for the user.
+    pub fn queue_files_for(
+        &mut self,
+        data: &ThreadDataState,
+        thread_id: &str,
+        items: Vec<PreparedAttachment>,
+        truncated: usize,
+        preview: impl FnMut(&Path, &image::RgbaImage) -> T,
+    ) -> (bool, String) {
+        if is_open(data, thread_id) {
+            let (added, told) = self.queue_files(items, truncated, preview);
+            return (added > 0, told);
+        }
+        if !data.threads.iter().any(|thread| thread.id == thread_id) {
+            return (false, "Không thêm được tệp: hội thoại đã chọn không còn trong danh sách".to_owned());
+        }
+        let mut waiting = self.take_waiting(thread_id);
+        let (added, rejected) = add_files(&mut waiting.files, items, truncated, preview);
+        self.keep_waiting(thread_id, waiting);
+        let mut told = match added {
+            0 => "Không có tập tin mới để đính kèm".to_owned(),
+            added => format!("Đã giữ {added} tệp ở hội thoại bạn vừa rời — mở lại hội thoại đó để gửi"),
+        };
+        if rejected > 0 {
+            told.push_str(&format!(" (bỏ qua {rejected} tệp vì vượt giới hạn {MAX_PENDING_ATTACHMENTS} tệp)"));
+        }
+        (false, told)
+    }
+
     /// Add files to the strip, without the ones already there or past the limit. `truncated`
     /// files were dropped before. Returns how many were added and the words for the user.
     pub fn queue_files(
         &mut self,
         items: Vec<PreparedAttachment>,
         truncated: usize,
-        mut preview: impl FnMut(&Path, &image::RgbaImage) -> T,
+        preview: impl FnMut(&Path, &image::RgbaImage) -> T,
     ) -> (usize, String) {
-        let mut paths: Vec<PathBuf> = self.pending_attachments.iter().map(|file| file.path.clone()).collect();
-        let (mut added, mut rejected) = (0, truncated);
-        for item in items {
-            let (new, over) = merge_into_queue(&mut paths, vec![item.path.clone()], MAX_PENDING_ATTACHMENTS);
-            rejected += over;
-            if new == 0 {
-                continue;
-            }
-            added += 1;
-            let dims = item.preview.as_ref().map(|(width, height, _)| (*width, *height));
-            let thumb = item.preview.map(|(_, _, picture)| preview(&item.path, &picture));
-            self.pending_attachments.push(PendingAttachment { path: item.path, dims, thumb });
-        }
+        let (added, rejected) = add_files(&mut self.pending_attachments, items, truncated, preview);
         let total = self.pending_attachments.len();
         let told = match (added, rejected) {
             (0, 0) => "Không có tập tin mới để đính kèm".to_owned(),
@@ -457,7 +545,8 @@ impl<T> Composer<T> {
         (!nothing).then(|| drafts.keep(&open.id, text, &reply))
     }
 
-    /// Open the conversation `to`, keeping what was typed in `from` as its draft. `None` when it
+    /// Open the conversation `to`, keeping what was typed in `from` as its draft, with its waiting
+    /// files and recording. `None` when it
     /// is not in the list.
     pub fn switch(
         &mut self,
@@ -483,6 +572,7 @@ impl<T> Composer<T> {
             SwitchPlan::Switch { index, composer, reply_ref, persist } => {
                 data.local_history_request = None;
                 self.end_edit();
+                self.swap_waiting(from, to);
                 data.selected_thread_index = index;
                 self.input_message = composer;
                 self.show_reply(data, to, reply_ref);
@@ -629,6 +719,30 @@ pub enum Switched {
 
 fn is_open(data: &ThreadDataState, thread_id: &str) -> bool {
     data.selected().map_or("", |open| &open.id) == thread_id
+}
+
+/// Add files to a queue, without the ones already there. Returns how many were added and how many
+/// were dropped, with the `truncated` ones.
+fn add_files<T>(
+    queue: &mut Vec<PendingAttachment<T>>,
+    items: Vec<PreparedAttachment>,
+    truncated: usize,
+    mut preview: impl FnMut(&Path, &image::RgbaImage) -> T,
+) -> (usize, usize) {
+    let mut paths: Vec<PathBuf> = queue.iter().map(|file| file.path.clone()).collect();
+    let (mut added, mut rejected) = (0, truncated);
+    for item in items {
+        let (new, over) = merge_into_queue(&mut paths, vec![item.path.clone()], MAX_PENDING_ATTACHMENTS);
+        rejected += over;
+        if new == 0 {
+            continue;
+        }
+        added += 1;
+        let dims = item.preview.as_ref().map(|(width, height, _)| (*width, *height));
+        let thumb = item.preview.map(|(_, _, picture)| preview(&item.path, &picture));
+        queue.push(PendingAttachment { path: item.path, dims, thumb });
+    }
+    (added, rejected)
 }
 
 /// Byte of the character `cursor`, or the end.

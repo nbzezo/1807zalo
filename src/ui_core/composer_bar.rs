@@ -228,8 +228,9 @@ impl ReplyBanner {
 pub const EDIT_NOTICE: &str = "Đang sửa tin nhắn (Enter để lưu — bên kia sẽ thấy thu hồi + tin mới)";
 
 /// How long a voice message is so far.
-pub fn recording_label(secs: u64) -> String {
-    format!("Đang thu {:02}:{:02}", secs / 60, secs % 60)
+pub fn recording_label(secs: u64, held: bool) -> String {
+    let state = if held { "Đã thu" } else { "Đang thu" };
+    format!("{state} {:02}:{:02}", secs / 60, secs % 60)
 }
 
 /// Loudness of the microphone, from 0 to 1000, as eight bars.
