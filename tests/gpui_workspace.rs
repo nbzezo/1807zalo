@@ -43,6 +43,7 @@ use zalo_rust::thread_draft::LoadedDrafts;
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::overlay::Overlay;
 use zalo_rust::ui_core::settings_search::SettingsTab;
+use zalo_rust::ui_core::toast::TOAST_DISMISS_TOOLTIP;
 
 const UIN: &str = "1000000000001";
 const CLOUD: &str = "900";
@@ -127,6 +128,15 @@ impl App<'_> {
         let place = self.cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn")).center();
         self.cx.simulate_click(place, Modifiers::none());
         self.cx.run_until_parked();
+    }
+
+    /// Errors stay until dismissed, and on Windows they sit lower, over other controls.
+    fn dismiss_toasts(&mut self) {
+        while !self.toasts().is_empty() {
+            let shown = self.toasts().len();
+            self.press(TOAST_DISMISS_TOOLTIP);
+            assert!(self.toasts().len() < shown);
+        }
     }
 
     fn right_click(&mut self, x: f32, y: f32) {
@@ -2302,6 +2312,7 @@ fn labels_are_added_edited_moved_and_deleted_in_their_window(cx: &mut TestAppCon
     app.click(LABEL_FILTER.0, LABEL_FILTER.1);
     app.press("Quản lý phân loại");
     assert_eq!(app.top(), Some(Overlay::LabelManager));
+    app.dismiss_toasts();
     app.press("Đóng (Esc)");
     assert_eq!(app.top(), None);
     app.click(LABEL_FILTER.0, LABEL_FILTER.1);
