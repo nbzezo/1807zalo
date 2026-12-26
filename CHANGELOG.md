@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Tin bạn gửi từ điện thoại bị tính là tin mới**: Khi đang cuộn lên đọc tin cũ, nút cuộn xuống không còn đếm tin của chính bạn. Tin của bạn trong lịch sử nhóm và Cloud của tôi cũng không còn bị nhận nhầm là tin đến; tin đã lưu nhầm được hiện lại đúng bên khi hội thoại tải lịch sử.
+
 ## [0.29.0-beta.4] - 2026-12-27
 
 Bản thử nghiệm thứ tư của đợt thay nền giao diện. Giao diện mới nay có đủ các màn hình chính để dùng hằng ngày trên Windows. Mở như bình thường thì vẫn là giao diện cũ.

@@ -170,10 +170,10 @@ pub fn album_run_lengths(msgs: &[&ChatMessage]) -> Vec<usize> {
 /// Most new messages counted on the "scroll down" button; more show as "99+".
 pub const NEW_BELOW_CAP: usize = 99;
 
-/// Messages newer than the one with key `seen`, at most [`NEW_BELOW_CAP`]. The key of the newest
+/// Received messages newer than the one with key `seen`, at most [`NEW_BELOW_CAP`]. The key of the newest
 /// message is what a reader at the end of the list has seen.
 pub fn new_below(messages: &[ChatMessage], seen: &str) -> usize {
-    newer_than(messages.iter().rev().map(message_key), seen, NEW_BELOW_CAP)
+    newer_than(messages.iter().rev().map(|msg| (message_key(msg), msg.is_outgoing)), seen, NEW_BELOW_CAP)
 }
 
 /// Text of the count on that button.

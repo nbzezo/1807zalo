@@ -71,6 +71,8 @@ fn a_row_changes_its_signature_with_its_neighbors_but_keeps_its_key() {
     assert_eq!((&before[1].key, &before[0]), (&after[1].key, &after[0]));
     assert_ne!(before[1].signature, after[1].signature, "it no longer ends its group");
     assert_eq!(new_below(&messages, &before[1].key), 1);
+    messages[2].is_outgoing = true;
+    assert_eq!(new_below(&messages, &before[1].key), 0, "one sent from the phone is not new");
 }
 
 #[test]
