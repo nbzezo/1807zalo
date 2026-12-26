@@ -218,6 +218,15 @@ impl Workspace {
         self.ask_feed(|feed, reader| feed.pick(uid, name, avatar, reader), cx);
     }
 
+    /// Open the page of the feed with the posts of one person.
+    pub(super) fn open_feed_profile(&mut self, uid: &str, cx: &mut Context<Self>) {
+        self.open_page(Page::Feed, cx);
+        if self.page() == Page::Feed {
+            self.feed.side_open = false;
+            self.ask_feed(|feed, reader| feed.show_profile(uid, reader), cx);
+        }
+    }
+
     /// Drop the posts and the requests under way, and leave the page.
     pub(super) fn clear_feed(&mut self, cx: &mut Context<Self>) {
         self.feed.feed.clear();

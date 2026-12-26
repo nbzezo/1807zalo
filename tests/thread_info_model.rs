@@ -1,0 +1,172 @@
+//! Rules of the panel with the details of a conversation.
+
+use zalo_rust::app_core::model::thread_info::{
+    self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, Section, Shared, ThreadInfo,
+};
+use zalo_rust::app_core::model::threads::ThreadDataState;
+use zalo_rust::app_core::worker::WorkerCmd;
+use zalo_rust::chat::{ChatMessage, FriendshipStatus, SidebarMember, Thread, VanishSetting};
+use zalo_rust::ui_core::chat_header::{HeaderTone, Peer};
+
+fn message(id: &str, text: &str) -> ChatMessage {
+    ChatMessage { id: id.into(), text: text.into(), sender: "An".into(), time: "09:00".into(), ..Default::default() }
+}
+
+fn linked(id: &str, text: &str, title: &str, url: &str) -> ChatMessage {
+    ChatMessage { link_title: Some(title.into()), link_url: Some(url.into()), ..message(id, text) }
+}
+
+fn member(id: &str, name: &str) -> SidebarMember {
+    SidebarMember { id: id.into(), name: name.into(), ..Default::default() }
+}
+
+#[test]
+fn a_narrow_window_closes_the_panel_and_a_wide_one_brings_it_back() {
+    let mut panel = ThreadInfo::new(true);
+    panel.place(true, true);
+    assert!(!panel.open, "it never covers the chat by itself");
+    assert_eq!(panel.show(true), None, "over the chat it is not remembered");
+    assert!(panel.covers_chat());
+    panel.place(false, true);
+    assert!(panel.open && !panel.covers_chat());
+    assert_eq!(panel.show(false), Some(false));
+    panel.place(false, true);
+    assert!(!panel.open, "the same place changes nothing");
+}
+
+#[test]
+fn each_conversation_keeps_what_is_folded() {
+    let mut panel = ThreadInfo::new(true);
+    assert!(panel.is_open("1", Section::Media) && !panel.is_open("1", Section::Scripts));
+    panel.fold("1", Section::Media);
+    panel.fold("1", Section::Scripts);
+    assert!(!panel.is_open("1", Section::Media) && panel.is_open("1", Section::Scripts));
+    assert!(panel.is_open("2", Section::Media) && !panel.is_open("2", Section::Scripts));
+    assert_eq!((panel.limit("1", Section::Media), panel.limit("1", Section::Files)), (8, 3));
+    panel.show_whole("1", Section::Media);
+    assert_eq!((panel.limit("1", Section::Media), panel.limit("2", Section::Media)), (40, 8));
+    assert!(panel.toggle_managed("1"), "scroll to the workspace");
+    assert!(panel.shows_workspace("1") && !panel.toggle_managed("1"));
+    panel.toggle_notes("1");
+    assert!(panel.shows_workspace("1"));
+    panel.forget_thread("1");
+    assert!(panel.is_open("1", Section::Media) && !panel.shows_workspace("1"));
+    assert_eq!(panel.limit("1", Section::Media), 8);
+}
+
+#[test]
+fn an_empty_name_changes_nothing() {
+    let mut panel = ThreadInfo::new(true);
+    let mut threads = vec![Thread { id: "1".into(), name: "An".into(), ..Default::default() }];
+    assert!(panel.toggle_renaming(&threads[0]));
+    assert!(panel.new_name("2").is_none(), "another conversation is not being renamed");
+    assert_eq!(panel.rename("2", &mut threads), None);
+    *panel.new_name("1").unwrap() = "  ".into();
+    assert_eq!(panel.rename("1", &mut threads), None);
+    assert_eq!((threads[0].name.as_str(), panel.new_name("1")), ("An", None));
+    assert!(panel.toggle_renaming(&threads[0]));
+    *panel.new_name("1").unwrap() = " Anh An ".into();
+    assert_eq!(panel.rename("1", &mut threads).as_deref(), Some("Đã cập nhật tên hội thoại: Anh An"));
+    assert_eq!(threads[0].name, "Anh An");
+    assert!(threads[0].presentation.contact_name, "the server does not change it back");
+    assert!(panel.toggle_renaming(&threads[0]) && !panel.toggle_renaming(&threads[0]));
+}
+
+#[test]
+fn what_was_shared_is_listed_newest_first() {
+    let photo = ChatMessage {
+        link_src: Some("Hình ảnh Zalo".into()),
+        ..linked("p", "[Hình ảnh]", "Ảnh lớp", "https://f1.zdn.vn/a.jpg")
+    };
+    let file = |id, name: &str| ChatMessage {
+        link_src: Some("Tập tin Zalo".into()),
+        ..linked(id, &format!("[Tập tin] {name}"), name, "https://f1.zdn.vn/file")
+    };
+    let pinned = ChatMessage { is_pinned: true, ..message("g", "Họp lúc 9 giờ") };
+    let messages = [
+        photo,
+        file("f1", "Báo cáo.docx"),
+        message("l1", "xem https://www.example.com/a nhé"),
+        pinned,
+        file("f2", "Bảng.xlsx"),
+        linked("l2", "https://example.org/b", "Trang B", "https://example.org/b"),
+        message("t", "không có gì"),
+    ];
+    let shared = Shared::of(&messages);
+    assert_eq!(shared.photos.len(), 1);
+    let files: Vec<_> = shared.files.iter().map(|file| (file.name.as_str(), file.badge)).collect();
+    assert_eq!(files, [("Bảng.xlsx", FileBadge::Excel), ("Báo cáo.docx", FileBadge::Word)]);
+    let links: Vec<_> =
+        shared.links.iter().map(|link| (link.title.as_str(), link.url.as_str(), link.domain.as_str())).collect();
+    assert_eq!(
+        links,
+        [
+            ("Trang B", "https://example.org/b", "example.org"),
+            ("https://www.example.com/a", "https://www.example.com/a", "example.com"),
+        ]
+    );
+    assert_eq!(shared.pinned[0].text, "Họp lúc 9 giờ");
+    assert_eq!(shared.notes_row(), "Ghi chú, ghim (1), bình chọn");
+    assert_eq!(Shared::default().notes_row(), "Ghi chú, ghim, bình chọn");
+}
+
+#[test]
+fn members_are_found_by_name_without_marks_or_by_id() {
+    let own = [member("7", "Cũ")];
+    let thread = Thread { id: "g".into(), is_group: true, presentation: Default::default(), ..Default::default() };
+    let mut data = ThreadDataState::default();
+    assert!(members(&data, &thread).is_empty());
+    data.group_members_map.insert("g".into(), vec![member("12", "Nguyễn Ánh"), member("34", "Bình")]);
+    let all = members(&data, &thread);
+    let ids = |query: &str| matching(all, query).iter().map(|member| member.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(""), ["12", "34"]);
+    assert_eq!(ids(" anh "), ["12"]);
+    assert_eq!(ids("34"), ["34"]);
+    assert!(ids("khác").is_empty());
+    assert_eq!(matching(&own, "cu").len(), 1);
+    assert!(!info::has_member_search(5) && info::has_member_search(6));
+}
+
+#[test]
+fn reading_a_conversation_over_starts_from_scratch() {
+    let mut data = ThreadDataState::default();
+    assert!(sync_again(&mut data, "1").is_none());
+    let messages = vec![message("a", "x")];
+    data.threads = vec![Thread { id: "1".into(), messages, ..Default::default() }];
+    data.history_reached_start.insert("1".into());
+    data.hydrated_threads.insert("1".into());
+    let asked = sync_again(&mut data, "1").unwrap();
+    assert!(!data.history_reached_start.contains("1") && !data.hydrated_threads.contains("1"));
+    assert!(matches!(&asked[0], WorkerCmd::RefreshThreads));
+    assert!(matches!(
+        &asked[1],
+        WorkerCmd::LoadGroupHistory { group_id, is_group: false, have: 1, user_initiated: true } if group_id == "1"
+    ));
+}
+
+#[test]
+fn turning_off_disappearing_messages_is_remembered() {
+    let mut data = ThreadDataState::default();
+    data.choose_vanish("1", 0);
+    assert!(data.vanish_user_disabled.contains("1"));
+    data.choose_vanish("1", 86_400);
+    assert!(!data.vanish_user_disabled.contains("1"));
+}
+
+#[test]
+fn the_rows_say_what_is_on() {
+    let lasts = |duration_sec| VanishSetting { duration_sec, started_at_sec: 0 };
+    assert_eq!(vanish_line(None), "Đang tắt · Chỉ ẩn phía bạn");
+    assert_eq!(vanish_line(Some(&lasts(0))), "Đang tắt · Chỉ ẩn phía bạn");
+    assert_eq!(vanish_line(Some(&lasts(77))), "Đang bật (77 giây) · Chỉ ẩn phía bạn");
+    assert_eq!((short_id("1234567890").as_str(), short_id("12345678901").as_str()), ("1234567890", "1234...8901"));
+    let friend = Peer::Person(FriendshipStatus::Friend);
+    let (text, tone) = info::about(friend, Some(&(true, "Vừa truy cập".into())));
+    assert!(text.ends_with("Đã kết bạn · Vừa truy cập") && tone == HeaderTone::Online);
+    assert!(info::about(friend, Some(&(true, String::new()))).0.ends_with("Đã kết bạn"));
+    assert_eq!(
+        info::role_name(&SidebarMember { role: "creator".into(), ..member("1", "A") }),
+        Some(("Trưởng nhóm", true))
+    );
+    assert_eq!(info::role_name(&member("1", "A")), None);
+}

@@ -169,3 +169,75 @@ pub fn reading_column_width(avail: f32, pad: f32, max_w: f32) -> f32 {
     }
     (avail - pad * 2.0).max(avail.min(240.0)).min(max_w)
 }
+
+/// Where the conversation Info Drawer is drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DrawerPlacement {
+    /// The drawer is closed.
+    Hidden,
+    /// The drawer docks to the right of the chat column at this width.
+    Docked(f32),
+    /// Not enough room to dock: the drawer slides over the chat at this width.
+    Overlay(f32),
+}
+
+/// Width of the Info Drawer for a window `screen_w` pixels wide.
+pub fn info_drawer_width(screen_w: f32) -> f32 {
+    if !screen_w.is_finite() || screen_w <= 0.0 {
+        return 240.0;
+    }
+    if screen_w < 880.0 {
+        (screen_w * 0.85).clamp(240.0, 340.0)
+    } else {
+        (screen_w * 0.27).clamp(276.0, 340.0)
+    }
+}
+
+/// Decide how the Info Drawer fits once the left panels have taken their width.
+///
+/// `remaining_w` is the width left for the chat column and the drawer together, i.e. after the
+/// navigation rail and the conversation list. The list never shrinks to make room: when docking
+/// would leave the chat narrower than [`MIN_CHAT_WIDTH`], the drawer becomes an overlay.
+pub fn drawer_placement(screen_w: f32, remaining_w: f32, open: bool) -> DrawerPlacement {
+    let drawer_w = info_drawer_width(screen_w);
+    if !open {
+        return DrawerPlacement::Hidden;
+    }
+    if remaining_w.is_finite() && remaining_w - drawer_w >= MIN_CHAT_WIDTH {
+        DrawerPlacement::Docked(drawer_w)
+    } else {
+        DrawerPlacement::Overlay(drawer_w)
+    }
+}
+
+/// Whether an open Info Drawer would dock for this layout (independent of its open state).
+pub fn drawer_docks(screen_w: f32, remaining_w: f32) -> bool {
+    matches!(
+        drawer_placement(screen_w, remaining_w, true),
+        DrawerPlacement::Docked(_)
+    )
+}
+
+/// Open state of the Info Drawer after a frame in which its placement mode may have changed.
+///
+/// - `prev_overlay`: the mode of the previous frame (`None` on the first frame).
+/// - `now_overlay`: whether the drawer would be an overlay this frame.
+/// - `open_now`: the current open state; `saved_open`: the user's saved docked preference.
+///
+/// Shrinking the window from docked to overlay closes the drawer instead of covering the chat
+/// (the saved preference is kept). Widening back to docked restores the saved preference. On
+/// the first frame an overlay starts closed, so a saved "open" never covers the chat at launch.
+pub fn drawer_open_after_mode_change(
+    prev_overlay: Option<bool>,
+    now_overlay: bool,
+    open_now: bool,
+    saved_open: bool,
+) -> bool {
+    match (prev_overlay, now_overlay) {
+        (None, true) => false,
+        (None, false) => open_now,
+        (Some(false), true) => false,
+        (Some(true), false) => open_now || saved_open,
+        _ => open_now,
+    }
+}

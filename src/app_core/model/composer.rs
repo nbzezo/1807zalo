@@ -11,7 +11,9 @@ use crate::chat::{ChatMessage, SidebarMember};
 use crate::message_edit::{append, recover, EditFailStage, Place, Recovery};
 use crate::outbox::RecoveryBook;
 use crate::outgoing_mentions::{draft_tags, of_message, OutgoingMention, MENTION_ALL_UID};
+use crate::scheduler::ScheduledMessage;
 use crate::store::DraftEntry;
+use crate::store_writes::schedule_save_clears_composer;
 use crate::thread_draft::{self, DraftChangeLog, DraftMaps, LoadedDrafts, PersistDraft, SwitchPlan};
 use crate::ui_core::mention_draft::{extract_active_mention_query, replace_active_mention_in_text, MentionDraft, Tag};
 
@@ -55,6 +57,14 @@ pub struct PendingAttachment<T> {
     pub thumb: Option<T>,
 }
 
+/// A scheduled message being changed in the box, and what was typed before it.
+pub struct ScheduledEdit {
+    /// `None` once the message no longer waits: its text is stored as a new one.
+    pub id: Option<i64>,
+    draft: String,
+    draft_tags: Vec<Tag>,
+}
+
 /// The box of the open conversation. `T` is what a frontend draws as the preview of a file.
 pub struct Composer<T> {
     pub loading_link_previews: HashSet<String>,
@@ -64,6 +74,7 @@ pub struct Composer<T> {
     /// [`MAX_PENDING_ATTACHMENTS`].
     pub pending_attachments: Vec<PendingAttachment<T>>,
     pub editing_message: Option<EditingMessage>,
+    pub scheduled_edit: Option<ScheduledEdit>,
     pub confirmed_mentions: MentionDraft,
     pub dismissed_mention_suggest_for: Option<String>,
     pub composer_mention_selected: usize,
@@ -82,6 +93,7 @@ impl<T> Default for Composer<T> {
             replying_to: None,
             pending_attachments: Vec::new(),
             editing_message: None,
+            scheduled_edit: None,
             confirmed_mentions: MentionDraft::default(),
             dismissed_mention_suggest_for: None,
             composer_mention_selected: 0,
@@ -183,6 +195,63 @@ impl<T> Composer<T> {
         let Some(editing) = self.editing_message.take() else { return false };
         self.confirmed_mentions.restore(&editing.draft, editing.draft_tags);
         self.input_message = editing.draft;
+        true
+    }
+
+    /// Change a scheduled message in the box, keeping what was typed for [`Self::end_scheduled_edit`].
+    pub fn edit_scheduled(&mut self, item: &ScheduledMessage) {
+        let (draft, draft_tags) = match self.scheduled_edit.take() {
+            Some(before) => (before.draft, before.draft_tags),
+            None => (std::mem::take(&mut self.input_message), self.confirmed_mentions.snapshot()),
+        };
+        self.confirmed_mentions.restore(&item.text, self::draft_tags(&item.text, &item.mentions));
+        self.input_message.clone_from(&item.text);
+        self.scheduled_edit = Some(ScheduledEdit { id: Some(item.id), draft, draft_tags });
+    }
+
+    /// The scheduled message being changed, while it still waits.
+    pub fn scheduled_id(&self) -> Option<i64> {
+        self.scheduled_edit.as_ref()?.id
+    }
+
+    /// The scheduled message `id` was sent or cancelled before its change was stored. What is in the
+    /// box would be a new one.
+    pub fn scheduled_gone(&mut self, id: i64) {
+        if let Some(edit) = self.scheduled_edit.as_mut().filter(|edit| edit.id == Some(id)) {
+            edit.id = None;
+        }
+    }
+
+    /// `text` was stored as a scheduled message, in place of `id` if that waited. It leaves the box
+    /// unless it was changed since, or another scheduled message is there by now.
+    pub fn scheduled_stored(&mut self, id: Option<i64>, text: &str) {
+        if id == self.scheduled_id() {
+            if schedule_save_clears_composer(text, &self.input_message) {
+                self.input_message.clear();
+                self.end_scheduled_edit();
+            }
+        } else if let Some(edit) = self.scheduled_edit.as_mut().filter(|_| id.is_none()) {
+            if schedule_save_clears_composer(text, &edit.draft) {
+                edit.draft.clear();
+                edit.draft_tags.clear();
+            }
+        }
+    }
+
+    /// What was typed before an edit, while the box holds the text of one.
+    fn stash(&mut self) -> Option<(&mut String, &mut Vec<Tag>)> {
+        match (&mut self.editing_message, &mut self.scheduled_edit) {
+            (Some(edit), _) => Some((&mut edit.draft, &mut edit.draft_tags)),
+            (None, Some(edit)) => Some((&mut edit.draft, &mut edit.draft_tags)),
+            (None, None) => None,
+        }
+    }
+
+    /// Put back what was typed before a scheduled message was changed. Returns whether one was.
+    pub fn end_scheduled_edit(&mut self) -> bool {
+        let Some(edit) = self.scheduled_edit.take() else { return false };
+        self.confirmed_mentions.restore(&edit.draft, edit.draft_tags);
+        self.input_message = edit.draft;
         true
     }
 
@@ -325,6 +394,7 @@ impl<T> Composer<T> {
     /// Keep what is typed in the open conversation as its draft: the account or the app is being
     /// left. Returns the draft to store, if there is or was one.
     pub fn put_aside(&mut self, data: &ThreadDataState, drafts: &mut Drafts) -> Option<PersistDraft> {
+        self.end_scheduled_edit();
         self.show_waiting_draft(data, drafts);
         let open = data.selected().filter(|open| !open.id.is_empty())?;
         let text = self.editing_message.as_ref().map_or(&self.input_message, |editing| &editing.draft);
@@ -342,6 +412,7 @@ impl<T> Composer<T> {
         from: &str,
         to: &str,
     ) -> Option<Switched> {
+        self.end_scheduled_edit();
         self.show_waiting_draft(data, drafts);
         let put_aside = self.editing_message.as_ref().filter(|_| from != to).map(|editing| editing.draft.clone());
         let reply = self.reply_id();
@@ -376,9 +447,10 @@ impl<T> Composer<T> {
             let (text, reply) = drafts.of(thread_id);
             return text.trim().is_empty() && reply.is_none_or(|reply| reply.trim().is_empty());
         }
-        match &self.editing_message {
-            Some(editing) => editing.draft.trim().is_empty(),
-            None => self.input_message.trim().is_empty() && self.replying_to.is_none(),
+        match (&self.editing_message, &self.scheduled_edit) {
+            (Some(editing), _) => editing.draft.trim().is_empty(),
+            (None, Some(editing)) => editing.draft.trim().is_empty() && self.replying_to.is_none(),
+            (None, None) => self.input_message.trim().is_empty() && self.replying_to.is_none(),
         }
     }
 
@@ -399,12 +471,18 @@ impl<T> Composer<T> {
                 reply.as_deref().unwrap_or_default(),
             );
         }
-        let shown = match &mut self.editing_message {
-            Some(editing) => &mut editing.draft,
-            None => &mut self.input_message,
+        let kept = self.stash().map(|(draft, _)| draft);
+        let text = match kept {
+            Some(draft) => {
+                *draft = thread_draft::merge_text(draft, text);
+                draft.clone()
+            }
+            None => {
+                self.input_message = thread_draft::merge_text(&self.input_message, text);
+                self.input_message.clone()
+            }
         };
-        *shown = thread_draft::merge_text(shown, text);
-        PersistDraft { thread_id: thread_id.to_owned(), text: shown.clone(), reply_ref: self.reply_id() }
+        PersistDraft { thread_id: thread_id.to_owned(), text, reply_ref: self.reply_id() }
     }
 
     /// Give the text of a failed edit back without losing anything already typed. Returns the
@@ -418,10 +496,11 @@ impl<T> Composer<T> {
     ) -> Option<PersistDraft> {
         let FailedEdit { thread_id, old_id, text: new_text, mentions, stage } = failed;
         let (saved, reply) = drafts.of(thread_id);
+        let stash = self.stash().map(|(draft, _)| draft.clone());
         let place = if !is_open(data, thread_id) {
             Place::Other { draft: &saved }
-        } else if let Some(editing) = &self.editing_message {
-            Place::ActiveEditingOther { stash: &editing.draft }
+        } else if let Some(stash) = &stash {
+            Place::ActiveEditingOther { stash }
         } else {
             Place::Active { composer: &self.input_message }
         };
@@ -463,9 +542,9 @@ impl<T> Composer<T> {
                 None
             }
             Recovery::EditStash(text) => {
-                if let Some(editing) = &mut self.editing_message {
-                    editing.draft_tags.extend(returned(&text));
-                    editing.draft = text;
+                if let Some((draft, tags)) = self.stash() {
+                    tags.extend(returned(&text));
+                    *draft = text;
                 }
                 None
             }

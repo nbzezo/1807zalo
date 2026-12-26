@@ -364,3 +364,132 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: dừng tải giữa chừng thì còn thư mục ẩn `.tai_…` trong thư mục media.
   - Vị trí: `fetch_to_play` trong `src/app_core/drive_files.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Cửa sổ cuộc gọi bị cắt phần dưới khi đang ghi âm** (người dùng báo 26/12/2026)
+  - Hiện tượng: khung trạng thái và thời gian gọi mất nửa trên, thanh độ nhạy micro mất nửa dưới.
+  - Nguyên nhân: phần dưới cửa sổ có chiều cao cố định, không tính dòng "Đang ghi âm cuộc gọi".
+  - Vị trí: `render_call_overlay` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Phần dưới tự cao theo nội dung. GPUI chưa có cửa sổ gọi (S9.1); phiên đó phải làm đúng như vậy.
+- [x] **Tên người trong cuộc gọi nhóm không đọc được ở theme sáng** (ghi 26/12/2026)
+  - Hiện tượng: chữ tối trên ô tối khi người đó không bật camera.
+  - Vị trí: `render_call_overlay` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **"Mai 8h" nhắc vào ngày kia** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: bấm sau 8 giờ sáng thì lời nhắc rơi vào ngày kia.
+  - Vị trí: bảng nhắc tin trong `src/gui/workspace.rs`; nay ở `src/ui_core/schedule.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nút "Tối nay" thật ra là tối mai** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: bấm "Tối nay (21:00)" sau 21 giờ, hoặc "Tối nay 18:00" sau 18 giờ, thì giờ đặt là hôm sau mà chữ vẫn ghi tối nay.
+  - Vị trí: như trên và cửa sổ hẹn giờ trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Nút ghi "Tối mai" khi đã qua giờ.
+- [x] **Sửa tin hẹn giờ làm mất chữ đang gõ** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: bấm "Sửa" thì chữ trong ô soạn tin bị thay; đóng cửa sổ thì chữ của tin hẹn nằm lại trong ô.
+  - Vị trí: cửa sổ hẹn giờ trong `src/gui/modals.rs`; nay ở `src/app_core/model/composer.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Đóng cửa sổ thì trả lại chữ đang gõ.
+- [x] **Cập nhật tin hẹn giờ không được thì lần lưu sau thành tin thứ hai** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: lưu lỗi, hoặc lưu xong một tin khi đang sửa tin khác, thì tin bị gửi hai lần.
+  - Vị trí: `apply_store_write` trong `src/gui.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **"Gửi ngay" có thể làm mất tin hẹn giờ** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: tin bị lấy khỏi danh sách dù phần gửi không còn chạy.
+  - Vị trí: cửa sổ hẹn giờ trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Khi chưa gửi được thì báo và giữ tin trong danh sách.
+- [x] **Dải "đang chờ gửi" có chữ chạy xuống dưới nút** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: khi khung chat hẹp hoặc tin dài.
+  - Vị trí: `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Khoá ứng dụng khi đang sửa tin làm mất bản nháp** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: mở khoá thì ô soạn tin còn chữ đang sửa, không còn chữ đã gõ trước đó.
+  - Vị trí: `lock_now` trong `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Phím Esc không đóng một số cửa sổ** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: bảng nhắc tin, danh sách nhắc và cửa sổ thư mục bỏ qua Esc; cửa sổ phân loại đóng luôn khi đang hỏi xoá.
+  - Vị trí: `src/ui_core/overlay.rs`, `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Cửa sổ phân loại, thư mục còn mở sau khi khoá hoặc đăng xuất** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: khoá ứng dụng không đóng cửa sổ phân loại; cửa sổ thư mục còn sau khi đăng xuất.
+  - Vị trí: `src/gui.rs`, `src/gui/shared_labels.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Enter trong ô tên phân loại không lưu** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: phải bấm nút mới lưu được.
+  - Vị trí: `src/gui/shared_labels.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Hiển thị sai trong cửa sổ phân loại và thư mục** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: tên dài đè lên nút, dấu cộng ở "Thêm" bị ô vuông, ô chọn gần như không thấy ở theme tối, số mục không được đọc khi mở từ bộ lọc, lỗi hiện như thông báo thường.
+  - Vị trí: `src/gui/shared_labels.rs`, `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Xoá thư mục khi chưa đọc được phân loại thì không có gì xảy ra** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: bấm "Xóa" mà không có báo lỗi.
+  - Vị trí: `src/gui/modals.rs`; nay ở `src/app_core/model/folders.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Có câu báo rõ.
+- [x] **Rời nhóm làm đổi hội thoại đang mở** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: rời một nhóm nằm phía trên thì hội thoại đang mở đổi sang người khác, chữ đang gõ có thể gửi nhầm; nhóm đã mất khỏi danh sách thì xoá nhầm hội thoại khác.
+  - Vị trí: `src/gui.rs`; nay ở `src/app_core/model/removal.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Đồng bộ điện thoại đưa lại hội thoại đang xoá** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: hội thoại hiện lại giữa lúc xoá; số tin chưa đọc của hội thoại đã xoá vẫn nằm trong tổng.
+  - Vị trí: như trên.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Xoá hội thoại không được thì mất chữ chưa gửi** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: chỉ khi đã chuyển sang hội thoại khác trước lúc báo lỗi.
+  - Vị trí: như trên.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Danh sách mời vào nhóm không cập nhật khi khoá hoặc mở hội thoại ẩn** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: người đã ẩn vẫn còn trong danh sách.
+  - Vị trí: `src/gui/group_invite.rs`; nay ở `src/app_core/model/group_invite.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **Chưa có cách tạo thư mục hội thoại đầu tiên** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: nút bánh răng chỉ hiện khi đã có ít nhất một thư mục; xoá thư mục cuối cùng thì không tạo lại được.
+  - Vị trí: hàng thư mục trong `src/gui/workspace.rs`.
+  - Trạng thái: **chưa sửa** ở cả hai giao diện. Lý do: phải thêm một nút mới, mà đợt này giữ nguyên giao diện; chờ người dùng chọn chỗ đặt nút.
+- [ ] **Rời nhóm bị máy chủ từ chối mà nhóm vẫn biến mất trên máy** (ghi 26/12/2026, S7.5c)
+  - Hiện tượng: chỉ có câu báo lỗi, nhóm không trở lại danh sách.
+  - Vị trí: `src/app_core/model/removal.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: tin của nhóm đã bị xoá trên máy trước khi máy chủ trả lời; sửa đúng phải đổi thứ tự thành hỏi máy chủ trước, là đổi cách hoạt động nên cần người dùng quyết định.
+- [x] **Nút "Đã lưu" ở khung thông tin không mở gì** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: bấm nút chỉ đọc lại danh sách, cửa sổ "Đã lưu" không bao giờ hiện ra.
+  - Vị trí: khung thông tin trong `src/gui/workspace.rs`, `render_saved_modal` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Cửa sổ mở ở giữa màn hình; dấu "⋯" trong câu hướng dẫn trước hiện thành ô vuông nay đổi thành "…".
+- [x] **Ghi chú nhóm có thể bị ghi đè hoặc mất chữ** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: mở nhóm khi ghi chú chưa đọc xong rồi gõ thì ghi chú cũ bị thay; chữ gõ trong lúc đang lưu không được lưu lại; khoá ứng dụng, thoát hoặc chuyển nhóm thì phần chưa lưu mất.
+  - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/group_workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Chỉ gõ được khi đã đọc xong; phần chưa lưu được lưu khi chuyển tài khoản, khoá, đăng xuất và thoát.
+- [x] **Ghi chú và script của tài khoản này hiện ở tài khoản kia** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: đổi tài khoản đúng lúc đang đọc, mà hai tài khoản có cùng nhóm.
+  - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/group_workspace.rs`, `src/app_core/model/thread_scripts.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Mỗi câu trả lời mang theo tài khoản và lượt đăng nhập; không khớp thì bỏ.
+- [x] **Xoá hội thoại mà ghi chú nhóm sống lại** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: lần tự lưu đến muộn ghi lại ghi chú; ô từ khoá, số liệu và kết quả script cũng còn sót.
+  - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/group_workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Quên hết khi hội thoại bị xoá.
+- [x] **Nhật ký script và ghi chú không cập nhật sau khi script chạy** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: phải mở lại khung thông tin mới thấy.
+  - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/thread_scripts.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Đọc lại ngay khi script chạy xong.
+- [x] **Sửa một script đang tắt thì nó tự bật** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: lưu xong script chạy trở lại mà không có câu báo.
+  - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/thread_scripts.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Giữ nguyên trạng thái bật hoặc tắt.
+- [x] **Báo "Đã xóa script" và "Đã xóa log script" dù chưa xoá được** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: cơ sở dữ liệu báo lỗi nhưng ứng dụng vẫn báo thành công.
+  - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/thread_scripts.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Chỉ báo khi đã xoá thật, nếu không thì báo lỗi.
+- [x] **Chạy thử script gửi sang hội thoại khác nhầm loại** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: tin gửi cho người lại mang loại nhóm, hoặc ngược lại.
+  - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/thread_scripts.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Lấy loại theo hội thoại nhận.
+- [ ] **Bấm "+ Mới" khi đang viết script thì bỏ phần chưa lưu mà không hỏi** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: phần đang viết mất luôn.
+  - Vị trí: `src/app_core/model/thread_scripts.rs`.
+  - Trạng thái: **chưa sửa** ở cả hai giao diện. Lý do: phải thêm một câu hỏi mới trên màn hình, là đổi cách dùng nên cần người dùng quyết định.
+- [ ] **"Xoá lịch sử trò chuyện" xoá luôn ghi chú nhóm và từ khoá theo dõi** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: xoá lịch sử của một nhóm thì ghi chú riêng và các từ khoá của nhóm đó cũng mất, không có câu báo. Trước đây khung thông tin còn hiện chúng tới lần mở máy sau.
+  - Vị trí: `delete_thread_rows` trong `src/store.rs`.
+  - Trạng thái: **sửa một phần** 26/12/2026: khung thông tin hiện đúng là đã mất. Lý do chưa giữ lại: mã cũ cố ý xoá chung, giữ lại là đổi ý nghĩa của nút nên cần người dùng quyết định.
+- [x] **Nhóm ít người bị thiếu thành viên sau khi tìm ở nhóm khác** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: chữ tìm ở nhóm đông người vẫn lọc nhóm từ 5 người trở xuống, nơi không có ô tìm để xoá.
+  - Vị trí: khung thông tin trong `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Bảng chọn tin nhắn tự xoá còn mở khi chuyển hội thoại** (ghi 26/12/2026, S7.5d1)
+  - Hiện tượng: chọn thời gian lúc đó thì áp dụng cho hội thoại mới mở.
+  - Vị trí: `show_opened_thread` trong `src/gui.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Chuyển hội thoại thì bảng đóng lại.

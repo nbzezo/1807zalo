@@ -80,7 +80,7 @@ fn transitions_call_the_shared_reset() {
 /// Clears that belong to the inventoried groups; transitions must not repeat them by hand.
 /// `(clear as written in a transition, what reset_account_scoped_state runs instead)`: grouped
 /// fields are reset by their group's `Default` (P8), the rest by their own call.
-const INVENTORIED: [(&str, &str); 14] = [
+const INVENTORIED: [(&str, &str); 13] = [
     ("self.acct.thread_data.threads.clear();", "self.acct.thread_data = ThreadDataState::default();"),
     ("self.acct.thread_data.unread_counts.clear();", "self.acct.thread_data = ThreadDataState::default();"),
     ("self.acct.thread_data.notified_msg_ids.clear();", "self.acct.thread_data = ThreadDataState::default();"),
@@ -88,10 +88,9 @@ const INVENTORIED: [(&str, &str); 14] = [
     ("self.acct.thread_data.hydrated_threads.clear();", "self.acct.thread_data = ThreadDataState::default();"),
     ("self.acct.drafts.draft_map.clear();", "self.acct.drafts = Drafts::default();"),
     ("self.acct.saved.reminder_items.clear();", "self.acct.saved = account_state::SavedScheduledState::default();"),
-    ("self.acct.workspace.group_note_drafts.clear();", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
-    ("self.acct.workspace.group_stats_cache.clear();", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
+    ("self.acct.workspace.groups = ", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
     ("self.doc_previews.clear();", "self.doc_previews.clear();"),
-    ("self.acct.workspace.script_list_cache.clear();", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
+    ("self.acct.workspace.scripts = ", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
     ("self.acct.saved.saved_items.clear();", "self.acct.saved = account_state::SavedScheduledState::default();"),
     ("self.acct.saved.scheduled_items.clear();", "self.acct.saved = account_state::SavedScheduledState::default();"),
     ("self.acct.composer.input_message.clear();", "self.acct.composer = account_state::ComposerState::default();"),

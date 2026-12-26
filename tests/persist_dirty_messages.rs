@@ -368,11 +368,12 @@ fn gui_and_worker_wire_the_ledger_and_the_retry() {
 
     let reset = gui.split("fn reset_account_scoped_state").nth(1).expect("reset");
     assert!(reset[..reset.find("\n    }\n").unwrap_or(reset.len())].contains("persist_ledger.reset()"));
-    let clear = gui.split("fn send_clear_job").nth(1).expect("send_clear_job");
+    let removal = std::fs::read_to_string("src/gui/removal.rs").unwrap();
+    let clear = removal.split("fn send_clear_job").nth(1).expect("send_clear_job");
     assert!(clear[..clear.find("\n    }\n").unwrap_or(clear.len())].contains("persist_ledger.forget_thread("));
-    let ws = std::fs::read_to_string("src/gui/workspace.rs").unwrap();
-    let del = ws.find("WorkerCmd::DeleteThreadLocal(job)").expect("delete send");
-    assert!(ws[del.saturating_sub(1500)..del].contains("persist_ledger.forget_thread("));
+    let delete = removal.split("fn delete_thread(").nth(1).expect("delete_thread");
+    let sent = delete.find("WorkerCmd::DeleteThreadLocal(job)").expect("delete send");
+    assert!(delete[..sent].contains("persist_ledger.forget_thread("));
 
     let w = std::fs::read_to_string("src/app_core/worker.rs").unwrap();
     let writer = w.split("crate::persist_queue::PersistJob::Write(batch) => {").nth(1).expect("writer");

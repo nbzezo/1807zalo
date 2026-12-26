@@ -13,6 +13,10 @@ use crate::account_manager::AccountStamp;
 use crate::scheduler::ScheduledMessage;
 use crate::store::{MessageEditRecord, MessageStore, ReminderItem, SavedItem};
 use crate::thread_draft::LoadedDrafts;
+use crate::thread_script::{ScriptLog, ThreadScript};
+
+/// Lines of the log of scripts that are shown.
+pub const SCRIPT_LOG_LINES: usize = 30;
 
 /// What to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +38,11 @@ pub enum StoreReadKind {
     /// Keyword watches of one group, read after an add (`added`, to report a failed save) or a
     /// removal queued just before.
     GroupWatch { thread_id: String, added: Option<String> },
+    /// The note and the keyword watches of one group.
+    GroupNote { thread_id: String },
+    /// Scripts of one conversation and the newest lines of their log. `ticket` tells the reads of
+    /// one conversation apart.
+    ThreadScripts { thread_id: String, ticket: u64 },
     /// Messages still scheduled for a conversation the user asked to delete, for the confirm
     /// dialog. Carries the dialog's other fields back.
     DeleteThreadConfirm { thread_id: String, thread_name: String, is_group: bool, last_msg_id: String },
@@ -49,6 +58,8 @@ pub enum StoreRead {
     EditHistory { msg_id: String, rows: Vec<MessageEditRecord> },
     DraftsReminders { change_mark: u64, drafts: LoadedDrafts, reminders: Vec<ReminderItem> },
     GroupWatch { thread_id: String, added: Option<String>, keywords: Vec<String> },
+    GroupNote { thread_id: String, note: String, keywords: Vec<String> },
+    ThreadScripts { thread_id: String, ticket: u64, scripts: Vec<ThreadScript>, logs: Vec<ScriptLog> },
     DeleteThreadConfirm { thread_id: String, thread_name: String, is_group: bool, last_msg_id: String, scheduled: usize },
 }
 
@@ -77,6 +88,15 @@ pub fn run(kind: StoreReadKind, store: &MessageStore, account: &str) -> Result<S
         StoreReadKind::GroupWatch { thread_id, added } => {
             let keywords = store.list_group_watch(&thread_id);
             StoreRead::GroupWatch { thread_id, added, keywords }
+        }
+        StoreReadKind::GroupNote { thread_id } => {
+            let note = store.group_note_checked(&thread_id)?;
+            StoreRead::GroupNote { note, keywords: store.list_group_watch(&thread_id), thread_id }
+        }
+        StoreReadKind::ThreadScripts { thread_id, ticket } => {
+            let scripts = store.list_thread_scripts(&thread_id);
+            let logs = store.list_script_logs(&thread_id, SCRIPT_LOG_LINES);
+            StoreRead::ThreadScripts { thread_id, ticket, scripts, logs }
         }
         StoreReadKind::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id } => {
             let scheduled = crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)?;

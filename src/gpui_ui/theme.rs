@@ -192,6 +192,13 @@ pub(super) fn window_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow]
 }
 
+/// Elevation of the panel that slides over the chat from the right.
+pub(super) fn drawer_shadow(window: &Window) -> Vec<BoxShadow> {
+    let mut shadow = shadow(64, 2.0, 14.0, window);
+    shadow.offset.x = pt_px(-4.0, window);
+    vec![shadow]
+}
+
 /// Elevation of the settings window, the same in both modes.
 pub(super) fn settings_shadow(window: &Window) -> Vec<BoxShadow> {
     let mut shadow = shadow(160, 14.0, 40.0, window);
@@ -209,6 +216,11 @@ pub(super) fn share_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
 /// Veil behind that dialog.
 pub(super) fn share_scrim(pal: &Palette) -> Hsla {
     Hsla::from_rgba([0, 0, 0, if pal.is_dark { 170 } else { 115 }])
+}
+
+/// Veil behind the dialog of scheduled messages.
+pub(super) fn schedule_scrim(pal: &Palette) -> Hsla {
+    Hsla::from_rgba([0, 0, 0, if pal.is_dark { 155 } else { 95 }])
 }
 
 /// Elevation of a round button over the messages.

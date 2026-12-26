@@ -1,6 +1,7 @@
 use super::*;
 use super::controls;
-use crate::labels::{Label, LabelSet, LabelTarget, Labels};
+use crate::app_core::model::labels::{self as model, LabelChange, LabelManager, LabelRow, StoredLabels};
+use crate::labels::{Label, LabelSet, Labels};
 
 pub(super) fn label_checkbox(ui: &mut egui::Ui, label: &Label, active: &mut bool) -> bool {
     ui.horizontal(|ui| {
@@ -21,17 +22,19 @@ pub(super) struct SharedLabelsUi {
     pub folders: HashMap<String, Vec<i64>>,
     pub selected: Vec<i64>,
     pub manager_open: bool,
-    editing: Option<i64>,
-    /// The inline "Thêm phân loại" row is open.
-    adding: bool,
-    /// Items per label ("12 mục"), read when the manager opens and after each change.
-    usage: HashMap<i64, usize>,
-    name: String,
-    color: [u8; 3],
-    error: String,
-    confirm_delete: Option<i64>,
+    form: LabelManager,
     opened: bool,
     return_focus: Option<egui::Id>,
+}
+
+impl SharedLabelsUi {
+    /// Close the manager. Returns what had the focus before it.
+    pub fn close(&mut self) -> Option<egui::Id> {
+        self.manager_open = false;
+        self.opened = false;
+        self.form.keep();
+        self.return_focus.take()
+    }
 }
 
 impl ZaloGuiApp {
@@ -39,19 +42,15 @@ impl ZaloGuiApp {
         self.acct.profile.shared_labels.manager_open = true;
         self.refresh_label_usage();
         if create && self.acct.profile.shared_labels.ready {
-            self.acct.profile.shared_labels.editing = None;
-            self.acct.profile.shared_labels.adding = true;
-            self.acct.profile.shared_labels.name.clear();
-            self.acct.profile.shared_labels.error.clear();
-            let next = self.acct.profile.shared_labels.catalog.len() % crate::labels::DEFAULT_LABELS.len();
-            self.acct.profile.shared_labels.color = crate::labels::DEFAULT_LABELS[next].1;
+            let labels = &mut self.acct.profile.shared_labels;
+            labels.form.add(labels.catalog.len());
         }
     }
 
     /// Install label counts read for `account`, if the label panel still belongs to it.
     pub(super) fn apply_label_usage(&mut self, account: &str, usage: std::collections::HashMap<i64, usize>) {
         if self.acct.profile.shared_labels.ready && self.acct.profile.shared_labels.account == account {
-            self.acct.profile.shared_labels.usage = usage;
+            self.acct.profile.shared_labels.form.usage = usage;
         }
     }
 
@@ -72,7 +71,6 @@ impl ZaloGuiApp {
         }
         self.acct.profile.shared_labels = SharedLabelsUi {
             account: self.user_uin.clone(),
-            color: crate::labels::DEFAULT_LABELS[0].1,
             ..Default::default()
         };
         if !crate::account_manager::is_safe_uin(&self.user_uin) {
@@ -90,10 +88,17 @@ impl ZaloGuiApp {
             Ok(())
         })();
         if let Err(error) = result {
-            self.acct.profile.shared_labels.error = format!("Không thể tải phân loại: {error}");
-            self.show_toast(self.acct.profile.shared_labels.error.clone());
+            self.acct.profile.shared_labels.form.error = model::load_failed(&error.to_string());
+            self.show_error_toast(self.acct.profile.shared_labels.form.error.clone(), None);
         }
         self.acct.thread_data.thread_list_cache = None;
+    }
+
+    /// Store what the manager asks for.
+    fn manage_labels(&mut self, change: LabelChange) {
+        if self.change_labels(|labels| change.run(labels)) {
+            self.acct.profile.shared_labels.form.saved(&change);
+        }
     }
 
     pub(super) fn change_labels(
@@ -112,33 +117,26 @@ impl ZaloGuiApp {
             ))?;
             let labels = Labels::new(&store.conn, &self.user_uin)?;
             change(&labels)?;
-            Ok((
-                labels.list()?,
-                labels.links(LabelTarget::Thread)?,
-                labels.links(LabelTarget::Folder)?,
-                labels.usage()?,
-            ))
+            StoredLabels::read(&labels)
         })();
         match result {
-            Ok((catalog, threads, folders, usage)) => {
-                self.acct.profile.shared_labels.usage = usage;
+            Ok(StoredLabels { set: LabelSet { catalog, threads, folders }, usage }) => {
+                self.acct.profile.shared_labels.form.usage = usage;
                 self.invalidate_notes();
-                self.acct.profile.shared_labels
-                    .selected
-                    .retain(|id| catalog.iter().any(|l| l.id == *id));
+                model::keep_known(&mut self.acct.profile.shared_labels.selected, &catalog);
                 if let Some(share) = &mut self.acct.dialogs.share {
-                    share.labels.retain(|id| catalog.iter().any(|l| l.id == *id));
+                    model::keep_known(&mut share.labels, &catalog);
                 }
                 self.acct.profile.shared_labels.catalog = catalog;
                 self.acct.profile.shared_labels.threads = threads;
                 self.acct.profile.shared_labels.folders = folders;
-                self.acct.profile.shared_labels.error.clear();
+                self.acct.profile.shared_labels.form.error.clear();
                 self.acct.thread_data.thread_list_cache = None;
                 true
             }
             Err(error) => {
-                self.acct.profile.shared_labels.error = format!("Không thể lưu phân loại: {error}");
-                self.show_toast(self.acct.profile.shared_labels.error.clone());
+                self.acct.profile.shared_labels.form.error = model::save_failed(&error.to_string());
+                self.show_error_toast(self.acct.profile.shared_labels.form.error.clone(), None);
                 false
             }
         }
@@ -156,6 +154,7 @@ impl ZaloGuiApp {
         let forward = share.is_some();
         let selected = share.unwrap_or(&mut self.acct.profile.shared_labels.selected);
         let before = selected.clone();
+        let mut manage = false;
         egui::ComboBox::from_id_salt(("shared_label_filter", forward))
             .selected_text(if selected.is_empty() {
                 "Phân loại".to_string()
@@ -176,13 +175,16 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                if ui.button("Quản lý phân loại").clicked() {
-                    self.acct.profile.shared_labels.manager_open = true;
+                if ui.button(model::TITLE).clicked() {
+                    manage = true;
                     ui.close();
                 }
             });
         if *selected != before {
             self.acct.thread_data.thread_list_cache = None;
+        }
+        if manage {
+            self.open_label_manager(false);
         }
     }
 
@@ -203,9 +205,9 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
                 ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, pal.scrim);
-                if response.clicked() && self.acct.profile.shared_labels.confirm_delete.is_none() { open = false; }
+                if response.clicked() && self.acct.profile.shared_labels.form.deleting().is_none() { open = false; }
             });
-        egui::Window::new("Quản lý phân loại").id(egui::Id::unique(("shared_label_manager", &self.user_uin)))
+        egui::Window::new(model::TITLE).id(egui::Id::unique(("shared_label_manager", &self.user_uin)))
             .title_bar(false).collapsible(false).resizable(false)
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -215,30 +217,30 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Quản lý phân loại").font(role_font_weighted(TextRole::Title, Weight::SemiBold)));
+                    ui.label(RichText::new(model::TITLE).font(role_font_weighted(TextRole::Title, Weight::SemiBold)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if controls::icon_button(ui, pal, lucide::X, "Đóng (Esc)", true).clicked() { open = false; }
                     });
                 });
                 if !self.acct.profile.shared_labels.ready {
-                    ui.label(RichText::new(&self.acct.profile.shared_labels.error).role(TextRole::Label).color(pal.danger_text));
+                    ui.label(RichText::new(&self.acct.profile.shared_labels.form.error).role(TextRole::Label).color(pal.danger_text));
                     if controls::secondary_button(ui, pal, "Thử lại", true).clicked() {
                         self.acct.profile.shared_labels.account.clear(); self.load_shared_labels();
                         self.acct.profile.shared_labels.manager_open = true;
                     }
                     return;
                 }
-                ui.label(RichText::new("Dùng chung cho hội thoại, Ghi chú và Công việc. Kéo tay nắm ở đầu dòng để sắp xếp.")
+                ui.label(RichText::new(model::ABOUT)
                     .role(TextRole::Label).color(pal.text_secondary));
                 let catalog = self.acct.profile.shared_labels.catalog.clone();
                 egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 260.0).max(80.0))
                     .show(ui, |ui| {
-                        if catalog.is_empty() && !self.acct.profile.shared_labels.adding {
-                            ui.label(RichText::new("Chưa có phân loại nào.").role(TextRole::Label).color(pal.text_muted));
+                        if catalog.is_empty() && self.acct.profile.shared_labels.form.row() != Some(LabelRow::New) {
+                            ui.label(RichText::new(model::NONE_YET).role(TextRole::Label).color(pal.text_muted));
                         }
                         for (index, label) in catalog.iter().enumerate() {
                             ui.push_id(label.id, |ui| {
-                                if self.acct.profile.shared_labels.editing == Some(label.id) {
+                                if self.acct.profile.shared_labels.form.row() == Some(LabelRow::Of(label.id)) {
                                     self.label_edit_row(ui, pal);
                                     return;
                                 }
@@ -250,93 +252,73 @@ impl ZaloGuiApp {
                                     if grip.drag_started() { grip.dnd_set_drag_payload(label.id); }
                                     let (swatch, _) = ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::hover());
                                     ui.painter().circle_filled(swatch.center(), 5.0, rgb(label.color));
-                                    let name = ui.add(egui::Label::new(RichText::new(&label.name).role(TextRole::Body).color(pal.text_primary)).truncate().sense(egui::Sense::click()));
-                                    if let Some(from) = grip.dnd_release_payload::<i64>().or_else(|| name.dnd_release_payload::<i64>()) {
-                                        let mut order: Vec<_> = catalog.iter().map(|l| l.id).collect();
-                                        if let Some(old) = order.iter().position(|id| *id == *from) {
-                                            order.remove(old); order.insert(index, *from);
-                                            self.change_labels(|labels| labels.reorder(&order));
-                                        }
-                                    }
-                                    let edit = name.double_clicked();
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.spacing_mut().item_spacing.x = 0.0;
                                         if controls::icon_button(ui, pal, lucide::TRASH_2, &format!("Xóa phân loại {}", label.name), true).clicked() {
-                                            self.acct.profile.shared_labels.confirm_delete = Some(label.id);
+                                            self.acct.profile.shared_labels.form.ask_to_delete(label.id);
                                         }
-                                        if controls::icon_button(ui, pal, lucide::PENCIL, &format!("Sửa phân loại {}", label.name), true).clicked() || edit {
-                                            self.acct.profile.shared_labels.editing = Some(label.id);
-                                            self.acct.profile.shared_labels.adding = false;
-                                            self.acct.profile.shared_labels.name = label.name.clone();
-                                            self.acct.profile.shared_labels.color = label.color;
-                                            self.acct.profile.shared_labels.error.clear();
+                                        if controls::icon_button(ui, pal, lucide::PENCIL, &format!("Sửa phân loại {}", label.name), true).clicked() {
+                                            self.acct.profile.shared_labels.form.edit(label);
                                         }
                                         for (icon, text, destination) in [(lucide::CHEVRON_DOWN, "Xuống", (index + 1 < catalog.len()).then_some(index + 1)),
                                             (lucide::CHEVRON_UP, "Lên", index.checked_sub(1))] {
                                             if destination.is_some() && controls::icon_button(ui, pal, icon, &format!("{text}: {}", label.name), true).clicked() {
-                                                if let Some(destination) = destination {
-                                                    let mut order: Vec<_> = catalog.iter().map(|l| l.id).collect();
-                                                    order.swap(index, destination);
-                                                    self.change_labels(|labels| labels.reorder(&order));
+                                                if let Some(change) = destination.and_then(|to| model::moved(&catalog, label.id, to)) {
+                                                    self.manage_labels(change);
                                                 }
                                             }
                                         }
-                                        let count = self.acct.profile.shared_labels.usage.get(&label.id).copied().unwrap_or(0);
+                                        let count = self.acct.profile.shared_labels.form.count(label.id);
                                         ui.add_space(6.0);
                                         ui.label(RichText::new(format!("{count} mục")).role(TextRole::Caption).color(pal.text_muted));
+                                        ui.add_space(6.0);
+                                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                            let name = ui.add(egui::Label::new(RichText::new(&label.name).role(TextRole::Body).color(pal.text_primary)).truncate().sense(egui::Sense::click()));
+                                            if let Some(from) = grip.dnd_release_payload::<i64>().or_else(|| name.dnd_release_payload::<i64>()) {
+                                                if let Some(change) = model::moved(&catalog, *from, index) {
+                                                    self.manage_labels(change);
+                                                }
+                                            }
+                                            if name.double_clicked() {
+                                                self.acct.profile.shared_labels.form.edit(label);
+                                            }
+                                        });
                                     });
                                 });
                             });
                         }
-                        if self.acct.profile.shared_labels.adding {
+                        if self.acct.profile.shared_labels.form.row() == Some(LabelRow::New) {
                             ui.push_id("new_label", |ui| self.label_edit_row(ui, pal));
                         }
                     });
-                if !self.acct.profile.shared_labels.error.is_empty() {
-                    ui.label(RichText::new(&self.acct.profile.shared_labels.error).role(TextRole::Label).color(pal.danger_text));
+                if !self.acct.profile.shared_labels.form.error.is_empty() {
+                    ui.label(RichText::new(&self.acct.profile.shared_labels.form.error).role(TextRole::Label).color(pal.danger_text));
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let can_add = !self.acct.profile.shared_labels.adding && self.acct.profile.shared_labels.editing.is_none();
-                    if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm phân loại", can_add).clicked() {
-                        self.acct.profile.shared_labels.adding = true;
-                        self.acct.profile.shared_labels.name.clear();
-                        self.acct.profile.shared_labels.error.clear();
-                        let next = catalog.len() % crate::labels::DEFAULT_LABELS.len();
-                        self.acct.profile.shared_labels.color = crate::labels::DEFAULT_LABELS[next].1;
+                    let can_add = self.acct.profile.shared_labels.form.row().is_none();
+                    if controls::text_button(ui, pal, Some(lucide::PLUS), model::ADD, can_add).clicked() {
+                        self.acct.profile.shared_labels.form.add(catalog.len());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if controls::primary_button(ui, pal, "Xong", true).clicked() { open = false; }
                     });
                 });
             });
-        if let Some(id) = self.acct.profile.shared_labels.confirm_delete {
-            let name = self.acct.profile.shared_labels.catalog.iter().find(|l| l.id == id).map(|l| l.name.clone()).unwrap_or_default();
-            let count = self.acct.profile.shared_labels.usage.get(&id).copied().unwrap_or(0);
-            let title = format!("Xóa phân loại “{name}”?");
-            let body = if count > 0 {
-                format!("Nhãn này sẽ được gỡ khỏi {count} mục trong hội thoại, Ghi chú, Công việc và bộ lọc thư mục. Nội dung và nhãn khác được giữ lại.")
-            } else {
-                "Nhãn này chưa gắn vào mục nào. Nội dung và nhãn khác không bị ảnh hưởng.".to_owned()
-            };
+        let asked = self.acct.profile.shared_labels.form.deleting();
+        let question = self.acct.profile.shared_labels.form.question(&self.acct.profile.shared_labels.catalog);
+        if let Some((id, (title, body))) = asked.zip(question) {
             let spec = controls::Confirm { title: &title, body: &body, confirm: "Xóa phân loại", cancel: "Hủy", danger: true, enabled: true, alternate: None };
             match controls::confirm_dialog(ctx, pal, egui::Id::unique(("shared_label_delete", id)), &spec) {
-                Some(true) => {
-                    if self.change_labels(|labels| labels.delete(id)) {
-                        self.acct.profile.shared_labels.confirm_delete = None;
-                        if self.acct.profile.shared_labels.editing == Some(id) {
-                            self.acct.profile.shared_labels.editing = None; self.acct.profile.shared_labels.name.clear();
-                        }
-                    }
+                Some(true) => self.manage_labels(LabelChange::Delete(id)),
+                Some(false) => {
+                    self.acct.profile.shared_labels.form.keep();
                 }
-                Some(false) => self.acct.profile.shared_labels.confirm_delete = None,
                 None => {}
             }
         }
-        self.acct.profile.shared_labels.manager_open = open;
         if !open {
-            self.acct.profile.shared_labels.opened = false;
-            if let Some(id) = self.acct.profile.shared_labels.return_focus.take() {
+            if let Some(id) = self.acct.profile.shared_labels.close() {
                 ctx.memory_mut(|memory| memory.request_focus(id));
             }
         }
@@ -346,14 +328,14 @@ impl ZaloGuiApp {
     fn label_edit_row(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
         egui::Frame::new().fill(pal.bg_input_track).corner_radius(egui::CornerRadius::same(10)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let name = ui.add(egui::TextEdit::singleline(&mut self.acct.profile.shared_labels.name).hint_text("Tên phân loại").desired_width(ui.available_width())).named("Tên phân loại");
-            if ui.memory(|memory| memory.focused().is_none()) { name.request_focus(); }
+            let name = ui.add(egui::TextEdit::singleline(&mut self.acct.profile.shared_labels.form.name).hint_text(model::NAME).desired_width(ui.available_width())).named(model::NAME);
             let submit = name.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if ui.memory(|memory| memory.focused().is_none()) { name.request_focus(); }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(RichText::new("Màu").role(TextRole::Label).color(pal.text_muted));
                 for (name, color) in crate::labels::DEFAULT_LABELS {
-                    let selected = self.acct.profile.shared_labels.color == color;
+                    let selected = self.acct.profile.shared_labels.form.color == color;
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
                     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, format!("Màu như {name}")));
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -361,46 +343,35 @@ impl ZaloGuiApp {
                     if selected {
                         ui.painter().circle_stroke(rect.center(), 10.5, egui::Stroke::new(2.0_f32, pal.primary));
                     }
-                    if response.clicked() { self.acct.profile.shared_labels.color = color; }
+                    if response.clicked() { self.acct.profile.shared_labels.form.color = color; }
                 }
-                ui.color_edit_button_srgb(&mut self.acct.profile.shared_labels.color).on_hover_text("Màu khác");
+                ui.color_edit_button_srgb(&mut self.acct.profile.shared_labels.form.color).on_hover_text("Màu khác");
             });
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let adding = self.acct.profile.shared_labels.editing.is_none();
-                    let valid = !self.acct.profile.shared_labels.name.trim().is_empty();
-                    if controls::primary_button(ui, pal, if adding { "Thêm" } else { "Lưu" }, valid).clicked() || (submit && valid) {
-                        let name = self.acct.profile.shared_labels.name.clone();
-                        let color = self.acct.profile.shared_labels.color;
-                        let editing = self.acct.profile.shared_labels.editing;
-                        if self.change_labels(|labels| match editing {
-                            Some(id) => labels.edit(id, &name, color),
-                            None => labels.create(&name, color).map(|_| ()),
-                        }) {
-                            self.acct.profile.shared_labels.name.clear();
-                            self.acct.profile.shared_labels.editing = None;
-                            self.acct.profile.shared_labels.adding = false;
+                    let valid = self.acct.profile.shared_labels.form.is_ready();
+                    if controls::primary_button(ui, pal, self.acct.profile.shared_labels.form.save_text(), valid).clicked() || (submit && valid) {
+                        if let Some(change) = self.acct.profile.shared_labels.form.typed() {
+                            self.manage_labels(change);
                         }
                     }
                     if controls::secondary_button(ui, pal, "Hủy", true).clicked() {
-                        self.acct.profile.shared_labels.name.clear();
-                        self.acct.profile.shared_labels.editing = None;
-                        self.acct.profile.shared_labels.adding = false;
-                        self.acct.profile.shared_labels.error.clear();
+                        self.acct.profile.shared_labels.form.cancel();
                     }
                 });
             });
         });
     }
 
-    /// Close the label manager (Esc through the overlay stack) and give focus back.
+    /// Esc through the overlay stack: keep the label asked about, or close the label manager and
+    /// give focus back.
     pub(super) fn close_label_manager(&mut self, ctx: &egui::Context) {
-        if self.acct.profile.shared_labels.manager_open {
-            self.acct.profile.shared_labels.manager_open = false;
-            self.acct.profile.shared_labels.opened = false;
-            if let Some(id) = self.acct.profile.shared_labels.return_focus.take() {
-                ctx.memory_mut(|memory| memory.request_focus(id));
-            }
+        let labels = &mut self.acct.profile.shared_labels;
+        if labels.form.keep() || !labels.manager_open {
+            return;
+        }
+        if let Some(id) = labels.close() {
+            ctx.memory_mut(|memory| memory.request_focus(id));
         }
     }
 }

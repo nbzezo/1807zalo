@@ -181,7 +181,7 @@ impl Workspace {
         let status = if thread.is_group {
             Press::new("chat-status", "Xem thông tin và thành viên nhóm")
                 .tooltip(Some("Xem thông tin và thành viên nhóm".into()))
-                .on_click(Some(Self::missing(cx)))
+                .on_click(Some(Self::on_click(cx, |view, _, cx| view.show_info(true, cx))))
                 .render(window, cx)
                 .max_w_full()
         } else {
@@ -247,7 +247,9 @@ impl Workspace {
             buttons = buttons.child(div().mr(pt(6.0)).child(switch));
         }
         if !fit.overflowed.is_empty() {
-            buttons = buttons.child(Self::more_button(fit.overflowed.clone(), side, group, vanish, cx));
+            let more = Self::more_button(fit.overflowed.clone(), side, group, vanish, cx);
+            let picker = (!shows(HeaderAction::Vanish)).then(|| self.vanish_picker(thread, side, window, cx)).flatten();
+            buttons = buttons.child(div().relative().child(more).children(picker));
         }
         if shows(HeaderAction::Search) {
             let hint = "Tìm kiếm tin nhắn trong hội thoại này (Ctrl+F)";
@@ -261,8 +263,13 @@ impl Workspace {
             } else {
                 "Bật tin nhắn tự xoá (chỉ ẩn phía bạn)"
             };
-            let button = tool("chat-vanish", hint, lucide::TIMER, 16.5, vanish, cx).render(window, cx);
-            buttons = buttons.child(button.when(vanish, |el| el.child(dot_at(side - 7.0, 7.0, 2.8, pal.primary))));
+            let picks = vanish || self.picks_vanish();
+            let button = tool("chat-vanish", hint, lucide::TIMER, 16.5, picks, cx);
+            let toggle = Self::on_click(cx, |view, _, cx| view.toggle_vanish(cx));
+            let button = Tool { on_click: toggle, ..button }.render(window, cx);
+            let button = button.when(vanish, |el| el.child(dot_at(side - 7.0, 7.0, 2.8, pal.primary)));
+            let picker = self.vanish_picker(thread, side, window, cx);
+            buttons = buttons.child(div().relative().child(button).children(picker));
         }
         if calls {
             let hint = if group { "Gọi thoại nhóm" } else { "Gọi thoại" };
@@ -303,7 +310,10 @@ impl Workspace {
             let line = div().w(pt(1.0)).h(pt(20.0)).bg(pal.border);
             buttons = buttons.child(div().flex().flex_none().w(pt(8.0)).justify_center().child(line));
         }
-        let drawer = tool("chat-info", "Thông tin hội thoại", lucide::INFO, 17.0 * 1.15, false, cx);
+        let shown = self.shows_info();
+        let drawer = tool("chat-info", "Thông tin hội thoại", lucide::INFO, 17.0 * 1.15, shown, cx);
+        let toggle = Self::on_click(cx, move |view, _, cx| view.show_info(!shown, cx));
+        let drawer = Tool { on_click: toggle, ..drawer };
         buttons = buttons.child(drawer.render(window, cx));
 
         div()
@@ -338,16 +348,14 @@ impl Workspace {
                     HeaderAction::Video => ("more-video", lucide::VIDEO, "Gọi video"),
                     HeaderAction::Audio | HeaderAction::Drawer => return None,
                 };
-                let (view, close, searches) = (view.clone(), close.clone(), *action == HeaderAction::Search);
+                let (view, close, action) = (view.clone(), close.clone(), *action);
                 let row = MenuItem::new(ElementId::from(SharedString::from(id)), text).icon(glyph);
                 let row = row.on_click(move |_, window, cx| {
                     close(window, cx);
-                    view.update(cx, |view, cx| {
-                        if searches {
-                            view.toggle_chat_search(window, cx);
-                        } else {
-                            cx.emit(WorkspaceEvent::Missing);
-                        }
+                    view.update(cx, |view, cx| match action {
+                        HeaderAction::Search => view.toggle_chat_search(window, cx),
+                        HeaderAction::Vanish => view.toggle_vanish(cx),
+                        _ => cx.emit(WorkspaceEvent::Missing),
                     });
                 });
                 Some(row.into_any_element())
