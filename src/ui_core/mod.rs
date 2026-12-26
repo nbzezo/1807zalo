@@ -58,4 +58,5 @@ pub mod title_bar;
 pub mod toast;
 pub mod tokens;
 pub mod type_scale;
+pub mod window_place;
 pub mod workspace_layout;

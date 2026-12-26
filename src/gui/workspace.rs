@@ -1,6 +1,8 @@
 use super::mention_draft::step_mention_selection;
+use crate::app_core::model::friendship;
 use crate::app_core::model::group_workspace;
 use crate::app_core::model::planned;
+use crate::app_core::model::profile_sheet::{Met, People};
 use crate::ui_core::schedule;
 use crate::ui_core::composer_bar::{self, compute_composer_layout, ReplyBanner};
 use super::*;
@@ -5097,29 +5099,7 @@ impl ZaloGuiApp {
         view_profile_member: Option<String>,
     ) {
         if let Some(m) = open_chat_member {
-            let old_tid = self.selected_thread_id();
-            if self.acct.thread_data.threads.iter().any(|t| t.id == m.id) {
-                self.switch_to_thread_id(&old_tid, &m.id);
-            } else {
-                self.acct.thread_data.threads.insert(
-                    0,
-                    Thread {
-                        presentation: Default::default(),
-                        unread: Default::default(),
-                        id: m.id.clone(),
-                        name: m.name.clone(),
-                        preview: "Bắt đầu cuộc trò chuyện".to_string(),
-                        time: crate::ui::clock(),
-                        avatar: m.avatar.clone(),
-                        is_group: false,
-                        messages: Vec::new(),
-                        vanish: None,
-                    },
-                );
-                self.switch_to_thread_id(&old_tid, &m.id);
-                self.persist_threads_async();
-            }
-            self.show_toast(format!("Đã mở cuộc trò chuyện với {}", m.name));
+            self.chat_with(m);
         }
 
         if let Some(uid) = view_profile_member {
@@ -6125,10 +6105,7 @@ impl ZaloGuiApp {
                                                     user_name: thread_name.clone(),
                                                 });
                                             }
-                                            self.show_toast(format!(
-                                                "Đã gửi lời mời kết bạn tới {}",
-                                                thread_name
-                                            ));
+                                            self.show_toast(friendship::asking(&thread_name));
                                         }
                                     }
                                     _ => {}
@@ -6534,6 +6511,7 @@ impl ZaloGuiApp {
 
                     self.show_in_chat_db_results(ui, &thread_id, data_version, ram_match_cnt);
                     self.show_jump_return_bar(ui, &thread_id);
+                    self.show_jump_search(ui, &thread_id);
                     let posting_restricted = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index)
                         .is_some_and(|thread| thread.is_group && thread.presentation.posting_restricted == Some(true));
 
@@ -7569,13 +7547,15 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::RetryMediaFetch { key, url } => self.ask_picture_again(key, url),
                                 BubbleAction::OpenMentionProfile { name, uid } => {
-                                    let sheet = self.resolve_mention_profile(
-                                        &thread_id,
-                                        is_group,
-                                        &m,
-                                        &name,
-                                        uid,
-                                    );
+                                    let people = People {
+                                        data: &self.acct.thread_data,
+                                        friends: &self.feed.friends,
+                                        uin: &self.user_uin,
+                                        name: &self.user_name,
+                                        avatar: self.user_avatar.as_deref(),
+                                    };
+                                    let sheet =
+                                        people.find(Met { thread_id: &thread_id, is_group, message: &m, name: &name, uid });
                                     self.acct.dialogs.mention_profile_sheet = Some(sheet);
                                 }
                                 BubbleAction::FetchDocPreview { url, file_name, msg_id } => {
@@ -7888,6 +7868,9 @@ impl ZaloGuiApp {
                         );
                     }
                     self.acct.composer.show_waiting_draft(&self.acct.thread_data, &mut self.acct.drafts);
+                    if let Some(read) = self.acct.composer.reply_to_read() {
+                        self.request_store_read(read);
+                    }
                     // 3c. Attachments pasted with `Ctrl+V` / `Shift+Insert`; the strip is drawn inside the composer box
                     if is_clipboard_paste_triggered(ctx) && self.paste_clipboard_attachments(ctx) {
                         // Swallow the text Paste event so the composer does not also receive a file path.
@@ -10274,216 +10257,6 @@ impl ZaloGuiApp {
         chosen
     }
 
-    fn resolve_mention_profile(
-        &self,
-        thread_id: &str,
-        is_group: bool,
-        msg: &ChatMessage,
-        mention_name: &str,
-        known_uid: Option<String>,
-    ) -> MentionProfileSheet {
-        let clean_name = mention_name.trim().trim_start_matches('@').trim();
-        let mut uid = known_uid.unwrap_or_default();
-        let mut name = clean_name.to_string();
-        let mut avatar: Option<String> = None;
-        let mut role_kind = String::new();
-
-        let raw_mentions = msg.wire_ref.fields.get("mentions").or_else(|| {
-            msg.history_source
-                .as_ref()
-                .and_then(|s| s.pointer("/meta/mentionsList"))
-        });
-        if let Some(raw) = raw_mentions.filter(|_| uid.is_empty()) {
-            let parsed_vec: Option<Vec<serde_json::Value>> = match raw {
-                serde_json::Value::Array(a) => Some(a.clone()),
-                serde_json::Value::String(s) => serde_json::from_str(s).ok(),
-                _ => None,
-            };
-            if let Some(list) = parsed_vec {
-                let utf16: Vec<u16> = msg.text.encode_utf16().collect();
-                for item in list {
-                    let item_uid = item
-                        .get("uid")
-                        .or_else(|| item.get("userId"))
-                        .and_then(|v| {
-                            v.as_str()
-                                .map(str::to_string)
-                                .or_else(|| v.as_u64().map(|n| n.to_string()))
-                        })
-                        .unwrap_or_default();
-                    if item_uid.is_empty() {
-                        continue;
-                    }
-                    let pos = item
-                        .get("pos")
-                        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-                        .map(|n| n as usize);
-                    let len = item
-                        .get("len")
-                        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-                        .map(|n| n as usize);
-                    if let (Some(p), Some(l)) = (pos, len) {
-                        if let Some(slice) = utf16.get(p..p.saturating_add(l)) {
-                            if let Ok(sub) = String::from_utf16(slice) {
-                                let sub_clean = sub.trim().trim_start_matches('@').trim();
-                                if sub_clean.eq_ignore_ascii_case(clean_name) {
-                                    uid = item_uid;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if uid.is_empty() {
-            for (k, v) in &msg.resolved_mention_uids {
-                let k_clean = k.trim().trim_start_matches('@').trim();
-                if k_clean.eq_ignore_ascii_case(clean_name) && !v.is_empty() {
-                    uid = v.clone();
-                    break;
-                }
-            }
-        }
-
-        if let Some(members) = self.acct.thread_data.group_members_map.get(thread_id) {
-            let found = if !uid.is_empty() {
-                members.iter().find(|m| m.id == uid)
-            } else {
-                members
-                    .iter()
-                    .find(|m| m.name.trim().eq_ignore_ascii_case(clean_name))
-            };
-            if let Some(gm) = found {
-                if uid.is_empty() {
-                    uid = gm.id.clone();
-                }
-                if !gm.name.trim().is_empty() {
-                    name = gm.name.trim().to_string();
-                }
-                if avatar.is_none() {
-                    avatar = gm.avatar.clone().filter(|a| !a.is_empty());
-                }
-                role_kind = gm.role.clone();
-            }
-        }
-
-        if let Some(thread) = self.acct.thread_data.threads.iter().find(|t| t.id == thread_id) {
-            let members = &thread.presentation.members;
-            let found = if !uid.is_empty() {
-                members.iter().find(|m| m.id == uid)
-            } else {
-                members
-                    .iter()
-                    .find(|m| m.name.trim().eq_ignore_ascii_case(clean_name))
-            };
-            if let Some(gm) = found {
-                if uid.is_empty() {
-                    uid = gm.id.clone();
-                }
-                if avatar.is_none() {
-                    avatar = gm.avatar.clone().filter(|a| !a.is_empty());
-                }
-                if role_kind.is_empty() {
-                    role_kind = gm.role.clone();
-                }
-            }
-
-            if uid.is_empty() && msg.sender.trim().eq_ignore_ascii_case(clean_name) {
-                if msg.is_outgoing {
-                    uid = self.user_uin.clone();
-                } else if let Some(sid) = crate::chat::sidebar_sender_id(msg) {
-                    uid = sid;
-                }
-            }
-
-            if uid.is_empty()
-                && msg
-                    .reply_to_sender
-                    .as_deref()
-                    .is_some_and(|s| s.trim().eq_ignore_ascii_case(clean_name))
-            {
-                if let Some(rid) = msg.reply_to_id.as_deref() {
-                    if let Some(q) = thread.messages.iter().find(|candidate| {
-                        crate::message_navigation::message_matches_reference(candidate, rid)
-                    }) {
-                        if q.is_outgoing {
-                            uid = self.user_uin.clone();
-                        } else if let Some(sid) = crate::chat::sidebar_sender_id(q) {
-                            uid = sid;
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(th) = self.acct.thread_data.threads.iter().find(|th| {
-            !th.is_group
-                && ((!uid.is_empty() && th.id == uid)
-                    || (uid.is_empty() && th.name.trim().eq_ignore_ascii_case(clean_name)))
-        }) {
-            if uid.is_empty() {
-                uid = th.id.clone();
-            }
-            if avatar.is_none() {
-                avatar = th.avatar.clone().filter(|a| !a.is_empty());
-            }
-        }
-
-        if let Some(fp) = self.feed.friends.iter().find(|fp| {
-            (!uid.is_empty() && fp.uid == uid)
-                || (uid.is_empty()
-                    && (fp.display_name.trim().eq_ignore_ascii_case(clean_name)
-                        || fp.zalo_name.trim().eq_ignore_ascii_case(clean_name)))
-        }) {
-            if uid.is_empty() {
-                uid = fp.uid.clone();
-            }
-            if avatar.is_none() && !fp.avatar_url.is_empty() {
-                avatar = Some(fp.avatar_url.clone());
-            }
-        }
-
-        if (!self.user_uin.is_empty() && uid == self.user_uin)
-            || (uid.is_empty()
-                && !self.user_name.is_empty()
-                && self.user_name.trim().eq_ignore_ascii_case(clean_name))
-        {
-            if uid.is_empty() {
-                uid = self.user_uin.clone();
-            }
-            if avatar.is_none() {
-                avatar = self.user_avatar.clone();
-            }
-        }
-
-        let is_friend = !uid.is_empty()
-            && self
-                .acct.thread_data.friend_status_map
-                .get(&uid)
-                .is_some_and(|st| *st == crate::chat::FriendshipStatus::Friend);
-
-        let role_label = match role_kind.as_str() {
-            "creator" | "Trưởng nhóm" => "Trưởng nhóm".to_string(),
-            "admin" | "Phó nhóm" => "Phó nhóm".to_string(),
-            "member" => "Thành viên nhóm".to_string(),
-            _ if !uid.is_empty() && uid == self.user_uin => "Tài khoản của bạn".to_string(),
-            _ if is_friend => "Bạn bè".to_string(),
-            _ if is_group => "Thành viên nhóm".to_string(),
-            _ => "Người dùng Zalo".to_string(),
-        };
-
-        MentionProfileSheet {
-            uid,
-            name,
-            avatar,
-            role_label,
-            role_kind,
-            is_group_context: is_group,
-        }
-    }
-
     // ── Chat Folders (WaveA3) ─────────────────────────────────────
     /// 1 chip tab folder: tên + badge unread. Trả `true` khi được bấm.
     pub(super) fn folder_tab_chip(
@@ -11377,6 +11150,7 @@ impl ZaloGuiApp {
             (d.share.is_some(), Overlay::Forward),
             (d.reactions_dialog.is_some(), Overlay::Reactions),
             (d.edit_history_open.is_some(), Overlay::EditHistory),
+            (self.saved_modal_open, Overlay::SavedMessages),
             (d.mention_profile_sheet.is_some(), Overlay::MentionProfile),
             (d.doc_viewer.is_some(), Overlay::DocViewer),
             (d.image_viewer.is_some(), Overlay::ImageViewer),
@@ -11441,6 +11215,7 @@ impl ZaloGuiApp {
             Overlay::Forward => self.acct.dialogs.share = None,
             Overlay::Reactions => self.acct.dialogs.reactions_dialog = None,
             Overlay::EditHistory => self.acct.dialogs.edit_history_open = None,
+            Overlay::SavedMessages => self.saved_modal_open = false,
             Overlay::MentionProfile => self.acct.dialogs.mention_profile_sheet = None,
             Overlay::DocViewer => {
                 self.acct.dialogs.doc_viewer = None;

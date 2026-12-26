@@ -336,6 +336,15 @@ impl ThreadDataState {
         self.thread_mut(thread_id)?.messages.iter_mut().find(|m| wanted(m))
     }
 
+    /// The message is not among the saved ones any more. Returns its conversation, when it is loaded.
+    pub fn unstar(&mut self, msg_id: &str) -> Option<String> {
+        self.threads.iter_mut().find_map(|thread| {
+            let msg = thread.messages.iter_mut().find(|msg| msg.id == msg_id)?;
+            msg.is_starred = false;
+            Some(thread.id.clone())
+        })
+    }
+
     /// Star a message or no longer. Returns which.
     pub fn toggle_star(&mut self, thread_id: &str, msg_id: &str, ts: i64) -> Option<bool> {
         let msg = self.message_mut(thread_id, |m| m.id == msg_id && m.ts == ts)?;

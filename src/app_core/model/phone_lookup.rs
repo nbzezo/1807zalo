@@ -93,6 +93,11 @@ pub fn friendship_name(status: FriendshipStatus) -> &'static str {
 /// saved without it would turn that off.
 pub fn stored_vanish(uin: &str, user_id: &str) -> Option<VanishSetting> {
     let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(uin)).ok()?;
+    vanish_with(&store, user_id)
+}
+
+/// [`stored_vanish`] read from a store that is open.
+pub fn vanish_with(store: &crate::store::MessageStore, user_id: &str) -> Option<VanishSetting> {
     let (duration_sec, started_at_sec) = store.load_thread_vanish(user_id).filter(|(duration, _)| *duration > 0)?;
     Some(VanishSetting { duration_sec, started_at_sec })
 }
@@ -108,22 +113,4 @@ pub fn new_conversation(found: PhoneLookupResult, vanish: Option<VanishSetting>)
         vanish,
         ..Thread::default()
     }
-}
-
-/// Empty conversation with `person`. `vanish`: see [`stored_vanish`].
-pub fn new_chat(person: &crate::chat::SidebarMember, vanish: Option<VanishSetting>) -> Thread {
-    Thread {
-        id: person.id.clone(),
-        name: person.name.clone(),
-        preview: "Bắt đầu cuộc trò chuyện".to_owned(),
-        time: crate::ui::clock(),
-        avatar: person.avatar.clone(),
-        vanish,
-        ..Thread::default()
-    }
-}
-
-/// Told once the conversation with `name` is open.
-pub fn chat_opened(name: &str) -> String {
-    format!("Đã mở cuộc trò chuyện với {name}")
 }

@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::Selectable;
 
 use super::press::{ClickHandler, Press};
-use crate::gpui_ui::text::{icon, labelled, spoken, TextRoleExt};
+use crate::gpui_ui::text::{icon, spoken, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, transparent};
 use crate::ui_core::control_metrics::{CHIP_DOT, CHIP_PAD_X, COMPACT_HEIGHT, ICON_SIZE};
 use crate::ui_core::type_scale::TextRole;
@@ -100,7 +100,7 @@ impl RenderOnce for Chip {
                 }
             })
             .children(self.dot.map(|color| dot(CHIP_DOT, color).mr(pt(6.0))))
-            .child(labelled(self.label))
+            .child(written(self.label))
             .children(self.trailing.map(|glyph| icon(glyph, 12.0).ml(pt(4.0))))
     }
 }

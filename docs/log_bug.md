@@ -132,10 +132,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: lúc nạp danh sách đã lưu, nếu phần khác của ứng dụng đang ghi vào cùng cơ sở dữ liệu thì việc nạp báo lỗi "đang bị khoá" ngay thay vì chờ.
   - Vị trí: `persist_snapshot_thread` trong `src/store.rs`. Test: `tests/snapshot_import_regressions.rs`.
   - Trạng thái: **đã sửa** 25/12/2026, egui và GPUI dùng chung.
-- [ ] **Bản nháp đang trả lời mất phần trích dẫn khi mở lại** (ghi 25/12/2026, S6.2)
+- [x] **Bản nháp đang trả lời mất phần trích dẫn khi mở lại** (ghi 25/12/2026, S6.2)
   - Hiện tượng: đang trả lời một tin cũ rồi sang hội thoại khác hoặc thoát; quay lại thì chữ còn nhưng không còn là trả lời, nếu tin được trích chưa nạp lên màn hình. Phát hiện khi đọc mã.
   - Vị trí: `show_reply` trong `src/app_core/model/composer.rs`.
-  - Trạng thái: **chưa sửa**. Phải đọc riêng tin được trích từ máy. Sửa ở S7 cùng phần đọc tin theo mã.
+  - Trạng thái: **đã sửa** 26/12/2026 (S7.5d2) ở cả hai giao diện. Tin được trích chưa nạp thì đọc riêng từ máy.
 - [ ] **Tệp đang chờ gửi và bản ghi âm đi theo sang hội thoại khác** (ghi 25/12/2026, S6.2)
   - Hiện tượng: chọn ảnh hoặc ghi âm ở hội thoại A, chưa gửi mà mở hội thoại B rồi bấm gửi thì chúng được gửi cho B. Phát hiện khi đọc mã.
   - Vị trí: `Composer::switch` trong `src/app_core/model/composer.rs`, egui và GPUI giống nhau.
@@ -232,20 +232,21 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: danh sách trống đi, nhưng tin nhắn cũ hiện lại sau lần đăng nhập kế tiếp. Phát hiện khi đọc mã.
   - Vị trí: như trên.
   - Trạng thái: **đã sửa** 26/12/2026, ở cả egui và GPUI. Ứng dụng yêu cầu đăng nhập lại trước khi xoá.
-- [ ] **GPUI: cuộn danh bạ cho ô "Tìm bạn..." ra khỏi màn hình thì ô có thể mất con trỏ gõ** (ghi 26/12/2026, S7.2)
-  - Hiện tượng: chỉ ở giao diện mới, khi đang gõ dở mà cuộn xuống xa; bấm lại vào ô là gõ tiếp được. Phát hiện khi đọc mã, chưa thử được.
+- [x] **GPUI: cuộn danh bạ cho ô "Tìm bạn..." ra khỏi màn hình thì ô có thể mất con trỏ gõ** (ghi 26/12/2026, S7.2)
+  - Hiện tượng: chỉ ở giao diện mới, khi đang gõ dở mà cuộn xuống xa; bấm lại vào ô là gõ tiếp được.
   - Vị trí: `src/gpui_ui/views/contacts.rs`.
-  - Trạng thái: **chưa sửa**, làm ở S7.5.
+  - Trạng thái: **đã sửa** 26/12/2026 (S7.5d3). Test xác nhận trước đó chữ gõ bị mất.
 - [x] **Tin nhắn của nhóm này hiện cả ở nhóm khác khi mở máy** (người dùng báo trên v0.29.0-beta.2, ghi 26/12/2026)
   - Hiện tượng: hai nhóm khác nhau cùng hiện một tin mới nhất, cùng giờ.
   - Nguyên nhân tìm được: với ảnh nhóm ghép từ ảnh thành viên, ứng dụng chỉ lấy ảnh của người đầu tiên để nhận dạng nhóm. Hai nhóm có chung người đầu tiên, khi một nhóm mang tên tạm ("Nhóm …") hoặc hai nhóm trùng tên, bị coi là một nên tin bị dồn chung. Đã tái hiện bằng test; chưa xác nhận được trên dữ liệu thật của người dùng.
   - Khi nào xảy ra: lúc mở máy, máy chủ không trả tên của một nhóm nên nhóm đó tạm mang tên "Nhóm …". Dòng xem trước sai còn được lưu lại và hiện tiếp ở các lần mở sau.
   - Vị trí: `threads_represent_same_contact` trong `src/chat.rs`, `hydrate_thread_summaries` trong `src/store.rs`, dùng chung cho cả hai giao diện.
   - Trạng thái: **đã sửa** 26/12/2026. Ảnh ghép không còn dùng để nhận dạng nhóm; hai nhóm khác mã chỉ được coi là một khi có cùng ảnh riêng và cùng tên. Dòng xem trước đã lưu sai được thay bằng tin mới nhất của chính nhóm đó khi mở máy.
-- [ ] **Tin đã lưu nhầm nhóm trước bản sửa trên không tự về đúng nhóm** (ghi 26/12/2026)
+- [x] **Tin đã lưu nhầm nhóm trước bản sửa trên không tự về đúng nhóm** (ghi 26/12/2026)
   - Hiện tượng: nếu tin đã được lưu xuống máy ở nhóm sai thì vẫn còn ở nhóm đó, và có thể thiếu ở nhóm đúng.
   - Nguyên nhân: với tin thường, bản lưu không giữ mã nhóm gốc, nên không biết chắc nhóm nào đúng; tự chuyển có thể làm hỏng tin đang đúng chỗ.
-  - Trạng thái: **chưa sửa**, làm ở S7.5: khi máy chủ gửi lại tin kèm mã nhóm rõ ràng thì chuyển tin về nhóm đó.
+  - Vị trí: `src/message_home.rs`, `src/app_core/model/rehoming.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026 (S7.5d3). Khi máy chủ gửi lại tin kèm mã nhóm thì tin về đúng nhóm, giữ dấu sao, ghim và cảm xúc. Tin mà máy chủ không gửi lại thì vẫn ở chỗ cũ, vì không có gì chứng minh nhóm nào đúng.
 - [x] **Nhật ký: mở hồ sơ người này lại thấy hồ sơ người khác** (ghi 26/12/2026, S7.3)
   - Hiện tượng: hồ sơ của người xem trước còn hiện tới khi tải xong; câu trả lời đến muộn có thể thay hồ sơ đang xem, hoặc hiện lại sau khi đã chọn "tất cả mọi người".
   - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
@@ -312,10 +313,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: lưu ảnh ở tài khoản A rồi chuyển sang B thì chỗ lưu bị ghi vào dữ liệu tệp trên Drive của B; tin thoại của A tải xong vẫn tự phát khi đang ở B.
   - Vị trí: `src/app_core/model/downloads.rs`, `src/app_core/drive_files.rs`, `src/gui.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
-- [ ] **Kết bạn và xác nhận đồng bộ: một số kết quả không hiện ra** (ghi 26/12/2026, S7.5a)
+- [x] **Kết bạn và xác nhận đồng bộ: một số kết quả không hiện ra** (ghi 26/12/2026, S7.5a)
   - Hiện tượng: ví dụ "Không thể gửi lời mời kết bạn…" chỉ ghi vào dòng trạng thái không ai thấy.
   - Vị trí: các chỗ gửi `SendProgress` trong `src/app_core/worker.rs`.
-  - Trạng thái: **chưa sửa**, làm ở S7.5d cùng khung thông tin và hồ sơ.
+  - Trạng thái: **đã sửa** 26/12/2026 (S7.5d2). Kết quả hiện thành thông báo ở cả hai giao diện.
 - [x] **Lăn chuột trên bản đồ phóng quá nhanh** (ghi 26/12/2026, S7.5b2)
   - Hiện tượng: một nấc lăn có thể phóng hoặc thu nhiều mức, tuỳ số khung hình được vẽ.
   - Vị trí: trình xem bản đồ cũ trong `src/gui/modals.rs`; nay ở `src/ui_core/map_viewer.rs`.
@@ -493,3 +494,88 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: chọn thời gian lúc đó thì áp dụng cho hội thoại mới mở.
   - Vị trí: `show_opened_thread` trong `src/gui.rs`.
   - Trạng thái: **đã sửa** 26/12/2026. Chuyển hội thoại thì bảng đóng lại.
+- [x] **Báo "Đã gửi lời mời kết bạn" khi máy chủ chưa trả lời** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: câu báo hiện ngay lúc bấm, nên vẫn hiện cả khi gửi thất bại; có chỗ hiện mã số thay cho tên.
+  - Vị trí: các nút kết bạn trong `src/gui/workspace.rs`, `src/gui/modals.rs`; câu chữ nay ở `src/app_core/model/friendship.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Lúc bấm báo đang gửi, có kết quả mới báo xong hoặc lỗi.
+- [x] **Nhắn tin riêng từ thẻ hồ sơ làm mất hẹn giờ tự xoá** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: mở hội thoại riêng mới từ thẻ hồ sơ thì thời gian tự xoá đã đặt trước đó bị bỏ qua và tắt đi.
+  - Vị trí: thẻ hồ sơ trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Đọc thiết lập đã lưu rồi mới tạo hội thoại.
+- [x] **Thẻ nhắc tên trong chú thích ảnh mở nhầm người trùng tên** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: nhóm có hai người cùng tên thì bấm tên trong chú thích ảnh có thể mở hồ sơ của người kia.
+  - Vị trí: `src/gui/messages.rs`; phần chung ở `src/app_core/model/profile_sheet.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Thẻ hồ sơ còn mở trên hội thoại khác** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: chuyển hội thoại thì thẻ vẫn nằm đó và "Nhắc tên trong nhóm" chèn tên vào hội thoại mới.
+  - Vị trí: `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Bấm trích dẫn có thể không phản ứng nữa** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: yêu cầu tìm tin gốc không gửi được thì vẫn bị coi là đang chờ, nên bấm lại không có tác dụng.
+  - Vị trí: `src/history_jump.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Trạng thái đồng bộ từ điện thoại đứng yên** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: có trường hợp lỗi mà dòng trạng thái vẫn ghi đang đồng bộ.
+  - Vị trí: `src/app_core/worker.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **Lệnh xác nhận đồng bộ không có nơi nào gọi** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: lệnh `ConfirmSyncMsg` còn trong mã nhưng không nút nào dùng. Người dùng không thấy gì khác.
+  - Vị trí: `src/app_core/worker.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: lệnh này gửi dữ liệu lên máy chủ, cần biết trước đây dự định dùng cho nút nào rồi mới bỏ hay nối lại. Xem ở S11 khi dọn mã.
+- [ ] **Hộp "Thêm bạn" của bản egui đọc máy trên luồng vẽ** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: mở hội thoại mới từ kết quả tìm số điện thoại có thể khựng rất ngắn. Bản GPUI không bị.
+  - Vị trí: `src/gui/modals.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: chỉ đọc một dòng nên gần như không thấy được, và cả hộp sẽ bị xoá cùng bản egui ở S11.
+- [x] **Bấm tên bị trùng trong một tin có thể mở nhầm người** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: tin nhắc hai người cùng tên và không xác định được tên nào vừa bấm thì thẻ mở người đầu tiên, nên nhắn tin hoặc gọi nhầm.
+  - Vị trí: `src/app_core/model/profile_sheet.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Trường hợp đó thẻ ghi "Có nhiều người trùng tên" và không hiện nút nào.
+- [x] **Thẻ hồ sơ hiện lại sau khi mở khoá** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: đang mở thẻ mà khoá ứng dụng, mở khoá xong thẻ vẫn còn, kể cả trên hội thoại ẩn đã khoá lại.
+  - Vị trí: `lock_now` trong `src/gui.rs`, `lock_hidden_threads` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **Gửi ngay lúc vừa mở bản nháp trả lời thì tin có thể mất trích dẫn** (ghi 26/12/2026, S7.5d2)
+  - Hiện tượng: bản nháp trả lời một tin chưa nạp, bấm Enter trước khi máy đọc xong tin gốc thì chữ được gửi như tin thường.
+  - Vị trí: `Composer::submit` trong `src/app_core/model/composer.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: thường chỉ là vài phần nghìn giây; chặn nút gửi trong lúc chờ có thể làm người dùng không gửi được khi máy đang bận ghi dữ liệu.
+- [x] **"Đã lưu": nhập hạn sai kiểu vẫn báo đã lưu** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: gõ hạn không đọc được rồi bấm "Lưu" thì hiện "Đã lưu ghi chú", hạn không đổi và chữ vừa gõ bị xoá.
+  - Vị trí: `render_saved_modal` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Ứng dụng nói rõ lỗi, không lưu gì và giữ nguyên chữ đang gõ.
+- [x] **Phím Esc không đóng cửa sổ "Đã lưu"** (ghi 26/12/2026, S7.5d3)
+  - Vị trí: `open_overlays` trong `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Lăn nhanh trên bản đồ lớn phải chờ tải cả các mức đã lướt qua** (ghi 26/12/2026, S7.5d3)
+  - Vị trí: `FetchMapPreview` trong `src/app_core/worker.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Chỉ tải mức đang xem; phần ảnh đã tải vẫn được giữ trên máy.
+- [x] **Mũi tên trên nút "Nhảy tới" của "Đã lưu" hiện thành ô vuông** (ghi 26/12/2026, S7.5d3)
+  - Vị trí: `render_saved_modal` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [ ] **"Đã lưu" hiện cả tin của hội thoại đang ẩn** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: chưa nhập PIN vẫn đọc được 140 ký tự đầu của tin đã lưu thuộc hội thoại ẩn. Bấm "Nhảy tới" thì vẫn hỏi PIN.
+  - Vị trí: `src/app_core/model/saved.rs`, dùng ở cả hai giao diện.
+  - Trạng thái: **chưa sửa**. Lý do: phải hỏi người dùng muốn giấu hẳn các tin đó hay chỉ che nội dung.
+- [ ] **"Đã lưu" không xoá được hạn đã đặt** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: để trống ô hạn rồi bấm "Lưu" thì hạn cũ còn nguyên. Muốn bỏ hạn phải bỏ lưu rồi lưu lại tin.
+  - Trạng thái: **chưa sửa**. Lý do: ô hạn luôn trống khi mở cửa sổ, nên nếu coi trống là xoá thì sửa ghi chú sẽ làm mất hạn; cần thêm nút, tức là đổi giao diện.
+- [x] **GPUI: vài biểu tượng hiện thành số hoặc ký hiệu lạ** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: nút "Tên (A-Z)" và "Tất cả" trong danh bạ hiện số "3" thay cho mũi tên.
+  - Vị trí: các chỗ ghép biểu tượng vào chuỗi chữ; phông chữ thường có ký tự khác ở cùng mã.
+  - Trạng thái: **đã sửa** 26/12/2026 trong hàm vẽ chữ dùng chung `src/gpui_ui/text.rs`.
+- [x] **GPUI: thanh cuộn không thấy rãnh** (ghi 26/12/2026, S7.5d3)
+  - Trạng thái: **đã sửa** 26/12/2026 trong `src/gpui_ui/scrolling.rs`, giống bản egui.
+- [ ] **Dấu sao hoặc cảm xúc có thể mất khi máy chủ gửi lại tin của hội thoại chưa mở** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: phát hiện khi đọc mã, chưa tái hiện. Tin vẫn còn trong "Đã lưu".
+  - Vị trí: `merge_raw_json_preserving_oa_card` trong `src/store.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: chỗ ghi dữ liệu không phân biệt được tin gửi lại với việc người dùng vừa bỏ sao; phải tái hiện được rồi mới sửa để không làm dấu sao đã bỏ hiện lại.
+- [x] **Thông báo của tài khoản khác hiện tên và nội dung hội thoại đang ẩn** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: đang mở tài khoản A, có tin mới trong hội thoại ẩn bằng PIN của tài khoản B thì thông báo hiện rõ người gửi và nội dung. Lỗi có từ trước ở bản egui.
+  - Vị trí: `src/background_accounts.rs`, `src/app_core/model/other_accounts.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026 ở cả hai giao diện. Thông báo chỉ nói có tin mới, giống tài khoản đang mở.
+- [x] **Lưu ghi chú trong lúc đang xoá dữ liệu trên máy** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: bấm "Lưu" ở cửa sổ "Đã lưu" đúng lúc đang xoá thì ghi chú có thể còn lại sau khi xoá. Phát hiện khi đọc mã.
+  - Trạng thái: **đã sửa** 26/12/2026 ở cả hai giao diện.
+- [ ] **Hai nhóm trùng cả ảnh riêng lẫn tên: tin vừa về đúng nhóm có thể thiếu trên màn hình** (ghi 26/12/2026, S7.5d3)
+  - Hiện tượng: phát hiện khi đọc mã, chưa tái hiện. Chỉ xảy ra khi danh sách mới có một trong hai nhóm; tin vẫn còn trên máy, mở lại ứng dụng thì thấy.
+  - Vị trí: `drop_stale` trong `src/app_core/model/rehoming.rs`, `merge_alias` trong `src/app_core/model/delivery.rs`.
+  - Trạng thái: **chưa sửa**. Lý do: rất hiếm, và sửa phải đổi cách nhận hai nhóm là một, dễ làm lỗi hai nhóm lẫn tin quay lại.

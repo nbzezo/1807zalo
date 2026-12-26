@@ -13,6 +13,7 @@ use gpui::{
 use super::chat::{send, STRIP_GAP};
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
+use crate::app_core::model::friendship::asking;
 use crate::app_core::worker::{live_link_generation, WorkerCmd};
 use crate::chat::FriendshipStatus;
 use crate::chat_motion::{
@@ -300,7 +301,7 @@ impl Workspace {
                 "Từ chối" => WorkerCmd::RejectFriend { origin, user_id, user_name },
                 "Hủy lời mời" => WorkerCmd::UndoFriend { origin, user_id, user_name },
                 _ => {
-                    cx.emit(WorkspaceEvent::Told(format!("Đã gửi lời mời kết bạn tới {user_name}")));
+                    cx.emit(WorkspaceEvent::Told(asking(&user_name)));
                     WorkerCmd::AddFriend { origin, user_id, user_name }
                 }
             });

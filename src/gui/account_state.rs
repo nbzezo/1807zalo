@@ -27,9 +27,7 @@ pub(super) type Removals = crate::app_core::model::removal::Removals<egui::Textu
 /// Saved messages, scheduled messages and reminders.
 #[derive(Default)]
 pub(crate) struct SavedScheduledState {
-    pub(crate) saved_items: Vec<crate::store::SavedItem>,
-    pub(crate) saved_note_drafts: std::collections::HashMap<String, String>,
-    pub(crate) saved_due_drafts: std::collections::HashMap<String, String>,
+    pub(super) messages: crate::app_core::model::saved::SavedBox,
     pub(super) planned: crate::app_core::model::planned::Planned,
 }
 
@@ -46,7 +44,7 @@ pub(crate) struct AccountProfileState {
 pub(crate) struct OpenDialogsState {
     /// The message being shared.
     pub(super) share: Option<crate::app_core::model::message_actions::Share>,
-    pub(super) mention_profile_sheet: Option<MentionProfileSheet>,
+    pub(super) mention_profile_sheet: Option<crate::app_core::model::profile_sheet::ProfileSheet>,
     /// (thread id, message id) whose reaction list is open.
     pub(super) reactions_dialog: Option<(String, String)>,
     /// Selected reaction type tab in that dialog (None = all).

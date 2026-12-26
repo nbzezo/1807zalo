@@ -3,7 +3,9 @@
 //! Also the "Quay lại chỗ đang đọc" bar that returns to the message the user jumped from.
 
 use super::*;
-use crate::history_jump::{JumpOutcome, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, MISSING_MESSAGE};
+use crate::history_jump::{
+    JumpOutcome, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, LOOKING, LOOKING_AFTER_SECS, MISSING_MESSAGE,
+};
 
 impl ZaloGuiApp {
     /// Scroll to `reference` in the open conversation `thread_id`, loading it from SQLite when
@@ -48,12 +50,37 @@ impl ZaloGuiApp {
             reference,
             from,
         );
-        if worker
-            .send(WorkerCmd::LoadAroundMessage { request, anchors })
-            .is_ok()
-        {
-            self.status_msg = "Đang tìm tin nhắn gốc trên máy…".into();
+        if worker.send(WorkerCmd::LoadAroundMessage { request, anchors }).is_err() {
+            self.history_jump.not_sent();
         }
+    }
+
+    /// Note over the messages while the message of a jump is looked up in the store.
+    pub(super) fn show_jump_search(&self, ui: &egui::Ui, thread_id: &str) {
+        let looks = self.history_jump.looks_in(thread_id);
+        let waited = ui.ctx().animate_bool_with_time(Id::unique("jump_search_wait"), looks, LOOKING_AFTER_SECS);
+        if !looks || waited < 1.0 {
+            return;
+        }
+        let pal = self.palette();
+        let place = ui.available_rect_before_wrap();
+        egui::Area::new(Id::unique("jump_search_note"))
+            .order(egui::Order::Middle)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(Pos2::new(place.center().x, place.top() + 10.0))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::symmetric(10, 5))
+                    .stroke_inside()
+                    .show(ui, |ui| {
+                        let text = RichText::new(LOOKING).role(TextRole::Label).color(pal.text_secondary);
+                        ui.add(egui::Label::new(text).extend());
+                    });
+            });
     }
 
     /// Apply a jump reply if it is still current: merge the block, then scroll to the target.
@@ -75,7 +102,6 @@ impl ZaloGuiApp {
         ) else {
             return;
         };
-        self.status_msg.clear();
         match outcome {
             JumpOutcome::Loaded { thread, .. } => {
                 ensure_cjk_font(ctx, thread_texts(std::slice::from_ref(&*thread)));

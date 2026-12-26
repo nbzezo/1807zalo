@@ -10,11 +10,13 @@ use gpui::{
 use super::settings_rows::{caption, label};
 use super::workspace::Workspace;
 use crate::account_manager::{list_saved_accounts, AccountProfile};
+use crate::app_core::model::other_accounts::OtherAccounts;
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px};
+use crate::gpui_ui::theme::{palette, pt, pt_px, white};
+use crate::ui_core::count_pill::{badge_count_label, BADGE_PILL_HEIGHT};
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::TextRole;
 
@@ -41,6 +43,7 @@ pub enum AccountMenuEvent {
 
 pub struct AccountMenu {
     workspace: Entity<Workspace>,
+    others: Entity<OtherAccounts>,
     accounts: Vec<AccountProfile>,
     focus: FocusHandle,
 }
@@ -49,7 +52,13 @@ impl EventEmitter<AccountMenuEvent> for AccountMenu {}
 
 impl AccountMenu {
     /// Takes the focus.
-    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        workspace: Entity<Workspace>,
+        others: Entity<OtherAccounts>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&others, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let uin = workspace.read(cx).account().uin.clone();
@@ -62,7 +71,7 @@ impl AccountMenu {
             });
         })
         .detach();
-        Self { workspace, accounts: Vec::new(), focus }
+        Self { workspace, others, accounts: Vec::new(), focus }
     }
 
     fn pick(cx: &Context<Self>, event: AccountMenuEvent) -> crate::gpui_ui::components::press::ClickHandler {
@@ -90,10 +99,15 @@ impl AccountMenu {
     ) -> AnyElement {
         let pal = palette(cx);
         let current = saved.uin == uin;
+        let unread = if current { 0 } else { self.others.read(cx).unread(&saved.uin) };
         let face = photo(&saved.display_name, false, saved.avatar.as_deref(), 26.0, cx);
         let name = label(crate::text_norm::nfc(&saved.display_name).into_owned()).truncate();
         let hint = "Chuyển sang tài khoản này";
-        let row = Press::new(SharedString::from(format!("account-{}", saved.uin)), saved.display_name.clone())
+        let spoken = match unread {
+            0 => saved.display_name.clone(),
+            _ => format!("{}, {unread} tin chưa đọc", saved.display_name),
+        };
+        let row = Press::new(SharedString::from(format!("account-{}", saved.uin)), spoken)
             .radius(8.0)
             .tooltip((!current).then(|| hint.into()))
             .on_click((!current).then(|| Self::pick(cx, AccountMenuEvent::Open(saved.uin.clone()))))
@@ -101,12 +115,13 @@ impl AccountMenu {
         row.w(pt(200.0))
             .h(pt(38.0))
             .pl(pt(6.0))
-            .pr(pt(10.0))
+            .pr(pt(if unread > 0 { 8.0 } else { 10.0 }))
             .gap(pt(8.0))
             .map(|el| if current { el.bg(pal.bg_selected) } else { el.hover(|style| style.bg(pal.bg_input)) })
             .child(face)
             .child(name.flex_1().min_w_0())
             .children(current.then(|| icon(lucide::CHECK, 13.0).text_color(pal.accent_online)))
+            .children((unread > 0).then(|| unread_badge(unread, cx)))
             .into_any_element()
     }
 
@@ -130,6 +145,23 @@ impl AccountMenu {
             .child(label("Thêm tài khoản"))
             .into_any_element()
     }
+}
+
+/// How many messages came for an account that is not on screen.
+fn unread_badge(unread: usize, cx: &gpui::App) -> Div {
+    let text = badge_count_label(unread, 99);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(pt(if text.len() > 2 { 28.0 } else { 20.0 }))
+        .h(pt(BADGE_PILL_HEIGHT))
+        .rounded(pt(BADGE_PILL_HEIGHT * 0.5))
+        .bg(palette(cx).danger)
+        .role_text(TextRole::Caption)
+        .text_color(white())
+        .child(text)
 }
 
 fn separator(top: f32, bottom: f32, cx: &gpui::App) -> Div {

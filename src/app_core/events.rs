@@ -401,6 +401,10 @@ pub enum GuiEvent {
         key: String,
         error: String,
     },
+    /// Another large map was asked for before this one came. It may be asked for again.
+    MapImageSkipped {
+        key: String,
+    },
     StickerStoreLoaded(Vec<crate::chat::StickerPackInfo>),
     StickerPackItemsLoaded {
         cate_id: u64,
@@ -841,6 +845,11 @@ pub enum GuiEvent {
     HistoryStatusUpdate {
         text: String,
         account_uin: String,
+    },
+    /// Storage moved messages to the group the server named for them.
+    MessagesRehomed {
+        origin: crate::account_manager::AccountStamp,
+        moved: Vec<crate::message_home::Rehomed>,
     },
     /// An account that is signed in but not shown received new messages.
     BackgroundAccountActivity(crate::background_accounts::BackgroundActivity),

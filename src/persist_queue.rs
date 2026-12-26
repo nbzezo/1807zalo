@@ -591,9 +591,15 @@ impl RetryQueue {
 pub struct SummaryCache {
     account: Option<(String, u64)>,
     rows: HashMap<String, Thread>,
+    rehomed: Vec<crate::message_home::Rehomed>,
 }
 
 impl SummaryCache {
+    /// The messages that the writes since the last call moved to their own group.
+    pub fn take_rehomed(&mut self) -> Vec<crate::message_home::Rehomed> {
+        std::mem::take(&mut self.rehomed)
+    }
+
     /// Take in a batch's threads. Returns the thread list in `order` once every thread in it is
     /// known; until a full batch arrives for the account the list is incomplete and not written.
     pub fn update(
@@ -673,6 +679,7 @@ pub fn write_from(slot: &mut Option<PersistBatch>, cache: &mut SummaryCache) -> 
             Some(batch) => crate::store::persist_threads(&mut store, &batch.threads)?,
             None => 0,
         };
+        cache.rehomed.extend(store.take_rehomed());
         if let Some(PersistBatch { full, threads, order, .. }) = slot.take() {
             if let Some(list) = cache.update(&uin, epoch, full, threads, &order) {
                 stage_thread_list(&uin, epoch, list, generation);

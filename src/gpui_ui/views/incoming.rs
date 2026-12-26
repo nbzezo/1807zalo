@@ -58,6 +58,28 @@ pub struct Alert {
     pub tray: Option<String>,
 }
 
+impl Alert {
+    /// The notice of `banners` about another account, as the settings allow. `unread` counts every
+    /// account.
+    pub fn of_other_account(
+        settings: &AppSettings,
+        banners: Vec<(String, String)>,
+        unread: usize,
+        masked: bool,
+    ) -> Option<Self> {
+        settings.enable_notifications.then(|| Self {
+            sound: settings.play_notification_sound,
+            flash: false,
+            banners: match settings.tray_bubble_mode {
+                TrayBubbleMode::Off => Vec::new(),
+                TrayBubbleMode::Simple => vec![("1807zalo".to_owned(), format_simple_tray_notification(unread))],
+                TrayBubbleMode::Full => banners,
+            },
+            tray: tray_text(settings, masked, "Bạn có tin nhắn mới", unread),
+        })
+    }
+}
+
 /// What the tray icon says about `text`, as the settings allow.
 fn tray_text(settings: &AppSettings, masked: bool, text: &str, count: usize) -> Option<String> {
     match settings.tray_bubble_mode {
@@ -286,13 +308,19 @@ impl Workspace {
                 Changed::Nothing
             }
             GuiEvent::MessageActionTold { origin, text, failed } if ours(&origin) => {
-                cx.emit(if failed { WorkspaceEvent::Failed(text) } else { WorkspaceEvent::Told(text) });
+                cx.emit(if failed { WorkspaceEvent::Warned(text) } else { WorkspaceEvent::Told(text) });
                 Changed::Nothing
             }
             GuiEvent::MessagePinResult { origin, thread_id, msg_id, pin, topic_id, error, seq } if ours(&origin) => {
                 let topic_id = if pin { topic_id } else { String::new() };
                 let result = error.map_or(Ok(PinState { pinned: pin, topic_id }), Err);
                 self.pin_answered(PinAnswer { thread_id, msg_id, seq, result }, cx)
+            }
+            GuiEvent::MessagesRehomed { origin, moved } if ours(&origin) => {
+                let changed = self.data.take_rehomed(moved);
+                self.read_reminders(cx);
+                self.read_saved(cx);
+                Changed::These(changed)
             }
             GuiEvent::VanishExpired { thread_id, expired_ids } => {
                 let changed = self.data.expire_messages(&thread_id, &expired_ids);

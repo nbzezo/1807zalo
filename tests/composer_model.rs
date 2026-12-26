@@ -17,6 +17,7 @@ use zalo_rust::message_model::DeliveryState;
 use zalo_rust::outbox::RecoveryBook;
 use zalo_rust::outgoing::{echo_id, sent_message, FailureOutcome};
 use zalo_rust::store::DraftEntry;
+use zalo_rust::store_reads::StoreReadKind;
 use zalo_rust::thread_draft::{DraftChangeLog, LoadedDrafts, PersistDraft};
 
 type Composer = composer::Composer<()>;
@@ -170,7 +171,42 @@ fn a_reply_whose_message_is_gone_is_forgotten() {
     drafts.keep("p", "nháp", "missing");
     let mut composer = Composer::default();
     composer.switch(&mut data, &mut drafts, "g", "p");
+    assert!(composer.replying_to.is_none() && drafts.of("p").1.is_some(), "it may be stored");
+    let read = StoreReadKind::ReplyMessage { thread_id: "p".into(), msg_id: "missing".into() };
+    assert_eq!((composer.reply_to_read(), composer.reply_to_read()), (Some(read), None), "read once");
+    assert!(!composer.reply_read(&mut drafts, "p", "missing", None));
     assert!(composer.replying_to.is_none() && drafts.of("p").1.is_none());
+}
+
+#[test]
+fn a_reply_whose_message_is_not_loaded_comes_back_once_it_is_read() {
+    let (mut data, mut drafts) = (list(), Drafts::default());
+    drafts.keep("p", "nháp", "old");
+    let mut composer = Composer::default();
+    composer.switch(&mut data, &mut drafts, "g", "p");
+    let left = composer.switch(&mut data, &mut drafts, "p", "g");
+    assert_eq!(left, Some(Switched::Other(Some(row("p", "nháp", "old")))), "left before it was read, nothing is lost");
+    assert!(!composer.reply_read(&mut drafts, "p", "old", Some(message("old", "xưa"))), "the conversation was left");
+    assert!(composer.replying_to.is_none() && composer.reply_to_read().is_none());
+
+    composer.switch(&mut data, &mut drafts, "g", "p");
+    assert!(composer.reply_to_read().is_some());
+    assert!(!composer.is_free_for(&data, &drafts, "p"));
+    assert!(composer.reply_read(&mut drafts, "p", "old", Some(message("old", "xưa"))));
+    let Submit::Text { quoted, .. } = composer.submit(ME, &data, "p") else { panic!() };
+    assert_eq!(quoted.map(|quoted| quoted.id).as_deref(), Some("old"));
+}
+
+#[test]
+fn a_new_reply_is_not_replaced_by_the_one_of_the_draft() {
+    let (mut data, mut drafts) = (list(), Drafts::default());
+    drafts.keep("p", "nháp", "old");
+    let mut composer = Composer::default();
+    composer.switch(&mut data, &mut drafts, "g", "p");
+    assert!(composer.reply_to_read().is_some());
+    composer.reply_to(false, message("m9", "chào"), None);
+    assert!(!composer.reply_read(&mut drafts, "p", "old", Some(message("old", "xưa"))));
+    assert_eq!(composer.replying_to.as_ref().map(|reply| reply.id.as_str()), Some("m9"));
 }
 
 fn failed(stage: EditFailStage) -> FailedEdit<'static> {

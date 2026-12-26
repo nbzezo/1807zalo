@@ -499,6 +499,8 @@ pub struct MessageStore {
     /// File behind `conn` as it was opened (`None` for `:memory:`): where a pre-upgrade backup
     /// is written next to.
     pub(crate) db_path: Option<std::path::PathBuf>,
+    /// Messages moved to their own group, until [`Self::take_rehomed`].
+    pub(crate) moves: Vec<crate::message_home::Move>,
 }
 /// Returns the database path scoped to the active account UIN.
 /// If `uin` is a safe UIN: `accounts/<uin>_history.db`.
@@ -583,7 +585,7 @@ fn is_local_or_client_msg_id(id: &str) -> bool {
     id.starts_with("local_") || id.starts_with("out_") || is_epoch_ms_client_id(id)
 }
 
-fn is_canonical_server_msg_id(id: &str) -> bool {
+pub(crate) fn is_canonical_server_msg_id(id: &str) -> bool {
     !id.is_empty()
         && id != "0"
         && id.bytes().all(|b| b.is_ascii_digit())
@@ -853,6 +855,7 @@ impl MessageStore {
             conn,
             backup_account: None,
             db_path: (path != ":memory:").then(|| std::path::PathBuf::from(path)),
+            moves: Vec::new(),
         })
     }
 
@@ -908,6 +911,7 @@ impl MessageStore {
             conn,
             backup_account: None,
             db_path: (path != ":memory:").then(|| std::path::PathBuf::from(path)),
+            moves: Vec::new(),
         })
     }
 
@@ -1778,7 +1782,7 @@ impl MessageStore {
         Ok(())
     }
 
-    fn prefixed_numeric_group_id(raw: &str) -> Option<String> {
+    pub(crate) fn prefixed_numeric_group_id(raw: &str) -> Option<String> {
         let trimmed = raw.trim();
         let has_prefix = trimmed.starts_with("group/")
             || trimmed.starts_with("group_")
@@ -1797,7 +1801,7 @@ impl MessageStore {
         }
     }
 
-    fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
+    pub(crate) fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
             params![table],
@@ -5255,6 +5259,35 @@ impl MessageStore {
             .map(|(raw_rows, ())| raw_rows)
     }
 
+    /// Read one stored message of `thread` into it.
+    ///
+    /// # Errors
+    /// Returns an error if a SQLite query fails.
+    pub(crate) fn hydrate_message(&self, thread: &mut Thread, msg_id: &str) -> Result<()> {
+        self.hydrate_one_thread_with(thread, |store, tid| {
+            let mut stmt = store.conn.prepare(
+                "SELECT msg_id, thread_id, COALESCE(sender_id, ''), COALESCE(sender_name, ''), COALESCE(text, ''),
+                        COALESCE(msg_type, ''), COALESCE(ts, 0), COALESCE(is_outgoing, 0), COALESCE(raw_json, '')
+                 FROM messages WHERE msg_id = ?1 AND thread_id = ?2",
+            )?;
+            let rows = stmt.query_map(params![msg_id, tid], |row| {
+                Ok(StoredMessage {
+                    msg_id: row.get(0)?,
+                    thread_id: row.get(1)?,
+                    sender_id: row.get(2)?,
+                    sender_name: row.get(3)?,
+                    text: row.get(4)?,
+                    msg_type: row.get(5)?,
+                    ts: row.get(6)?,
+                    is_outgoing: row.get(7)?,
+                    raw_json: row.get(8)?,
+                })
+            })?;
+            Ok((rows.collect::<rusqlite::Result<Vec<_>>>()?, ()))
+        })
+        .map(|_| ())
+    }
+
     /// Hydrate one keyset page of a thread's stored history into `thread`.
     ///
     /// Restores the same thread metadata as [`Self::hydrate_single_thread`] and turns rows into
@@ -5483,10 +5516,11 @@ impl MessageStore {
         let mut loaded_count = 0;
         let before = t.messages.len();
         let tid = t.id.clone();
+        let is_group = t.is_group;
         t.messages.retain(|m| {
             owner_of
                 .query_row(params![m.storage_message_id()], |r| r.get::<_, String>(0))
-                .map_or(true, |owner| owner == tid)
+                .map_or(true, |owner| owner == tid || (is_group && crate::message_home::states_group(&tid, m)))
         });
         if t.messages.len() != before && t.messages.is_empty() {
             t.preview.clear();
@@ -6228,7 +6262,11 @@ fn persist_threads_in_transaction(
 ) -> Result<usize> {
     // One transaction for the whole snapshot: in autocommit every row was its own fsync.
     store.conn.execute_batch("BEGIN")?;
+    let moves_before = store.moves.len();
     let res = persist_threads_inner(store, threads, with_user_state);
+    if res.is_err() {
+        store.moves.truncate(moves_before);
+    }
     store
         .conn
         .execute_batch(if res.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
@@ -6284,6 +6322,9 @@ fn persist_threads_inner(
                 && sm.sender_name.trim() == t.name.trim()
             {
                 sm.sender_name = "Tôi".to_string();
+            }
+            if crate::message_home::is_proof(t, m) {
+                store.bring_home(&mut sm, m)?;
             }
             if store.upsert_message(&sm)? {
                 new_count += 1;

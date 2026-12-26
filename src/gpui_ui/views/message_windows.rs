@@ -230,10 +230,11 @@ impl Render for HistoryWindow {
         let line = div().flex_none().h(pt(1.0)).my(pt(2.5)).bg(pal.border);
         let now = div().flex_none().role_text(TextRole::Caption).text_color(pal.text_muted);
         let text = div().flex_none().role_text(TextRole::Body).text_color(pal.text_primary).child(self.text.clone());
-        let content = div().flex().flex_col().gap(pt(6.0)).max_h(pt(size.1 - 48.0));
+        let content = div().flex().flex_col().flex_1().min_h_0().gap(pt(6.0));
         let content = content.child(before).child(line).child(now.child("Bản hiện tại:")).child(text);
         let close = cx.listener(|_, _, _, cx| cx.emit(WindowClosed));
-        let card = FloatingWindow::new("history-window", "Lịch sử sửa", content, close).in_corner(size.0);
+        let card =
+            FloatingWindow::new("history-window", "Lịch sử sửa", content, close).in_corner(size.0).movable(size.1);
         card.track_focus(&self.focus)
     }
 }

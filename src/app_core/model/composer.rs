@@ -13,6 +13,7 @@ use crate::outbox::RecoveryBook;
 use crate::outgoing_mentions::{draft_tags, of_message, OutgoingMention, MENTION_ALL_UID};
 use crate::scheduler::ScheduledMessage;
 use crate::store::DraftEntry;
+use crate::store_reads::StoreReadKind;
 use crate::store_writes::schedule_save_clears_composer;
 use crate::thread_draft::{self, DraftChangeLog, DraftMaps, LoadedDrafts, PersistDraft, SwitchPlan};
 use crate::ui_core::mention_draft::{extract_active_mention_query, replace_active_mention_in_text, MentionDraft, Tag};
@@ -49,6 +50,13 @@ impl EditingMessage {
     }
 }
 
+/// A message answered by the draft of the open conversation that is not loaded.
+pub struct AwaitedReply {
+    thread_id: String,
+    msg_id: String,
+    asked: bool,
+}
+
 /// A file waiting in the strip of the box until the user sends it.
 pub struct PendingAttachment<T> {
     pub path: PathBuf,
@@ -70,6 +78,8 @@ pub struct Composer<T> {
     pub loading_link_previews: HashSet<String>,
     pub input_message: String,
     pub replying_to: Option<ChatMessage>,
+    /// The message a draft answers, while it is being read from the store.
+    pub awaited_reply: Option<AwaitedReply>,
     /// Files from the clipboard, a drop, a picker or a screenshot, at most
     /// [`MAX_PENDING_ATTACHMENTS`].
     pub pending_attachments: Vec<PendingAttachment<T>>,
@@ -91,6 +101,7 @@ impl<T> Default for Composer<T> {
             loading_link_previews: HashSet::new(),
             input_message: String::new(),
             replying_to: None,
+            awaited_reply: None,
             pending_attachments: Vec::new(),
             editing_message: None,
             scheduled_edit: None,
@@ -152,6 +163,7 @@ impl<T> Composer<T> {
                 let paths = self.pending_attachments.drain(..).map(|file| file.path).collect();
                 return Submit::Files { paths, caption: text, mentions };
             }
+            self.awaited_reply = None;
             return Submit::Text { text, quoted: self.replying_to.take(), mentions };
         };
         if editing.thread_id != thread_id {
@@ -328,17 +340,58 @@ impl<T> Composer<T> {
         (added, told)
     }
 
-    /// Show the reply kept with a draft, unless its message is not loaded.
-    pub fn show_reply(&mut self, data: &ThreadDataState, drafts: &mut Drafts, thread_id: &str, reply: Option<String>) {
-        self.replying_to = reply.and_then(|reply| {
+    /// Show the reply kept with a draft. A message that is not loaded has to be read first, see
+    /// [`Self::reply_to_read`].
+    fn show_reply(&mut self, data: &ThreadDataState, thread_id: &str, reply: Option<String>) {
+        (self.replying_to, self.awaited_reply) = (None, None);
+        if let Some(msg_id) = reply.filter(|reply| !reply.trim().is_empty()) {
             let thread = data.threads.iter().find(|thread| thread.id == thread_id);
-            let message = thread.and_then(|thread| thread.messages.iter().find(|message| message.id == reply));
-            if message.is_none() {
-                drafts.draft_reply_map.remove(thread_id);
+            let loaded = thread.and_then(|thread| thread.messages.iter().find(|message| message.id == msg_id));
+            self.replying_to = loaded.cloned();
+            if loaded.is_none() {
+                self.awaited_reply = Some(AwaitedReply { thread_id: thread_id.to_owned(), msg_id, asked: false });
             }
-            message.cloned()
-        });
+        }
         self.composer_sticker_selected = None;
+    }
+
+    /// What to read from the store for the reply of the draft shown now. Each is given out once.
+    pub fn reply_to_read(&mut self) -> Option<StoreReadKind> {
+        let awaited = self.awaited_reply.as_mut().filter(|awaited| !awaited.asked)?;
+        awaited.asked = true;
+        Some(StoreReadKind::ReplyMessage { thread_id: awaited.thread_id.clone(), msg_id: awaited.msg_id.clone() })
+    }
+
+    /// The store was read for [`Self::reply_to_read`]. A message that is no longer stored takes the
+    /// reply out of the draft. Returns whether the box looks different now.
+    pub fn reply_read(
+        &mut self,
+        drafts: &mut Drafts,
+        thread_id: &str,
+        msg_id: &str,
+        message: Option<ChatMessage>,
+    ) -> bool {
+        let awaited = |awaited: &mut AwaitedReply| awaited.thread_id == thread_id && awaited.msg_id == msg_id;
+        if self.awaited_reply.take_if(awaited).is_none() {
+            return false;
+        }
+        if message.is_none() {
+            drafts.draft_reply_map.remove(thread_id);
+        }
+        self.replying_to = message;
+        self.replying_to.is_some()
+    }
+
+    /// Whether the box answers a message, which may still have to be read.
+    fn has_reply(&self) -> bool {
+        self.replying_to.is_some() || self.awaited_reply.is_some()
+    }
+
+    /// Take the reply out of the box. Returns the id of its message.
+    pub(super) fn take_reply(&mut self) -> Option<String> {
+        let shown = self.replying_to.take().map(|message| message.id);
+        let awaited = self.awaited_reply.take().map(|awaited| awaited.msg_id);
+        shown.or(awaited)
     }
 
     /// Answer `message` of the open conversation. In a group the box starts with the name of who
@@ -360,6 +413,7 @@ impl<T> Composer<T> {
             }
         }
         self.replying_to = Some(message);
+        self.awaited_reply = None;
     }
 
     /// Take over the drafts read from the store after `mark`. The open conversation shows the one
@@ -384,10 +438,10 @@ impl<T> Composer<T> {
     pub fn show_waiting_draft(&mut self, data: &ThreadDataState, drafts: &mut Drafts) {
         let Some(open) = data.selected().filter(|open| self.awaits_conversation && !open.id.is_empty()) else { return };
         self.awaits_conversation = false;
-        if self.input_message.is_empty() && self.replying_to.is_none() && self.editing_message.is_none() {
+        if self.input_message.is_empty() && !self.has_reply() && self.editing_message.is_none() {
             let (text, reply) = drafts.of(&open.id);
             self.input_message = text;
-            self.show_reply(data, drafts, &open.id, reply);
+            self.show_reply(data, &open.id, reply);
         }
     }
 
@@ -431,14 +485,16 @@ impl<T> Composer<T> {
                 self.end_edit();
                 data.selected_thread_index = index;
                 self.input_message = composer;
-                self.show_reply(data, drafts, to, reply_ref);
+                self.show_reply(data, to, reply_ref);
                 Some(Switched::Other(persist))
             }
         }
     }
 
-    fn reply_id(&self) -> String {
-        self.replying_to.as_ref().map(|message| message.id.clone()).unwrap_or_default()
+    /// Id of the message the box answers, empty without one.
+    pub(super) fn reply_id(&self) -> String {
+        let awaited = self.awaited_reply.as_ref().map(|awaited| &awaited.msg_id);
+        self.replying_to.as_ref().map(|message| &message.id).or(awaited).cloned().unwrap_or_default()
     }
 
     /// Whether the box of `thread_id` has nothing that a returned text would be mixed with.
@@ -449,8 +505,8 @@ impl<T> Composer<T> {
         }
         match (&self.editing_message, &self.scheduled_edit) {
             (Some(editing), _) => editing.draft.trim().is_empty(),
-            (None, Some(editing)) => editing.draft.trim().is_empty() && self.replying_to.is_none(),
-            (None, None) => self.input_message.trim().is_empty() && self.replying_to.is_none(),
+            (None, Some(editing)) => editing.draft.trim().is_empty() && !self.has_reply(),
+            (None, None) => self.input_message.trim().is_empty() && !self.has_reply(),
         }
     }
 

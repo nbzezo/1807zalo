@@ -189,9 +189,9 @@ fn gui_draft_switch_uses_the_pure_module() {
 fn front_insert_sites_switch_by_id() {
     let workspace = read_src("src/gui/workspace.rs");
     let modals = read_src("src/gui/modals.rs");
+    let mut seen = 0;
     for (name, src) in [("workspace.rs", &workspace), ("modals.rs", &modals)] {
         let mut from = 0;
-        let mut seen = 0;
         while let Some(pos) = src[from..].find("self.acct.thread_data.threads.insert(") {
             let at = from + pos;
             from = at + 1;
@@ -206,6 +206,6 @@ fn front_insert_sites_switch_by_id() {
                 "{name}: front insert followed by raw index reset:\n{tail}"
             );
         }
-        assert!(seen > 0, "{name}: expected at least one front insert site");
     }
+    assert_eq!(seen, 2, "the phone dialog and `open_new_chat` insert in front");
 }

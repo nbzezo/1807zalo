@@ -503,7 +503,11 @@ fn production_paths_use_the_conversation_policy() {
         panel.contains("self.acct.workspace.scripts.show(thread_id);"),
         "another conversation's editor is never shown or run in this panel"
     );
-    assert!(gui.contains("self.show_toast(format!(\"⏰ Đã lưu tới hạn ({}): {}\", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body"));
+    // What a saved message shows goes through `saved_view`, which hides a deleted original.
+    let saved = src("src/app_core/model/saved.rs");
+    assert!(gui.contains("self.show_toast(crate::app_core::model::saved::due_told(&s));"));
+    assert!(between(&saved, "pub fn due_told(", "\n}").contains("crate::saved_view::view(item).body"));
+    assert!(between(&saved, "pub fn card(", "\n}").contains("let shown = crate::saved_view::view(item);"));
 
     let bridge = src("src/tg_bridge.rs");
     let inner = between(&bridge, "async fn run_bridge_loop_inner(", "let token = std::env::var");
@@ -515,6 +519,6 @@ fn production_paths_use_the_conversation_policy() {
     assert!(reads.contains("crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)"));
     assert!(between(&ws, "ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {", "ThreadCtxAction::LeaveGroup").contains("StoreReadKind::DeleteThreadConfirm"));
     let modals = src("src/gui/modals.rs");
-    assert!(modals.contains("let shown = crate::saved_view::view(&item);"));
+    assert!(modals.contains("saved::card(&item, "));
     assert!(modals.contains("if shown.can_jump"));
 }

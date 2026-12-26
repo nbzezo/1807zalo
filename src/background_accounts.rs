@@ -33,6 +33,8 @@ pub struct BackgroundBanner {
     pub thread_id: String,
     pub title: String,
     pub body: String,
+    /// The server says that the conversation is hidden.
+    pub hidden: bool,
 }
 
 /// New incoming messages received by an account that is not shown in the UI.
@@ -333,6 +335,7 @@ fn collect_activity(
             } else {
                 body
             },
+            hidden: thread.presentation.hidden,
         });
     }
     if banners.is_empty() {

@@ -16,7 +16,7 @@ use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::floating_window::FloatingWindow;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::paint::{spinner, SPINNER};
-use crate::gpui_ui::text::TextRoleExt;
+use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint, view_size, Palette};
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::TextRole;
@@ -122,7 +122,7 @@ impl PhoneDialog {
             .rounded(pt(5.0))
             .role_text(TextRole::Caption)
             .text_color(color)
-            .child(badge);
+            .child(written(badge));
         let name = crate::text_norm::nfc(&found.display_name).into_owned();
         let name = div().min_w_0().truncate().role_text(TextRole::Title).child(name);
         let numbers = label(format!("SĐT: {} · UID: {}", found.phone, found.user_id)).text_color(pal.text_secondary);

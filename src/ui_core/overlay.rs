@@ -27,6 +27,7 @@ pub enum Overlay {
     Forward,
     Reactions,
     EditHistory,
+    SavedMessages,
     MentionProfile,
     ImageViewer,
     MapViewer,
@@ -75,7 +76,11 @@ impl OverlayStack {
         self.order.iter().all(|open| {
             matches!(
                 open,
-                Overlay::Reactions | Overlay::EditHistory | Overlay::ReminderPicker | Overlay::ReminderList
+                Overlay::Reactions
+                    | Overlay::EditHistory
+                    | Overlay::SavedMessages
+                    | Overlay::ReminderPicker
+                    | Overlay::ReminderList
             )
         })
     }

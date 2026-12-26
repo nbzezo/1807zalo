@@ -21,12 +21,14 @@ use crate::app_core::model::arrivals::{
 };
 use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::feed::is_on;
+use crate::app_core::model::friendship;
 use crate::app_core::model::group_invite::GroupInvite;
 use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
-use crate::app_core::model::phone_lookup::{chat_opened, new_chat, new_conversation, stored_vanish};
+use crate::app_core::model::phone_lookup::{new_conversation, stored_vanish};
+use crate::app_core::model::profile_sheet::{chat_opened, new_chat};
 use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::model::translations::Translations;
@@ -77,6 +79,7 @@ use super::sync_work::SyncWork;
 use super::tasks_page::TasksPage;
 use super::thread_removal::{Removals, ThreadAsk};
 use super::thread_scripts::ScriptWork;
+use crate::app_core::model::saved::SavedBox;
 
 /// Which conversations are in "Khác", handed from one main screen to the next.
 pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState);
@@ -271,6 +274,7 @@ pub struct Workspace {
     pub(super) previews: DocumentPreviews<Arc<RenderImage>>,
     pub(super) ops: MessageOps,
     pub(super) planned: PlannedWork,
+    pub(super) saved: SavedBox,
     /// Notes about groups and the words watched for in them.
     pub(super) group_work: GroupWork,
     pub(super) script_work: ScriptWork,
@@ -376,6 +380,7 @@ impl Workspace {
             previews: DocumentPreviews::default(),
             ops: MessageOps::default(),
             planned: PlannedWork::default(),
+            saved: SavedBox::default(),
             group_work: GroupWork::default(),
             script_work: ScriptWork::default(),
             message_menu,
@@ -730,7 +735,7 @@ impl Workspace {
             return cx.emit(WorkspaceEvent::Told("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.".to_owned()));
         }
         let (user_id, user_name) = (found.user_id.clone(), found.display_name.clone());
-        cx.emit(WorkspaceEvent::Told(format!("Đang gửi lời mời kết bạn tới {user_name}…")));
+        cx.emit(WorkspaceEvent::Told(friendship::asking(&user_name)));
         send(WorkerCmd::AddFriend { origin: self.stamp(), user_id, user_name });
     }
 

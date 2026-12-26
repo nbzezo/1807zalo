@@ -218,6 +218,18 @@ pub(super) fn share_scrim(pal: &Palette) -> Hsla {
     Hsla::from_rgba([0, 0, 0, if pal.is_dark { 170 } else { 115 }])
 }
 
+/// Elevation of the sheet of a person.
+pub(super) fn sheet_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    let mut shadow = shadow(if pal.is_dark { 150 } else { 42 }, 12.0, 32.0, window);
+    shadow.spread_radius = pt_px(2.0, window);
+    vec![shadow]
+}
+
+/// Veil behind that sheet, the same in both modes.
+pub(super) fn sheet_scrim() -> Hsla {
+    Hsla::from_rgba([0, 0, 0, 125])
+}
+
 /// Veil behind the dialog of scheduled messages.
 pub(super) fn schedule_scrim(pal: &Palette) -> Hsla {
     Hsla::from_rgba([0, 0, 0, if pal.is_dark { 155 } else { 95 }])

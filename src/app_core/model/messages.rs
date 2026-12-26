@@ -361,7 +361,9 @@ impl ThreadDataState {
     }
 
     /// Add the conversations read over from the phone.
-    pub fn merge_synced(&mut self, threads: Vec<Thread>, pins: &[String]) {
+    pub fn merge_synced(&mut self, mut threads: Vec<Thread>, pins: &[String]) {
+        let brought = self.bring_home(&mut threads, &mut HashSet::new());
+        self.count_brought(brought, |_| false);
         for mut update in threads {
             let pinned = |thread: &Thread| crate::chat::is_pinned_in_list(&thread.id, thread.is_group, pins);
             update.presentation.pinned = crate::chat::is_valid_pinned_conversation_id(&update.id)

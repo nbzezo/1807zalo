@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, size, AnyElement, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    Pixels, SharedString, Size, Styled, Subscription, Window,
+    div, px, size, AnyElement, AppContext, Context, Div, Entity, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Pixels, SharedString, Size, Styled, Subscription, Window,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{v_virtual_list, VirtualListScrollHandle};
@@ -19,7 +19,7 @@ use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::scrolling;
-use crate::gpui_ui::text::{icon, sign, TextRoleExt};
+use crate::gpui_ui::text::{icon, sign, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
@@ -334,7 +334,14 @@ impl Workspace {
             let draw = |piece| view.contact_piece(piece, margin, width, window, cx);
             shown.into_iter().map(draw).collect::<Vec<AnyElement>>()
         });
-        div().relative().flex_1().min_h_0().child(list.track_scroll(&scroll)).children(bar)
+
+        let above = pt_px(Piece::Heading.height() + Piece::Filter.height(), window);
+        let typing = self.contacts.fields[1].focus_handle(cx).is_focused(window);
+        let hidden = (typing && scroll.offset().y + above <= px(0.0)).then(|| {
+            let field = self.contacts_field(1, FILTER_HEIGHT, cx).w(pt(width));
+            div().absolute().top(pt(-1000.0)).child(field)
+        });
+        div().relative().flex_1().min_h_0().child(list.track_scroll(&scroll)).children(bar).children(hidden)
     }
 
     fn contact_piece(
@@ -445,6 +452,6 @@ fn contact_pills(cx: &gpui::App) -> [Div; 2] {
             .rounded(pt(8.0))
             .role_text(TextRole::Label)
             .text_color(pal.text_primary)
-            .child(text)
+            .child(written(text))
     })
 }

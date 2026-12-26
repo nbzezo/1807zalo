@@ -248,6 +248,26 @@ pub fn load_around(store: &MessageStore, thread_id: &str, reference: &str, ancho
     })
 }
 
+/// Read the one stored message of `thread_id` that `reference` names, as a history page shows it.
+///
+/// # Errors
+/// Returns an error if a SQLite query fails.
+pub fn stored_message(
+    store: &MessageStore,
+    thread_id: &str,
+    reference: &str,
+) -> anyhow::Result<Option<crate::chat::ChatMessage>> {
+    let TargetLookup::Found(row) = find_target(store, thread_id, reference)? else { return Ok(None) };
+    let above = HistoryCursor { ts: row.cursor.ts, rowid: row.cursor.rowid.saturating_add(1) };
+    let mut thread = Thread { id: thread_id.to_string(), ..Default::default() };
+    store.hydrate_history_page(&mut thread, (row.cursor.ts > 0).then_some(&above), 1)?;
+    let named = |message: &crate::chat::ChatMessage| {
+        message.storage_message_id() == row.msg_id
+            || crate::message_navigation::message_matches_reference(message, reference)
+    };
+    Ok(thread.messages.into_iter().find(named))
+}
+
 /// Storage ids of the oldest dated messages, oldest first, to offer as [`load_around`] anchors.
 pub fn anchor_ids(messages: &[crate::chat::ChatMessage]) -> Vec<String> {
     let mut dated: Vec<&crate::chat::ChatMessage> = messages.iter().filter(|m| m.ts > 0).collect();
@@ -328,6 +348,16 @@ impl JumpState {
         self.pending.as_ref().map(|(request, _)| request)
     }
 
+    /// Whether a message of `thread_id` is being looked up.
+    pub fn looks_in(&self, thread_id: &str) -> bool {
+        self.pending().is_some_and(|request| request.thread_id == thread_id)
+    }
+
+    /// The request of the last [`Self::begin`] could not be handed on: no reply will come.
+    pub fn not_sent(&mut self) {
+        self.pending = None;
+    }
+
     /// Accept a reply: `Some` if it answers the pending jump and account, conversation, epoch
     /// and coverage still match. The pending jump ends when its own reply arrives, current or
     /// not.
@@ -387,6 +417,10 @@ pub fn too_far_message(target_ts: i64) -> String {
     }
 }
 
+/// Shown over the messages while the store is searched, once that took [`LOOKING_AFTER_SECS`].
+pub const LOOKING: &str = "Đang tìm tin nhắn gốc trên máy…";
+/// A faster answer shows nothing, so that no note flashes.
+pub const LOOKING_AFTER_SECS: f32 = 0.3;
 /// Toast when no stored row matches. It does not claim the sender recalled the message.
 pub const MISSING_MESSAGE: &str = "Chưa có tin nhắn gốc trên thiết bị này";
 /// Toast when the database could not be read.
