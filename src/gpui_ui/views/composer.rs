@@ -29,7 +29,7 @@ use crate::message_edit::{fail_toast, EditFailStage};
 use crate::message_model::DeliveryState;
 use crate::outbox::{Recovery, RecoveryBook};
 use crate::outgoing::{can_edit, FailureOutcome};
-use crate::thread_draft::{DraftChangeLog, LoadedDrafts};
+use crate::thread_draft::{DraftChangeLog, LoadedDrafts, PersistDraft};
 use crate::ui_core::composer_bar::loading_link;
 use crate::ui_core::mention_draft::step_mention_selection;
 
@@ -145,7 +145,7 @@ impl ComposeBox {
 }
 
 /// Hand `command` to the worker. Returns whether it took it.
-fn hand_over(command: WorkerCmd) -> bool {
+pub(super) fn hand_over(command: WorkerCmd) -> bool {
     WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok())
 }
 
@@ -354,12 +354,7 @@ impl Workspace {
             if let Some(row) = left {
                 DraftWrite::leaving(row, &compose.recovery).queue(&self.account.uin, &mut compose.changes);
             }
-            compose.shown = None;
-            compose.cursor = None;
-            compose.wants_focus = false;
-            self.stickers.model.forget_dismissed();
-            self.stickers.model.compact();
-            self.ops.stop_picking();
+            self.chat_switched();
         }
         self.data.selected_thread_index = index;
     }
@@ -377,6 +372,7 @@ impl Workspace {
         if !self.loaded {
             return self.kept_drafts.take();
         }
+        self.put_group_notes_aside(cx);
         self.take_marked(cx);
         let compose = &mut self.compose;
         if let Some(row) = compose.model.put_aside(&self.data, &mut compose.drafts) {
@@ -385,8 +381,45 @@ impl Workspace {
         Some(compose.drafts.all())
     }
 
-    fn write_draft(&mut self, change: DraftWrite) {
+    pub(super) fn write_draft(&mut self, change: DraftWrite) {
         change.queue(&self.account.uin, &mut self.compose.changes);
+    }
+
+    /// Store the draft of a conversation that is not open.
+    pub(super) fn keep_draft(&mut self, row: PersistDraft) {
+        self.write_draft(DraftWrite::leaving(row, &self.compose.recovery));
+    }
+
+    /// The draft of a conversation is no longer the stored one.
+    pub(super) fn draft_changed(&mut self, id: &str) {
+        self.compose.changes.note_change(id);
+    }
+
+    /// `text` was sent to a conversation that is being deleted: its draft does not come back.
+    pub(super) fn held_draft_sent(&mut self, id: &str, text: &str) {
+        if self.removals.draft_sent(id, text) {
+            self.write_draft(DraftWrite::Delete(id.to_owned()));
+        }
+    }
+
+    /// Another conversation is open, with what was being written there.
+    pub(super) fn chat_switched(&mut self) {
+        let compose = &mut self.compose;
+        compose.shown = None;
+        compose.cursor = None;
+        compose.wants_focus = false;
+        if compose.model.voice_recorder.is_none() {
+            compose.voice_steps = None;
+        }
+        self.stickers.model.forget_dismissed();
+        self.stickers.model.compact();
+        self.ops.stop_picking();
+    }
+
+    /// Know the pictures of the waiting files, to free them with the files.
+    pub(super) fn track_previews(&mut self) {
+        let compose = &mut self.compose;
+        compose.previews = compose.model.pending_attachments.iter().filter_map(|file| file.thumb.clone()).collect();
     }
 
     /// Nothing is sent while another account is being opened, and the user is told so.
@@ -745,14 +778,14 @@ impl Workspace {
 
     /// The server took a message.
     pub(super) fn sent(&mut self, thread_id: &str, message: ChatMessage) -> Changed {
-        let stored = self.data.confirm_sent(std::iter::empty(), thread_id, message);
+        let stored = self.data.confirm_sent(self.removals.held(), thread_id, message);
         stored.map_or(Changed::Nothing, Changed::One)
     }
 
     /// A message was not sent: mark it, or give its text back when nothing on screen shows it.
     pub(super) fn send_failed(&mut self, unsent: Unsent, delivery: DeliveryState, error: &str, cx: &mut Context<Self>) {
         crate::logger::log_error("gpui::send", error);
-        let failure = self.data.send_failed(std::iter::empty(), unsent.thread_id, &unsent.client_id, delivery);
+        let failure = self.data.send_failed(self.removals.held(), unsent.thread_id, &unsent.client_id, delivery);
         let SendFailure { outcome, thread_id, elsewhere } = failure;
         let unsent = Unsent { thread_id, ..unsent };
         match outcome {

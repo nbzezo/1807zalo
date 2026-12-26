@@ -5,13 +5,13 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
 };
 
 use super::paint::check_ring;
 use super::press::Press;
 use crate::gpui_ui::text::icon;
-use crate::gpui_ui::theme::{palette, pt, white};
+use crate::gpui_ui::theme::{palette, pt, white, Palette};
 use crate::ui_core::control_metrics::ROUND_CHECK;
 use crate::ui_core::lucide;
 
@@ -100,11 +100,8 @@ impl RenderOnce for Toggle {
         let base = base.group(GROUP).justify_center().size(pt(MIN_HIT)).mx(pt(-margin_x)).my(pt(-margin_y));
         match kind {
             Kind::Switch => {
-                let (fill, hover) = if on {
-                    (pal.primary, pal.primary_hover)
-                } else {
-                    (pal.border, pal.text_muted.opacity(0.65))
-                };
+                let (fill, hover) =
+                    if on { (pal.primary, pal.primary_hover) } else { (pal.border, pal.text_muted.opacity(0.65)) };
                 let track = div()
                     .flex()
                     .items_center()
@@ -118,28 +115,21 @@ impl RenderOnce for Toggle {
                     .child(div().size(pt(KNOB)).rounded(pt(KNOB * 0.5)).bg(white()));
                 base.w(pt(SWITCH_WIDTH)).child(track)
             }
-            Kind::RoundCheck => {
-                let mark = div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(pt(ROUND_CHECK))
-                    .rounded(pt(radius));
-                base.child(if on {
-                    mark.bg(if enabled { pal.primary } else { pal.text_muted })
-                        .text_color(pal.primary_fg)
-                        .child(icon(lucide::CHECK, 12.0))
-                } else {
-                    mark.child(
-                        check_ring(ROUND_CHECK, radius)
-                            .border_color(if enabled { pal.text_secondary } else { pal.border })
-                            .when(enabled, |ring| {
-                                ring.group_hover(GROUP, |style| style.border_color(pal.primary_text))
-                            }),
-                    )
-                })
-            }
+            Kind::RoundCheck => base.child(round_mark(on, enabled, &pal)),
         }
     }
+}
+
+/// What [`Toggle::round_check`] draws, for a row that is the control itself.
+pub fn round_mark(on: bool, enabled: bool, pal: &Palette) -> Div {
+    let radius = ROUND_CHECK * 0.5;
+    let mark = div().relative().flex().flex_none().items_center().justify_center();
+    let mark = mark.size(pt(ROUND_CHECK)).rounded(pt(radius));
+    if on {
+        let mark = mark.bg(if enabled { pal.primary } else { pal.text_muted }).text_color(pal.primary_fg);
+        return mark.child(icon(lucide::CHECK, 12.0));
+    }
+    let (edge, over) = (if enabled { pal.text_secondary } else { pal.border }, pal.primary_text);
+    let ring = check_ring(ROUND_CHECK, radius).border_color(edge);
+    mark.child(ring.when(enabled, |ring| ring.group_hover(GROUP, |style| style.border_color(over))))
 }

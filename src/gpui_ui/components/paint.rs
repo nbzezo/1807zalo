@@ -8,8 +8,10 @@ use gpui::{
     IntoElement, ParentElement, PathBuilder, Pixels, Point, Styled, Window,
 };
 
-use crate::gpui_ui::theme::{pt, pt_px};
+use crate::gpui_ui::text::icon;
+use crate::gpui_ui::theme::{pt, pt_px, Palette};
 use crate::ui_core::bubble::Receipt;
+use crate::ui_core::lucide;
 
 /// Stroke through `points`.
 pub(in crate::gpui_ui) fn line(points: &[Point<Pixels>], width: Pixels, color: Hsla, window: &mut Window) {
@@ -84,6 +86,13 @@ pub(super) fn check_ring(size: f32, radius: f32) -> Div {
         .size(pt(size + 2.0 * OUTSIDE))
         .rounded(pt(radius + OUTSIDE))
         .border(pt(WIDTH))
+}
+
+/// Square of a check box.
+pub(in crate::gpui_ui) fn check_box(on: bool, pal: &Palette) -> Div {
+    let mark = div().flex().flex_none().items_center().justify_center().size(pt(14.0)).rounded(pt(4.0));
+    let mark = mark.bg(pal.bg_input).border(pt(1.0)).border_color(pal.border);
+    mark.children(on.then(|| icon(lucide::CHECK, 11.0)))
 }
 
 /// Side of the spinner shown while something loads.
@@ -272,6 +281,19 @@ pub(in crate::gpui_ui) fn clock_icon(size: f32) -> Div {
     })
 }
 
+/// Triangle with an exclamation mark, in the text color.
+pub(in crate::gpui_ui) fn warning_sign(size: f32) -> Div {
+    drawn(size, move |pen| {
+        let (r, stroke) = ((size * 0.44).max(4.5), (size * 0.11).clamp(1.2, 1.8));
+        let (top, left, right) = ((0.0, -r * 0.85), (-r * 0.92, r * 0.78), (r * 0.92, r * 0.78));
+        pen.stroke(top, right, stroke);
+        pen.stroke(right, left, stroke);
+        pen.stroke(left, top, stroke);
+        pen.stroke((0.0, -r * 0.25), (0.0, r * 0.26), stroke);
+        pen.stroke((0.0, r * 0.42), (0.0, r * 0.58), stroke);
+    })
+}
+
 /// "…" drawn as three dots.
 pub(in crate::gpui_ui) fn dots_icon(size: f32) -> Div {
     drawn(size, |pen| {
@@ -291,11 +313,8 @@ pub(in crate::gpui_ui) fn fold_mark(open: bool) -> impl IntoElement {
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let color = window.text_style().color;
         let (center, half) = (bounds.center(), pt_px(3.0, window));
-        let corners = if open {
-            [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)]
-        } else {
-            [(-1.0, -1.0), (1.0, 0.0), (-1.0, 1.0)]
-        };
+        let corners =
+            if open { [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)] } else { [(-1.0, -1.0), (1.0, 0.0), (-1.0, 1.0)] };
         let [first, second, third] = corners.map(|(x, y)| center + point(half * x, half * y));
         let mut path = PathBuilder::fill();
         path.move_to(first);
@@ -331,7 +350,8 @@ pub(in crate::gpui_ui) fn cylinder(color: Hsla, behind: Option<Hsla>) -> impl In
             line(&oval(middle, TAU * 0.5, 12), width, color, window);
         }
         if let Some(behind) = behind {
-            let disc = |radius: f32| Bounds::centered_at(at(HALF, HALF), size(unit * radius * 2.0, unit * radius * 2.0));
+            let disc =
+                |radius: f32| Bounds::centered_at(at(HALF, HALF), size(unit * radius * 2.0, unit * radius * 2.0));
             window.paint_quad(gpui::fill(disc(4.2), behind).corner_radii(unit * 4.2));
             let ring = outline(disc(4.05), color, BorderStyle::Solid);
             window.paint_quad(ring.corner_radii(unit * 4.05).border_widths(unit * 1.3));

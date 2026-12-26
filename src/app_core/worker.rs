@@ -3821,7 +3821,7 @@ async fn start_background_work(
                         }
                     });
                 }
-                if !messages_only {
+                {
                     // Reminder tick (WaveA1): ké nhịp 2s của vanish sweep — claim
                     // message_reminders tới hạn qua mọi DB acc rồi bắn ReminderDue 1 lần.
                     // Không early-return theo VANISH_THREADS (reminder độc lập vanish).
@@ -3837,10 +3837,12 @@ async fn start_background_work(
                                 continue;
                             }
                             let now_sec = crate::login::unix_now();
-                            let _ = gui_tx_rem.send(GuiEvent::NoteReminderTick {
-                                account: cur_uin.clone(),
-                                epoch: crate::account_manager::account_epoch(),
-                            });
+                            if !messages_only {
+                                let _ = gui_tx_rem.send(GuiEvent::NoteReminderTick {
+                                    account: cur_uin.clone(),
+                                    epoch: crate::account_manager::account_epoch(),
+                                });
+                            }
                             let due: Vec<crate::store::ReminderItem> =
                                 tokio::task::spawn_blocking(move || {
                                     let mut out = Vec::new();

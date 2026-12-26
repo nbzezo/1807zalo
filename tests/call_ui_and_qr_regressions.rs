@@ -48,6 +48,16 @@ fn call_bottom_panel_heights_leave_margin_for_controls() {
     assert!(call_bottom_panel_height(true, false) >= 148.0);
 }
 
+/// The recording note is a row more: a fixed height cut the status pill and the volume strip.
+#[test]
+fn the_call_controls_grow_with_the_recording_note() {
+    let modals = include_str!("../src/gui/modals.rs");
+    let panel = modals.split_once("Panel::bottom(\"call_vp_bottom_panel\")").expect("panel").1;
+    let setup = panel.split_once(".show(").expect("show").0;
+    assert!(setup.contains(".min_size(bottom_panel_h)"));
+    assert!(!setup.contains("exact_size") && !setup.contains("max_size"));
+}
+
 #[test]
 fn qr_auth_candidates_include_primary_and_chat_fallback_deduped() {
     let domains = Domains::default();

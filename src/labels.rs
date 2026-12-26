@@ -23,7 +23,7 @@ pub struct Label {
     pub position: i64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabelTarget {
     Thread,
     Note,
@@ -283,7 +283,6 @@ impl<'a> Labels<'a> {
         Ok(())
     }
 
-    /// Called only after the UI confirms removal across all target kinds.
     /// How many conversations, notes, tasks and folders carry each label.
     pub fn usage(&self) -> Result<HashMap<i64, usize>> {
         let mut stmt = self.conn.prepare(
@@ -300,6 +299,7 @@ impl<'a> Labels<'a> {
         Ok(usage)
     }
 
+    /// Called only after the UI confirms removal across all target kinds.
     pub fn delete(&self, id: i64) -> Result<()> {
         self.require_label(id)?;
         let tx = self.conn.unchecked_transaction()?;

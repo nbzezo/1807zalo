@@ -83,6 +83,7 @@ fn gui_and_background_producers_stamp_their_sends() {
         "src/gui/stickers.rs",
         "src/gui/workspace.rs",
         "src/app_core/model/message_actions.rs",
+        "src/app_core/model/thread_scripts.rs",
     ] {
         let s = src(p);
         for v in SENDS {
@@ -96,7 +97,8 @@ fn gui_and_background_producers_stamp_their_sends() {
     }
     let stickers = src("src/app_core/model/stickers.rs");
     assert!(stickers.contains("WorkerCmd::SendSticker {\n        origin,"));
-    assert!(sites >= 13, "GUI send sites found: {sites}");
+    // Scripts run by hand and by a message send at one place, which had three.
+    assert!(sites >= 12, "GUI send sites found: {sites}");
     let sending = src("src/app_core/model/sending.rs");
     assert!(sending.contains("Some(quoted) => WorkerCmd::SendQuote { origin, client_id"));
     let worker = src("src/app_core/worker.rs");

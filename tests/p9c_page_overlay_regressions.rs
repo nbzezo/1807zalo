@@ -270,7 +270,7 @@ fn a_later_error_pushes_out_an_older_info_before_the_undo_toast() {
 fn chat_only_overlays_do_not_hold_esc_on_other_pages_and_self_managed_windows_keep_it() {
     let ws = src("src/gui/workspace.rs");
     let open = body(&ws, "open_overlays");
-    assert!(open.contains("(on_chat && self.info_drawer_open"));
+    assert!(open.contains("(on_chat && self.thread_info.covers_chat()"));
     assert!(open.contains("(on_chat && self.stickers.open"));
     let handler = body(&ws, "handle_overlay_escape");
     assert!(handler.contains("self.app_lock_setup_open(ctx) || self.current_release_open || self.update_modal_open"));

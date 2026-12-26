@@ -11,6 +11,7 @@ use anyhow::Result;
 use crate::outgoing_mentions::OutgoingMention;
 use crate::scheduler::ScheduledText;
 use crate::store::MessageStore;
+use crate::thread_script::ScriptWrite;
 
 /// What to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub enum StoreWriteKind {
     ReminderAdd { thread_id: String, msg_id: String, due_at: i64, preview: String, now_sec: i64 },
     /// Store the note of a group as typed (`text`) at `updated_at` (seconds).
     GroupNote { thread_id: String, text: String, updated_at: i64 },
+    /// Change the scripts of a conversation.
+    Script(ScriptWrite),
 }
 
 /// The outcome of one [`StoreWriteKind`].
@@ -46,6 +49,7 @@ pub enum StoreWritten {
     ScheduleCancelled(bool),
     ReminderAdded,
     GroupNoteSaved,
+    ScriptWritten,
 }
 
 /// Run `kind` against `store`.
@@ -84,6 +88,10 @@ pub fn run(kind: &StoreWriteKind, store: &mut MessageStore) -> Result<StoreWritt
         StoreWriteKind::GroupNote { thread_id, text, updated_at } => {
             store.set_group_note(thread_id, text, *updated_at)?;
             StoreWritten::GroupNoteSaved
+        }
+        StoreWriteKind::Script(write) => {
+            write.run(store)?;
+            StoreWritten::ScriptWritten
         }
     })
 }

@@ -34,6 +34,12 @@ pub enum MessageAsk {
     Reactors { thread_id: String, msg_id: String },
     /// What it said before it was edited.
     History { msg_id: String, text: String },
+    /// When to send the text of the box.
+    Schedule,
+    /// When to remind the user of it.
+    Remind { preview: String },
+    /// Which reminders there are.
+    Reminders,
 }
 
 #[derive(Default)]

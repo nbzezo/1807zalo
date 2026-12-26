@@ -160,7 +160,7 @@ fn workspace_section_no_longer_opens_the_store() {
     )
     .unwrap()
     .replace("\r\n", "\n");
-    let start = src.find("RichText::new(\"Workspace nhóm\")").expect("workspace section");
+    let start = src.find("RichText::new(group_workspace::TITLE)").expect("workspace section");
     let end = src[start..].find("// a. Ghi chú").map(|p| start + p).expect("section end");
     let block = &src[start..end];
     assert!(!block.contains("MessageStore::open"), "{block}");
@@ -201,7 +201,7 @@ fn toggle_never_flips_before_the_write_lands() {
     )
     .unwrap()
     .replace("\r\n", "\n");
-    let start = src.find("RichText::new(\"Workspace nhóm\")").unwrap();
+    let start = src.find("RichText::new(group_workspace::TITLE)").unwrap();
     let block = window(&src, start, 4000);
     assert!(block.contains("committed_checkbox("), "{block}");
     assert!(!block.contains("egui::Checkbox::new("), "{block}");

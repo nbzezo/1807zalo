@@ -13,6 +13,7 @@ use gpui_component::FocusTrapElement;
 use super::chat::send;
 use super::label_filter::{label_filter, LabelPick};
 use super::workspace::{Workspace, WorkspaceEvent};
+use crate::app_core::model::labels::keep_known;
 use crate::app_core::model::message_actions::{Share, ShareKind, SharePreview, ShareTab, ShareTarget};
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::ChatMessage;
@@ -69,7 +70,12 @@ impl ShareDialog {
                 view.share.note = field.read(cx).value().to_string();
             }
         });
-        let followed = cx.observe(&workspace, |_, _, cx| cx.notify());
+        let followed = cx.observe(&workspace, |view, page, cx| {
+            if let Some(labels) = &page.read(cx).labels {
+                keep_known(&mut view.share.labels, &labels.catalog);
+            }
+            cx.notify();
+        });
         let scroll = UniformListScrollHandle::new();
         Self {
             workspace,
@@ -139,7 +145,9 @@ impl ShareDialog {
         };
         let (view, page) = (cx.entity(), self.workspace.clone());
         let labels = label_filter("share-labels", self.share.labels.len(), shown, move |pick, _, cx| match pick {
-            LabelPick::Manage => page.update(cx, |_, cx| cx.emit(WorkspaceEvent::Missing)),
+            LabelPick::Manage => {
+                page.update(cx, |_, cx| cx.emit(WorkspaceEvent::ManageLabels { create: false }));
+            }
             LabelPick::Clear | LabelPick::Flip(_) => view.update(cx, |view, cx| {
                 pick.apply(&mut view.share.labels);
                 cx.notify();
