@@ -113,7 +113,7 @@ fn schedule_reminder_and_group_note_writes_do_not_open_sqlite_on_the_ui_thread()
 
     let flush = body_of(&gui, "fn flush_group_note_pending(&mut self) {");
     assert!(!flush.contains("MessageStore::open"), "{flush}");
-    assert!(flush.contains("StoreWriteKind::GroupNote"), "{flush}");
+    assert!(flush.contains("groups.flush(") && flush.contains("self.request_store_write(note);"), "{flush}");
 
     let reminder = body_of(&workspace, "pub(super) fn save_reminder_at(");
     assert!(!reminder.contains("MessageStore::open"), "{reminder}");

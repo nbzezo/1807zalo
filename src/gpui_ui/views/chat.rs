@@ -230,13 +230,18 @@ impl Chat {
         }
     }
 
+    /// The rows are older than the messages, also while something else covers them.
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
     /// The messages or something shown with them changed.
     pub fn changed(&mut self) {
         self.stale = true;
     }
 
     /// Match the rows to the messages of `thread` that `query` finds, keeping the reading position.
-    fn sync(&mut self, threads: &[Thread], thread: &Thread, uin: &str, top: Top, query: &str) {
+    fn sync(&mut self, threads: &[Thread], thread: &Thread, uin: &str, top: Top, (query, starred): (&str, bool)) {
         self.stale = false;
         if thread.is_group {
             self.members.ensure(uin, &thread.id, threads, &thread.presentation.members);
@@ -245,8 +250,8 @@ impl Chat {
             .messages
             .iter()
             .rposition(|m| m.is_outgoing && !is_system_notice_message(m) && !m.is_blank_placeholder());
-        let found = is_filtering(query, false)
-            .then(|| filter_indices(&thread.messages, &mut VnQuery::new(query.trim()), false));
+        let found = is_filtering(query, starred)
+            .then(|| filter_indices(&thread.messages, &mut VnQuery::new(query.trim()), starred));
         self.found = found.as_ref().map(Vec::len);
         let visible = match &found {
             Some(found) => VisibleRows::Picked(found),
@@ -549,6 +554,7 @@ impl Workspace {
         column
             .child(self.chat_header(width, window, cx))
             .children(self.friend_strip(width, window, cx))
+            .children(self.starred_strip(cx))
             .children(self.chat_search_bar(width, window, cx))
             .children(self.stored_hits(window, cx))
             .children(self.return_bar(window, cx))
@@ -628,7 +634,7 @@ impl Workspace {
 
     fn sync_rows(&mut self, cx: &Context<Self>) {
         let Some(thread) = self.data.threads.get(self.data.selected_thread_index) else { return };
-        let top = if self.chat_search.is_open() {
+        let top = if self.chat_search.is_open() || self.chat_search.starred_only() {
             Top::Search
         } else if thread.messages.len() <= self.chat.shown.1 && self.data.history_reached_start.contains(&thread.id) {
             Top::Start
@@ -640,13 +646,16 @@ impl Workspace {
         };
         if self.chat.stale || self.chat.top != top {
             let query = self.chat_search.query(cx);
-            self.chat.sync(&self.data.threads, thread, &self.account.uin, top, &query);
+            let narrowed = (query.as_ref(), self.chat_search.starred_only());
+            self.chat.sync(&self.data.threads, thread, &self.account.uin, top, narrowed);
             self.chat_search.messages_changed(&thread.messages);
         }
     }
 
     /// Start showing the messages of the conversation that was opened.
-    fn open_messages(&mut self, id: String, cx: &Context<Self>) {
+    fn open_messages(&mut self, id: String, cx: &mut Context<Self>) {
+        self.only_starred(false, cx);
+        self.info.picks_vanish = false;
         for trimmed in trim_inactive_threads(&mut self.data.threads, Some(&id), KEPT_MESSAGES) {
             self.data.history_reached_start.remove(&trimmed);
             self.data.history_local_end.remove(&trimmed);
@@ -970,6 +979,7 @@ impl Workspace {
     fn start_jump(&mut self, reference: String, from: Option<String>, cx: &mut Context<Self>) {
         const HIGHLIGHT_SECS: u64 = 3;
         self.end_chat_search(cx);
+        self.only_starred(false, cx);
         let Some(id) = self.data.selected().map(|thread| thread.id.as_str()) else { return };
         if let Some(from) = from.filter(|from| *from != reference) {
             self.jumps.set_return_point(id, &from);
@@ -1157,7 +1167,7 @@ impl Workspace {
             return text.child("Chưa có tin nhắn trong cuộc trò chuyện này.");
         }
         match self.chat.top {
-            Top::Search if self.chat.found == Some(0) => {
+            Top::Search if self.chat.found == Some(0) && !self.chat_search.query(cx).trim().is_empty() => {
                 let query = self.chat_search.query(cx);
                 let text = line.pt(pt(56.0)).role_text(TextRole::Body).text_color(pal.text_muted);
                 text.child(format!("Không tìm thấy tin nhắn nào khớp từ khóa \"{}\".", query.trim()))

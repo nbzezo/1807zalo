@@ -1,0 +1,524 @@
+//! The panel with the details of the open conversation: what is folded, what was shared in it and
+//! the words of its rows.
+
+use std::collections::HashSet;
+
+use super::threads::ThreadDataState;
+use crate::app_core::textures::thumb_cache_key;
+use crate::app_core::worker::WorkerCmd;
+use crate::chat::{
+    is_zalo_photo_cdn_url, resolve_attachment_file_name, ChatMessage, FriendshipStatus, SidebarMember, Thread,
+    VanishSetting, VANISH_DURATIONS,
+};
+use crate::ui_core::chat_header::{HeaderTone, Peer};
+use crate::ui_core::lucide;
+use crate::ui_core::media::photo_open_target;
+use crate::ui_core::message_kind::{
+    attachment_download_target, is_sticker_message, is_zalo_file_or_video_message, is_zalo_photo_message,
+    photo_primary_url,
+};
+use crate::ui_core::tokens::{fixed, Rgb};
+use crate::ui_core::workspace_layout::drawer_open_after_mode_change;
+use crate::vn_search::NameQuery;
+
+pub const SYNCING: &str = "Đang đồng bộ lịch sử hội thoại…";
+/// The same, from the round button of a person.
+pub const SYNCING_ALL: &str = "Đang đồng bộ dữ liệu hội thoại…";
+pub const NOT_LOADED: &str = "Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.";
+pub const ID_COPIED: &str = "Đã sao chép ID hội thoại vào bộ nhớ tạm";
+
+/// Why a conversation cannot be reported here.
+pub fn no_report(name: &str) -> String {
+    format!("Ứng dụng này chưa gửi được báo xấu. Hãy báo xấu \"{name}\" trên Zalo điện thoại.")
+}
+
+/// Pinned messages the board lists.
+pub const PINNED_SHOWN: usize = 4;
+/// From this many members on, there is a search field over them.
+const MEMBERS_WITHOUT_SEARCH: usize = 5;
+
+/// A part of the panel that folds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    Members,
+    Board,
+    Media,
+    Files,
+    Links,
+    Security,
+    Scripts,
+}
+
+impl Section {
+    fn starts_open(self) -> bool {
+        self != Self::Scripts
+    }
+
+    pub fn title(self, is_group: bool) -> &'static str {
+        match self {
+            Self::Members => "Thành viên nhóm",
+            Self::Board if is_group => "Bảng tin nhóm",
+            Self::Board => "Bảng tin hội thoại",
+            Self::Media => "Ảnh/Video",
+            Self::Files => "File",
+            Self::Links => "Link",
+            Self::Security => "Thiết lập bảo mật",
+            Self::Scripts => "Tự động hóa & Script",
+        }
+    }
+
+    /// What stands in place of a list with nothing in it.
+    pub fn empty(self) -> &'static str {
+        match self {
+            Self::Files => "Chưa có File được chia sẻ trong hội thoại này",
+            Self::Links => "Chưa có Link được chia sẻ trong hội thoại này",
+            _ => "Chưa có Ảnh/Video được chia sẻ trong hội thoại này",
+        }
+    }
+
+    /// Rows a list shows, before and after "Xem tất cả".
+    fn shown(self, all: bool) -> usize {
+        match (self, all) {
+            (Self::Media, false) => 8,
+            (Self::Media, true) => 40,
+            (_, false) => 3,
+            (_, true) => 30,
+        }
+    }
+}
+
+/// A new name being typed for a conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Renaming {
+    pub thread_id: String,
+    pub text: String,
+}
+
+/// State of the panel. Each conversation keeps what was folded in it.
+#[derive(Debug, Default)]
+pub struct ThreadInfo {
+    pub open: bool,
+    /// Whether it lay over the chat when last drawn.
+    overlay: Option<bool>,
+    folded: HashSet<(String, Section)>,
+    whole: HashSet<(String, Section)>,
+    /// Conversations whose "Ghi chú, ghim, bình chọn" row was opened.
+    notes: HashSet<String>,
+    /// Groups whose workspace was opened with "Quản lý nhóm".
+    managed: HashSet<String>,
+    pub renaming: Option<Renaming>,
+    pub member_query: String,
+}
+
+impl ThreadInfo {
+    pub fn new(open: bool) -> Self {
+        Self { open, ..Self::default() }
+    }
+
+    /// The panel is about to be drawn, over the chat or beside it. `saved` is whether the user wants
+    /// it beside the chat.
+    pub fn place(&mut self, overlay: bool, saved: bool) {
+        if self.overlay != Some(overlay) {
+            self.open = drawer_open_after_mode_change(self.overlay, overlay, self.open, saved);
+            self.overlay = Some(overlay);
+        }
+    }
+
+    /// Whether it is open over the chat, where Escape closes it.
+    pub fn covers_chat(&self) -> bool {
+        self.open && self.overlay == Some(true)
+    }
+
+    /// Open or close it. Returns what to keep in the settings, if anything.
+    pub fn show(&mut self, open: bool) -> Option<bool> {
+        self.open = open;
+        (self.overlay != Some(true)).then_some(open)
+    }
+
+    pub fn is_open(&self, thread_id: &str, section: Section) -> bool {
+        self.folded.contains(&(thread_id.to_owned(), section)) != section.starts_open()
+    }
+
+    pub fn fold(&mut self, thread_id: &str, section: Section) {
+        flip(&mut self.folded, (thread_id.to_owned(), section));
+    }
+
+    /// Whether the whole list of `section` is shown.
+    pub fn is_whole(&self, thread_id: &str, section: Section) -> bool {
+        self.whole.contains(&(thread_id.to_owned(), section))
+    }
+
+    pub fn show_whole(&mut self, thread_id: &str, section: Section) {
+        flip(&mut self.whole, (thread_id.to_owned(), section));
+    }
+
+    /// Rows of the list of `section` to show.
+    pub fn limit(&self, thread_id: &str, section: Section) -> usize {
+        section.shown(self.is_whole(thread_id, section))
+    }
+
+    pub fn toggle_notes(&mut self, thread_id: &str) {
+        flip(&mut self.notes, thread_id.to_owned());
+    }
+
+    pub fn shows_notes(&self, thread_id: &str) -> bool {
+        self.notes.contains(thread_id)
+    }
+
+    pub fn is_managed(&self, thread_id: &str) -> bool {
+        self.managed.contains(thread_id)
+    }
+
+    /// "Quản lý nhóm" was clicked. Returns whether to scroll to the workspace of the group.
+    pub fn toggle_managed(&mut self, thread_id: &str) -> bool {
+        flip(&mut self.managed, thread_id.to_owned())
+    }
+
+    /// The notes, statistics and watched words of the group are shown.
+    pub fn shows_workspace(&self, thread_id: &str) -> bool {
+        self.is_managed(thread_id) || self.shows_notes(thread_id)
+    }
+
+    /// Text of the new name while `thread_id` is being renamed.
+    pub fn new_name(&mut self, thread_id: &str) -> Option<&mut String> {
+        self.renaming.as_mut().filter(|renaming| renaming.thread_id == thread_id).map(|renaming| &mut renaming.text)
+    }
+
+    /// The pencil was clicked. Returns whether a name is being typed now.
+    pub fn toggle_renaming(&mut self, thread: &Thread) -> bool {
+        let stops = self.new_name(&thread.id).is_some();
+        self.renaming = (!stops).then(|| Renaming { thread_id: thread.id.clone(), text: thread.name.clone() });
+        !stops
+    }
+
+    /// Give `thread_id` the typed name. Returns the words for the user; an empty name changes nothing.
+    pub fn rename(&mut self, thread_id: &str, threads: &mut [Thread]) -> Option<String> {
+        let renaming = self.renaming.take_if(|renaming| renaming.thread_id == thread_id)?;
+        let name = renaming.text.trim();
+        let thread = threads.iter_mut().find(|thread| thread.id == thread_id).filter(|_| !name.is_empty())?;
+        thread.name = name.to_owned();
+        thread.presentation.contact_name = true;
+        Some(format!("Đã cập nhật tên hội thoại: {name}"))
+    }
+
+    /// `thread_id` was deleted.
+    pub fn forget_thread(&mut self, thread_id: &str) {
+        self.folded.retain(|(id, _)| id != thread_id);
+        self.whole.retain(|(id, _)| id != thread_id);
+        self.notes.remove(thread_id);
+        self.managed.remove(thread_id);
+        self.renaming.take_if(|renaming| renaming.thread_id == thread_id);
+    }
+}
+
+/// Put `key` in, or take it out. Returns whether it is in now.
+fn flip<K: std::hash::Hash + Eq>(set: &mut HashSet<K>, key: K) -> bool {
+    if set.remove(&key) {
+        return false;
+    }
+    set.insert(key)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedPhoto {
+    pub key: String,
+    pub thumb: String,
+    pub full: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedFile {
+    pub msg_id: String,
+    pub name: String,
+    pub url: String,
+    pub badge: FileBadge,
+    pub about: String,
+    pub time: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedLink {
+    pub title: String,
+    pub url: String,
+    pub domain: String,
+    pub time: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedMessage {
+    pub id: String,
+    pub sender: String,
+    pub text: String,
+    pub time: String,
+}
+
+/// Coloured square of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileBadge {
+    Word,
+    Excel,
+    PowerPoint,
+    Pdf,
+    Video,
+    Archive,
+    Other,
+}
+
+impl FileBadge {
+    fn of(name: &str, msg: &ChatMessage) -> Self {
+        let lower = name.to_ascii_lowercase();
+        let ends = |endings: &[&str]| endings.iter().any(|ending| lower.ends_with(ending));
+        if ends(&[".doc", ".docx"]) {
+            Self::Word
+        } else if ends(&[".xls", ".xlsx", ".csv"]) {
+            Self::Excel
+        } else if ends(&[".ppt", ".pptx"]) {
+            Self::PowerPoint
+        } else if ends(&[".pdf"]) {
+            Self::Pdf
+        } else if ends(&[".mp4", ".mov", ".mkv", ".webm"])
+            || msg.link_src.as_deref() == Some("Video Zalo")
+            || msg.text.trim().starts_with("[Video]")
+        {
+            Self::Video
+        } else if ends(&[".zip", ".rar", ".7z"]) {
+            Self::Archive
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Letters or the icon in the square. `None` is the triangle of a video.
+    pub fn mark(self) -> Option<&'static str> {
+        match self {
+            Self::Word => Some("W"),
+            Self::Excel => Some("X"),
+            Self::PowerPoint => Some("P"),
+            Self::Pdf => Some("PDF"),
+            Self::Archive => Some("ZIP"),
+            Self::Video => None,
+            Self::Other => Some(lucide::FILE_TEXT),
+        }
+    }
+
+    pub fn color(self) -> Rgb {
+        match self {
+            Self::Word => fixed::FILE_WORD,
+            Self::Excel => fixed::FILE_EXCEL,
+            Self::PowerPoint => fixed::FILE_POWERPOINT,
+            Self::Pdf => fixed::FILE_PDF,
+            Self::Video => fixed::FILE_VIDEO,
+            Self::Archive => fixed::FILE_ARCHIVE,
+            Self::Other => fixed::FILE_OTHER,
+        }
+    }
+
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Word => "Word",
+            Self::Excel => "Excel",
+            Self::PowerPoint => "PowerPoint",
+            Self::Pdf => "PDF",
+            Self::Video => "Video",
+            Self::Archive => "Nén",
+            Self::Other => "Tập tin",
+        }
+    }
+}
+
+/// What the loaded messages of a conversation hold for the panel, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shared {
+    pub photos: Vec<SharedPhoto>,
+    pub files: Vec<SharedFile>,
+    pub links: Vec<SharedLink>,
+    pub pinned: Vec<PinnedMessage>,
+}
+
+impl Shared {
+    pub fn of(messages: &[ChatMessage]) -> Self {
+        let newest = || messages.iter().rev();
+        Self {
+            photos: newest().filter_map(photo).take(Section::Media.shown(true)).collect(),
+            files: newest().filter_map(file).take(Section::Files.shown(true)).collect(),
+            links: newest().filter_map(link).take(Section::Links.shown(true)).collect(),
+            pinned: newest().filter(|msg| msg.is_pinned).map(pinned).collect(),
+        }
+    }
+
+    /// Words of the row that opens the notes.
+    pub fn notes_row(&self) -> String {
+        if self.pinned.is_empty() {
+            "Ghi chú, ghim, bình chọn".to_owned()
+        } else {
+            format!("Ghi chú, ghim ({}), bình chọn", self.pinned.len())
+        }
+    }
+}
+
+fn some_text(text: &Option<String>) -> Option<&str> {
+    text.as_deref().filter(|text| !text.trim().is_empty())
+}
+
+fn photo(msg: &ChatMessage) -> Option<SharedPhoto> {
+    let text = msg.text.trim();
+    let is_photo = is_zalo_photo_message(msg)
+        || msg.link_src.as_deref() == Some("Hình ảnh Zalo")
+        || text == "[Hình ảnh]"
+        || text.starts_with("[Hình ảnh] ");
+    if !is_photo || is_sticker_message(msg).is_some() {
+        return None;
+    }
+    let thumb = photo_primary_url(msg).or(msg.link_thumb.as_deref()).or(msg.link_url.as_deref());
+    let thumb = thumb.filter(|url| !url.is_empty())?;
+    Some(SharedPhoto {
+        key: thumb_cache_key(thumb),
+        thumb: thumb.to_owned(),
+        full: photo_open_target(msg, thumb),
+        title: msg.link_title.clone().unwrap_or_else(|| "Hình ảnh đã chia sẻ".to_owned()),
+    })
+}
+
+fn file(msg: &ChatMessage) -> Option<SharedFile> {
+    if !is_zalo_file_or_video_message(msg) {
+        return None;
+    }
+    let link = msg.link_url.as_deref().unwrap_or_default();
+    let mut name = resolve_attachment_file_name(msg.link_title.as_deref(), msg.text.trim(), link);
+    if name.trim().is_empty() {
+        name = some_text(&msg.link_title).unwrap_or(msg.text.trim()).to_owned();
+    }
+    let badge = FileBadge::of(&name, msg);
+    Some(SharedFile {
+        msg_id: msg.id.clone(),
+        url: attachment_download_target(msg).unwrap_or_default().to_owned(),
+        badge,
+        about: some_text(&msg.link_desc).filter(|about| about.len() < 24).unwrap_or(badge.kind()).to_owned(),
+        time: msg.time.clone(),
+        name,
+    })
+}
+
+fn link(msg: &ChatMessage) -> Option<SharedLink> {
+    if is_sticker_message(msg).is_some() || is_zalo_photo_message(msg) || is_zalo_file_or_video_message(msg) {
+        return None;
+    }
+    let is_web = |url: &&str| url.starts_with("http://") || url.starts_with("https://");
+    let url = msg.link_url.as_deref().filter(is_web).or_else(|| {
+        let text = msg.text.trim();
+        let from = &text[text.find("https://").or_else(|| text.find("http://"))?..];
+        from.split(char::is_whitespace).next()
+    })?;
+    if is_zalo_photo_cdn_url(url) {
+        return None;
+    }
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest).split('/').next().unwrap_or("link");
+    Some(SharedLink {
+        title: some_text(&msg.link_title).unwrap_or(url).to_owned(),
+        url: url.to_owned(),
+        domain: host.trim_start_matches("www.").to_owned(),
+        time: msg.time.clone(),
+    })
+}
+
+fn pinned(msg: &ChatMessage) -> PinnedMessage {
+    PinnedMessage { id: msg.id.clone(), sender: msg.sender.clone(), text: msg.text.clone(), time: msg.time.clone() }
+}
+
+/// Who the conversation is with, under its name.
+pub fn about(peer: Peer, online: Option<&(bool, String)>) -> (String, HeaderTone) {
+    use HeaderTone::{Accent, Muted, Online, Secondary, Stranger, Warning};
+    let (text, tone) = match peer {
+        Peer::Group => ("Nhóm đang hoạt động", Online),
+        Peer::Cloud => ("Lưu trữ đám mây cá nhân", Accent),
+        Peer::System => ("Tài khoản hệ thống · OA", Accent),
+        Peer::Own => ("Tài khoản của bạn", Accent),
+        Peer::Person(FriendshipStatus::Friend) => {
+            return match online.filter(|(_, when)| !when.is_empty()) {
+                Some((now, when)) => {
+                    (format!("{} Đã kết bạn · {when}", lucide::CHECK), if *now { Online } else { Secondary })
+                }
+                None => (format!("{} Đã kết bạn", lucide::CHECK), Secondary),
+            }
+        }
+        Peer::Person(FriendshipStatus::IncomingPending) => ("📩 Đã gửi lời mời kết bạn cho bạn", Accent),
+        Peer::Person(FriendshipStatus::OutgoingPending) => ("⏳ Đã gửi lời mời kết bạn", Warning),
+        Peer::Person(FriendshipStatus::Stranger) => ("Người lạ · Chưa kết bạn", Stranger),
+        Peer::Person(FriendshipStatus::Unknown) => ("Đang kiểm tra kết bạn…", Muted),
+    };
+    (text.to_owned(), tone)
+}
+
+/// State of the disappearing messages.
+pub fn vanish_line(vanish: Option<&VanishSetting>) -> String {
+    let Some(secs) = vanish.map(|vanish| vanish.duration_sec).filter(|secs| *secs > 0) else {
+        return "Đang tắt · Chỉ ẩn phía bạn".to_owned();
+    };
+    match VANISH_DURATIONS.iter().find(|(lasts, _)| *lasts == secs) {
+        Some((_, label)) => format!("Đang bật ({label}) · Chỉ ẩn phía bạn"),
+        None => format!("Đang bật ({secs} giây) · Chỉ ẩn phía bạn"),
+    }
+}
+
+/// The id of a conversation, short enough for its row.
+pub fn short_id(id: &str) -> String {
+    let count = id.chars().count();
+    if count <= 10 {
+        return id.to_owned();
+    }
+    let (start, end): (String, String) = (id.chars().take(4).collect(), id.chars().skip(count - 4).collect());
+    format!("{start}...{end}")
+}
+
+/// Role of a member, and whether it is the one of the owner.
+pub fn role_name(member: &SidebarMember) -> Option<(&'static str, bool)> {
+    match member.role.as_str() {
+        "creator" => Some(("Trưởng nhóm", true)),
+        "admin" => Some(("Phó nhóm", false)),
+        _ => None,
+    }
+}
+
+pub fn has_member_search(count: usize) -> bool {
+    count > MEMBERS_WITHOUT_SEARCH
+}
+
+/// Members of the open group, as far as they are known.
+pub fn members<'a>(data: &'a ThreadDataState, thread: &'a Thread) -> &'a [SidebarMember] {
+    data.group_members_map.get(&thread.id).map_or(&thread.presentation.members, |members| members)
+}
+
+pub fn matching<'a>(members: &'a [SidebarMember], query: &str) -> Vec<&'a SidebarMember> {
+    let query = query.trim().to_lowercase();
+    let name = NameQuery::new(&query);
+    let fits = |member: &&SidebarMember| query.is_empty() || name.matches(&member.name) || member.id.contains(&query);
+    members.iter().filter(fits).collect()
+}
+
+impl ThreadDataState {
+    /// The user wants messages to go after `duration_sec`, or with 0 no longer.
+    pub fn choose_vanish(&mut self, thread_id: &str, duration_sec: i64) {
+        if duration_sec > 0 {
+            self.vanish_user_disabled.remove(thread_id);
+        } else {
+            self.vanish_user_disabled.insert(thread_id.to_owned());
+        }
+    }
+}
+
+/// Read the messages of a conversation over from the server and this machine.
+pub fn sync_again(data: &mut ThreadDataState, thread_id: &str) -> Option<[WorkerCmd; 2]> {
+    let thread = data.threads.iter().find(|thread| thread.id == thread_id)?;
+    let (is_group, have) = (thread.is_group, thread.messages.len());
+    for known in [
+        &mut data.history_reached_start,
+        &mut data.history_local_end,
+        &mut data.hydrated_threads,
+        &mut data.hydrating_threads,
+    ] {
+        known.remove(thread_id);
+    }
+    let group_id = thread_id.to_owned();
+    Some([WorkerCmd::RefreshThreads, WorkerCmd::LoadGroupHistory { group_id, is_group, have, user_initiated: true }])
+}

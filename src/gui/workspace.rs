@@ -1,10 +1,13 @@
 use super::mention_draft::step_mention_selection;
+use crate::app_core::model::group_workspace;
 use crate::app_core::model::planned;
 use crate::ui_core::schedule;
 use crate::ui_core::composer_bar::{self, compute_composer_layout, ReplyBanner};
 use super::*;
 use crate::app_core::drive_files as playback;
 use crate::app_core::model::removal;
+use crate::app_core::model::thread_info::{self, Section, Shared, SharedFile, SharedLink, SharedPhoto};
+use crate::app_core::model::thread_scripts;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
 /// so the composer toolbar and optional sticker picker remain visible on compact windows (e.g. 480x360).
@@ -29,17 +32,6 @@ fn composer_text_lines(ui: &egui::Ui, text: &str, input_w: f32) -> usize {
 /// (outer margins + input row + gap + tool row + frame padding + stroke clearance).
 pub(crate) const COMPOSER_BASE_HEIGHT: f32 = 118.0;
 
-/// Resolves right-drawer circle action #4 ("Quản lý nhóm" / "Đồng bộ lịch sử"):
-/// returns `(next_ext_open, should_scroll_to_workspace, should_sync_history)`.
-pub(crate) fn resolve_group_manage_click(is_group: bool, currently_open: bool) -> (bool, bool, bool) {
-    if is_group {
-        let next = !currently_open;
-        (next, next, false)
-    } else {
-        (currently_open, false, true)
-    }
-}
-
 use super::chat_culling::bottom_resync as compute_chat_scroll_resync;
 
 /// Selected conversation: id, name, avatar, is group, message count, disappearing setting.
@@ -59,7 +51,6 @@ struct WorkspaceFrame {
 /// The selected conversation as the header, the info drawer and the chat stream read it.
 struct ChatSelection {
     thread_meta: Option<ThreadMeta>,
-    selected_is_oa: bool,
     selected_is_hidden_locked: bool,
 }
 
@@ -71,11 +62,6 @@ struct InfoDrawerFrame {
     slide_t: f32,
     show: bool,
     width: f32,
-}
-
-/// Computes the overlay/panel width for the conversation Info Drawer at a given viewport width.
-pub(crate) fn compute_compact_drawer_width(screen_w: f32) -> f32 {
-    super::responsive::info_drawer_width(screen_w)
 }
 
 pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w: f32) -> String {
@@ -237,7 +223,7 @@ impl ZaloGuiApp {
         self.apply_drawer_member_picks(open_chat_member, view_profile_member);
 
         // 4. CENTRAL CHAT AREA (Clean Header, Messages Stream, Icon Toolbar)
-        self.render_chat_central(root, pal, frame, sel, drawer.overlay_mode);
+        self.render_chat_central(root, pal, frame, sel);
 
         self.render_workspace_overlays(ctx, pal);
         self.render_pending_delete_thread_confirm(ctx, pal);
@@ -250,28 +236,20 @@ impl ZaloGuiApp {
         let ctx = root.ctx();
         // 3. COLLAPSIBLE RIGHT CONVERSATION INFO DRAWER (docked if chat keeps MIN_CHAT_WIDTH, else overlay)
         let drawer_overlay_mode =
-            !super::responsive::drawer_docks(screen_w, root.available_rect_before_wrap().width());
-        if self.drawer_overlay_last != Some(drawer_overlay_mode) {
-            self.info_drawer_open = super::responsive::drawer_open_after_mode_change(
-                self.drawer_overlay_last,
-                drawer_overlay_mode,
-                self.info_drawer_open,
-                self.settings.info_drawer_open,
-            );
-            self.drawer_overlay_last = Some(drawer_overlay_mode);
-        }
+            !workspace_layout::drawer_docks(screen_w, root.available_rect_before_wrap().width());
+        self.thread_info.place(drawer_overlay_mode, self.settings.info_drawer_open);
         let drawer_slide_t = self.anim_bool(
             ctx,
             Id::unique("info_drawer_slide"),
-            self.info_drawer_open && drawer_overlay_mode,
+            self.thread_info.open && drawer_overlay_mode,
             0.16,
         );
         let show_info_drawer = if drawer_overlay_mode {
-            self.info_drawer_open || drawer_slide_t > 0.01
+            self.thread_info.open || drawer_slide_t > 0.01
         } else {
-            self.info_drawer_open
+            self.thread_info.open
         };
-        let drawer_w = compute_compact_drawer_width(screen_w);
+        let drawer_w = workspace_layout::info_drawer_width(screen_w);
         InfoDrawerFrame {
             overlay_mode: drawer_overlay_mode,
             slide_t: drawer_slide_t,
@@ -2845,113 +2823,18 @@ impl ZaloGuiApp {
                 t.vanish.clone(),
             )
         });
-        let selected_is_oa = self
-            .acct.thread_data.threads
-            .get(self.acct.thread_data.selected_thread_index)
-            .and_then(|t| t.presentation.is_oa)
-            == Some(true);
         let selected_is_hidden_locked = self
             .acct.thread_data.threads
             .get(self.acct.thread_data.selected_thread_index)
             .is_some_and(|t| self.is_thread_hidden_locked(&t.id, t.presentation.hidden));
-        ChatSelection { thread_meta, selected_is_oa, selected_is_hidden_locked }
+        ChatSelection { thread_meta, selected_is_hidden_locked }
     }
 
-    /// Pre-load the group workspace (note + watch cache) of the selected group while the drawer shows.
+    /// Read the note and watched words of the selected group while the drawer shows.
     fn preload_group_workspace(&mut self, thread_meta: &Option<ThreadMeta>, show_info_drawer: bool) {
-        // Pre-load group workspace state (note + watch cache) khi chọn nhóm.
-        // DB read/write + save chạy trên worker thread (spawn + GuiEvent),
-        // không block UI. Save fail → giữ pending, tick sau thử lại.
-        if show_info_drawer {
-            if let Some((d_id, _, _, d_is_group, _, _)) = &thread_meta {
-                if *d_is_group
-                    && !self.acct.workspace.group_note_loaded.contains(d_id)
-                    && !self.acct.workspace.group_note_loading.contains(d_id)
-                    && !self.acct.workspace.group_note_load_error.contains_key(d_id)
-                {
-                    self.acct.workspace.group_note_loading.insert(d_id.clone());
-                    let tid = d_id.clone();
-                    let uin = self.user_uin.clone();
-                    let tx = self.event_tx.clone();
-                    std::thread::spawn(move || {
-                        let db = crate::store::db_path_for_account(&uin);
-                        match crate::store::MessageStore::open(&db) {
-                            Ok(store) => {
-                                let note = store.get_group_note(&tid);
-                                let watch = store.list_group_watch(&tid);
-                                let _ = tx.send(crate::gui::GuiEvent::GroupNoteLoaded {
-                                    thread_id: tid,
-                                    uin,
-                                    note: Some(note),
-                                    watch,
-                                    error: None,
-                                });
-                            }
-                            Err(e) => {
-                                let _ = tx.send(crate::gui::GuiEvent::GroupNoteLoaded {
-                                    thread_id: tid,
-                                    uin,
-                                    note: None,
-                                    watch: Vec::new(),
-                                    error: Some(e.to_string()),
-                                });
-                            }
-                        }
-                    });
-                }
-                if *d_is_group {
-                    if let Some(edited) = self.acct.workspace.group_note_edited_at.get(d_id).copied() {
-                        // Debounce ~1s sau lần gõ cuối; sau fail chờ thêm ~3s mới retry.
-                        let retry_ok = self
-                            .acct.workspace.group_note_save_retry_at
-                            .get(d_id)
-                            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(3));
-                        if edited.elapsed() >= std::time::Duration::from_secs(1) && retry_ok {
-                            // Đánh dấu đang lưu bằng cách dời mốc edited về hiện tại
-                            // (tránh spawn trùng), nhưng giữ key pending để fail còn retry.
-                            self.acct.workspace.group_note_edited_at
-                                .insert(d_id.clone(), std::time::Instant::now());
-                            self.acct.workspace.group_note_save_retry_at.remove(d_id);
-                            let tid = d_id.clone();
-                            let uin = self.user_uin.clone();
-                            let draft =
-                                self.acct.workspace.group_note_drafts.get(d_id).cloned().unwrap_or_default();
-                            let tx = self.event_tx.clone();
-                            std::thread::spawn(move || {
-                                let db = crate::store::db_path_for_account(&uin);
-                                let res = crate::store::MessageStore::open(&db).and_then(
-                                    |mut st| {
-                                        st.set_group_note(
-                                            &tid,
-                                            &draft,
-                                            chrono::Local::now().timestamp(),
-                                        )
-                                    },
-                                );
-                                match res {
-                                    Ok(()) => {
-                                        let saved_at = crate::clock::message_time(
-                                            chrono::Local::now().timestamp_millis(),
-                                        );
-                                        let _ = tx.send(crate::gui::GuiEvent::GroupNoteSaved {
-                                            thread_id: tid,
-                                            saved_at_label: format!("Đã lưu {saved_at}"),
-                                            error: None,
-                                        });
-                                    }
-                                    Err(e) => {
-                                        let _ = tx.send(crate::gui::GuiEvent::GroupNoteSaved {
-                                            thread_id: tid,
-                                            saved_at_label: String::new(),
-                                            error: Some(e.to_string()),
-                                        });
-                                    }
-                                }
-                            });
-                        }
-                    }
-                }
-            }
+        let Some((id, _, _, true, _, _)) = thread_meta else { return };
+        if show_info_drawer && !self.local_wipe_pending && self.acct.workspace.groups.read_due(id) {
+            self.request_store_read(crate::store_reads::StoreReadKind::GroupNote { thread_id: id.clone() });
         }
     }
 
@@ -2966,189 +2849,12 @@ impl ZaloGuiApp {
     ) -> (Option<crate::chat::SidebarMember>, Option<String>) {
         let ctx = &root.ctx().clone();
         let thread_meta = &sel.thread_meta;
-        let selected_is_oa = sel.selected_is_oa;
         let InfoDrawerFrame { overlay_mode: drawer_overlay_mode, slide_t: drawer_slide_t, show: show_info_drawer, width: drawer_w } = drawer;
         let mut open_chat_member: Option<crate::chat::SidebarMember> = None;
         let mut view_profile_member: Option<String> = None;
         if show_info_drawer {
             if let Some((ref d_id, ref d_name, ref d_ava, d_is_group, d_msg_count, ref d_vanish)) = *thread_meta {
-                let shared_photos: Vec<(String, String, String, String)> = self
-                    .acct.thread_data.threads
-                    .get(self.acct.thread_data.selected_thread_index)
-                    .map(|t| {
-                        t.messages
-                            .iter()
-                            .rev()
-                            .filter_map(|m| {
-                                let is_photo = is_zalo_photo_message(m)
-                                    || m.link_src.as_deref() == Some("Hình ảnh Zalo")
-                                    || m.text.trim() == "[Hình ảnh]"
-                                    || m.text.trim().starts_with("[Hình ảnh] ");
-                                if is_sticker_message(m).is_some() {
-                                    return None;
-                                }
-                                if !is_photo {
-                                    return None;
-                                }
-                                let thumb = photo_primary_url(m)
-                                    .or(m.link_thumb.as_deref())
-                                    .or(m.link_url.as_deref())
-                                    .filter(|u| !u.is_empty())?;
-                                let full = crate::ui_core::media::photo_open_target(m, thumb);
-                                let title = m
-                                    .link_title
-                                    .clone()
-                                    .unwrap_or_else(|| "Hình ảnh đã chia sẻ".into());
-                                Some((
-                                    crate::gui::thumb_cache_key(thumb),
-                                    thumb.to_string(),
-                                    full,
-                                    title,
-                                ))
-                            })
-                            .take(40)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                // Extract shared Files / Videos from messages
-                let shared_files: Vec<(String, String, String, &'static str, Color32, String, String)> = self
-                    .acct.thread_data.threads
-                    .get(self.acct.thread_data.selected_thread_index)
-                    .map(|t| {
-                        t.messages
-                            .iter()
-                            .rev()
-                            .filter_map(|m| {
-                                if !is_zalo_file_or_video_message(m) {
-                                    return None;
-                                }
-                                let url = attachment_download_target(m).unwrap_or_default().to_string();
-                                let fname = crate::chat::resolve_attachment_file_name(
-                                    m.link_title.as_deref(),
-                                    m.text.trim(),
-                                    m.link_url.as_deref().unwrap_or_default(),
-                                );
-                                let display_name = if fname.trim().is_empty() {
-                                    m.link_title
-                                        .clone()
-                                        .filter(|s| !s.trim().is_empty())
-                                        .unwrap_or_else(|| m.text.trim().to_string())
-                                } else {
-                                    fname
-                                };
-                                let lower = display_name.to_ascii_lowercase();
-                                let (badge, bcol, kind_lbl): (&'static str, Color32, &str) =
-                                    if lower.ends_with(".doc") || lower.ends_with(".docx") {
-                                        ("W", rgb(fixed::FILE_WORD), "Word")
-                                    } else if lower.ends_with(".xls")
-                                        || lower.ends_with(".xlsx")
-                                        || lower.ends_with(".csv")
-                                    {
-                                        ("X", rgb(fixed::FILE_EXCEL), "Excel")
-                                    } else if lower.ends_with(".ppt") || lower.ends_with(".pptx") {
-                                        ("P", rgb(fixed::FILE_POWERPOINT), "PowerPoint")
-                                    } else if lower.ends_with(".pdf") {
-                                        ("PDF", rgb(fixed::FILE_PDF), "PDF")
-                                    } else if lower.ends_with(".mp4")
-                                        || lower.ends_with(".mov")
-                                        || lower.ends_with(".mkv")
-                                        || lower.ends_with(".webm")
-                                        || m.link_src.as_deref() == Some("Video Zalo")
-                                        || m.text.trim().starts_with("[Video]")
-                                    {
-                                        ("PLAY", rgb(fixed::FILE_VIDEO), "Video")
-                                    } else if lower.ends_with(".zip")
-                                        || lower.ends_with(".rar")
-                                        || lower.ends_with(".7z")
-                                    {
-                                        ("ZIP", rgb(fixed::FILE_ARCHIVE), "Nén")
-                                    } else {
-                                        (lucide::FILE_TEXT, rgb(fixed::FILE_OTHER), "Tập tin")
-                                    };
-                                let sub_lbl = m
-                                    .link_desc
-                                    .as_deref()
-                                    .filter(|s| !s.trim().is_empty() && s.len() < 24)
-                                    .map(str::to_string)
-                                    .unwrap_or_else(|| kind_lbl.to_string());
-                                Some((
-                                    m.id.clone(),
-                                    display_name,
-                                    url,
-                                    badge,
-                                    bcol,
-                                    sub_lbl,
-                                    m.time.clone(),
-                                ))
-                            })
-                            .take(30)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let shared_links: Vec<(String, String, String, String)> = self
-                    .acct.thread_data.threads
-                    .get(self.acct.thread_data.selected_thread_index)
-                    .map(|t| {
-                        t.messages
-                            .iter()
-                            .rev()
-                            .filter_map(|m| {
-                                if is_sticker_message(m).is_some()
-                                    || is_zalo_photo_message(m)
-                                    || is_zalo_file_or_video_message(m)
-                                {
-                                    return None;
-                                }
-                                let raw_url = m
-                                    .link_url
-                                    .as_deref()
-                                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-                                    .or_else(|| {
-                                        let txt = m.text.trim();
-                                        let pos = txt.find("https://").or_else(|| txt.find("http://"))?;
-                                        let after = &txt[pos..];
-                                        let end = after.find(char::is_whitespace).unwrap_or(after.len());
-                                        Some(&after[..end])
-                                    })?;
-                                if crate::chat::is_zalo_photo_cdn_url(raw_url) {
-                                    return None;
-                                }
-                                let domain = raw_url
-                                    .split("://")
-                                    .nth(1)
-                                    .unwrap_or(raw_url)
-                                    .split('/')
-                                    .next()
-                                    .unwrap_or("link")
-                                    .trim_start_matches("www.")
-                                    .to_string();
-                                let title = m
-                                    .link_title
-                                    .as_deref()
-                                    .filter(|s| !s.trim().is_empty())
-                                    .unwrap_or(raw_url)
-                                    .to_string();
-                                Some((title, raw_url.to_string(), domain, m.time.clone()))
-                            })
-                            .take(30)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let pinned_msgs: Vec<(String, String, String, String)> = self
-                    .acct.thread_data.threads
-                    .get(self.acct.thread_data.selected_thread_index)
-                    .map(|t| {
-                        t.messages
-                            .iter()
-                            .rev()
-                            .filter(|m| m.is_pinned)
-                            .map(|m| (m.id.clone(), m.sender.clone(), m.text.clone(), m.time.clone()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let shared = self.acct.thread_data.selected().map(|thread| Shared::of(&thread.messages)).unwrap_or_default();
 
                 let drawer_thread_muted = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index).map(|t| {
                     (
@@ -3248,11 +2954,6 @@ impl ZaloGuiApp {
                                     ui.add_space(10.0);
 
                                     // Name + Edit Alias Pencil button centered optically by measured text width
-                                    let rename_open_id = Id::unique(("drw_rename_open", d_id.as_str()));
-                                    let rename_buf_id = Id::unique(("drw_rename_buf", d_id.as_str()));
-                                    let mut is_renaming: bool =
-                                        ui.ctx().data(|d| d.get_temp(rename_open_id)).unwrap_or(false);
-
                                     let display_name = truncate_chars(d_name, 26);
                                     let measured_name_w = ui
                                         .fonts_mut(|f| {
@@ -3311,118 +3012,45 @@ impl ZaloGuiApp {
                                             .on_hover_text_named("Đổi tên gợi nhớ")
                                             .clicked()
                                         {
-                                            is_renaming = !is_renaming;
-                                            ui.ctx().data_mut(|d| {
-                                                d.insert_temp(rename_open_id, is_renaming);
-                                                if is_renaming {
-                                                    d.insert_temp(rename_buf_id, d_name.clone());
-                                                }
-                                            });
+                                            if let Some(thread) = self.acct.thread_data.selected() {
+                                                self.thread_info.toggle_renaming(thread);
+                                            }
                                         }
                                     });
-                                    if is_renaming {
+                                    if let Some(buf) = self.thread_info.new_name(d_id) {
                                         ui.add_space(6.0);
-                                        let mut buf: String = ui
-                                            .ctx()
-                                            .data(|d| d.get_temp(rename_buf_id))
-                                            .unwrap_or_else(|| d_name.clone());
-                                        ui.horizontal(|ui| {
-                                            ui.add_space(16.0);
-                                            let te = ui.add(
-                                                egui::TextEdit::singleline(&mut buf)
+                                        let done = ui
+                                            .horizontal(|ui| {
+                                                ui.add_space(16.0);
+                                                let field = egui::TextEdit::singleline(buf)
                                                     .desired_width(drawer_w - 96.0)
-                                                    .margin(Margin::symmetric(6, 4)),
-                                            );
-                                            let save_clicked = ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Lưu")
-                                                            .role(TextRole::Label)
-                                                            .color(Color32::WHITE),
-                                                    )
-                                                    .fill(pal.primary)
-                                                    .corner_radius(CornerRadius::same(6)),
+                                                    .margin(Margin::symmetric(6, 4));
+                                                let field = ui.add(field);
+                                                let save = egui::Button::new(
+                                                    RichText::new("Lưu").role(TextRole::Label).color(Color32::WHITE),
                                                 )
-                                                .clicked();
-                                            let enter = te.lost_focus()
-                                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                            if save_clicked || enter {
-                                                let trimmed = buf.trim().to_string();
-                                                if !trimmed.is_empty() {
-                                                    if let Some(th) =
-                                                        self.acct.thread_data.threads.iter_mut().find(|t| &t.id == d_id)
-                                                    {
-                                                        th.name = trimmed.clone();
-                                                        th.presentation.contact_name = true;
-                                                    }
-                                                    self.persist_threads_async();
-                                                    self.show_toast(format!(
-                                                        "Đã cập nhật tên hội thoại: {trimmed}"
-                                                    ));
-                                                }
-                                                ui.ctx().data_mut(|d| d.insert_temp(rename_open_id, false));
-                                            } else {
-                                                ui.ctx().data_mut(|d| d.insert_temp(rename_buf_id, buf));
-                                            }
-                                        });
+                                                .fill(pal.primary)
+                                                .corner_radius(CornerRadius::same(6));
+                                                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                                ui.add(save).clicked() || field.lost_focus() && enter
+                                            })
+                                            .inner;
+                                        let told = done
+                                            .then(|| self.thread_info.rename(d_id, &mut self.acct.thread_data.threads));
+                                        if let Some(told) = told.flatten() {
+                                            self.persist_threads_async();
+                                            self.show_toast(told);
+                                        }
                                     }
 
                                     ui.add_space(2.0);
-                                    let d_is_cloud = d_name.contains("Cloud của tôi");
-                                    let d_is_system = !d_is_group
-                                        && !d_is_cloud
-                                        && (selected_is_oa
-                                            || crate::chat::is_system_or_oa_thread(d_id, d_name));
-                                    let d_is_self = !d_is_group
-                                        && !d_is_cloud
-                                        && !self.user_uin.is_empty()
-                                        && d_id == &self.user_uin;
-                                    let d_fr_status = if d_is_group || d_is_cloud || d_is_system || d_is_self {
-                                        crate::chat::FriendshipStatus::Friend
-                                    } else {
-                                        self.acct.thread_data.friend_status_map
-                                            .get(d_id)
-                                            .copied()
-                                            .unwrap_or(crate::chat::FriendshipStatus::Unknown)
-                                    };
-                                    let d_onl = self.acct.thread_data.user_online_map.get(d_id);
-                                    let (sub_txt, sub_col): (String, Color32) = if d_is_group {
-                                        ("Nhóm đang hoạt động".into(), pal.accent_online)
-                                    } else if d_is_cloud {
-                                        ("Lưu trữ đám mây cá nhân".into(), pal.primary_hover)
-                                    } else if d_is_system {
-                                        ("Tài khoản hệ thống · OA".into(), pal.primary_hover)
-                                    } else if d_is_self {
-                                        ("Tài khoản của bạn".into(), pal.primary_hover)
-                                    } else {
-                                        match d_fr_status {
-                                            crate::chat::FriendshipStatus::Friend => match d_onl {
-                                                Some((true, lbl)) if !lbl.is_empty() => (
-                                                    format!("{} Đã kết bạn · {lbl}", lucide::CHECK),
-                                                    pal.accent_online,
-                                                ),
-                                                Some((false, lbl)) if !lbl.is_empty() => (
-                                                    format!("{} Đã kết bạn · {lbl}", lucide::CHECK),
-                                                    pal.text_secondary,
-                                                ),
-                                                _ => (format!("{} Đã kết bạn", lucide::CHECK), pal.text_secondary),
-                                            },
-                                            crate::chat::FriendshipStatus::IncomingPending => (
-                                                "📩 Đã gửi lời mời kết bạn cho bạn".into(),
-                                                pal.primary_hover,
-                                            ),
-                                            crate::chat::FriendshipStatus::OutgoingPending => {
-                                                ("⏳ Đã gửi lời mời kết bạn".into(), pal.warning)
-                                            }
-                                            crate::chat::FriendshipStatus::Stranger => (
-                                                "Người lạ · Chưa kết bạn".into(),
-                                                pal.stranger_fg(),
-                                            ),
-                                            crate::chat::FriendshipStatus::Unknown => {
-                                                ("Đang kiểm tra kết bạn…".into(), pal.text_muted)
-                                            }
-                                        }
-                                    };
+                                    let data = &self.acct.thread_data;
+                                    let friendship = data.friend_status_map.get(d_id).copied();
+                                    let peer = data.selected().map_or(chat_header::Peer::Group, |thread| {
+                                        chat_header::Peer::of(thread, &self.user_uin, friendship)
+                                    });
+                                    let (sub_txt, tone) = thread_info::about(peer, data.user_online_map.get(d_id));
+                                    let sub_col = tone.ink(pal);
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(sub_txt).role(TextRole::Label).color(sub_col),
@@ -3636,9 +3264,7 @@ impl ZaloGuiApp {
                                             self.open_feed_profile(d_id);
                                         }
 
-                                        let ext_id = Id::unique(("drw_sec_ext", d_id.as_str()));
-                                        let ext_open: bool = d_is_group
-                                            && ui.ctx().data(|d| d.get_temp(ext_id)).unwrap_or(false);
+                                        let ext_open = d_is_group && self.thread_info.is_managed(d_id);
                                         if draw_circle_action(
                                             ui,
                                             lucide::SETTINGS,
@@ -3648,36 +3274,11 @@ impl ZaloGuiApp {
                                         )
                                         .clicked()
                                         {
-                                            let (next_open, should_scroll, should_sync) =
-                                                resolve_group_manage_click(d_is_group, ext_open);
                                             if d_is_group {
-                                                let scroll_id =
-                                                    Id::unique(("drw_sec_ext_scroll", d_id.as_str()));
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(ext_id, next_open);
-                                                    if should_scroll {
-                                                        d.insert_temp(scroll_id, true);
-                                                    } else {
-                                                        d.remove::<bool>(scroll_id);
-                                                    }
-                                                });
+                                                self.scroll_to_group_workspace = self.thread_info.toggle_managed(d_id);
                                                 ctx.request_repaint();
-                                            }
-                                            if should_sync {
-                                                self.acct.thread_data.history_reached_start.remove(d_id.as_str());
-                                                self.acct.thread_data.history_local_end.remove(d_id.as_str());
-                                                self.acct.thread_data.hydrated_threads.remove(d_id.as_str());
-                                                self.acct.thread_data.hydrating_threads.remove(d_id.as_str());
-                                                if let Some(tx) = WORKER_TX.get() {
-                                                    let _ = tx.send(WorkerCmd::RefreshThreads);
-                                                    let _ = tx.send(WorkerCmd::LoadGroupHistory {
-                                                        group_id: d_id.clone(),
-                                                        is_group: d_is_group,
-                                                        have: d_msg_count,
-                                                        user_initiated: true,
-                                                    });
-                                                }
-                                                self.show_toast("Đang đồng bộ dữ liệu hội thoại…");
+                                            } else {
+                                                self.sync_thread_again(d_id, thread_info::SYNCING_ALL);
                                             }
                                         }
                                     });
@@ -3708,20 +3309,7 @@ impl ZaloGuiApp {
                                             .on_hover_text_named("Đồng bộ lại lịch sử hội thoại")
                                             .clicked()
                                         {
-                                            self.acct.thread_data.history_reached_start.remove(d_id.as_str());
-                                            self.acct.thread_data.history_local_end.remove(d_id.as_str());
-                                            self.acct.thread_data.hydrated_threads.remove(d_id.as_str());
-                                            self.acct.thread_data.hydrating_threads.remove(d_id.as_str());
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::RefreshThreads);
-                                                let _ = tx.send(WorkerCmd::LoadGroupHistory {
-                                                    group_id: d_id.clone(),
-                                                    is_group: d_is_group,
-                                                    have: d_msg_count,
-                                                    user_initiated: true,
-                                                });
-                                            }
-                                            self.show_toast("Đang đồng bộ lịch sử hội thoại…");
+                                            self.sync_thread_again(d_id, thread_info::SYNCING);
                                         }
 
                                         let star_active = self.filter_starred_only;
@@ -3779,6 +3367,7 @@ impl ZaloGuiApp {
                                             .on_hover_text_named("Xem danh sách tin đã lưu")
                                             .clicked()
                                         {
+                                            self.saved_modal_open = true;
                                             self.refresh_saved_items();
                                             self.toast_due_saved();
                                         }
@@ -3792,19 +3381,12 @@ impl ZaloGuiApp {
 
                         if d_is_group {
                             let group_members = self
-                                .acct.thread_data.group_members_map
-                                .get(d_id)
-                                .cloned()
-                                .or_else(|| {
-                                    self.acct.thread_data.threads
-                                        .get(self.acct.thread_data.selected_thread_index)
-                                        .map(|t| t.presentation.members.clone())
-                                })
+                                .acct.thread_data
+                                .selected()
+                                .map(|thread| thread_info::members(&self.acct.thread_data, thread).to_vec())
                                 .unwrap_or_default();
                             let is_fetching = self.acct.thread_data.fetching_group_members.contains(d_id);
-                            let sec_mem_id = Id::unique(("drw_sec_members", d_id.as_str()));
-                            let mut sec_mem_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_mem_id)).unwrap_or(true);
+                            let sec_mem_open = self.thread_info.is_open(d_id, Section::Members);
 
                             egui::Frame::new()
                                 .inner_margin(Margin::symmetric(16, 12))
@@ -3816,7 +3398,7 @@ impl ZaloGuiApp {
                                                 .allocate_ui(Vec2::new(hdr_w, 26.0), |ui| {
                                                     clickable_full_row(ui, pal, |ui| {
                                                         ui.label(
-                                                            RichText::new("Thành viên nhóm")
+                                                            RichText::new(Section::Members.title(true))
                                                                 .role(TextRole::Body)
                                                                 .color(pal.text_primary)
                                                                 .strong(),
@@ -3879,8 +3461,7 @@ impl ZaloGuiApp {
                                         })
                                         .inner;
                                     if hdr_resp.clicked() {
-                                        sec_mem_open = !sec_mem_open;
-                                        ui.ctx().data_mut(|d| d.insert_temp(sec_mem_id, sec_mem_open));
+                                        self.thread_info.fold(d_id, Section::Members);
                                     }
 
                                     if sec_mem_open {
@@ -3913,12 +3494,12 @@ impl ZaloGuiApp {
                                             self.acct.thread_data.fetching_group_members.insert(d_id.clone());
                                         }
                                     } else {
-                                        if group_members.len() > 5 {
+                                        if thread_info::has_member_search(group_members.len()) {
                                             let width = ui.available_width();
                                             controls::search_field(
                                                 ui,
                                                 pal,
-                                                &mut self.group_member_search,
+                                                &mut self.thread_info.member_query,
                                                 "Tìm thành viên…",
                                                 "Tìm thành viên nhóm",
                                                 width,
@@ -3926,17 +3507,11 @@ impl ZaloGuiApp {
                                             ui.add_space(4.0);
                                         }
 
-                                        let q = self.group_member_search.trim().to_lowercase();
-                                        let name_query = crate::vn_search::NameQuery::new(&q);
-                                        let filtered_members: Vec<&crate::chat::SidebarMember> =
-                                            group_members
-                                                .iter()
-                                                .filter(|m| {
-                                                    q.is_empty()
-                                                        || name_query.matches(&m.name)
-                                                        || m.id.contains(&q)
-                                                })
-                                                .collect();
+                                        let query = match thread_info::has_member_search(group_members.len()) {
+                                            true => self.thread_info.member_query.as_str(),
+                                            false => "",
+                                        };
+                                        let filtered_members = thread_info::matching(&group_members, query);
 
                                         egui::ScrollArea::vertical()
                                             .id_salt("info_drawer_members_scroll")
@@ -3971,22 +3546,9 @@ impl ZaloGuiApp {
                                                                     .color(pal.text_primary)
                                                                     .strong(),
                                                                 );
-                                                                if m.role == "creator" {
-                                                                    ui.label(
-                                                                        RichText::new(
-                                                                            "Trưởng nhóm",
-                                                                        )
-                                                                        .role(TextRole::Caption)
-                                                                        .color(pal.warning),
-                                                                    );
-                                                                } else if m.role == "admin" {
-                                                                    ui.label(
-                                                                        RichText::new("Phó nhóm")
-                                                                            .role(TextRole::Caption)
-                                                                            .color(
-                                                                                pal.primary_hover,
-                                                                            ),
-                                                                    );
+                                                                if let Some((role, owner)) = thread_info::role_name(m) {
+                                                                    let ink = if owner { pal.warning } else { pal.primary_hover };
+                                                                    ui.label(RichText::new(role).role(TextRole::Caption).color(ink));
                                                                 }
                                                             });
                                                         });
@@ -4061,23 +3623,14 @@ impl ZaloGuiApp {
 
                         // ── SECTION 2: Bảng tin nhóm / Bảng tin hội thoại (Zalo style) ──
                         {
-                            let sec_board_id = Id::unique(("drw_sec_board", d_id.as_str()));
-                            let mut sec_board_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_board_id)).unwrap_or(true);
-                            let notes_expand_id = Id::unique(("drw_board_notes", d_id.as_str()));
-                            let mut notes_expanded: bool =
-                                ui.ctx().data(|d| d.get_temp(notes_expand_id)).unwrap_or(false);
+                            let sec_board_open = self.thread_info.is_open(d_id, Section::Board);
 
                             egui::Frame::new()
                                 .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
-                                            RichText::new(if d_is_group {
-                                                "Bảng tin nhóm"
-                                            } else {
-                                                "Bảng tin hội thoại"
-                                            })
+                                            RichText::new(Section::Board.title(d_is_group))
                                             .role(TextRole::Body)
                                             .color(pal.text_primary)
                                             .strong(),
@@ -4098,8 +3651,7 @@ impl ZaloGuiApp {
                                         );
                                     });
                                     if hdr_resp.clicked() {
-                                        sec_board_open = !sec_board_open;
-                                        ui.ctx().data_mut(|d| d.insert_temp(sec_board_id, sec_board_open));
+                                        self.thread_info.fold(d_id, Section::Board);
                                     }
 
                                     if sec_board_open {
@@ -4135,14 +3687,7 @@ impl ZaloGuiApp {
                                             ui.add_space(6.0);
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(if pinned_msgs.is_empty() {
-                                                        "Ghi chú, ghim, bình chọn".to_string()
-                                                    } else {
-                                                        format!(
-                                                            "Ghi chú, ghim ({}), bình chọn",
-                                                            pinned_msgs.len()
-                                                        )
-                                                    })
+                                                    RichText::new(shared.notes_row())
                                                     .role(TextRole::Label)
                                                     .color(pal.text_primary),
                                                 )
@@ -4150,20 +3695,18 @@ impl ZaloGuiApp {
                                             );
                                         });
                                         if pin_note_resp.clicked() {
-                                            notes_expanded = !notes_expanded;
-                                            ui.ctx()
-                                                .data_mut(|d| d.insert_temp(notes_expand_id, notes_expanded));
+                                            self.thread_info.toggle_notes(d_id);
                                         }
 
-                                        if notes_expanded || !pinned_msgs.is_empty() {
+                                        if self.thread_info.shows_notes(d_id) || !shared.pinned.is_empty() {
                                             ui.add_space(6.0);
-                                            for (pmid, psender, ptext, ptime) in pinned_msgs.iter().take(4) {
+                                            for pinned in shared.pinned.iter().take(thread_info::PINNED_SHOWN) {
                                                 let pbtn = egui::Button::new(
                                                     RichText::new(format!(
                                                         "📌 {} · {}\n{}",
-                                                        truncate_chars(psender, 16),
-                                                        ptime,
-                                                        truncate_chars(ptext, 46)
+                                                        truncate_chars(&pinned.sender, 16),
+                                                        pinned.time,
+                                                        truncate_chars(&pinned.text, 46)
                                                     ))
                                                     .role(TextRole::Label)
                                                     .color(pal.text_secondary),
@@ -4180,7 +3723,7 @@ impl ZaloGuiApp {
                                                     .clicked()
                                                 {
                                                     self.acct.workspace.group_jump_pending =
-                                                        Some((d_id.clone(), pmid.clone()));
+                                                        Some((d_id.clone(), pinned.id.clone()));
                                                 }
                                             }
                                         }
@@ -4193,34 +3736,17 @@ impl ZaloGuiApp {
                         }
 
                         // Group Workspace: ghi chú + thống kê + theo dõi (mặc định thu gọn dưới mục Bảng tin / Quản lý nhóm)
-                        let ext_sec_open: bool = ui
-                            .ctx()
-                            .data(|d| d.get_temp(Id::unique(("drw_sec_ext", d_id.as_str()))))
-                            .unwrap_or(false)
-                            || ui
-                                .ctx()
-                                .data(|d| d.get_temp(Id::unique(("drw_board_notes", d_id.as_str()))))
-                                .unwrap_or(false);
-                        if d_is_group && ext_sec_open {
+                        if d_is_group && self.thread_info.shows_workspace(d_id) {
                             let ws_id = d_id.clone();
-                            let load_err = self.acct.workspace.group_note_load_error.get(&ws_id).cloned();
-                            let draft = self
-                                .acct.workspace.group_note_drafts
-                                .entry(ws_id.clone())
-                                .or_default()
-                                .clone();
-                            let mut draft_new = draft.clone();
-                            let saved_label = self
-                                .acct.workspace.group_note_saved_label
-                                .get(&ws_id)
-                                .cloned()
-                                .unwrap_or_default();
+                            let mut draft = self.acct.workspace.groups.note(&ws_id).map(str::to_owned);
+                            let saved_label = self.acct.workspace.groups.note_state(&ws_id).to_owned();
+                            let now = std::time::Instant::now();
                             let ws_resp = egui::Frame::new()
                                 .inner_margin(Margin::symmetric(16, 14))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new("Workspace nhóm")
+                                            RichText::new(group_workspace::TITLE)
                                                 .role(TextRole::Label)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -4240,7 +3766,7 @@ impl ZaloGuiApp {
                                                 crate::gui::theme::committed_checkbox(
                                                     ui,
                                                     shown,
-                                                    RichText::new("Cho AI đọc ảnh và tệp").role(TextRole::Caption),
+                                                    RichText::new(group_workspace::MAY_READ_FILES).role(TextRole::Caption),
                                                 )
                                             })
                                             .inner;
@@ -4252,8 +3778,8 @@ impl ZaloGuiApp {
                                         }
                                         if view == Some(crate::privacy_flag::PrivacyFlagView::Failed)
                                             && ui
-                                                .small_button("Thử lại")
-                                                .on_hover_text("Không đọc được quyền riêng tư của nhóm")
+                                                .small_button(group_workspace::RETRY)
+                                                .on_hover_text(group_workspace::MAY_READ_UNKNOWN)
                                                 .clicked()
                                         {
                                             if let Some(seq) = self.privacy_flags.retry(&ws_id) {
@@ -4276,16 +3802,16 @@ impl ZaloGuiApp {
                                     ui.add_space(6.0);
                                     // a. Ghi chú (multiline, auto-save debounce).
                                     // DB lỗi → disable editor + nút thử lại.
-                            let note_resp: Option<egui::Response> = if load_err.is_some() {
+                            if self.acct.workspace.groups.is_unreadable(&ws_id) {
                                 ui.label(
-                                    RichText::new("Không tải được ghi chú (lỗi DB).")
+                                    RichText::new(group_workspace::NOTE_UNREADABLE)
                                         .role(TextRole::Caption)
                                         .color(pal.text_muted),
                                 );
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("Thử lại")
+                                            RichText::new(group_workspace::RETRY)
                                                 .role(TextRole::Label)
                                                 .color(pal.primary_hover),
                                         )
@@ -4296,35 +3822,27 @@ impl ZaloGuiApp {
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .clicked()
                                 {
-                                    self.acct.workspace.group_note_load_error.remove(&ws_id);
-                                    self.acct.workspace.group_note_loading.remove(&ws_id);
-                                    self.acct.workspace.group_note_loaded.remove(&ws_id);
+                                    self.acct.workspace.groups.read_again(&ws_id);
                                 }
-                                None
-                            } else {
-                                Some(ui.add(
-                                    egui::TextEdit::multiline(&mut draft_new)
-                                        .hint_text("Ghi chú riêng cho nhóm này…")
-                                        .desired_rows(3)
-                                        .desired_width(f32::INFINITY)
-                                        .margin(Margin::symmetric(6, 4)),
-                                ))
-                            };
-                            if let Some(resp) = note_resp {
-                                if resp.changed() {
-                                    self.acct.workspace.group_note_drafts.insert(ws_id.clone(), draft_new);
-                                    self.acct.workspace.group_note_edited_at
-                                        .insert(ws_id.clone(), std::time::Instant::now());
-                                    self.acct.workspace.group_note_saved_label.insert(
-                                        ws_id.clone(),
-                                        "Đang nhập…".to_string(),
+                                } else {
+                                    let known = draft.is_some();
+                                    let mut text = draft.take().unwrap_or_default();
+                                    let resp = ui.add_enabled(
+                                        known,
+                                        egui::TextEdit::multiline(&mut text)
+                                            .hint_text(group_workspace::NOTE_HINT)
+                                            .desired_rows(3)
+                                            .desired_width(f32::INFINITY)
+                                            .margin(Margin::symmetric(6, 4)),
                                     );
+                                    if resp.changed() {
+                                        self.acct.workspace.groups.type_note(&ws_id, text, now);
+                                    }
                                 }
-                            }
                                     // b. Thống kê (tính từ DB + RAM, rẻ). Nút Làm mới buộc tính lại.
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new("Thống kê")
+                                            RichText::new(group_workspace::STATS)
                                                 .role(TextRole::Label)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -4333,7 +3851,7 @@ impl ZaloGuiApp {
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
                                                 let rb = egui::Button::new(
-                                                    RichText::new("Làm mới")
+                                                    RichText::new(group_workspace::RECOUNT)
                                                         .role(TextRole::Caption)
                                                         .color(pal.text_secondary),
                                                 )
@@ -4342,104 +3860,54 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .add(rb)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text_named("Tính lại thống kê")
+                                                    .on_hover_text_named(group_workspace::RECOUNT_HINT)
                                                     .clicked()
                                                 {
-                                                    self.acct.workspace.group_stats_cache.remove(&ws_id);
+                                                    self.acct.workspace.groups.recount(&ws_id);
                                                 }
                                             },
                                         );
                                     });
                                     // Cache 30s để không tính lại mỗi frame.
                                     // DB + tính toán chạy worker thread (spawn + GuiEvent).
-                                    let stats_fresh = self
-                                        .acct.workspace.group_stats_cache
-                                        .get(&ws_id)
-                                        .is_some_and(|(at, _)| {
-                                            at.elapsed() < std::time::Duration::from_secs(30)
-                                        });
-                                    if !stats_fresh && !self.acct.workspace.group_stats_loading.contains(&ws_id) {
-                                        self.acct.workspace.group_stats_loading.insert(ws_id.clone());
-                                        let tid = ws_id.clone();
-                                        let uin = self.user_uin.clone();
-                                        let thread_now = self
-                                            .acct.thread_data.threads
-                                            .iter()
-                                            .find(|t| t.id == tid)
-                                            .cloned();
-                                        let tx = self.event_tx.clone();
+                                    if self.acct.workspace.groups.count_due(&ws_id, now) {
+                                        let origin = self.stamp();
+                                        let thread_now = self.acct.thread_data.threads.iter().find(|t| t.id == ws_id).cloned();
+                                        let (thread_id, tx) = (ws_id.clone(), self.event_tx.clone());
+                                        let ctx = ui.ctx().clone();
                                         std::thread::spawn(move || {
-                                            let db = crate::store::db_path_for_account(&uin);
-                                            // DB authoritative của acc đang dùng; mở lỗi
-                                            // → chỉ tính trên RAM snapshot.
-                                            let store =
-                                                crate::store::MessageStore::open(&db).ok();
-                                            let st =
-                                                crate::group_stats::compute_group_stats(
-                                                    store.as_ref(),
-                                                    thread_now.as_ref(),
-                                                );
-                                            let _ = tx.send(crate::gui::GuiEvent::GroupStatsReady {
-                                                thread_id: tid,
-                                                uin,
-                                                stats: st,
-                                            });
+                                            let stats = group_workspace::count_group(&origin.uin, thread_now.as_ref());
+                                            let _ = tx.send(crate::gui::GuiEvent::GroupStatsReady { origin, thread_id, stats });
+                                            ctx.request_repaint();
                                         });
                                     }
-                                    if let Some((_, st)) =
-                                        self.acct.workspace.group_stats_cache.get(&ws_id)
-                                    {
+                                    if let Some(st) = self.acct.workspace.groups.stats(&ws_id) {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "Tổng {} tin · 7 ngày {} tin",
-                                                st.total, st.last_7d
-                                            ))
-                                            .role(TextRole::Label)
-                                            .color(pal.text_secondary),
+                                            RichText::new(group_workspace::totals_line(st)).role(TextRole::Label).color(pal.text_secondary),
                                         );
-                                        // Bar mini 7 ngày (rect vẽ tay, cũ → mới).
-                                        let max_day = st.daily.iter().max().copied().unwrap_or(0);
-                                        if max_day > 0 {
-                                            let (bar_rect, _) = ui.allocate_exact_size(
-                                                Vec2::new(ui.available_width(), 28.0),
-                                                Sense::hover(),
-                                            );
+                                        if let Some(heights) = group_workspace::bar_heights(st) {
+                                            let size = Vec2::new(ui.available_width(), 28.0);
+                                            let (bar_rect, _) = ui.allocate_exact_size(size, Sense::hover());
                                             let bw = (bar_rect.width() - 6.0 * 6.0) / 7.0;
-                                            for (i, c) in st.daily.iter().enumerate() {
-                                                let h = if max_day == 0 {
-                                                    0.0
-                                                } else {
-                                                    (*c as f32 / max_day as f32) * 22.0
-                                                };
-                                                let x0 = bar_rect.left()
-                                                    + i as f32 * (bw + 6.0);
-                                                let r = Rect::from_min_size(
-                                                    Pos2::new(x0, bar_rect.bottom() - h),
-                                                    Vec2::new(bw, h.max(2.0)),
-                                                );
-                                                ui.painter().rect_filled(
-                                                    r,
-                                                    CornerRadius::same(3),
-                                                    if i == 6 {
-                                                        pal.primary
-                                                    } else {
-                                                        pal.primary.linear_multiply(0.45)
-                                                    },
-                                                );
+                                            for (i, h) in heights.into_iter().enumerate() {
+                                                let left = bar_rect.left() + i as f32 * (bw + 6.0);
+                                                let fill = if i == 6 { pal.primary } else { pal.primary.linear_multiply(0.45) };
+                                                let bar = Rect::from_min_size(Pos2::new(left, bar_rect.bottom() - h), Vec2::new(bw, h));
+                                                ui.painter().rect_filled(bar, CornerRadius::same(3), fill);
                                             }
                                         }
                                         if !st.top_senders.is_empty() {
                                             ui.add_space(4.0);
                                             ui.label(
-                                                RichText::new("Top người gửi")
+                                                RichText::new(group_workspace::TOP_SENDERS)
                                                     .role(TextRole::Label)
                                                     .color(pal.text_primary)
                                                     .strong(),
                                             );
-                                            for (name, cnt) in st.top_senders.iter().take(5) {
+                                            for (name, cnt) in group_workspace::top_senders(st) {
                                                 ui.horizontal(|ui| {
                                                     ui.label(
-                                                        RichText::new(truncate_chars(name, 18))
+                                                        RichText::new(name)
                                                             .role(TextRole::Label)
                                                             .color(pal.text_secondary),
                                                     );
@@ -4458,51 +3926,30 @@ impl ZaloGuiApp {
                                             }
                                         }
                                         ui.add_space(4.0);
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "Ảnh {} · File {} · Link {} · Voice {}",
-                                                st.photos, st.files, st.links, st.voices
-                                            ))
-                                            .role(TextRole::Label)
-                                            .color(pal.text_secondary),
-                                        );
-                                        let peak_txt = match st.peak_hour {
-                                            Some(h) => format!(
-                                                "Giờ sôi động: {:02}h ({} tin)",
-                                                h, st.peak_hour_count
-                                            ),
-                                            None => "Giờ sôi động: —".to_string(),
-                                        };
-                                        ui.label(
-                                            RichText::new(peak_txt)
-                                                .role(TextRole::Label)
-                                                .color(pal.text_secondary),
-                                        );
+                                        for line in [group_workspace::kinds_line(st), group_workspace::peak_line(st)] {
+                                            ui.label(RichText::new(line).role(TextRole::Label).color(pal.text_secondary));
+                                        }
                                     }
                                     ui.add_space(10.0);
                                     // c. Theo dõi từ khóa.
                                     ui.label(
-                                        RichText::new("Theo dõi từ khóa")
+                                        RichText::new(group_workspace::WATCH)
                                             .role(TextRole::Label)
                                             .color(pal.text_primary)
                                             .strong(),
                                     );
                                     ui.add_space(4.0);
-                                    let mut watch_input = self
-                                        .acct.workspace.group_watch_inputs
-                                        .get(&ws_id)
-                                        .cloned()
-                                        .unwrap_or_default();
+                                    let mut watch_input = self.acct.workspace.groups.word(&ws_id).to_owned();
                                     ui.horizontal(|ui| {
                                         let ie = egui::TextEdit::singleline(&mut watch_input)
-                                            .hint_text("Thêm từ khóa, Enter để theo dõi…")
+                                            .hint_text(group_workspace::WATCH_HINT)
                                             .desired_width(ui.available_width() - 52.0)
                                             .margin(Margin::symmetric(6, 3));
                                         let iresp = ui.add(ie);
                                         let add_clicked = ui
                                             .add(
                                                 egui::Button::new(
-                                                    RichText::new("＋")
+                                                    RichText::new("+")
                                                         .icon_size(13.0)
                                                         .color(pal.primary_hover),
                                                 )
@@ -4513,49 +3960,32 @@ impl ZaloGuiApp {
                                             .clicked();
                                         let enter_pressed = iresp.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                        if iresp.changed() {
+                                            self.acct.workspace.groups.type_word(&ws_id, watch_input);
+                                        }
                                         if add_clicked || enter_pressed {
-                                            let existing = self
-                                                .acct.workspace.group_watch_cache
-                                                .get(&ws_id)
-                                                .cloned()
-                                                .unwrap_or_default();
-                                            if !watch_input.trim().is_empty() {
-                                                match crate::store_reads::watch_keyword_to_add(&existing, &watch_input) {
-                                                    Some(kw) => {
-                                                        let mut list = existing;
-                                                        list.push(kw.clone());
-                                                        list.sort();
-                                                        self.acct.workspace.group_watch_cache
-                                                            .insert(ws_id.clone(), list);
-                                                        let db = crate::store::db_path_for_account(&self.user_uin);
-                                                        let (tid, word) = (ws_id.clone(), kw.clone());
-                                                        crate::store_jobs::shared().submit(db, "gui::add_group_watch", move |st| {
-                                                            st.add_group_watch(&tid, &word).map(|_| ())
-                                                        });
-                                                        self.request_store_read(crate::store_reads::StoreReadKind::GroupWatch {
-                                                            thread_id: ws_id.clone(),
-                                                            added: Some(kw),
-                                                        });
-                                                        watch_input.clear();
-                                                        iresp.request_focus();
-                                                    }
-                                                    None => {
-                                                        self.show_toast_kind(
-                                                            "Từ khóa đã có hoặc lưu thất bại",
-                                                            super::toast::ToastKind::Warning,
-                                                        );
-                                                    }
+                                            match self.acct.workspace.groups.watch(&ws_id) {
+                                                group_workspace::Watch::Nothing => {}
+                                                group_workspace::Watch::Refused => {
+                                                    self.show_toast_kind(group_workspace::WATCH_REFUSED, super::toast::ToastKind::Warning);
+                                                }
+                                                group_workspace::Watch::Add(kw) => {
+                                                    let db = crate::store::db_path_for_account(&self.user_uin);
+                                                    let (tid, word) = (ws_id.clone(), kw.clone());
+                                                    crate::store_jobs::shared().submit(db, "gui::add_group_watch", move |st| {
+                                                        st.add_group_watch(&tid, &word).map(|_| ())
+                                                    });
+                                                    self.request_store_read(crate::store_reads::StoreReadKind::GroupWatch {
+                                                        thread_id: ws_id.clone(),
+                                                        added: Some(kw),
+                                                    });
+                                                    iresp.request_focus();
                                                 }
                                             }
                                         }
                                     });
-                                    self.acct.workspace.group_watch_inputs.insert(ws_id.clone(), watch_input);
                                     // List keyword + nút xóa từng cái.
-                                    let kws = self
-                                        .acct.workspace.group_watch_cache
-                                        .get(&ws_id)
-                                        .cloned()
-                                        .unwrap_or_default();
+                                    let kws = self.acct.workspace.groups.keywords(&ws_id).to_vec();
                                     let mut removed_kw: Option<String> = None;
                                     for kw in &kws {
                                         ui.horizontal(|ui| {
@@ -4578,7 +4008,7 @@ impl ZaloGuiApp {
                                                             .frame(false),
                                                         )
                                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                                        .on_hover_text_named("Bỏ theo dõi từ khóa")
+                                                        .on_hover_text_named(group_workspace::UNWATCH_HINT)
                                                         .clicked()
                                                     {
                                                         removed_kw = Some(kw.clone());
@@ -4588,10 +4018,7 @@ impl ZaloGuiApp {
                                         });
                                     }
                                     if let Some(kw) = removed_kw {
-                                        let norm = kw.trim().to_lowercase();
-                                        if let Some(list) = self.acct.workspace.group_watch_cache.get_mut(&ws_id) {
-                                            list.retain(|k| k.trim().to_lowercase() != norm);
-                                        }
+                                        self.acct.workspace.groups.unwatch(&ws_id, &kw);
                                         let db = crate::store::db_path_for_account(&self.user_uin);
                                         let tid = ws_id.clone();
                                         crate::store_jobs::shared().submit(db, "gui::remove_group_watch", move |st| {
@@ -4606,60 +4033,23 @@ impl ZaloGuiApp {
                                     if !kws.is_empty() {
                                         ui.add_space(4.0);
                                         ui.label(
-                                            RichText::new("Tin khớp mới nhất")
+                                            RichText::new(group_workspace::MATCHES)
                                                 .role(TextRole::Label)
                                                 .color(pal.text_primary)
                                                 .strong(),
                                         );
-                                        let lower_kws: Vec<String> =
-                                            kws.iter().map(|k| k.to_lowercase()).collect();
-                                        let hits: Vec<(String, String, String, String)> = self
-                                            .acct.thread_data.threads
-                                            .iter()
-                                            .find(|t| t.id == ws_id)
-                                            .map(|t| {
-                                                t.messages
-                                                    .iter()
-                                                    .rev()
-                                                    .filter(|m| {
-                                                        let hay = m.text.to_lowercase();
-                                                        !hay.is_empty()
-                                                            && lower_kws.iter().any(|k| {
-                                                                !k.is_empty() && hay.contains(k)
-                                                            })
-                                                    })
-                                                    .take(10)
-                                                    .map(|m| {
-                                                        (
-                                                            m.id.clone(),
-                                                            m.sender.clone(),
-                                                            m.time.clone(),
-                                                            m.text.clone(),
-                                                        )
-                                                    })
-                                                    .collect()
-                                            })
-                                            .unwrap_or_default();
+                                        let shown = self.acct.thread_data.threads.iter().find(|t| t.id == ws_id);
+                                        let hits = shown.map(|t| group_workspace::matches(&t.messages, &kws)).unwrap_or_default();
                                         if hits.is_empty() {
                                             ui.label(
-                                                RichText::new("Chưa có tin nào khớp từ khóa.")
+                                                RichText::new(group_workspace::NO_MATCHES)
                                                     .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             );
                                         } else {
-                                            for (mid, sender, mtime, mtext) in hits {
-                                                let preview: String = if mtext.chars().count() > 48
-                                                {
-                                                    let s: String =
-                                                        mtext.chars().take(48).collect();
-                                                    format!("{s}…")
-                                                } else {
-                                                    mtext.clone()
-                                                };
+                                            for hit in hits {
                                                 let btn = egui::Button::new(
-                                                    RichText::new(format!(
-                                                        "{sender} · {mtime}\n{preview}"
-                                                    ))
+                                                    RichText::new(hit.text)
                                                     .role(TextRole::Label)
                                                     .color(pal.text_secondary),
                                                 )
@@ -4671,10 +4061,10 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .add(btn)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text_named("Nhảy tới tin nhắn")
+                                                    .on_hover_text_named(group_workspace::MATCH_HINT)
                                                     .clicked()
                                                 {
-                                                    self.acct.workspace.group_jump_pending = Some((ws_id.clone(), mid));
+                                                    self.acct.workspace.group_jump_pending = Some((ws_id.clone(), hit.msg_id));
                                                 }
                                             }
                                         }
@@ -4682,7 +4072,7 @@ impl ZaloGuiApp {
                                     ui.add_space(10.0);
                                     // LLM: nút tóm tắt (StubProvider → toast "sắp có").
                                     let sum_btn = egui::Button::new(
-                                        RichText::new("✨ Tóm tắt nhóm (sắp có)")
+                                        RichText::new(group_workspace::SUMMARIZE)
                                             .role(TextRole::Label)
                                             .color(pal.primary_hover),
                                     )
@@ -4700,38 +4090,14 @@ impl ZaloGuiApp {
                                         let gid = ws_id.clone();
                                         let tx = self.event_tx.clone();
                                         self.acct.workspace.group_summary_pending =
-                                            Some("⏳ Đang tổng hợp tóm tắt nhóm…".to_string());
+                                            Some(group_workspace::SUMMARIZING.to_owned());
                                         std::thread::spawn(move || {
-                                            let db = crate::store::db_path_for_account(&uin);
-                                            let msg = match crate::store::MessageStore::open(&db) {
-                                                Ok(store) => {
-                                                    let gctx = crate::group_llm::build_group_context(
-                                                        &store,
-                                                        &threads_snap,
-                                                        &gid,
-                                                    );
-                                                    let p = crate::group_llm::StubProvider;
-                                                    match crate::group_llm::LlmProvider::summarize(
-                                                        &p, &gctx,
-                                                    ) {
-                                                        Ok(s) => s,
-                                                        Err(e) => e.to_string(),
-                                                    }
-                                                }
-                                                Err(_) => {
-                                                    "chưa cấu hình LLM — tính năng tóm tắt nhóm sắp có"
-                                                        .to_string()
-                                                }
-                                            };
-                                            let _ = tx.send(crate::gui::GuiEvent::GroupSummaryReady {
-                                                message: msg,
-                                            });
+                                            let message = group_workspace::summarize_group(&uin, &threads_snap, &gid);
+                                            let _ = tx.send(crate::gui::GuiEvent::GroupSummaryReady { message });
                                         });
                                     }
                                 });
-                            let scroll_id = Id::unique(("drw_sec_ext_scroll", d_id.as_str()));
-                            if ui.ctx().data(|d| d.get_temp::<bool>(scroll_id)).unwrap_or(false) {
-                                ui.ctx().data_mut(|d| d.remove::<bool>(scroll_id));
+                            if std::mem::take(&mut self.scroll_to_group_workspace) {
                                 let focus_rect = Rect::from_min_size(
                                     ws_resp.response.rect.min,
                                     Vec2::new(
@@ -4763,7 +4129,7 @@ impl ZaloGuiApp {
                                     self.acct.thread_data.quote_jump = Some(QuoteJump::new(&tid, reference, 3));
                                     ctx.request_repaint();
                                 } else {
-                                    self.show_toast("Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.");
+                                    self.show_toast(thread_info::NOT_LOADED);
                                 }
                             }
 
@@ -4771,19 +4137,15 @@ impl ZaloGuiApp {
 
                         // ── SECTION 3: Ảnh/Video (4-column grid + "Xem tất cả" like native Zalo) ──
                         {
-                            let sec_media_id = Id::unique(("drw_sec_media", d_id.as_str()));
-                            let mut sec_media_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_media_id)).unwrap_or(true);
-                            let all_media_id = Id::unique(("drw_all_media", d_id.as_str()));
-                            let mut show_all_media: bool =
-                                ui.ctx().data(|d| d.get_temp(all_media_id)).unwrap_or(false);
+                            let sec_media_open = self.thread_info.is_open(d_id, Section::Media);
+                            let show_all_media = self.thread_info.is_whole(d_id, Section::Media);
 
                             egui::Frame::new()
                                 .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
-                                            RichText::new("Ảnh/Video")
+                                            RichText::new(Section::Media.title(d_is_group))
                                                 .role(TextRole::Body)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -4804,25 +4166,24 @@ impl ZaloGuiApp {
                                         );
                                     });
                                     if hdr_resp.clicked() {
-                                        sec_media_open = !sec_media_open;
-                                        ui.ctx().data_mut(|d| d.insert_temp(sec_media_id, sec_media_open));
+                                        self.thread_info.fold(d_id, Section::Media);
                                     }
 
                                     if sec_media_open {
                                         ui.add_space(8.0);
-                                        if shared_photos.is_empty() {
+                                        if shared.photos.is_empty() {
                                             ui.label(
-                                                RichText::new("Chưa có Ảnh/Video được chia sẻ trong hội thoại này")
+                                                RichText::new(Section::Media.empty())
                                                     .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             );
                                         } else {
-                                            let limit = if show_all_media { 40 } else { 8 };
+                                            let limit = self.thread_info.limit(d_id, Section::Media);
                                             let gap = 6.0_f32;
                                             let grid_w = (ui.available_width() - 4.0).max(160.0);
                                             let cell_sz =
                                                 ((grid_w - gap * 3.0) / 4.0).floor().max(44.0);
-                                            for chunk in shared_photos
+                                            for chunk in shared.photos
                                                 .iter()
                                                 .take(limit)
                                                 .collect::<Vec<_>>()
@@ -4830,7 +4191,7 @@ impl ZaloGuiApp {
                                             {
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = gap;
-                                                    for (tkey, thumb_u, full_u, ptitle) in chunk {
+                                                    for SharedPhoto { key: tkey, thumb: thumb_u, full: full_u, title: ptitle } in chunk {
                                                         queue_sticker_fetch(
                                                             &self.sticker_textures,
                                                             &mut self.loading_stickers,
@@ -4944,10 +4305,7 @@ impl ZaloGuiApp {
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                show_all_media = !show_all_media;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(all_media_id, show_all_media)
-                                                });
+                                                self.thread_info.show_whole(d_id, Section::Media);
                                             }
                                         }
                                     }
@@ -4960,19 +4318,15 @@ impl ZaloGuiApp {
 
                         // ── SECTION 4: File (Colored file badges + "Xem tất cả" like native Zalo) ──
                         {
-                            let sec_file_id = Id::unique(("drw_sec_file", d_id.as_str()));
-                            let mut sec_file_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_file_id)).unwrap_or(true);
-                            let all_file_id = Id::unique(("drw_all_file", d_id.as_str()));
-                            let mut show_all_files: bool =
-                                ui.ctx().data(|d| d.get_temp(all_file_id)).unwrap_or(false);
+                            let sec_file_open = self.thread_info.is_open(d_id, Section::Files);
+                            let show_all_files = self.thread_info.is_whole(d_id, Section::Files);
 
                             egui::Frame::new()
                                 .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
-                                            RichText::new("File")
+                                            RichText::new(Section::Files.title(d_is_group))
                                                 .role(TextRole::Body)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -4993,23 +4347,22 @@ impl ZaloGuiApp {
                                         );
                                     });
                                     if hdr_resp.clicked() {
-                                        sec_file_open = !sec_file_open;
-                                        ui.ctx().data_mut(|d| d.insert_temp(sec_file_id, sec_file_open));
+                                        self.thread_info.fold(d_id, Section::Files);
                                     }
 
                                     if sec_file_open {
                                         ui.add_space(8.0);
-                                        if shared_files.is_empty() {
+                                        if shared.files.is_empty() {
                                             ui.label(
-                                                RichText::new("Chưa có File được chia sẻ trong hội thoại này")
+                                                RichText::new(Section::Files.empty())
                                                     .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             );
                                         } else {
-                                            let limit = if show_all_files { 30 } else { 3 };
+                                            let limit = self.thread_info.limit(d_id, Section::Files);
                                             let drive_lines = drive_files::lines(ui.ctx());
-                                            for (fmid, fname, furl, badge, bcol, sub_lbl, ftime) in
-                                                shared_files.iter().take(limit)
+                                            for SharedFile { msg_id: fmid, name: fname, url: furl, badge, about: sub_lbl, time: ftime } in
+                                                shared.files.iter().take(limit)
                                             {
                                                 let status = drive_lines.as_ref().and_then(|lines| lines.status(pal, &[fmid]));
                                                 let upload = status.as_ref().and_then(|status| status.upload());
@@ -5023,25 +4376,25 @@ impl ZaloGuiApp {
                                                         ui.painter().rect_filled(
                                                             icon_r,
                                                             CornerRadius::same(8),
-                                                            *bcol,
+                                                            rgb(badge.color()),
                                                         );
-                                                        if *badge == "PLAY" {
+                                                        if let Some(mark) = badge.mark() {
+                                                            ui.painter().text(
+                                                                icon_r.center(),
+                                                                egui::Align2::CENTER_CENTER,
+                                                                mark,
+                                                                role_font(TextRole::Label),
+                                                                Color32::WHITE,
+                                                            );
+                                            } else {
                                                             draw_icon_play(
                                                                 ui.painter(),
                                                                 icon_r.center(),
                                                                 13.5,
                                                                 Color32::WHITE,
                                                             );
-                                                        } else {
-                                                            ui.painter().text(
-                                                                icon_r.center(),
-                                                                egui::Align2::CENTER_CENTER,
-                                                                *badge,
-                                                                role_font(TextRole::Label),
-                                                                Color32::WHITE,
-                                                            );
                                                         }
-                                                        ui.add_space(8.0);
+                                            ui.add_space(8.0);
                                                         let text_col_w =
                                                             (drawer_w - 32.0 - 46.0 - button_w).max(100.0);
                                                         ui.allocate_ui_with_layout(
@@ -5163,10 +4516,7 @@ impl ZaloGuiApp {
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                show_all_files = !show_all_files;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(all_file_id, show_all_files)
-                                                });
+                                                self.thread_info.show_whole(d_id, Section::Files);
                                             }
                                         }
                                     }
@@ -5179,19 +4529,15 @@ impl ZaloGuiApp {
 
                         // ── SECTION 5: Link (Title + blue domain + "Xem tất cả" like native Zalo) ──
                         {
-                            let sec_link_id = Id::unique(("drw_sec_link", d_id.as_str()));
-                            let mut sec_link_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_link_id)).unwrap_or(true);
-                            let all_link_id = Id::unique(("drw_all_link", d_id.as_str()));
-                            let mut show_all_links: bool =
-                                ui.ctx().data(|d| d.get_temp(all_link_id)).unwrap_or(false);
+                            let sec_link_open = self.thread_info.is_open(d_id, Section::Links);
+                            let show_all_links = self.thread_info.is_whole(d_id, Section::Links);
 
                             egui::Frame::new()
                                 .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
-                                            RichText::new("Link")
+                                            RichText::new(Section::Links.title(d_is_group))
                                                 .role(TextRole::Body)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -5212,22 +4558,21 @@ impl ZaloGuiApp {
                                         );
                                     });
                                     if hdr_resp.clicked() {
-                                        sec_link_open = !sec_link_open;
-                                        ui.ctx().data_mut(|d| d.insert_temp(sec_link_id, sec_link_open));
+                                        self.thread_info.fold(d_id, Section::Links);
                                     }
 
                                     if sec_link_open {
                                         ui.add_space(8.0);
-                                        if shared_links.is_empty() {
+                                        if shared.links.is_empty() {
                                             ui.label(
-                                                RichText::new("Chưa có Link được chia sẻ trong hội thoại này")
+                                                RichText::new(Section::Links.empty())
                                                     .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             );
                                         } else {
-                                            let limit = if show_all_links { 30 } else { 3 };
-                                            for (ltitle, lurl, ldomain, ltime) in
-                                                shared_links.iter().take(limit)
+                                            let limit = self.thread_info.limit(d_id, Section::Links);
+                                            for SharedLink { title: ltitle, url: lurl, domain: ldomain, time: ltime } in
+                                                shared.links.iter().take(limit)
                                             {
                                                 let row_resp = clickable_full_row(ui, pal, |ui| {
                                                         let (icon_r, _) = ui.allocate_exact_size(
@@ -5330,10 +4675,7 @@ impl ZaloGuiApp {
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                show_all_links = !show_all_links;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(all_link_id, show_all_links)
-                                                });
+                                                self.thread_info.show_whole(d_id, Section::Links);
                                             }
                                         }
                                     }
@@ -5346,9 +4688,7 @@ impl ZaloGuiApp {
 
                         // ── SECTION 6: Thiết lập bảo mật (Tin nhắn tự xóa + Ẩn trò chuyện) ──
                         {
-                            let sec_sec_id = Id::unique(("drw_sec_security", d_id.as_str()));
-                            let mut sec_sec_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_sec_id)).unwrap_or(true);
+                            let sec_sec_open = self.thread_info.is_open(d_id, Section::Security);
                             let is_hidden = self.settings.hidden_threads.contains(d_id);
 
                             egui::Frame::new()
@@ -5356,7 +4696,7 @@ impl ZaloGuiApp {
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
-                                            RichText::new("Thiết lập bảo mật")
+                                            RichText::new(Section::Security.title(d_is_group))
                                                 .role(TextRole::Body)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -5377,30 +4717,13 @@ impl ZaloGuiApp {
                                         );
                                     });
                                     if hdr_resp.clicked() {
-                                        sec_sec_open = !sec_sec_open;
-                                        ui.ctx().data_mut(|d| d.insert_temp(sec_sec_id, sec_sec_open));
+                                        self.thread_info.fold(d_id, Section::Security);
                                     }
 
                                     if sec_sec_open {
                                         ui.add_space(8.0);
                                         // Row 1: Tin nhắn tự xóa
-                                        let vanish_sub = match d_vanish {
-                                            Some(v) if v.duration_sec > 0 => {
-                                                match crate::chat::VANISH_DURATIONS
-                                                    .iter()
-                                                    .find(|(dur, _)| *dur == v.duration_sec)
-                                                {
-                                                    Some((_, label)) => {
-                                                        format!("Đang bật ({label}) · Chỉ ẩn phía bạn")
-                                                    }
-                                                    None => format!(
-                                                        "Đang bật ({} giây) · Chỉ ẩn phía bạn",
-                                                        v.duration_sec
-                                                    ),
-                                                }
-                                            }
-                                            _ => "Đang tắt · Chỉ ẩn phía bạn".to_string(),
-                                        };
+                                        let vanish_sub = thread_info::vanish_line(d_vanish.as_ref());
                                         let v_resp = clickable_full_row(ui, pal, |ui| {
                                             ui.label(
                                                 RichText::new(lucide::TIMER)
@@ -5504,15 +4827,13 @@ impl ZaloGuiApp {
 
                         if let Some((d_id2, _, _, _, _, _)) = &thread_meta {
                             let ws_id2 = d_id2.clone();
-                            let sec_scr_id = Id::unique(("drw_sec_script", ws_id2.as_str()));
-                            let mut sec_scr_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_scr_id)).unwrap_or(false);
+                            let sec_scr_open = self.thread_info.is_open(&ws_id2, Section::Scripts);
                             egui::Frame::new()
                                 .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
-                                            RichText::new("Tự động hóa & Script")
+                                            RichText::new(Section::Scripts.title(d_is_group))
                                                 .role(TextRole::Body)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -5533,8 +4854,7 @@ impl ZaloGuiApp {
                                         );
                                     });
                                     if hdr_resp.clicked() {
-                                        sec_scr_open = !sec_scr_open;
-                                        ui.ctx().data_mut(|d| d.insert_temp(sec_scr_id, sec_scr_open));
+                                        self.thread_info.fold(&ws_id2, Section::Scripts);
                                     }
                                     if sec_scr_open {
                                         ui.add_space(8.0);
@@ -5648,14 +4968,6 @@ impl ZaloGuiApp {
                                             .color(pal.text_muted),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        let char_cnt = d_id.chars().count();
-                                        let short_id = if char_cnt > 10 {
-                                            let prefix: String = d_id.chars().take(4).collect();
-                                            let suffix: String = d_id.chars().skip(char_cnt - 4).collect();
-                                            format!("{prefix}...{suffix}")
-                                        } else {
-                                            d_id.clone()
-                                        };
                                         let (id_rect, id_resp) = ui.allocate_exact_size(
                                             Vec2::new(98.0, 22.0), Sense::click(),
                                         );
@@ -5668,7 +4980,7 @@ impl ZaloGuiApp {
                                         ui.painter().text(
                                             Pos2::new(id_rect.left() + 7.0, id_rect.center().y),
                                             egui::Align2::LEFT_CENTER,
-                                            short_id,
+                                            thread_info::short_id(d_id),
                                             mono_font(TextRole::Caption),
                                             pal.text_secondary,
                                         );
@@ -5683,7 +4995,7 @@ impl ZaloGuiApp {
                                             .clicked()
                                         {
                                             ui.ctx().copy_text(d_id.clone());
-                                            self.show_toast("Đã sao chép ID hội thoại vào bộ nhớ tạm");
+                                            self.show_toast(thread_info::ID_COPIED);
                                         }
                                     });
                                 });
@@ -5755,15 +5067,27 @@ impl ZaloGuiApp {
                         }));
                 }
                 if close_drawer_requested {
-                    self.info_drawer_open = false;
-                    if !drawer_overlay_mode {
-                        self.settings.info_drawer_open = false;
-                        self.settings.save();
-                    }
+                    self.show_thread_info(false);
                 }
             }
         }
         (open_chat_member, view_profile_member)
+    }
+
+    /// Open or close the details of the conversation. The place beside the chat is kept for the next start.
+    fn show_thread_info(&mut self, open: bool) {
+        if let Some(keep) = self.thread_info.show(open) {
+            self.settings.info_drawer_open = keep;
+            self.settings.save();
+        }
+    }
+
+    /// Read the messages of a conversation over.
+    fn sync_thread_again(&mut self, thread_id: &str, told: &str) {
+        for command in thread_info::sync_again(&mut self.acct.thread_data, thread_id).into_iter().flatten() {
+            worker::send_command(command);
+        }
+        self.show_toast(told);
     }
 
     /// Act on the drawer picks: open a chat with a member, or show a member's profile.
@@ -5851,7 +5175,6 @@ impl ZaloGuiApp {
         pal: &ThemePalette,
         frame: WorkspaceFrame,
         sel: ChatSelection,
-        drawer_overlay_mode: bool,
     ) {
         let ctx = &root.ctx().clone();
         let WorkspaceFrame { density, .. } = frame;
@@ -6034,9 +5357,9 @@ impl ZaloGuiApp {
                                     &self.sticker_textures,
                                     &mut self.loading_stickers,
                                 );
-                                let cur_onl = self.acct.thread_data.user_online_map.get(&thread_id);
+                                let cur_onl = self.acct.thread_data.user_online_map.get(&thread_id).cloned();
                                 if !is_group
-                                    && cur_onl.map(|(onl, _)| *onl).unwrap_or(false)
+                                    && cur_onl.as_ref().is_some_and(|(online, _)| *online)
                                 {
                                     let dot_pos =
                                         Pos2::new(av_rect.right() - 4.0, av_rect.bottom() - 4.0);
@@ -6163,7 +5486,7 @@ impl ZaloGuiApp {
                                                     data.fetching_group_members.contains(&thread_id),
                                                 );
                                                 let peer = if is_group { chat_header::Peer::Group } else { peer };
-                                                let (text, tone) = peer.status(members, cur_onl, title_fit.show_tag);
+                                                let (text, tone) = peer.status(members, cur_onl.as_ref(), title_fit.show_tag);
                                                 (text, tone.ink(pal))
                                             };
                                         let sub_label = egui::Label::new(
@@ -6190,9 +5513,7 @@ impl ZaloGuiApp {
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .on_hover_text_named("Xem thông tin và thành viên nhóm");
                                             if sub_resp.clicked() {
-                                                self.info_drawer_open = true;
-                                                self.settings.info_drawer_open = true;
-                                                self.settings.save();
+                                                self.show_thread_info(true);
                                             }
                                         }
                                     },
@@ -6209,7 +5530,7 @@ impl ZaloGuiApp {
                                     ui.painter().rect_filled(
                                         drw_rect,
                                         CornerRadius::same(8),
-                                        if self.info_drawer_open {
+                                        if self.thread_info.open {
                                             pal.primary.linear_multiply(0.18)
                                         } else if drw_resp.hovered() {
                                             pal.bg_hover
@@ -6221,7 +5542,7 @@ impl ZaloGuiApp {
                                         ui.painter(),
                                         drw_rect.center(),
                                         17.0,
-                                        if self.info_drawer_open {
+                                        if self.thread_info.open {
                                             pal.primary_hover
                                         } else if drw_resp.hovered() {
                                             pal.text_primary
@@ -6234,11 +5555,7 @@ impl ZaloGuiApp {
                                         .on_hover_text_named("Thông tin hội thoại")
                                         .clicked()
                                     {
-                                        self.info_drawer_open = !self.info_drawer_open;
-                                        if !drawer_overlay_mode {
-                                            self.settings.info_drawer_open = self.info_drawer_open;
-                                            self.settings.save();
-                                        }
+                                        self.show_thread_info(!self.thread_info.open);
                                     }
 
                                     if !header_narrow {
@@ -9379,693 +8696,262 @@ impl ZaloGuiApp {
             }
         }
     }
-    /// Tab Scripts trong drawer hội thoại: list script + editor + panel log/output.
-    /// Scripts panel of `thread_id`. An editor opened for another conversation is closed first,
-    /// so its code is never shown or run here.
+    /// Scripts panel of `thread_id`: its list and log, or the editor. The model binds the panel to the
+    /// conversation, so the code of another one is never shown or run here.
     fn render_script_tab(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
-        let tid = thread_id.to_string();
-        self.bind_script_panel(&tid);
+        self.acct.workspace.scripts.show(thread_id);
+        let editing = self.acct.workspace.scripts.panel(thread_id).is_some_and(|panel| panel.tab == 1);
+        let tab_color = |active: bool| if active { pal.primary_hover } else { pal.text_muted };
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("{} Scripts", lucide::SETTINGS))
-                    .role(TextRole::Label)
-                    .color(pal.text_primary)
-                    .strong(),
-            );
+            let title = format!("{} {}", lucide::SETTINGS, thread_scripts::TITLE);
+            ui.label(RichText::new(title).role(TextRole::Label).color(pal.text_primary).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // 2 tab nhỏ: Danh sách / Soạn thảo.
-                let list_btn = egui::Button::new(
-                    RichText::new("Danh sách").role(TextRole::Caption).color(if self.acct.workspace.script_tab == 0 {
-                        pal.primary_hover
-                    } else {
-                        pal.text_muted
-                    }),
-                )
-                .fill(Color32::TRANSPARENT)
-                .frame(false);
-                if ui
-                    .add(list_btn)
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    self.acct.workspace.script_tab = 0;
-                    self.acct.workspace.script_editing_id = None;
+                if script_link(ui, thread_scripts::LIST, tab_color(!editing)).clicked() {
+                    self.acct.workspace.scripts.list(thread_id);
                 }
                 ui.label(RichText::new("·").icon_size(10.5).color(pal.text_muted));
-                let edit_btn = egui::Button::new(
-                    RichText::new("＋ Mới").role(TextRole::Caption).color(if self.acct.workspace.script_tab == 1 {
-                        pal.primary_hover
-                    } else {
-                        pal.text_muted
-                    }),
-                )
-                .fill(Color32::TRANSPARENT)
-                .frame(false);
-                if ui
-                    .add(edit_btn)
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text_named("Soạn script mới")
+                if script_link(ui, thread_scripts::NEW, tab_color(editing))
+                    .on_hover_text_named(thread_scripts::NEW_HINT)
                     .clicked()
                 {
-                    self.acct.workspace.script_tab = 1;
-                    self.acct.workspace.script_editing_id = None;
-                    self.acct.workspace.script_editor_thread = tid.clone();
-                    self.acct.workspace.script_name_draft.clear();
-                    self.acct.workspace.script_trigger_draft = "manual".to_string();
-                    self.acct.workspace.script_arg_draft.clear();
-                    self.acct.workspace.script_code_draft.clear();
+                    self.acct.workspace.scripts.write_new(thread_id);
                 }
             });
         });
         ui.add_space(4.0);
-        if self.acct.workspace.script_tab == 1 {
-            self.render_script_editor(ui, pal, &tid);
-            return;
+        if editing {
+            self.render_script_editor(ui, pal, thread_id);
+            self.render_script_output(ui, pal, thread_id);
+        } else {
+            self.render_script_list(ui, pal, thread_id);
+            self.render_script_output(ui, pal, thread_id);
+            self.render_script_log(ui, pal, thread_id);
         }
-        // ── List scripts của thread (nạp off-UI-thread qua GuiEvent, cache theo thread) ──
-        if !self.acct.workspace.script_list_cache.contains_key(&tid) && !self.acct.workspace.script_loading_threads.contains(&tid) {
-            self.acct.workspace.script_loading_threads.insert(tid.clone());
-            let tid_bg = tid.clone();
-            let uin_bg = self.user_uin.clone();
-            let tx_bg = self.event_tx.clone();
-            std::thread::spawn(move || {
-                let db = crate::store::db_path_for_account(&uin_bg);
-                let (scripts, logs) = crate::store::MessageStore::open(&db)
-                    .map(|s| (s.list_thread_scripts(&tid_bg), s.list_script_logs(&tid_bg, 30)))
-                    .unwrap_or_default();
-                let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptsLoaded {
-                    thread_id: tid_bg,
-                    scripts,
-                    logs,
-                });
-            });
+    }
+
+    fn render_script_list(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
+        if let Some(read) = self.acct.workspace.scripts.read_due(thread_id) {
+            self.request_store_read(read);
         }
-        let scripts = self.acct.workspace.script_list_cache.get(&tid).cloned().unwrap_or_default();
+        let scripts = self.acct.workspace.scripts.scripts(thread_id).to_vec();
+        let mut write = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!("{} script", scripts.len()))
-                    .role(TextRole::Caption)
-                    .color(pal.text_muted),
-            );
-            for (tpl_id, tpl_label, _, _) in crate::thread_script::builtin_templates() {
-                let b = egui::Button::new(
-                    RichText::new(tpl_label).role(TextRole::Caption).color(pal.primary_hover),
+            let count = format!("{} script", scripts.len());
+            ui.label(RichText::new(count).role(TextRole::Caption).color(pal.text_muted));
+            for (template, name, _, _) in crate::thread_script::builtin_templates() {
+                let button = egui::Button::new(
+                    RichText::new(name).role(TextRole::Caption).color(pal.primary_hover),
                 )
                 .fill(pal.soft_tint(pal.primary))
                 .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
                 .corner_radius(CornerRadius::same(6));
                 if ui
-                    .add(b)
+                    .add(button)
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text_named(format!("Tạo script từ mẫu {tpl_id}"))
+                    .on_hover_text_named(format!("Tạo script từ mẫu {template}"))
                     .clicked()
                 {
-                    if let Some((code, trig)) =
-                        crate::thread_script::builtin_template_code(tpl_id)
-                    {
-                        let name = tpl_label.to_string();
-                        let tid_bg = tid.clone();
-                        let uin_bg = self.user_uin.clone();
-                        let tx_bg = self.event_tx.clone();
-                        let code_bg = code.to_string();
-                        let trig_str = trig.to_string();
-                        let label_bg = tpl_label.to_string();
-                        std::thread::spawn(move || {
-                            let db = crate::store::db_path_for_account(&uin_bg);
-                            let (trig_main, trig_arg) =
-                                if let Some(mins) = trig_str.strip_prefix("on_interval_") {
-                                    ("on_interval".to_string(), mins.to_string())
-                                } else {
-                                    (trig_str, String::new())
-                                };
-                            let ok = crate::store::MessageStore::open(&db)
-                                .and_then(|mut store| {
-                                    store.save_thread_script(
-                                        &tid_bg, &name, &code_bg, &trig_main, &trig_arg, true,
-                                    )
-                                })
-                                .map(|id| id > 0)
-                                .unwrap_or(false);
-                            let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptSaved {
-                                thread_id: tid_bg,
-                                close_editor: false,
-                                ok,
-                                toast: Some(if ok {
-                                    format!("Đã tạo script từ mẫu {label_bg}")
-                                } else {
-                                    "⚠️ Tạo script thất bại (lỗi DB)".to_string()
-                                }),
-                                logs: None,
-                            });
-                        });
-                    }
+                    write = thread_scripts::add_template(thread_id, template, name);
                 }
             }
         });
         ui.add_space(4.0);
-        if self.acct.workspace.script_loading_threads.contains(&tid) && scripts.is_empty() {
+        if self.acct.workspace.scripts.is_loading(thread_id) {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    RichText::new("Đang tải script…")
-                        .role(TextRole::Caption)
-                        .color(pal.text_muted),
+                    RichText::new(thread_scripts::LOADING).role(TextRole::Caption).color(pal.text_muted),
                 );
             });
         } else if scripts.is_empty() {
-            ui.label(
-                RichText::new("Chưa có script. Bấm ＋ Mới hoặc chọn 1 mẫu ở trên.")
-                    .role(TextRole::Caption)
-                    .color(pal.text_muted),
-            );
+            ui.label(RichText::new(thread_scripts::NO_SCRIPTS).role(TextRole::Caption).color(pal.text_muted));
         }
-        let mut toggle_req: Option<(i64, bool)> = None;
-        let mut edit_req: Option<crate::thread_script::ThreadScript> = None;
-        let mut del_req: Option<i64> = None;
-        let mut run_req: Option<crate::thread_script::ThreadScript> = None;
-        for s in &scripts {
+        let mut edit_req = None;
+        let mut run_req = None;
+        for script in &scripts {
             ui.horizontal(|ui| {
-                // Toggle bật/tắt.
-                let mut on = s.enabled;
+                let mut on = script.enabled;
                 if ui.checkbox(&mut on, "").changed() {
-                    toggle_req = Some((s.id, on));
+                    write = Some(thread_scripts::enable(thread_id, script.id, on));
                 }
-                let name_txt = if s.enabled {
-                    RichText::new(crate::text_norm::nfc(&s.name)).role(TextRole::Label).color(pal.text_primary).strong()
+                let name = RichText::new(crate::text_norm::nfc(&script.name));
+                ui.label(if script.enabled {
+                    name.role(TextRole::Label).color(pal.text_primary).strong()
                 } else {
-                    RichText::new(crate::text_norm::nfc(&s.name)).role(TextRole::Caption).color(pal.text_muted)
-                };
-                ui.label(name_txt);
-                ui.label(
-                    RichText::new(format!("· {}", s.trigger))
-                        .role(TextRole::Caption)
-                        .color(pal.text_muted),
-                );
+                    name.role(TextRole::Caption).color(pal.text_muted)
+                });
+                let trigger = format!("· {}", script.trigger);
+                ui.label(RichText::new(trigger).role(TextRole::Caption).color(pal.text_muted));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let delete = egui::Button::new(
+                        RichText::new(lucide::X).icon_size(10.5).color(pal.text_muted),
+                    )
+                    .fill(Color32::TRANSPARENT)
+                    .frame(false);
                     if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(lucide::X).icon_size(10.5).color(pal.text_muted),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .frame(false),
-                        )
+                        .add(delete)
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text_named("Xóa script")
+                        .on_hover_text_named(thread_scripts::DELETE_HINT)
                         .clicked()
                     {
-                        del_req = Some(s.id);
+                        write = Some(thread_scripts::delete(thread_id, script.id));
                     }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("▶ Chạy thử")
-                                    .role(TextRole::Caption)
-                                    .color(pal.primary_hover),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .frame(false),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text_named("Chạy ngay + hiện output")
+                    if script_link(ui, thread_scripts::TRY_OUT, pal.primary_hover)
+                        .on_hover_text_named(thread_scripts::TRY_OUT_HINT)
                         .clicked()
                     {
-                        run_req = Some(s.clone());
+                        run_req = Some(script.id);
                     }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Sửa").role(TextRole::Caption).color(pal.primary_hover),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .frame(false),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        edit_req = Some(s.clone());
+                    if script_link(ui, thread_scripts::EDIT, pal.primary_hover).clicked() {
+                        edit_req = Some(script.id);
                     }
                 });
             });
         }
-        if let Some((id, on)) = toggle_req {
-            let tid_bg = tid.clone();
-            let uin_bg = self.user_uin.clone();
-            let tx_bg = self.event_tx.clone();
-            std::thread::spawn(move || {
-                let db = crate::store::db_path_for_account(&uin_bg);
-                let ok = crate::store::MessageStore::open(&db)
-                    .and_then(|mut store| store.set_thread_script_enabled(id, on))
-                    .is_ok();
-                let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptSaved {
-                    thread_id: tid_bg,
-                    close_editor: false,
-                    ok,
-                    toast: None,
-                    logs: None,
-                });
-            });
+        if let Some(write) = write {
+            self.request_store_write(write);
         }
-        if let Some(s) = edit_req {
-            self.acct.workspace.script_tab = 1;
-            self.acct.workspace.script_editing_id = Some(s.id);
-            self.acct.workspace.script_editor_thread = tid.clone();
-            self.acct.workspace.script_name_draft = s.name;
-            self.acct.workspace.script_trigger_draft = s.trigger;
-            self.acct.workspace.script_arg_draft = s.trigger_arg;
-            self.acct.workspace.script_code_draft = s.code;
-            self.acct.workspace.script_output.clear();
+        if let Some(id) = edit_req {
+            self.acct.workspace.scripts.edit(thread_id, id);
         }
-        if let Some(id) = del_req {
-            let tid_bg = tid.clone();
-            let uin_bg = self.user_uin.clone();
-            let tx_bg = self.event_tx.clone();
-            std::thread::spawn(move || {
-                let db = crate::store::db_path_for_account(&uin_bg);
-                let ok = crate::store::MessageStore::open(&db)
-                    .and_then(|mut store| store.delete_thread_script(id, &tid_bg))
-                    .is_ok();
-                let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptSaved {
-                    thread_id: tid_bg,
-                    close_editor: false,
-                    ok,
-                    toast: Some(if ok {
-                        "Đã xóa script".to_string()
-                    } else {
-                        "⚠️ Xóa script thất bại".to_string()
-                    }),
-                    logs: None,
-                });
-            });
+        if let Some(id) = run_req.filter(|_| !self.send_gate_closed()) {
+            let script = self.acct.workspace.scripts.try_out(thread_id, id);
+            self.run_thread_script(ui.ctx(), script);
         }
-        let run_req = if run_req.is_some() && self.send_gate_closed() { None } else { run_req };
-        if let Some(s) = run_req {
-            let origin = self.stamp();
-            let uin_bg = self.user_uin.clone();
-            let snapshot = self.acct.thread_data.threads.clone();
-            let tid_bg = tid.clone();
-            let tx_bg = self.event_tx.clone();
-            self.acct.workspace.script_output = "⏳ Đang chạy thử script…".to_string();
-            std::thread::spawn(move || {
-                let db = crate::store::db_path_for_account(&uin_bg);
-                let ev = crate::thread_script::ScriptEvent::test();
-                let (output, outbox, toasts, is_group) =
-                    match crate::thread_script::run_script(&db, &snapshot, &tid_bg, &s, &ev) {
-                        Ok(out) => {
-                            let is_group = snapshot
-                                .iter()
-                                .find(|t| t.id == tid_bg)
-                                .map(|t| t.is_group)
-                                .unwrap_or(false);
-                            let mut shown = out.output.clone();
-                            if !out.outbox.is_empty() {
-                                shown.push_str(&format!(
-                                    "\n📤 {} tin đã xếp hàng gửi",
-                                    out.outbox.len()
-                                ));
-                            }
-                            if shown.trim().is_empty() {
-                                shown = "(chạy xong, không có output)".to_string();
-                            }
-                            (shown, out.outbox, out.toasts, is_group)
-                        }
-                        Err(e) => {
-                            crate::thread_script::persist_error_log(
-                                &db,
-                                &tid_bg,
-                                &s.name,
-                                &e.to_string(),
-                            );
-                            (format!("❌ {e}"), Vec::new(), Vec::new(), false)
-                        }
-                    };
-                let logs = crate::store::MessageStore::open(&db)
-                    .map(|st| st.list_script_logs(&tid_bg, 30))
-                    .unwrap_or_default();
-                let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptRunResult {
-                    origin,
-                    thread_id: tid_bg,
-                    output,
-                    outbox,
-                    toasts,
-                    is_group,
-                    logs,
-                });
-            });
-        }
-        if !self.acct.workspace.script_output.trim().is_empty() {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("Kết quả").role(TextRole::Label).color(pal.text_primary).strong(),
-            );
-            ui.label(
-                RichText::new(self.acct.workspace.script_output.clone())
-                    .role(TextRole::Label)
-                    .color(pal.text_secondary),
-            );
-        }
+    }
+
+    /// What the last trial run in this conversation gave.
+    fn render_script_output(&self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
+        let panel = self.acct.workspace.scripts.panel(thread_id);
+        let Some(output) = panel.map(|panel| &panel.output).filter(|output| !output.trim().is_empty()) else { return };
+        ui.add_space(6.0);
+        ui.label(RichText::new(thread_scripts::RESULT).role(TextRole::Label).color(pal.text_primary).strong());
+        ui.label(RichText::new(output).role(TextRole::Label).color(pal.text_secondary));
+    }
+
+    fn render_script_log(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Log chạy").role(TextRole::Label).color(pal.text_primary).strong(),
-            );
+            ui.label(RichText::new(thread_scripts::LOG).role(TextRole::Label).color(pal.text_primary).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Xóa log").role(TextRole::Caption).color(pal.text_muted),
-                        )
-                        .fill(Color32::TRANSPARENT)
-                        .frame(false),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    let tid_bg = tid.clone();
-                    let uin_bg = self.user_uin.clone();
-                    let tx_bg = self.event_tx.clone();
-                    std::thread::spawn(move || {
-                        let db = crate::store::db_path_for_account(&uin_bg);
-                        let ok = crate::store::MessageStore::open(&db)
-                            .and_then(|mut store| store.clear_script_logs(&tid_bg))
-                            .is_ok();
-                        let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptSaved {
-                            thread_id: tid_bg,
-                            close_editor: false,
-                            ok,
-                            toast: Some("Đã xóa log script".to_string()),
-                            logs: Some(Vec::new()),
-                        });
-                    });
+                if script_link(ui, thread_scripts::CLEAR_LOG, pal.text_muted).clicked() {
+                    self.request_store_write(thread_scripts::clear_log(thread_id));
                 }
             });
         });
-        let logs = self.acct.workspace.script_logs_cache.get(&tid).cloned().unwrap_or_default();
+        let logs = self.acct.workspace.scripts.logs(thread_id);
         if logs.is_empty() {
-            ui.label(
-                RichText::new("Chưa có log.").role(TextRole::Caption).color(pal.text_muted),
-            );
-        } else {
-            for l in logs.iter().take(30) {
-                let icon = if l.level == "error" { "❌" } else { "·" };
-                let line = format!("{} [{}] {}", icon, l.name, l.msg);
-                let preview: String = line.chars().take(120).collect();
-                ui.label(
-                    RichText::new(preview).role(TextRole::Caption).color(if l.level == "error" {
-                        pal.danger_text
-                    } else {
-                        pal.text_muted
-                    }),
-                );
-            }
+            ui.label(RichText::new(thread_scripts::NO_LOG).role(TextRole::Caption).color(pal.text_muted));
+        }
+        for log in logs {
+            let (line, failed) = thread_scripts::log_line(log);
+            let color = if failed { pal.danger_text } else { pal.text_muted };
+            ui.label(RichText::new(line).role(TextRole::Caption).color(color));
         }
     }
 
     /// Editor soạn script: tên + trigger + code + nút Lưu/Chạy thử/Xóa.
     fn render_script_editor(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
-        let tid = thread_id.to_string();
-        ui.label(
-            RichText::new(if self.acct.workspace.script_editing_id.is_some() {
-                "Sửa script"
-            } else {
-                "Script mới"
-            })
-            .role(TextRole::Label)
-            .color(pal.text_primary)
-            .strong(),
-        );
+        let Some(panel) = self.acct.workspace.scripts.panel_mut(thread_id) else { return };
+        let title = if panel.editing_id.is_some() { thread_scripts::EDITING } else { thread_scripts::WRITING };
+        ui.label(RichText::new(title).role(TextRole::Label).color(pal.text_primary).strong());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tên").role(TextRole::Label).color(pal.text_secondary));
+            ui.label(RichText::new(thread_scripts::NAME).role(TextRole::Label).color(pal.text_secondary));
             ui.add(
-                egui::TextEdit::singleline(&mut self.acct.workspace.script_name_draft)
-                    .hint_text("vd. tổng-hợp-ngày")
+                egui::TextEdit::singleline(&mut panel.name)
+                    .hint_text(thread_scripts::NAME_HINT)
                     .desired_width(ui.available_width())
                     .margin(Margin::symmetric(6, 3)),
             );
         });
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Kích hoạt khi").role(TextRole::Label).color(pal.text_secondary));
+            ui.label(RichText::new(thread_scripts::TRIGGER).role(TextRole::Label).color(pal.text_secondary));
             egui::ComboBox::from_id_salt("script_trigger_combo")
-                .selected_text(self.acct.workspace.script_trigger_draft.clone())
+                .selected_text(panel.trigger.clone())
                 .show_ui(ui, |ui| {
-                    for opt in ["manual", "on_message", "on_interval", "on_keyword"] {
-                        ui.selectable_value(
-                            &mut self.acct.workspace.script_trigger_draft,
-                            opt.to_string(),
-                            opt,
-                        );
+                    for trigger in thread_scripts::TRIGGERS {
+                        ui.selectable_value(&mut panel.trigger, trigger.to_string(), trigger);
                     }
                 });
-            if self.acct.workspace.script_trigger_draft == "on_interval"
-                || self.acct.workspace.script_trigger_draft == "on_keyword"
-            {
+            if let Some(hint) = thread_scripts::trigger_arg_hint(&panel.trigger) {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.acct.workspace.script_arg_draft)
-                        .hint_text(if self.acct.workspace.script_trigger_draft == "on_interval" {
-                            "phút (vd. 60)"
-                        } else {
-                            "từ khóa (vd. deadline)"
-                        })
+                    egui::TextEdit::singleline(&mut panel.arg)
+                        .hint_text(hint)
                         .desired_width(90.0)
                         .margin(Margin::symmetric(6, 3)),
                 );
             }
         });
-        // Gợi ý trigger đầy đủ cho on_interval_N (UX viết tay dạng rút gọn vẫn parse được).
-        if self.acct.workspace.script_trigger_draft.starts_with("on_interval_") {
-            ui.label(
-                RichText::new("Gợi ý: dùng Trigger = on_interval + ô phút bên cạnh.")
-                    .role(TextRole::Caption)
-                    .color(pal.text_muted),
-            );
+        if thread_scripts::is_old_trigger(&panel.trigger) {
+            ui.label(RichText::new(thread_scripts::OLD_TRIGGER).role(TextRole::Caption).color(pal.text_muted));
         }
         ui.add_space(4.0);
-        let code_resp = ui.add(
-            egui::TextEdit::multiline(&mut self.acct.workspace.script_code_draft)
-                .hint_text("// rhai: get_messages(thread_id, 50), thread_stats(thread_id), kv_get/kv_set, send_queued(thread_id, text), toast(msg), log(msg)")
+        ui.add(
+            egui::TextEdit::multiline(&mut panel.code)
+                .hint_text(thread_scripts::CODE_HINT)
                 .desired_rows(12)
                 .desired_width(f32::INFINITY)
                 .code_editor()
                 .margin(Margin::symmetric(6, 4)),
         );
-        let _ = code_resp;
         ui.add_space(4.0);
-        let mut save_req = false;
-        let mut test_req = false;
+        let stored = panel.editing_id.is_some();
+        let (mut save_req, mut test_req, mut del_req, mut back) = (false, false, false, false);
         ui.horizontal(|ui| {
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(format!("{} Lưu", lucide::SAVE)).role(TextRole::Label).color(pal.primary_hover),
-                    )
-                    .fill(pal.soft_tint(pal.primary))
-                    .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                    .corner_radius(CornerRadius::same(6)),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .clicked()
-            {
-                save_req = true;
-            }
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("▶ Chạy thử").role(TextRole::Label).color(pal.primary_hover),
-                    )
-                    .fill(Color32::TRANSPARENT)
-                    .stroke(Stroke::new(1.0_f32, pal.border))
-                    .corner_radius(CornerRadius::same(6)),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .clicked()
-            {
-                test_req = true;
-            }
-            if self.acct.workspace.script_editing_id.is_some()
-                && ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(format!("{} Xóa", lucide::TRASH_2)).role(TextRole::Caption).color(pal.text_muted),
-                        )
-                        .fill(Color32::TRANSPARENT)
-                        .frame(false),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-            {
-                if let Some(id) = self.acct.workspace.script_editing_id {
-                    let tid_bg = tid.clone();
-                    let uin_bg = self.user_uin.clone();
-                    let tx_bg = self.event_tx.clone();
-                    std::thread::spawn(move || {
-                        let db = crate::store::db_path_for_account(&uin_bg);
-                        let ok = crate::store::MessageStore::open(&db)
-                            .and_then(|mut store| store.delete_thread_script(id, &tid_bg))
-                            .is_ok();
-                        let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptSaved {
-                            thread_id: tid_bg,
-                            close_editor: true,
-                            ok,
-                            toast: Some("Đã xóa script".to_string()),
-                            logs: None,
-                        });
-                    });
-                } else {
-                    self.acct.workspace.script_tab = 0;
-                    self.acct.workspace.script_editing_id = None;
-                }
-            }
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("← Danh sách").role(TextRole::Caption).color(pal.text_muted),
-                    )
-                    .fill(Color32::TRANSPARENT)
-                    .frame(false),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .clicked()
-            {
-                self.acct.workspace.script_tab = 0;
-                self.acct.workspace.script_editing_id = None;
-            }
+            let framed = |text: String, fill: Color32, stroke: Color32| {
+                egui::Button::new(RichText::new(text).role(TextRole::Label).color(pal.primary_hover))
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0_f32, stroke))
+                    .corner_radius(CornerRadius::same(6))
+            };
+            let save = format!("{} {}", lucide::SAVE, thread_scripts::SAVE);
+            let save = framed(save, pal.soft_tint(pal.primary), pal.soft_stroke(pal.primary));
+            save_req = ui.add(save).on_hover_cursor(CursorIcon::PointingHand).clicked();
+            let test = framed(thread_scripts::TRY_OUT.to_owned(), Color32::TRANSPARENT, pal.border);
+            test_req = ui.add(test).on_hover_cursor(CursorIcon::PointingHand).clicked();
+            let delete = format!("{} {}", lucide::TRASH_2, thread_scripts::DELETE);
+            del_req = stored && script_link(ui, &delete, pal.text_muted).clicked();
+            back = script_link(ui, thread_scripts::BACK, pal.text_muted).clicked();
         });
         if save_req {
-            if self.acct.workspace.script_name_draft.trim().is_empty() {
-                self.show_toast_kind("⚠️ Nhập tên script trước khi lưu", super::toast::ToastKind::Warning);
-            } else if self.acct.workspace.script_code_draft.trim().is_empty() {
-                self.show_toast_kind("⚠️ Script rỗng — chưa lưu", super::toast::ToastKind::Warning);
-            } else {
-                let uin_bg = self.user_uin.clone();
-                let tid_bg = tid.clone();
-                let edit_id = self.acct.workspace.script_editing_id;
-                let s_name = self.acct.workspace.script_name_draft.clone();
-                let s_code = self.acct.workspace.script_code_draft.clone();
-                let s_trig = self.acct.workspace.script_trigger_draft.clone();
-                let s_arg = self.acct.workspace.script_arg_draft.clone();
-                let tx_bg = self.event_tx.clone();
-                std::thread::spawn(move || {
-                    let db = crate::store::db_path_for_account(&uin_bg);
-                    let ok = crate::store::MessageStore::open(&db)
-                        .map(|mut store| {
-                            if let Some(id) = edit_id {
-                                store
-                                    .update_thread_script(
-                                        id,
-                                        &tid_bg,
-                                        &s_name,
-                                        &s_code,
-                                        (&s_trig, &s_arg),
-                                        true,
-                                    )
-                                    .unwrap_or(false)
-                            } else {
-                                store
-                                    .save_thread_script(
-                                        &tid_bg, &s_name, &s_code, &s_trig, &s_arg, true,
-                                    )
-                                    .map(|new_id| new_id > 0)
-                                    .unwrap_or(false)
-                            }
-                        })
-                        .unwrap_or(false);
-                    let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptSaved {
-                        thread_id: tid_bg,
-                        close_editor: ok,
-                        ok,
-                        toast: Some(if ok {
-                            "Đã lưu script".to_string()
-                        } else {
-                            "⚠️ Lưu thất bại (lỗi DB)".to_string()
-                        }),
-                        logs: None,
-                    });
-                });
+            match self.acct.workspace.scripts.save(thread_id) {
+                Ok(write) => {
+                    self.request_store_write(write);
+                }
+                Err(why) => self.show_toast_kind(why, super::toast::ToastKind::Warning),
             }
         }
-        if test_req && !self.send_gate_closed() {
-            let origin = self.stamp();
-            let uin_bg = self.user_uin.clone();
-            let snapshot = self.acct.thread_data.threads.clone();
-            let tid_bg = tid.clone();
-            let tx_bg = self.event_tx.clone();
-            let probe = crate::thread_script::ThreadScript {
-                id: self.acct.workspace.script_editing_id.unwrap_or(0),
-                thread_id: tid.clone(),
-                name: if self.acct.workspace.script_name_draft.trim().is_empty() {
-                    "chạy-thử".to_string()
-                } else {
-                    self.acct.workspace.script_name_draft.clone()
-                },
-                code: self.acct.workspace.script_code_draft.clone(),
-                trigger: self.acct.workspace.script_trigger_draft.clone(),
-                trigger_arg: self.acct.workspace.script_arg_draft.clone(),
-                enabled: true,
-                created_at: 0,
-                updated_at: 0,
-            };
-            self.acct.workspace.script_output = "⏳ Đang chạy thử script…".to_string();
-            std::thread::spawn(move || {
-                let db = crate::store::db_path_for_account(&uin_bg);
-                let ev = crate::thread_script::ScriptEvent::test();
-                let (output, outbox, toasts, is_group) =
-                    match crate::thread_script::run_script(&db, &snapshot, &tid_bg, &probe, &ev) {
-                        Ok(out) => {
-                            let is_group = snapshot
-                                .iter()
-                                .find(|t| t.id == tid_bg)
-                                .map(|t| t.is_group)
-                                .unwrap_or(false);
-                            let mut shown = out.output.clone();
-                            if !out.outbox.is_empty() {
-                                shown.push_str(&format!(
-                                    "\n📤 {} tin đã xếp hàng gửi",
-                                    out.outbox.len()
-                                ));
-                            }
-                            if shown.trim().is_empty() {
-                                shown = "(chạy xong, không có output)".to_string();
-                            }
-                            (shown, out.outbox, out.toasts, is_group)
-                        }
-                        Err(e) => {
-                            crate::thread_script::persist_error_log(
-                                &db,
-                                &tid_bg,
-                                &probe.name,
-                                &e.to_string(),
-                            );
-                            (format!("❌ {e}"), Vec::new(), Vec::new(), false)
-                        }
-                    };
-                let logs = crate::store::MessageStore::open(&db)
-                    .map(|st| st.list_script_logs(&tid_bg, 30))
-                    .unwrap_or_default();
-                let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptRunResult {
-                    origin,
-                    thread_id: tid_bg,
-                    output,
-                    outbox,
-                    toasts,
-                    is_group,
-                    logs,
-                });
-            });
+        if let Some(write) = self.acct.workspace.scripts.delete_edited(thread_id).filter(|_| del_req) {
+            self.request_store_write(write);
         }
-        if !self.acct.workspace.script_output.trim().is_empty() {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("Kết quả").role(TextRole::Label).color(pal.text_primary).strong(),
-            );
-            ui.label(
-                RichText::new(self.acct.workspace.script_output.clone())
-                    .role(TextRole::Label)
-                    .color(pal.text_secondary),
-            );
+        if test_req && !self.send_gate_closed() {
+            let script = self.acct.workspace.scripts.try_draft(thread_id);
+            self.run_thread_script(ui.ctx(), script);
+        }
+        if back {
+            self.acct.workspace.scripts.list(thread_id);
         }
     }
 
+    /// Run a script in the background. Its messages are sent when it is done, for this account only.
+    fn run_thread_script(&self, ctx: &egui::Context, script: Option<thread_scripts::TryOut>) {
+        let Some(script) = script else { return };
+        let origin = self.stamp();
+        let threads = self.acct.thread_data.threads.clone();
+        let (tx, ctx) = (self.event_tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let tried = thread_scripts::run_try_out(script, &origin.uin, &threads);
+            let _ = tx.send(crate::gui::GuiEvent::ThreadScriptRunResult { origin, tried });
+            ctx.request_repaint();
+        });
+    }
+}
+
+/// Text of the Scripts panel that is pressed like a button.
+fn script_link(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+    let button = egui::Button::new(RichText::new(text).role(TextRole::Caption).color(color));
+    ui.add(button.fill(Color32::TRANSPARENT).frame(false)).on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// Timings and counts gathered while the chat list is laid out, logged after the scroll area.
@@ -12454,7 +11340,7 @@ impl ZaloGuiApp {
             && !self.quick_switch_open
             && !self.shortcut_sheet_open
             && !self.acct.dialogs.search_query.is_empty()
-            && !(self.info_drawer_open && self.drawer_overlay_last == Some(true))
+            && !self.thread_info.covers_chat()
             && !esc_owned_by_overlay(ctx)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
@@ -12480,7 +11366,7 @@ impl ZaloGuiApp {
         let d = &self.acct.dialogs;
         let on_chat = matches!(self.page, Page::Messages | Page::Cloud);
         [
-            (on_chat && self.info_drawer_open && self.drawer_overlay_last == Some(true), Overlay::InfoDrawer),
+            (on_chat && self.thread_info.covers_chat(), Overlay::InfoDrawer),
             (on_chat && self.stickers.open, Overlay::StickerPicker),
             (self.profile_menu_open, Overlay::ProfileMenu),
             (self.sync_popover_open, Overlay::SyncPopover),
@@ -12539,7 +11425,7 @@ impl ZaloGuiApp {
     /// Close `overlay` the way its own Esc check used to.
     fn close_overlay(&mut self, ctx: &egui::Context, overlay: Overlay) {
         match overlay {
-            Overlay::InfoDrawer => self.info_drawer_open = false,
+            Overlay::InfoDrawer => self.thread_info.open = false,
             Overlay::StickerPicker => {
                 self.stickers.open = false;
                 self.composer_focus_pending = true;

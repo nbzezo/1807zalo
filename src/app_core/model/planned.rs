@@ -178,6 +178,6 @@ pub fn written(kind: StoreWriteKind, result: Result<StoreWritten, String>) -> Op
         (StoreWriteKind::ReminderAdd { .. }, Err(error)) => {
             (format!("⚠️ {error}"), ToastKind::Warning, AfterWrite::Nothing)
         }
-        (StoreWriteKind::GroupNote { .. }, _) => return None,
+        (StoreWriteKind::GroupNote { .. } | StoreWriteKind::Script(_), _) => return None,
     })
 }

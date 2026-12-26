@@ -295,7 +295,9 @@ struct Clearing {
 /// How clearing local messages ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ClearEnd {
-    HistoryGone,
+    HistoryGone {
+        thread_id: String,
+    },
     /// The answer of the server tells more about a left group.
     GroupGone,
     /// `restored`: messages are back in the list and have to be stored.
@@ -467,7 +469,7 @@ impl<T> Removals<T> {
     ) -> Option<ClearEnd> {
         let Clearing { thread_id, kind, messages, preview } = self.clearing.remove(&op_id)?;
         Some(match (result, kind) {
-            (Ok(()), ClearKind::History) => ClearEnd::HistoryGone,
+            (Ok(()), ClearKind::History) => ClearEnd::HistoryGone { thread_id },
             (Ok(()), ClearKind::LeftGroup) => ClearEnd::GroupGone,
             (Err(why), ClearKind::LeftGroup) => {
                 ClearEnd::Failed { why: thread_delete::leave_local_fail_text(&why), restored: false }

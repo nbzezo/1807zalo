@@ -39,7 +39,7 @@ fn watch_edits_do_not_open_sqlite_on_the_ui_thread() {
     let ws = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/workspace.rs"))
         .unwrap()
         .replace("\r\n", "\n");
-    let start = ws.find("crate::store_reads::watch_keyword_to_add(&existing, &watch_input)").unwrap();
+    let start = ws.find("self.acct.workspace.groups.watch(&ws_id)").unwrap();
     let end = start + ws[start..].find("// Tin khớp mới nhất").unwrap();
     let block = &ws[start..end];
     assert!(!block.contains("MessageStore::open"), "{block}");

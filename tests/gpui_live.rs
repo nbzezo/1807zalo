@@ -2581,3 +2581,253 @@ fn without_a_login_nothing_is_deleted_left_or_invited(cx: &mut TestAppContext) {
     assert!(sent(&mut commands, Some).is_empty());
     assert_eq!(listed(&view, cx), ["Nhóm bảy"]);
 }
+
+/// The sections of the info panel that belong to one conversation, without the panel around them.
+struct Sections {
+    view: Entity<Workspace>,
+    id: String,
+    scripts: bool,
+}
+
+impl gpui::Render for Sections {
+    fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let section = self.view.update(cx, |view, cx| {
+            if self.scripts {
+                view.scripts_section(&self.id, 288.0, window, cx)
+            } else {
+                view.group_workspace_section(&self.id, 288.0, window, cx)
+            }
+        });
+        gpui::div().size_full().p(px(16.0)).child(section)
+    }
+}
+
+/// The main screen and, in a second window, a section about the conversation `id`.
+fn section_of<'a>(
+    shell: &Entity<Shell>,
+    (id, scripts): (&str, bool),
+    cx: &'a mut VisualTestContext,
+) -> (Entity<Workspace>, Entity<Sections>, &'a mut VisualTestContext) {
+    let view = workspace(shell, cx);
+    let (shown, id) = (view.clone(), id.to_owned());
+    let mut sections = None;
+    let (_, cx) = cx.cx.add_window_view(|window, cx| {
+        let section = cx.new(|cx| {
+            cx.observe(&shown, |_, _, cx| cx.notify()).detach();
+            Sections { view: shown.clone(), id, scripts }
+        });
+        sections = Some(section.clone());
+        Root::new(section, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(gpui::size(px(320.0), px(1400.0)));
+    settle(cx);
+    (view, sections.unwrap(), cx)
+}
+
+/// Wait for the writer of the store, which has a thread of its own, and for what it answers.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        assert!(zalo_rust::store_jobs::shared().flush(std::time::Duration::from_secs(20)));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+}
+
+fn type_note(view: &Entity<Workspace>, text: &str, cx: &mut VisualTestContext) {
+    let field = view.read_with(cx, |view, _| view.group_note_field().cloned()).expect("drawn");
+    cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+    cx.simulate_input(text);
+    cx.run_until_parked();
+}
+
+/// Take what was stored for these conversations by another test away.
+fn start_empty(ids: &[&str]) {
+    let mut store = MessageStore::open(&db_path_for_account(UIN)).unwrap();
+    for id in ids {
+        store.set_group_note(id, "", 1).unwrap();
+        store.clear_script_logs(id).unwrap();
+        for script in store.list_thread_scripts(id) {
+            store.delete_thread_script(script.id, id).unwrap();
+        }
+        for word in store.list_group_watch(id) {
+            store.remove_group_watch(id, &word).unwrap();
+        }
+    }
+}
+
+fn stored() -> MessageStore {
+    MessageStore::open(&db_path_for_account(UIN)).unwrap()
+}
+
+#[gpui::test]
+fn a_group_note_shows_and_saves_itself(cx: &mut TestAppContext) {
+    let _commands = worker();
+    cx.executor().allow_parking();
+    start_empty(&["700"]);
+    stored().set_group_note("700", "cũ", 1).unwrap();
+    let (shell, _events, cx) = open_group(AppSettings::default(), cx);
+    let (view, _, cx) = section_of(&shell, ("700", false), cx);
+    let note = |cx: &VisualTestContext| {
+        view.read_with(cx, |view, cx| view.group_note_field().unwrap().read(cx).value().to_string())
+    };
+    assert_eq!(note(cx), "cũ");
+    type_note(&view, "mới ", cx);
+    let typed = note(cx);
+    assert!(typed.contains("mới") && typed.contains("cũ"), "{typed}");
+    settle(cx);
+    assert_eq!(stored().get_group_note("700"), "cũ", "the user may go on typing");
+    cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    settle(cx);
+    assert_eq!(stored().get_group_note("700"), typed);
+    let state = view.read_with(cx, |view, _| view.group_workspace().note_state("700").to_owned());
+    assert!(state.starts_with("Đã lưu "), "{state}");
+}
+
+#[gpui::test]
+fn a_group_note_is_kept_when_the_app_locks_or_another_account_opens(cx: &mut TestAppContext) {
+    let _commands = worker();
+    cx.executor().allow_parking();
+    start_empty(&["700"]);
+    let (shell, _events, cx) = open_group(AppSettings::default(), cx);
+    let (view, _, cx) = section_of(&shell, ("700", false), cx);
+    type_note(&view, "a", cx);
+    view.update(cx, |view, cx| view.lock(cx));
+    settle(cx);
+    assert_eq!(stored().get_group_note("700"), "a");
+    type_note(&view, "b", cx);
+    view.update(cx, |view, cx| view.begin_switch(cx));
+    settle(cx);
+    assert_eq!(stored().get_group_note("700").len(), 2);
+    type_note(&view, "c", cx);
+    view.update(cx, |view, cx| drop(view.put_drafts_aside(cx)));
+    settle(cx);
+    assert_eq!(stored().get_group_note("700").len(), 3, "the screen goes away");
+    type_note(&view, "d", cx);
+    view.update(cx, |view, cx| {
+        view.set_wiping(true);
+        view.lock(cx);
+    });
+    cx.executor().advance_clock(std::time::Duration::from_secs(5));
+    settle(cx);
+    assert_eq!(stored().get_group_note("700").len(), 3, "nothing is written while messages are deleted");
+}
+
+#[gpui::test]
+fn another_group_has_its_own_note(cx: &mut TestAppContext) {
+    let _commands = worker();
+    cx.executor().allow_parking();
+    start_empty(&["700", "800"]);
+    stored().set_group_note("800", "của tám", 1).unwrap();
+    let (shell, _events, cx) = open_group(AppSettings::default(), cx);
+    let (view, section, cx) = section_of(&shell, ("700", false), cx);
+    type_note(&view, "của bảy", cx);
+    section.update(cx, |section, cx| {
+        section.id = "800".into();
+        cx.notify();
+    });
+    settle(cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    settle(cx);
+    let shown = view.read_with(cx, |view, cx| view.group_note_field().unwrap().read(cx).value().to_string());
+    assert_eq!(shown, "của tám");
+    assert_eq!((stored().get_group_note("700"), stored().get_group_note("800")), ("của bảy".into(), "của tám".into()));
+}
+
+#[gpui::test]
+fn a_word_is_watched_with_enter(cx: &mut TestAppContext) {
+    let _commands = worker();
+    cx.executor().allow_parking();
+    start_empty(&["700"]);
+    let (shell, _events, cx) = open_group(AppSettings::default(), cx);
+    let (view, _, cx) = section_of(&shell, ("700", false), cx);
+    let field = view.read_with(cx, |view, _| view.group_word_field().cloned()).unwrap();
+    for _ in 0..2 {
+        cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+        cx.simulate_input("Chào");
+        press(cx, "enter");
+        settle(cx);
+    }
+    assert_eq!(stored().list_group_watch("700"), ["chào"]);
+    let refused = |text: &String| text == "Từ khóa đã có hoặc lưu thất bại";
+    assert_eq!(toasts(&shell, cx).iter().filter(|text| refused(text)).count(), 1);
+}
+
+#[gpui::test]
+fn a_script_is_written_run_and_kept_to_its_conversation(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    cx.executor().allow_parking();
+    start_empty(&["700", "800"]);
+    let (shell, _events, cx) = open_group(AppSettings::default(), cx);
+    let (view, section, cx) = section_of(&shell, ("700", true), cx);
+    let panel =
+        |cx: &VisualTestContext, id: &str| view.read_with(cx, |view, _| view.thread_scripts().panel(id).cloned());
+    let click = |x: f32, y: f32, cx: &mut VisualTestContext| {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    };
+    let mut x = 304.0;
+    while panel(cx, "700").is_none_or(|panel| panel.tab == 0) && x > 150.0 {
+        click(x, 24.0, cx);
+        x -= 6.0;
+    }
+    assert_eq!(panel(cx, "700").map(|panel| panel.tab), Some(1), "\"+ Mới\" opens the editor");
+    let (name, code) = view.read_with(cx, |view, _| {
+        (view.script_name_field().cloned().unwrap(), view.script_code_field().cloned().unwrap())
+    });
+    cx.update(|window, cx| name.update(cx, |field, cx| field.focus(window, cx)));
+    cx.simulate_input("chào");
+    cx.update(|window, cx| code.update(cx, |field, cx| field.focus(window, cx)));
+    cx.simulate_input("send_queued(thread_id, 1.to_string());");
+    cx.run_until_parked();
+    let written = panel(cx, "700").unwrap();
+    assert_eq!((written.name.as_str(), written.code.contains("send_queued")), ("chào", true));
+
+    section.update(cx, |section, cx| {
+        section.id = "800".into();
+        cx.notify();
+    });
+    settle(cx);
+    assert!(panel(cx, "800").is_none_or(|panel| panel.code.is_empty() && panel.tab == 0));
+    let shown = view.read_with(cx, |view, cx| view.script_code_field().unwrap().read(cx).value().to_string());
+    assert_eq!(shown, "");
+    section.update(cx, |section, cx| {
+        section.id = "700".into();
+        cx.notify();
+    });
+    settle(cx);
+    let shown = view.read_with(cx, |view, cx| view.script_code_field().unwrap().read(cx).value().to_string());
+    assert_eq!(shown, written.code, "the draft waited");
+
+    texts(&mut commands);
+    let (mut x, mut y, mut sent) = (90.0, 250.0, Vec::new());
+    while sent.is_empty() && y < 700.0 {
+        click(x, y, cx);
+        settle(cx);
+        sent = texts(&mut commands);
+        (x, y) = if x > 180.0 { (90.0, y + 12.0) } else { (x + 40.0, y) };
+    }
+    assert_eq!(sent, ["1"], "a trial run sends");
+    assert!(panel(cx, "700").unwrap().output.contains("1 tin đã xếp hàng gửi"));
+}
+
+#[gpui::test]
+fn a_message_starts_the_scripts_of_its_conversation(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    cx.executor().allow_parking();
+    set_active_uin(UIN);
+    start_empty(&["101", "700"]);
+    let script = "send_queued(thread_id, \"tự trả lời\"); toast(\"đã trả lời\");";
+    stored().save_thread_script("101", "đáp", script, "on_message", "", true).unwrap();
+    stored().save_thread_script("700", "khác", "toast(\"sai chỗ\");", "on_message", "", true).unwrap();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    texts(&mut commands);
+    arrive(&events, cx, "1009");
+    settle(cx);
+    assert_eq!(texts(&mut commands), ["tự trả lời"]);
+    let told = toasts(&shell, cx);
+    assert!(told.iter().any(|text| text == "đã trả lời") && !told.iter().any(|text| text == "sai chỗ"), "{told:?}");
+    start_empty(&["101", "700"]);
+}

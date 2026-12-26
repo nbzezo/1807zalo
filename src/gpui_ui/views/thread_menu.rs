@@ -52,9 +52,6 @@ impl Workspace {
         let now = unix_now();
         let hidden = is_hidden(settings, id, thread.presentation.hidden);
         let unread = self.data.unread_counts.get(id).is_some_and(|count| *count > 0);
-        // The rest comes with its dialogs.
-        let missing = |item: MenuItem| pick(item, Box::new(|_, _, cx| cx.emit(WorkspaceEvent::Missing)));
-        let action = |key: &'static str, glyph, text: &'static str| missing(MenuItem::context(key, text).icon(glyph));
         let line = || MenuRow::from(menu_divider(cx));
 
         let pinned = is_pinned(thread, &settings.pinned_threads);
@@ -158,11 +155,11 @@ impl Workspace {
             rows.push(does("leave", lucide::LOG_OUT, "Rời nhóm", Self::ask_to_leave).danger().into());
         }
         rows.push(line());
-        rows.push(action("report", lucide::BAN, "Báo xấu").into());
+        rows.push(does("report", lucide::BAN, "Báo xấu", Self::report).into());
         rows
     }
 
-    fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(thread) = self.thread(id) else { return };
         let is_group = thread.is_group;
         let pin = !is_pinned(thread, &self.settings.read(cx).pinned_threads);
@@ -194,19 +191,33 @@ impl Workspace {
 
     /// Turn notices of a conversation off for the named time, or on again.
     fn mute(&mut self, id: &str, time: Option<(&str, i64)>, cx: &mut Context<Self>) {
-        let Some(is_group) = self.thread(id).map(|thread| thread.is_group) else { return };
-        let secs = time.map(|(_, secs)| secs);
-        let duration_sec = self
-            .change_settings(cx, |settings, threads| mute_thread(settings, threads, (id, is_group), secs, unix_now()));
-        cx.emit(WorkspaceEvent::Told(match time {
+        let told = match time {
             Some((name, _)) => format!("🔕 Đã tắt thông báo ({name})"),
             None => "Đã mở lại thông báo hội thoại".to_owned(),
-        }));
+        };
+        self.set_mute(id, time.map(|(_, secs)| secs), told, cx);
+    }
+
+    /// Mute a conversation without end, or no longer.
+    pub(super) fn turn_mute(&mut self, id: &str, mute: bool, cx: &mut Context<Self>) {
+        let told = if mute {
+            "🔕 Đã tắt thông báo hội thoại"
+        } else {
+            "🔔 Đã bật lại thông báo hội thoại"
+        };
+        self.set_mute(id, mute.then_some(-1), told.to_owned(), cx);
+    }
+
+    fn set_mute(&mut self, id: &str, secs: Option<i64>, told: String, cx: &mut Context<Self>) {
+        let Some(is_group) = self.thread(id).map(|thread| thread.is_group) else { return };
+        let duration_sec = self
+            .change_settings(cx, |settings, threads| mute_thread(settings, threads, (id, is_group), secs, unix_now()));
+        cx.emit(WorkspaceEvent::Told(told));
         let (origin, thread_id, mute) = (self.stamp(), id.to_owned(), secs.is_some());
         self.changed_by_menu(id, WorkerCmd::MuteThread { origin, thread_id, is_group, duration_sec, mute }, cx);
     }
 
-    fn toggle_hidden(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_hidden(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(marked) = self.thread(id).map(|thread| thread.presentation.hidden) else { return };
         let settings = self.settings.read(cx);
         if is_hidden_locked(settings, &self.unlocked, id, marked) {

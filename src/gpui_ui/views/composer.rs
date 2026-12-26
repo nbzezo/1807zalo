@@ -372,6 +372,7 @@ impl Workspace {
         if !self.loaded {
             return self.kept_drafts.take();
         }
+        self.put_group_notes_aside(cx);
         self.take_marked(cx);
         let compose = &mut self.compose;
         if let Some(row) = compose.model.put_aside(&self.data, &mut compose.drafts) {

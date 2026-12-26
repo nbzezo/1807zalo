@@ -116,6 +116,7 @@ impl Workspace {
 
     /// Another account is being opened: hold back conversations that come until that worked or failed.
     pub fn begin_switch(&mut self, cx: &mut Context<Self>) {
+        self.flush_group_notes(cx);
         self.switching = true;
         self.clear_feed(cx);
     }
@@ -314,6 +315,15 @@ impl Workspace {
                 self.read_reminders(cx);
                 Changed::Nothing
             }
+            GuiEvent::ScriptToast { message, .. } => {
+                let told = if seat.masked { "🔔 Bạn có thông báo mới".to_owned() } else { message };
+                cx.emit(WorkspaceEvent::Told(told));
+                Changed::Nothing
+            }
+            GuiEvent::ScriptLogsUpdated { thread_id } => {
+                self.script_logged(&thread_id, cx);
+                Changed::Nothing
+            }
             GuiEvent::TypingEventsReceived { origin, events } if ours(&origin) => {
                 self.data.take_typing(events, &uin, cx.background_executor().now());
                 self.typing_ends = Some(cx.spawn(async move |view, cx| loop {
@@ -451,6 +461,7 @@ impl Workspace {
                 cx.emit(WorkspaceEvent::Told(toast));
             }
         }
+        self.run_message_scripts(merged.script_messages, cx);
         let settings = self.settings.read(cx);
         if merged.alert && settings.enable_notifications {
             let unread = self.data.unread_counts.values().sum();

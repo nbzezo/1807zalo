@@ -129,13 +129,6 @@ fn counter_and_capacity_fields_keep_their_explicit_reset() {
 }
 
 #[test]
-fn non_empty_defaults_match_the_old_reset_values() {
-    let state = group_src();
-    let workspace = section(&state, "impl Default for GroupWorkspaceState", "\n}\n");
-    assert!(workspace.contains("script_trigger_draft: crate::script_panel::DEFAULT_TRIGGER.to_string()"));
-}
-
-#[test]
 fn startup_values_are_assigned_over_the_defaults() {
     let gui = read_src("src/gui.rs");
     let init = section(&gui, "acct: account_state::AccountState {", "\n            },");

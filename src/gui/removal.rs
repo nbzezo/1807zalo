@@ -140,7 +140,10 @@ impl ZaloGuiApp {
         let acct = &mut self.acct;
         match acct.dialogs.removals.clear_ended(op_id, result, &mut acct.thread_data) {
             None | Some(ClearEnd::GroupGone) => {}
-            Some(ClearEnd::HistoryGone) => self.show_toast("🗑️ Đã xoá lịch sử trò chuyện"),
+            Some(ClearEnd::HistoryGone { thread_id }) => {
+                self.acct.workspace.groups.forget_thread(&thread_id);
+                self.show_toast("🗑️ Đã xoá lịch sử trò chuyện");
+            }
             Some(ClearEnd::Failed { why, restored }) => {
                 if restored {
                     self.chat_data_version.bump();

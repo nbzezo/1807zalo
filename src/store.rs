@@ -3004,16 +3004,18 @@ impl MessageStore {
 
     /// Đọc ghi chú của 1 nhóm. Chưa có → `""`.
     pub fn get_group_note(&self, thread_id: &str) -> String {
-        if thread_id.is_empty() {
-            return String::new();
-        }
-        self.conn
-            .query_row(
-                "SELECT note FROM group_notes WHERE thread_id = ?1",
-                params![thread_id],
-                |r| r.get::<_, String>(0),
-            )
-            .unwrap_or_default()
+        self.group_note_checked(thread_id).unwrap_or_default()
+    }
+
+    /// Like [`Self::get_group_note`], but a failed read is an error instead of an empty note, which
+    /// an editor would save over the stored one.
+    ///
+    /// # Errors
+    /// Returns the SQLite error of the read.
+    pub fn group_note_checked(&self, thread_id: &str) -> Result<String> {
+        let sql = "SELECT note FROM group_notes WHERE thread_id = ?1";
+        let note = self.conn.query_row(sql, params![thread_id], |r| r.get::<_, String>(0)).optional()?;
+        Ok(note.unwrap_or_default())
     }
 
     /// Lưu ghi chú của 1 nhóm (upsert, kèm mốc cập nhật giây).

@@ -859,21 +859,6 @@ pub enum GuiEvent {
         message: String,
         current: crate::account_manager::AccountStamp,
     },
-    /// Worker thread đã nạp xong note + watch của 1 nhóm (DB off UI thread).
-    /// `note: None` = DB lỗi → disable editor, hiện retry.
-    GroupNoteLoaded {
-        thread_id: String,
-        uin: String,
-        note: Option<String>,
-        watch: Vec<String>,
-        error: Option<String>,
-    },
-    /// Kết quả auto-save note (debounce) từ worker thread.
-    GroupNoteSaved {
-        thread_id: String,
-        saved_at_label: String,
-        error: Option<String>,
-    },
     /// Background read of a group's "LLM may read images/files" flag finished.
     PrivacyFlagLoaded {
         stamp: crate::account_manager::AccountStamp,
@@ -890,8 +875,8 @@ pub enum GuiEvent {
     },
     /// Worker thread đã tính xong stats nhóm (DB + RAM snapshot).
     GroupStatsReady {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
-        uin: String,
         stats: crate::group_stats::GroupStats,
     },
     /// 1..n reminder tới giờ (worker tick claim) → toast + click nhảy tới tin (WaveA1).
@@ -924,21 +909,6 @@ pub enum GuiEvent {
     ScriptLogsUpdated { thread_id: String },
     /// Kết quả tóm tắt nhóm chạy off-UI-thread (`INV-3`).
     GroupSummaryReady { message: String },
-    /// Danh sách script của thread đã nạp từ SQLite off-UI-thread (`INV-3`).
-    ThreadScriptsLoaded {
-        thread_id: String,
-        scripts: Vec<crate::thread_script::ThreadScript>,
-        logs: Vec<crate::thread_script::ScriptLog>,
-    },
-    /// Kết quả lưu / xoá / bật-tắt script trong SQLite off-UI-thread (`INV-3`).
-    ThreadScriptSaved {
-        thread_id: String,
-        close_editor: bool,
-        ok: bool,
-        toast: Option<String>,
-        logs: Option<Vec<crate::thread_script::ScriptLog>>,
-    },
-    /// Kết quả chạy thử script Rhai off-UI-thread (`INV-3`).
     /// SQLite results of a thread-list message search.
     /// One batch of the in-chat search over stored history (wave 4c.3); `None` on failure.
     InChatDbSearchDone {
@@ -984,14 +954,10 @@ pub enum GuiEvent {
         uin: String,
         pending: Vec<(String, Vec<ChatMessage>)>,
     },
+    /// Kết quả chạy thử script Rhai off-UI-thread (`INV-3`).
     ThreadScriptRunResult {
         origin: crate::account_manager::AccountStamp,
-        thread_id: String,
-        output: String,
-        outbox: Vec<crate::thread_script::OutboxMsg>,
-        toasts: Vec<String>,
-        is_group: bool,
-        logs: Vec<crate::thread_script::ScriptLog>,
+        tried: super::model::thread_scripts::Tried,
     },
     /// Worker detected an OS sleep/hibernate wall-clock jump exceeding the threshold.
     SystemWakeDetected { jump_secs: i64 },

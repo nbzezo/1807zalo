@@ -160,7 +160,7 @@ fn centered_icon(up: f32, glyph: &'static str, size: f32, color: Hsla) -> Div {
 }
 
 /// Triangle of a play button, whose middle lies a little left of the center of the box.
-fn play_triangle(size: f32, shift: f32, color: Hsla) -> impl IntoElement {
+pub(super) fn play_triangle(size: f32, shift: f32, color: Hsla) -> impl IntoElement {
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let reach = (size * 0.38).max(3.5);
         let at = |x: f32, y: f32| bounds.center() + point(pt_px(x * reach + shift, window), pt_px(y * reach, window));

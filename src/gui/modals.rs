@@ -7320,6 +7320,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         let screen = ctx.content_rect();
         egui::Window::new("Đã lưu")
             .open(&mut open)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(screen.center())
             .collapsible(false)
             .resizable(true)
             .default_size([
@@ -7336,7 +7338,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 if self.acct.saved.saved_items.is_empty() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(30.0);
-                        ui.label(egui::RichText::new("Chưa có tin nào. Bấm ⋯ trên tin nhắn → Lưu tin nhắn.").role(TextRole::Body).color(pal.text_muted));
+                        ui.label(egui::RichText::new("Chưa có tin nào. Bấm … trên tin nhắn → Lưu tin nhắn.").role(TextRole::Body).color(pal.text_muted));
                     });
                     return;
                 }

@@ -88,84 +88,17 @@ pub(crate) struct OpenDialogsState {
 }
 
 /// Group workspace (notes, watch, stats, scripts) and document preview state.
+#[derive(Default)]
 pub(crate) struct GroupWorkspaceState {
     /// Messages picked in multi-select mode (batch delete); `None` when the mode is off.
     pub(super) message_selection: Option<crate::message_selection::MessageSelection>,
-    /// Group Workspace: ghi chú đang sửa theo thread (thread_id → text).
-    pub(super) group_note_drafts: HashMap<String, String>,
-    /// Thread đã nạp ghi chú từ SQLite (tránh đọc lại mỗi frame).
-    pub(super) group_note_loaded: HashSet<String>,
-    /// Lần sửa ghi chú cuối (thread_id → instant) để auto-save debounce ~1s.
-    /// Giữ pending khi save fail → tick sau thử lại (không mất draft).
-    pub(super) group_note_edited_at: HashMap<String, std::time::Instant>,
-    /// Mốc save fail gần nhất (thread_id → instant): debounce retry, tránh spam DB.
-    pub(super) group_note_save_retry_at: HashMap<String, std::time::Instant>,
-    /// Trạng thái lưu ghi chú hiển thị dưới editor ("Đã lưu HH:MM" / "Đang lưu…").
-    pub(super) group_note_saved_label: HashMap<String, String>,
-    /// Nhóm đang nạp note/watch async (tránh spawn trùng mỗi frame).
-    pub(super) group_note_loading: HashSet<String>,
-    /// Nhóm nạp note/watch lỗi DB (thread_id → message): editor disable + nút thử lại.
-    pub(super) group_note_load_error: HashMap<String, String>,
-    /// Từ khóa mới đang nhập trong ô theo dõi (theo thread).
-    pub(super) group_watch_inputs: HashMap<String, String>,
-    /// Cache keyword DB để render list (thread_id → keywords).
-    pub(super) group_watch_cache: HashMap<String, Vec<String>>,
-    /// Stats nhóm đang hiển thị (thread_id → (fetched_at, stats)).
-    pub(super) group_stats_cache: HashMap<String, (std::time::Instant, crate::group_stats::GroupStats)>,
-    /// Nhóm đang tính stats async (tránh spawn trùng mỗi frame).
-    pub(super) group_stats_loading: HashSet<String>,
+    /// Notes, watched words and numbers of the groups.
+    pub(super) groups: crate::app_core::model::group_workspace::GroupWorkspace,
     /// Toast tóm tắt nhóm chờ hiển thị sau khi vẽ xong workspace (tránh borrow ui).
     pub(super) group_summary_pending: Option<String>,
     /// Nhảy tới tin khớp chờ thực hiện sau khi vẽ xong workspace.
     pub(super) group_jump_pending: Option<(String, String)>,
-    pub(super) script_list_cache: HashMap<String, Vec<crate::thread_script::ThreadScript>>,
-    pub(super) script_logs_cache: HashMap<String, Vec<crate::thread_script::ScriptLog>>,
-    pub(super) script_loading_threads: HashSet<String>,
-    pub(super) script_editing_id: Option<i64>,
-    pub(super) script_name_draft: String,
-    pub(super) script_trigger_draft: String,
-    pub(super) script_arg_draft: String,
-    pub(super) script_code_draft: String,
-    pub(super) script_output: String,
-    /// Scripts per-thread: tab drawer (0 = list, 1 = editor), script đang sửa, draft code.
-    pub(super) script_tab: usize,
-    /// Conversation whose script the editor holds (set when the editor is opened).
-    pub(super) script_editor_thread: String,
-    /// Scripts panels of the conversations not shown (the fields above hold the shown one).
-    pub(super) script_panels: crate::script_panel::ScriptPanels,
+    /// Scripts of the conversations and the panel that shows them.
+    pub(super) scripts: crate::app_core::model::thread_scripts::ThreadScripts,
     pub(super) doc_viewer_textures: Option<(String, Vec<TextureHandle>)>,
-}
-
-impl Default for GroupWorkspaceState {
-    fn default() -> Self {
-        Self {
-            message_selection: None,
-            group_note_drafts: Default::default(),
-            group_note_loaded: Default::default(),
-            group_note_edited_at: Default::default(),
-            group_note_save_retry_at: Default::default(),
-            group_note_saved_label: Default::default(),
-            group_note_loading: Default::default(),
-            group_note_load_error: Default::default(),
-            group_watch_inputs: Default::default(),
-            group_watch_cache: Default::default(),
-            group_stats_cache: Default::default(),
-            group_stats_loading: Default::default(),
-            group_summary_pending: Default::default(),
-            group_jump_pending: Default::default(),
-            script_list_cache: Default::default(),
-            script_logs_cache: Default::default(),
-            script_loading_threads: Default::default(),
-            script_editing_id: Default::default(),
-            script_name_draft: Default::default(),
-            script_trigger_draft: crate::script_panel::DEFAULT_TRIGGER.to_string(),
-            script_arg_draft: Default::default(),
-            script_code_draft: Default::default(),
-            script_output: Default::default(),
-            script_tab: Default::default(),
-            script_editor_thread: Default::default(),
-            script_panels: Default::default(),
-            doc_viewer_textures: Default::default(),
-        }
-    }
 }

@@ -318,7 +318,10 @@ fn a_history_that_could_not_be_cleared_comes_back() {
     assert!(matches!(end, Some(ClearEnd::Failed { restored: true, .. })));
     assert_eq!(app.message_ids("a"), ["a-1", "a-2"]);
     let job = app.removals.clear_history(&mut app.data, "a", stamp()).unwrap();
-    assert_eq!(app.removals.clear_ended(job.op_id, Ok(()), &mut app.data), Some(ClearEnd::HistoryGone));
+    assert_eq!(
+        app.removals.clear_ended(job.op_id, Ok(()), &mut app.data),
+        Some(ClearEnd::HistoryGone { thread_id: "a".into() })
+    );
     assert!(app.message_ids("a").is_empty());
 }
 

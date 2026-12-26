@@ -425,7 +425,7 @@ fn an_unreadable_database_is_reported(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_only_egui_has_says_so(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
-    app.click(990.0, 66.0);
+    app.click(920.0, 66.0);
     assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
 }
 
@@ -2466,4 +2466,120 @@ fn locking_the_app_closes_the_question(cx: &mut TestAppContext) {
     app.cx.simulate_input("2580");
     app.cx.run_until_parked();
     assert_eq!((app.top(), app.listed().len()), (None, 3), "and it does not come back");
+}
+
+/// Whether the panel with the details is open, and whether it lies over the chat.
+fn details(app: &App) -> (bool, bool) {
+    app.read(|view, cx| (view.shows_info(), view.info_covers_chat(cx)))
+}
+
+/// The button of the header that opens the details.
+const INFO: (f32, f32) = (985.0, 66.0);
+
+fn resize(app: &mut App, width: f32) {
+    app.cx.simulate_resize(gpui::size(px(width), px(700.0)));
+    app.cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_details_cover_a_narrow_chat_until_escape(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    assert_eq!(details(&app), (false, false));
+    app.click(INFO.0, INFO.1);
+    assert_eq!(details(&app), (true, true));
+    let page = app.page();
+    app.keys(PAGE_KEYS[1]);
+    assert_eq!(app.page(), page, "the page stays below the panel");
+    app.keys("escape");
+    assert_eq!(details(&app), (false, false));
+    app.click(INFO.0, INFO.1);
+    app.click(300.0, 400.0);
+    assert_eq!(details(&app), (false, false), "a click beside it closes it");
+    app.click(INFO.0, INFO.1);
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.open_page(Page::Contacts, cx)));
+    app.cx.run_until_parked();
+    assert_eq!(details(&app), (true, false), "a page without it is not kept");
+    app.keys(PAGE_KEYS[0]);
+    assert_eq!(app.page(), Page::Messages);
+}
+
+#[gpui::test]
+fn the_details_beside_the_chat_are_remembered(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    resize(&mut app, 1400.0);
+    let saved = |app: &App| {
+        let settings = app.read(|view, cx| serde_json::to_value(view.settings().read(cx)).unwrap());
+        settings["info_drawer_open"].as_bool().unwrap()
+    };
+    let before = details(&app).0;
+    let workspace = app.workspace().unwrap();
+    for open in [!before, before, true] {
+        app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.show_info(open, cx)));
+        app.cx.run_until_parked();
+        assert_eq!((details(&app), saved(&app)), ((open, false), open));
+    }
+    resize(&mut app, 1000.0);
+    assert_eq!((details(&app), saved(&app)), ((false, false), true), "it does not cover the chat by itself");
+    resize(&mut app, 1400.0);
+    assert_eq!(details(&app), (true, false));
+}
+
+#[gpui::test]
+fn a_conversation_is_renamed_in_its_details(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    let workspace = app.workspace().unwrap();
+    app.click(INFO.0, INFO.1);
+    let field = app.read(|view, _| view.new_name_field().clone());
+    app.cx.update(|window, cx| workspace.update(cx, |view, cx| view.toggle_renaming(window, cx)));
+    app.cx.update(|window, cx| {
+        assert_eq!(field.read(cx).value().as_ref(), "An");
+        field.update(cx, |field, cx| {
+            field.set_value("Anh An", window, cx);
+            field.focus(window, cx);
+        });
+    });
+    app.keys("enter");
+    assert_eq!(app.selected(), "Anh An");
+    assert_eq!(app.toasts(), ["Đã cập nhật tên hội thoại: Anh An"]);
+}
+
+#[gpui::test]
+fn only_messages_with_a_star_are_shown(cx: &mut TestAppContext) {
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.threads[0].messages = (0..20).map(message).collect();
+    stored.threads[0].messages[3].is_starred = true;
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.settle();
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.only_starred(true, cx)));
+    app.cx.run_until_parked();
+    assert_eq!(app.reading().1, 1);
+    app.keys(NEXT_THREAD_KEYS);
+    app.keys(PREVIOUS_THREAD_KEYS);
+    app.settle();
+    assert_eq!(app.reading().1, 20, "another conversation ends it");
+}
+
+#[gpui::test]
+fn disappearing_messages_need_the_login(cx: &mut TestAppContext) {
+    let app = open_with_messages(0, 10, cx);
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.toggle_vanish(cx)));
+    app.cx.run_until_parked();
+    assert!(app.read(|view, _| view.picks_vanish()));
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.set_vanish(86_400, cx)));
+    app.cx.run_until_parked();
+    assert!(!app.read(|view, _| view.picks_vanish()));
+}
+
+#[gpui::test]
+fn a_history_that_no_worker_deletes_stays(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.clear_history("101", cx)));
+    app.settle();
+    assert_eq!(app.reading().1, 10);
+    assert_eq!(app.toasts(), ["Không xoá được lịch sử trò chuyện trên máy: chưa sẵn sàng lưu dữ liệu"]);
 }

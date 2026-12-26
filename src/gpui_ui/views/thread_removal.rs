@@ -26,6 +26,7 @@ use crate::gpui_ui::components::paint::check_box;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::text::TextRoleExt;
 use crate::gpui_ui::theme::{palette, pt, view_size};
+use crate::persist_queue::ClearJob;
 use crate::store_reads::StoreRead;
 use crate::thread_delete::SERVER_FAIL_TEXT;
 use crate::ui_core::type_scale::TextRole;
@@ -138,6 +139,9 @@ impl Workspace {
                 self.draft_changed(&thread_id);
                 self.compose.drafts.forget(&thread_id);
                 self.planned.model.forget_thread(&thread_id);
+                self.group_work.model.forget_thread(&thread_id);
+                self.script_work.model.forget_thread(&thread_id);
+                self.info.model.forget_thread(&thread_id);
                 self.read_planned(cx);
                 if let Some(labels) = &mut self.labels {
                     labels.threads.remove(&thread_id);
@@ -154,6 +158,7 @@ impl Workspace {
                 self.take_marked(cx);
                 let id = held.id().to_owned();
                 let restored = self.change_screen(|_, screen| held.restore(screen));
+                self.save_notes_later(cx);
                 self.draft_changed(&id);
                 for row in restored.drafts {
                     self.keep_draft(row);
@@ -171,19 +176,37 @@ impl Workspace {
         }
     }
 
-    fn leave(&mut self, asked: &LeaveQuestion, silent: bool, cx: &mut Context<Self>) {
-        let origin = self.stamp();
-        self.take_marked(cx);
-        let (job, opened) = self.change_screen(|removals, screen| removals.leave(&asked.group_id, screen, origin));
-        self.ledger.forget_thread(&asked.group_id);
-        self.write_draft(DraftWrite::Delete(asked.group_id.clone()));
-        if opened {
-            self.chat_switched();
+    /// Delete the messages of a conversation from this machine.
+    pub fn clear_history(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_change_threads(cx) {
+            return;
         }
+        let origin = self.stamp();
+        let Some(job) = self.removals.clear_history(&mut self.data, id, origin) else { return };
+        self.clear_locally(job, cx);
+        self.save(Changed::All);
+        self.refresh(cx);
+    }
+
+    /// Hand the local delete of a history or of a left group over. A job that cannot reach the worker
+    /// fails at once.
+    fn clear_locally(&mut self, job: ClearJob, cx: &mut Context<Self>) {
+        self.ledger.forget_thread(&job.thread_id);
         let op_id = job.op_id;
         if !hand_over(WorkerCmd::ClearThreadLocal(job)) {
             self.clear_ended(op_id, Err(NOT_READY.to_owned()), cx);
         }
+    }
+
+    fn leave(&mut self, asked: &LeaveQuestion, silent: bool, cx: &mut Context<Self>) {
+        let origin = self.stamp();
+        self.take_marked(cx);
+        let (job, opened) = self.change_screen(|removals, screen| removals.leave(&asked.group_id, screen, origin));
+        self.write_draft(DraftWrite::Delete(asked.group_id.clone()));
+        if opened {
+            self.chat_switched();
+        }
+        self.clear_locally(job, cx);
         hand_over(WorkerCmd::LeaveGroup {
             uin: self.account.uin.clone(),
             activation_gen: account_epoch(),
@@ -198,7 +221,8 @@ impl Workspace {
     fn clear_ended(&mut self, op_id: u64, result: Result<(), String>, cx: &mut Context<Self>) -> Changed {
         match self.removals.clear_ended(op_id, result, &mut self.data) {
             None | Some(ClearEnd::GroupGone) => Changed::Nothing,
-            Some(ClearEnd::HistoryGone) => {
+            Some(ClearEnd::HistoryGone { thread_id }) => {
+                self.group_work.model.forget_thread(&thread_id);
                 cx.emit(WorkspaceEvent::Told("🗑️ Đã xoá lịch sử trò chuyện".to_owned()));
                 Changed::Nothing
             }

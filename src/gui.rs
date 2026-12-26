@@ -1189,7 +1189,10 @@ pub struct ZaloGuiApp {
     next_print_request_id: u64,
     map_viewer: Option<MapView>,
 
-    info_drawer_open: bool,
+    /// The panel with the details of the open conversation.
+    thread_info: crate::app_core::model::thread_info::ThreadInfo,
+    /// "Quản lý nhóm" was clicked: scroll to what it opened.
+    scroll_to_group_workspace: bool,
     /// Ctrl+K quick switcher state (PR-7).
     quick_switch_open: bool,
     quick_switch_query: String,
@@ -1202,8 +1205,6 @@ pub struct ZaloGuiApp {
     pending_thread_step: Option<(navigation::Direction, bool)>,
     /// Scroll the selected conversation row into view on the next sidebar pass.
     scroll_to_selected_thread: bool,
-    /// Placement mode of the Info Drawer in the previous frame (`Some(true)` = overlay).
-    drawer_overlay_last: Option<bool>,
     sidebar_collapsed: bool,
     last_sidebar_rail: bool,
     /// LLM connection test result (transient, not persisted).
@@ -1248,7 +1249,6 @@ pub struct ZaloGuiApp {
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
     translations: crate::app_core::model::translations::Translations,
     dismissed_link_preview_for: String,
-    group_member_search: String,
     /// Display state of each group's "LLM may read images/files" toggle (T9).
     privacy_flags: crate::privacy_flag::PrivacyFlags,
     /// A local-data wipe was requested and has not finished; privacy writes wait for it.
@@ -1551,7 +1551,8 @@ impl ZaloGuiApp {
             next_print_request_id: 0,
             map_viewer: None,
             status_msg: "Trực tuyến · Sẵn sàng".into(),
-            info_drawer_open: loaded_settings.info_drawer_open,
+            thread_info: crate::app_core::model::thread_info::ThreadInfo::new(loaded_settings.info_drawer_open),
+            scroll_to_group_workspace: false,
             quick_switch_open: false,
             quick_switch_query: String::new(),
             quick_switch_selected: 0,
@@ -1559,7 +1560,6 @@ impl ZaloGuiApp {
             shortcut_sheet_open: false,
             pending_thread_step: None,
             scroll_to_selected_thread: false,
-            drawer_overlay_last: None,
             sidebar_collapsed: false,
             last_sidebar_rail: false,
             llm_test_result: None,
@@ -1596,7 +1596,6 @@ impl ZaloGuiApp {
             link_metadata_cache: HashMap::new(),
             translations: Default::default(),
             dismissed_link_preview_for: String::new(),
-            group_member_search: String::new(),
             privacy_flags: crate::privacy_flag::PrivacyFlags::default(),
             local_wipe_pending: false,
             delete_marks: arrivals::DeleteMarks::default(),
@@ -2412,21 +2411,24 @@ impl ZaloGuiApp {
         if !crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch) {
             return;
         }
-        if !matches!(kind, StoreWriteKind::GroupNote { .. }) {
+        if !matches!(kind, StoreWriteKind::GroupNote { .. } | StoreWriteKind::Script(_)) {
             self.acct.dialogs.store_writes_in_flight = self.acct.dialogs.store_writes_in_flight.saturating_sub(1);
         }
         let (kind, result) = match (kind, result) {
-            (StoreWriteKind::GroupNote { thread_id, text, .. }, Ok(_)) => {
-                let current = self.acct.workspace.group_note_drafts.get(&thread_id).map(String::as_str);
-                if crate::store_writes::group_note_save_settles(&text, current) {
-                    let saved_at = crate::clock::message_time(chrono::Local::now().timestamp_millis());
-                    self.acct.workspace.group_note_saved_label.insert(thread_id.clone(), format!("Đã lưu {saved_at}"));
-                    self.acct.workspace.group_note_edited_at.remove(&thread_id);
+            (StoreWriteKind::GroupNote { thread_id, text, .. }, result) => {
+                if let Err(error) = &result {
+                    crate::logger::log_error("gui::group_note", error);
                 }
+                self.acct.workspace.groups.saved(&thread_id, &text, result.is_ok(), std::time::Instant::now());
                 return;
             }
-            (StoreWriteKind::GroupNote { .. }, Err(_)) => {
-                crate::logger::log_error("gui::group_note", "group note flush failed; kept pending");
+            (StoreWriteKind::Script(write), result) => {
+                if let Err(error) = &result {
+                    crate::logger::log_error("gui::thread_script", error);
+                }
+                if let Some((told, _)) = self.acct.workspace.scripts.written(&write, result.is_ok()) {
+                    self.show_toast(told);
+                }
                 return;
             }
             other => other,
@@ -2496,15 +2498,26 @@ impl ZaloGuiApp {
                 self.acct.saved.planned.reminder_items = reminders;
             }
             (_, Ok(StoreRead::GroupWatch { thread_id, added, keywords })) => {
-                if added.is_some_and(|kw| crate::store_reads::watch_list_lacks(&keywords, &kw)) {
-                    self.show_toast_kind("Từ khóa đã có hoặc lưu thất bại", toast::ToastKind::Warning);
+                if let Some(told) = self.acct.workspace.groups.watched(&thread_id, added.as_deref(), Ok(keywords)) {
+                    self.show_toast_kind(told, toast::ToastKind::Warning);
                 }
-                self.acct.workspace.group_watch_cache.insert(thread_id, keywords);
             }
-            (StoreReadKind::GroupWatch { added, .. }, Err(_)) => {
-                if added.is_some() {
-                    self.show_toast_kind("Từ khóa đã có hoặc lưu thất bại", toast::ToastKind::Warning);
+            (StoreReadKind::GroupWatch { thread_id, added }, Err(_)) => {
+                if let Some(told) = self.acct.workspace.groups.watched(&thread_id, added.as_deref(), Err(())) {
+                    self.show_toast_kind(told, toast::ToastKind::Warning);
                 }
+            }
+            (_, Ok(StoreRead::GroupNote { thread_id, note, keywords })) => {
+                self.acct.workspace.groups.came(&thread_id, Ok((note, keywords)));
+            }
+            (StoreReadKind::GroupNote { thread_id }, Err(error)) => {
+                self.acct.workspace.groups.came(&thread_id, Err(error));
+            }
+            (_, Ok(StoreRead::ThreadScripts { thread_id, ticket, scripts, logs })) => {
+                self.acct.workspace.scripts.came(&thread_id, ticket, Ok((scripts, logs)));
+            }
+            (StoreReadKind::ThreadScripts { thread_id, ticket }, Err(error)) => {
+                self.acct.workspace.scripts.came(&thread_id, ticket, Err(error));
             }
             (_, Ok(StoreRead::DeleteThreadConfirm { thread_id, thread_name: name, is_group, last_msg_id, scheduled })) => {
                 self.acct.dialogs.pending_delete_thread =
@@ -2541,27 +2554,9 @@ impl ZaloGuiApp {
         self.acct.profile.shared_labels.threads.remove(thread_id);
         self.refresh_label_usage();
         self.acct.thread_data.thread_list_cache = None;
-        self.acct.workspace.script_list_cache.remove(thread_id);
-        self.acct.workspace.script_logs_cache.remove(thread_id);
-        self.acct.workspace.script_panels.forget(thread_id);
-        if self.acct.workspace.script_editor_thread == thread_id {
-            self.acct.workspace.script_tab = 0;
-            self.acct.workspace.script_editing_id = None;
-            self.acct.workspace.script_editor_thread.clear();
-            self.acct.workspace.script_name_draft.clear();
-            self.acct.workspace.script_trigger_draft = "manual".to_string();
-            self.acct.workspace.script_arg_draft.clear();
-            self.acct.workspace.script_code_draft.clear();
-            self.acct.workspace.script_output.clear();
-        }
-        self.acct.workspace.group_note_drafts.remove(thread_id);
-        self.acct.workspace.group_note_loaded.remove(thread_id);
-        self.acct.workspace.group_note_edited_at.remove(thread_id);
-        self.acct.workspace.group_note_save_retry_at.remove(thread_id);
-        self.acct.workspace.group_note_saved_label.remove(thread_id);
-        self.acct.workspace.group_note_loading.remove(thread_id);
-        self.acct.workspace.group_note_load_error.remove(thread_id);
-        self.acct.workspace.group_watch_cache.remove(thread_id);
+        self.thread_info.forget_thread(thread_id);
+        self.acct.workspace.scripts.forget_thread(thread_id);
+        self.acct.workspace.groups.forget_thread(thread_id);
         if self.acct.dialogs.remind_pick_msg.as_ref().is_some_and(|(tid, _, _)| tid == thread_id) {
             self.acct.dialogs.remind_pick_msg = None;
             self.acct.dialogs.remind_custom_input.clear();
@@ -2787,33 +2782,6 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Show `thread_id`'s Scripts panel: the panel shown before is kept under its conversation
-    /// and this one's own state (or a fresh list view) comes back, so a draft, an editor or a
-    /// result never shows, saves or runs in another conversation.
-    pub(super) fn bind_script_panel(&mut self, thread_id: &str) {
-        if self.acct.workspace.script_editor_thread == thread_id {
-            return;
-        }
-        let shown = crate::script_panel::ScriptPanel {
-            tab: std::mem::take(&mut self.acct.workspace.script_tab),
-            editing_id: self.acct.workspace.script_editing_id.take(),
-            name: std::mem::take(&mut self.acct.workspace.script_name_draft),
-            trigger: std::mem::take(&mut self.acct.workspace.script_trigger_draft),
-            arg: std::mem::take(&mut self.acct.workspace.script_arg_draft),
-            code: std::mem::take(&mut self.acct.workspace.script_code_draft),
-            output: std::mem::take(&mut self.acct.workspace.script_output),
-        };
-        let from = std::mem::replace(&mut self.acct.workspace.script_editor_thread, thread_id.to_string());
-        let next = self.acct.workspace.script_panels.switch(&from, shown, thread_id);
-        self.acct.workspace.script_tab = next.tab;
-        self.acct.workspace.script_editing_id = next.editing_id;
-        self.acct.workspace.script_name_draft = next.name;
-        self.acct.workspace.script_trigger_draft = next.trigger;
-        self.acct.workspace.script_arg_draft = next.arg;
-        self.acct.workspace.script_code_draft = next.code;
-        self.acct.workspace.script_output = next.output;
-    }
-
     /// Hold back incoming copies of conversations whose delete is still running: their new
     /// messages are folded into the held copy, which comes back if the delete fails.
     ///
@@ -2870,6 +2838,7 @@ impl ZaloGuiApp {
         self.stickers.forget_dismissed();
         self.composer_focus_pending = false;
         self.filter_starred_only = false;
+        self.vanish_picker_open = false;
         self.force_scroll_to_bottom = true;
         self.chat_render_window = (new_tid.to_string(), CHAT_RENDER_STEP);
         self.compact_session_memory();
@@ -2901,7 +2870,7 @@ impl ZaloGuiApp {
         crate::mem_compact::cap_hash_map(&mut self.link_metadata_cache, 192, None);
         self.stickers.compact();
         crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.group_members_map, 48, active_tid.as_ref());
-        crate::mem_compact::cap_hash_map(&mut self.acct.workspace.group_stats_cache, 24, active_tid.as_ref());
+        self.acct.workspace.groups.compact(active_tid.as_deref());
         crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.edit_history_cache, 48, None);
         crate::mem_compact::cap_hash_map(&mut self.failed_stickers, 384, None);
         crate::mem_compact::cap_hash_map(&mut self.map_textures, 16, None);
@@ -3037,98 +3006,31 @@ impl ZaloGuiApp {
     fn persist_thread(&mut self, thread_id: String) {
         self.persist_changed_threads(&HashSet::from([thread_id]));
     }
-    /// Chạy script on_message/on_keyword cho các tin mới (worker thread, không block UI).
-    /// Chỉ script đúng thread + đúng trigger mới chạy; outbox drain qua WorkerCmd::SendMessage.
-    fn run_message_scripts(
-        db: &str,
-        origin: &crate::account_manager::AccountStamp,
-        thread_id: &str,
-        snapshot: &[Thread],
-        fresh: &[ChatMessage],
-        tx: &std::sync::mpsc::Sender<GuiEvent>,
-    ) {
-        let store = match crate::store::MessageStore::open(db) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        let scripts = store.list_thread_scripts(thread_id);
-        if scripts.is_empty() {
+    /// Save every group note that is still waiting for a pause in typing: the account, the app or the
+    /// conversation is being left. Writes go through the store writer in the account that typed them,
+    /// even when the account changes right after; the "pending" mark clears when the save comes back.
+    fn flush_group_note_pending(&mut self) {
+        if self.local_wipe_pending {
             return;
         }
-        for s in scripts.iter().filter(|s| s.enabled) {
-            let kind = crate::thread_script::parse_trigger(&s.trigger, &s.trigger_arg);
-            for m in fresh {
-                if !crate::thread_script::trigger_fires_on_message(&kind, &m.text) {
-                    continue;
-                }
-                let ev = crate::thread_script::ScriptEvent::message(&m.text, &m.sender);
-                match crate::thread_script::run_script(db, snapshot, thread_id, s, &ev) {
-                    Ok(out) => {
-                        for o in out.outbox {
-                            if !background_send_allowed(origin) {
-                                break;
-                            }
-                            if let Some(wtx) = WORKER_TX.get() {
-                                // Tái dùng SendMessage có sẵn; is_group suy từ snapshot.
-                                let is_group = snapshot
-                                    .iter()
-                                    .find(|t| t.id == o.thread_id)
-                                    .map(|t| t.is_group)
-                                    .unwrap_or(false);
-                                let _ = wtx.send(WorkerCmd::SendMessage {
-                                    origin: origin.clone(),
-                                    client_id: None,
-                                    to_id: o.thread_id.clone(),
-                                    text: o.text.clone(),
-                                    is_group,
-                                    mentions: Vec::new(),
-                                });
-                            }
-                        }
-                        for t in out.toasts {
-                            let _ = tx.send(GuiEvent::ScriptToast {
-                                thread_id: thread_id.to_string(),
-                                message: t,
-                            });
-                        }
-                        if !out.output.is_empty() {
-                            let _ = tx.send(GuiEvent::ScriptToast {
-                                thread_id: thread_id.to_string(),
-                                message: format!("⚙️ {}: {}", s.name, out.output),
-                            });
-                        }
-                        let _ = tx.send(GuiEvent::ScriptLogsUpdated {
-                            thread_id: thread_id.to_string(),
-                        });
-                    }
-                    Err(e) => {
-                        crate::thread_script::persist_error_log(db, thread_id, &s.name, &e.to_string());
-                        let _ = tx.send(GuiEvent::ScriptLogsUpdated {
-                            thread_id: thread_id.to_string(),
-                        });
-                    }
-                }
-            }
+        for note in self.acct.workspace.groups.flush(&self.acct.thread_data.threads) {
+            self.request_store_write(note);
         }
     }
 
-
-    /// Lưu ngay mọi ghi chú nhóm đang treo debounce (không chờ đủ ~1s).
-    /// Gọi khi đổi nhóm / nhận merge / đóng drawer, để không mất chữ đã gõ.
-    /// Writes go through the store writer in the account that typed them, even when the
-    /// account changes right after; the "pending" mark clears when the save comes back.
-    fn flush_group_note_pending(&mut self) {
-        if self.acct.workspace.group_note_edited_at.is_empty() {
+    /// Save the group notes whose user paused typing, and wake up for the next one.
+    fn tick_group_notes(&mut self, ctx: &egui::Context) {
+        if self.local_wipe_pending {
             return;
         }
-        let ids: Vec<String> = self.acct.workspace.group_note_edited_at.keys().cloned().collect();
-        for tid in ids {
-            let draft = self.acct.workspace.group_note_drafts.get(&tid).cloned().unwrap_or_default();
-            self.request_store_write(crate::store_writes::StoreWriteKind::GroupNote {
-                thread_id: tid,
-                text: draft,
-                updated_at: chrono::Local::now().timestamp(),
-            });
+        let now = std::time::Instant::now();
+        let threads = &self.acct.thread_data.threads;
+        let due = self.acct.workspace.groups.saves_due(threads, now);
+        if let Some(wait) = self.acct.workspace.groups.next_save(threads, now) {
+            ctx.request_repaint_after(wait);
+        }
+        for note in due {
+            self.request_store_write(note);
         }
     }
 
@@ -3141,6 +3043,7 @@ impl ZaloGuiApp {
     /// Activate the application lock screen and close transient modals, popovers, and viewers.
     pub(super) fn lock_now(&mut self, ctx: &egui::Context) {
         self.lock.close();
+        self.flush_group_note_pending();
         self.acct.dialogs.videos.stop_all();
         self.acct.thread_data.incoming_popup = None;
         self.clear_toast();
@@ -3462,6 +3365,7 @@ impl ZaloGuiApp {
     fn reset_session_ui_after_logout(&mut self) {
         self.acct.thread_data.switch_held.clear();
         self.flush_personal_note();
+        self.flush_group_note_pending();
         self.put_draft_aside();
         let prev_uin = self.user_uin.clone();
         self.reset_backup_ui();
@@ -3641,15 +3545,7 @@ impl ZaloGuiApp {
         crate::store_jobs::shared().submit_with_reply(
             db,
             "gui::privacy_flag_write",
-            move |st| {
-                let val = if target { "true" } else { "false" };
-                st.thread_kv_set(&tid, crate::thread_script::PRIVACY_KEY, val)?;
-                let note = format!("GUI set llm_read_attachments={target}");
-                if let Err(e) = st.push_script_log(&tid, "privacy", "info", &note) {
-                    crate::logger::log_error("gui::privacy_flag_write", &e.to_string());
-                }
-                Ok(())
-            },
+            move |st| crate::app_core::model::group_workspace::store_may_read_files(st, &tid, target),
             move |result| {
                 let result = result.map_err(|e| e.to_string());
                 let event = GuiEvent::PrivacyFlagSaved { stamp, thread_id: reply_tid, seq, result };
@@ -5048,8 +4944,9 @@ impl ZaloGuiApp {
                     self.accept_group_invite(&group_id, result);
                 }
             }
-            GuiEvent::ScriptLogsUpdated { .. } => {
-                // Drawer Scripts đọc log trực tiếp từ DB khi render nên chỉ cần repaint.
+            GuiEvent::ScriptLogsUpdated { thread_id } => {
+                self.acct.workspace.scripts.may_have_changed(&thread_id);
+                self.acct.workspace.groups.may_have_changed(&thread_id);
                 ctx.request_repaint();
             }
             GuiEvent::HistoryReachedStart {
@@ -5098,52 +4995,6 @@ impl ZaloGuiApp {
                 }
                 self.status_msg = text;
             }
-            GuiEvent::GroupNoteLoaded { thread_id, uin, note, watch, error } => {
-                self.acct.workspace.group_note_loading.remove(&thread_id);
-                // Stale (đổi acc trước khi worker trả) → bỏ, không đè cache acc mới.
-                if uin != self.user_uin {
-                    return EventFlow::Exit;
-                }
-                match note {
-                    Some(n) => {
-                        // Không đè draft user đang gõ: chỉ nạp khi chưa ai sửa.
-                        if !self.acct.workspace.group_note_edited_at.contains_key(&thread_id)
-                            && !self.acct.workspace.group_note_drafts.contains_key(&thread_id)
-                        {
-                            self.acct.workspace.group_note_drafts.insert(thread_id.clone(), n);
-                        }
-                        self.acct.workspace.group_watch_cache.insert(thread_id.clone(), watch);
-                        self.acct.workspace.group_note_loaded.insert(thread_id.clone());
-                        self.acct.workspace.group_note_load_error.remove(&thread_id);
-                    }
-                    None => {
-                        self.acct.workspace.group_note_load_error.insert(
-                            thread_id.clone(),
-                            error.unwrap_or_else(|| "Không mở được DB".to_string()),
-                        );
-                    }
-                }
-            }
-            GuiEvent::GroupNoteSaved { thread_id, saved_at_label, error } => {
-                match error {
-                    None => {
-                        self.acct.workspace.group_note_saved_label.insert(thread_id.clone(), saved_at_label);
-                        // Thành công mới clear pending; fail giữ lại để tick sau retry.
-                        self.acct.workspace.group_note_edited_at.remove(&thread_id);
-                        self.acct.workspace.group_note_save_retry_at.remove(&thread_id);
-                    }
-                    Some(e) => {
-                        self.acct.workspace.group_note_saved_label.insert(
-                            thread_id.clone(),
-                            "Lưu thất bại, sẽ thử lại".to_string(),
-                        );
-                        // Giữ group_note_edited_at (pending) + đánh dấu mốc retry.
-                        self.acct.workspace.group_note_save_retry_at
-                            .insert(thread_id.clone(), std::time::Instant::now());
-                        let _ = e;
-                    }
-                }
-            }
             GuiEvent::PrivacyFlagLoaded { stamp, thread_id, seq, result } => {
                 let active = self.stamp();
                 if let Err(e) = &result {
@@ -5162,13 +5013,10 @@ impl ZaloGuiApp {
                     self.request_privacy_flag_read(ctx, &thread_id, next);
                 }
             }
-            GuiEvent::GroupStatsReady { thread_id, uin, stats } => {
-                self.acct.workspace.group_stats_loading.remove(&thread_id);
-                if uin != self.user_uin {
-                    return EventFlow::Exit;
+            GuiEvent::GroupStatsReady { origin, thread_id, stats } => {
+                if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
+                    self.acct.workspace.groups.counted(&thread_id, stats, std::time::Instant::now());
                 }
-                self.acct.workspace.group_stats_cache
-                    .insert(thread_id, (std::time::Instant::now(), stats));
             }
             GuiEvent::RefreshFinished { origin, .. }
                 if !crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) => {}
@@ -5767,39 +5615,6 @@ impl ZaloGuiApp {
             GuiEvent::GroupSummaryReady { message } => {
                 self.show_toast(message);
             }
-            GuiEvent::ThreadScriptsLoaded {
-                thread_id,
-                scripts,
-                logs,
-            } => {
-                self.acct.workspace.script_loading_threads.remove(&thread_id);
-                self.acct.workspace.script_list_cache.insert(thread_id.clone(), scripts);
-                self.acct.workspace.script_logs_cache.insert(thread_id, logs);
-            }
-            GuiEvent::ThreadScriptSaved {
-                thread_id,
-                close_editor,
-                ok,
-                toast,
-                logs,
-            } => {
-                self.acct.workspace.script_loading_threads.remove(&thread_id);
-                self.acct.workspace.script_list_cache.remove(&thread_id);
-                if let Some(updated_logs) = logs {
-                    self.acct.workspace.script_logs_cache.insert(thread_id.clone(), updated_logs);
-                }
-                if ok && close_editor {
-                    if thread_id == self.acct.workspace.script_editor_thread {
-                        self.acct.workspace.script_tab = 0;
-                        self.acct.workspace.script_editing_id = None;
-                    } else {
-                        self.acct.workspace.script_panels.close_editor(&thread_id);
-                    }
-                }
-                if let Some(msg) = toast {
-                    self.show_toast(msg);
-                }
-            }
             GuiEvent::InChatDbSearchDone { request, batch } => {
                 self.in_chat_db_search.accept(&request, batch);
             }
@@ -5839,49 +5654,33 @@ impl ZaloGuiApp {
                     let snapshot = self.acct.thread_data.threads.clone();
                     let tx = self.event_tx.clone();
                     std::thread::spawn(move || {
+                        use crate::app_core::model::thread_scripts::{run_on_messages, ScriptNews};
                         for (tid, fresh) in &pending {
-                            Self::run_message_scripts(&db, &origin, tid, &snapshot, fresh, &tx);
+                            run_on_messages(&db, &origin, tid, &snapshot, fresh, |news| {
+                                let _ = tx.send(match news {
+                                    ScriptNews::Toast(message) => GuiEvent::ScriptToast { thread_id: tid.clone(), message },
+                                    ScriptNews::Logged => GuiEvent::ScriptLogsUpdated { thread_id: tid.clone() },
+                                });
+                            });
                         }
                     });
                 }
             }
             GuiEvent::ThreadScriptRunResult { origin, .. }
                 if !crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) => {}
-            GuiEvent::ThreadScriptRunResult {
-                origin: _,
-                thread_id,
-                output,
-                outbox,
-                toasts,
-                is_group,
-                logs,
-            } => {
-                let outbox = if outbox.is_empty() || self.send_gate_closed() {
-                    Vec::new()
-                } else {
-                    outbox
-                };
-                for o in &outbox {
-                    if let Some(wtx) = WORKER_TX.get() {
-                        let _ = wtx.send(WorkerCmd::SendMessage {
-                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                            client_id: None,
-                            to_id: o.thread_id.clone(),
-                            text: o.text.clone(),
-                            is_group,
-                            mentions: Vec::new(),
-                        });
+            GuiEvent::ThreadScriptRunResult { origin, tried } => {
+                if !tried.outbox.is_empty() && !self.send_gate_closed() {
+                    let threads = &self.acct.thread_data.threads;
+                    for send in crate::app_core::model::thread_scripts::sends(tried.outbox, &origin, threads) {
+                        worker::send_command(send);
                     }
                 }
-                for t in toasts {
+                for t in tried.toasts {
                     self.show_toast(t);
                 }
-                if thread_id == self.acct.workspace.script_editor_thread {
-                    self.acct.workspace.script_output = output;
-                } else if self.acct.thread_data.threads.iter().any(|t| t.id == thread_id) {
-                    self.acct.workspace.script_panels.set_output(&thread_id, output);
-                }
-                self.acct.workspace.script_logs_cache.insert(thread_id, logs);
+                let threads = &self.acct.thread_data.threads;
+                self.acct.workspace.scripts.ran(&tried.thread_id, tried.output, tried.logs, threads);
+                self.acct.workspace.groups.may_have_changed(&tried.thread_id);
             }
             GuiEvent::SystemWakeDetected { .. } => {
                 if self.lock.config.lock_on_sleep {
@@ -6196,6 +5995,7 @@ impl eframe::App for ZaloGuiApp {
         // settings, and the update restart closes without `begin_windows_quit`.
         self.flush_pending_settings();
         self.put_draft_aside();
+        self.flush_group_note_pending();
         self.reset_backup_ui();
         if !self.allow_quit {
             crate::logger::append_crash_log("UNEXPECTED_EXIT: eframe on_exit called while allow_quit=false\n");
@@ -6240,6 +6040,7 @@ impl ZaloGuiApp {
     fn update_frame(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
         self.tick_personal_notes(ctx);
+        self.tick_group_notes(ctx);
         self.tick_personal_tasks();
         #[cfg(windows)]
         self.update_windows_close(ctx);
@@ -7324,12 +7125,6 @@ impl ZaloGuiApp {
 }
 
 /// Visual lifecycle state of the login QR stage.
-/// A background producer (message script) may still send for `origin`.
-fn background_send_allowed(origin: &crate::account_manager::AccountStamp) -> bool {
-    !worker::SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
-        && crate::account_manager::active_stamp() == *origin
-}
-
 impl ZaloGuiApp {
     fn render_login_screen(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
         let saved = self.saved_accounts_for_frame(ui.ctx());

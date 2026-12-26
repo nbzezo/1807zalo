@@ -1710,9 +1710,15 @@ impl Shell {
         }
     }
 
+    /// Whether nothing lies over the main screen.
+    fn allows_pages(&self, cx: &App) -> bool {
+        let covered = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).info_covers_chat(cx));
+        self.overlays.allow_pages() && !covered
+    }
+
     /// Change the main screen when no dialog is open above it.
     fn on_page(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Workspace, &mut Context<Workspace>)) {
-        if self.overlays.allow_pages() {
+        if self.allows_pages(cx) {
             self.on_workspace(cx, change);
         }
     }
@@ -1732,7 +1738,8 @@ impl Shell {
             self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
-                if workspace.close_map(window, cx)
+                if workspace.escape_info(cx)
+                    || workspace.close_map(window, cx)
                     || workspace.escape_floats(cx)
                     || workspace.escape_picking(cx)
                     || workspace.escape_composer(cx)
@@ -1829,7 +1836,7 @@ impl Shell {
     }
 
     fn open_page(&mut self, OpenPage(page): &OpenPage, _: &mut Window, cx: &mut Context<Self>) {
-        if self.overlays.allow_pages() {
+        if self.allows_pages(cx) {
             self.on_workspace(cx, |workspace, cx| {
                 if workspace.page() != *page {
                     workspace.open_page(*page, cx);
