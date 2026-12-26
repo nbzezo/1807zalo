@@ -1556,7 +1556,7 @@ impl MessageIdentityIndex {
             }
             let index = *rows.iter().next()?;
             let existing = &messages[index];
-            if existing.is_outgoing != incoming.is_outgoing {
+            if existing.is_outgoing != incoming.is_outgoing && !corrects_own_side(existing, incoming) {
                 return None;
             }
             let involves_backup = existing.is_restored() || incoming.is_restored();
@@ -1635,6 +1635,24 @@ impl MessageIdentityIndex {
             .then_some(index);
         }
         None
+    }
+}
+
+/// Whether `incoming` proves that a stored "received" message is the account's own: the same
+/// server id, and a payload that names its sender. Group and Cloud history once stored the
+/// account's own messages as received when the server named it by uid instead of `"0"`.
+fn corrects_own_side(existing: &ChatMessage, incoming: &ChatMessage) -> bool {
+    incoming.is_outgoing
+        && !existing.is_outgoing
+        && wire_sender(incoming.wire_ref.sender.as_ref()).is_some()
+        && server_message_id(existing).is_some_and(|id| server_message_id(incoming) == Some(id))
+}
+
+/// Move `existing` to the account's own side when `incoming` proves it belongs there.
+fn adopt_own_side(existing: &mut ChatMessage, incoming: &ChatMessage) {
+    if corrects_own_side(existing, incoming) {
+        existing.is_outgoing = true;
+        existing.sender = incoming.sender.clone();
     }
 }
 
@@ -1843,6 +1861,7 @@ pub fn merge_thread_into(
         if let Some(idx) = found {
             let existing_msg = &mut target.messages[idx];
             identities.remove(existing_msg, idx);
+            adopt_own_side(existing_msg, &msg);
             existing_msg.merge_reaction_metadata(&msg);
             merge_delivery_state(&mut existing_msg.delivery, msg.delivery);
             merge_reply_metadata(existing_msg, &msg);
@@ -8708,7 +8727,7 @@ async fn poll_messages_and_previews(
         if !send2me_id.is_empty() {
             if let Ok(cm_resp) = get_cloud_messages(s, &send2me_id, "0", false, 50).await {
                 if let Some(t) = threads.iter_mut().find(|t| t.id == send2me_id) {
-                    merge_group_history(t, &cm_resp);
+                    merge_group_history_for_account(t, &cm_resp, self_uin.as_deref());
                 } else {
                     merge_previews_for_account(threads, &cm_resp, self_uin.as_deref());
                 }
@@ -8722,7 +8741,7 @@ async fn poll_messages_and_previews(
         for gid in group_ids {
             if let Ok(cm_resp) = get_cloud_messages(s, &gid, "0", false, 50).await {
                 if let Some(t) = threads.iter_mut().find(|t| t.id == gid) {
-                    merge_group_history(t, &cm_resp);
+                    merge_group_history_for_account(t, &cm_resp, self_uin.as_deref());
                 }
             }
         }
@@ -11301,6 +11320,7 @@ pub fn merge_previews_for_account(
                 if let Some(row) = identities.find(&t.messages, &parsed) {
                     let existing = &mut t.messages[row];
                     identities.remove(existing, row);
+                    adopt_own_side(existing, &parsed);
                     existing.merge_reaction_metadata(&parsed);
                     merge_delivery_state(&mut existing.delivery, parsed.delivery);
                     merge_reply_metadata(existing, &parsed);
@@ -11475,8 +11495,14 @@ pub fn resolve_thread_preview_source(raw_preview: &str, latest_msg: Option<&Chat
     raw_preview.to_string()
 }
 
-/// Merge group history response into a thread's messages, sorted by timestamp and deduplicated by msg_id.
+/// Merge group history without the signed-in account: its own messages count as received when the
+/// server names it by uid. Session code must call [`merge_group_history_for_account`].
 pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
+    merge_group_history_for_account(thread, resp, None);
+}
+
+/// Merge group history response into a thread's messages, sorted by timestamp and deduplicated by msg_id.
+pub fn merge_group_history_for_account(thread: &mut Thread, resp: &Value, self_uin: Option<&str>) {
     let mut raw_msgs: Vec<&Value> = Vec::new();
     let parsed_str_data: Option<Value> = resp
         .get("data")
@@ -11526,10 +11552,11 @@ pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
                 }
             }
         }
-        if let Some(m) = parse_chat_message(it) {
+        if let Some(m) = parse_chat_message_for_account(it, self_uin) {
             if let Some(row) = identities.find(&thread.messages, &m) {
                 let existing = &mut thread.messages[row];
                 identities.remove(existing, row);
+                adopt_own_side(existing, &m);
                 existing.merge_reaction_metadata(&m);
                 merge_delivery_state(&mut existing.delivery, m.delivery);
                 merge_reply_metadata(existing, &m);

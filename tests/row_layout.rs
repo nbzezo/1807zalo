@@ -229,8 +229,16 @@ fn draw_order_merges_band_and_pins() {
 fn new_message_count_stops_at_the_seen_key() {
     use zalo_rust::row_layout::newer_than;
     let keys = ["e", "d", "c", "b", "a"];
-    assert_eq!(newer_than(keys.iter().copied(), "c", 99), 2);
-    assert_eq!(newer_than(keys.iter().copied(), "e", 99), 0);
-    assert_eq!(newer_than(keys.iter().copied(), "b", 2), 2);
-    assert_eq!(newer_than(keys.iter().copied(), "zz", 3), 3);
+    assert_eq!(newer_than(keys.iter().map(|k| (*k, false)), "c", 99), 2);
+    assert_eq!(newer_than(keys.iter().map(|k| (*k, false)), "e", 99), 0);
+    assert_eq!(newer_than(keys.iter().map(|k| (*k, false)), "b", 2), 2);
+    assert_eq!(newer_than(keys.iter().map(|k| (*k, false)), "zz", 3), 3);
+}
+
+#[test]
+fn own_messages_below_the_reading_position_are_not_new() {
+    use zalo_rust::row_layout::newer_than;
+    let rows = [("e", true), ("d", false), ("c", true), ("b", false)];
+    assert_eq!(newer_than(rows.into_iter(), "b", 99), 1);
+    assert_eq!(newer_than(rows.into_iter().take(1).chain([("d", false)]), "d", 99), 0, "one sent from the phone");
 }

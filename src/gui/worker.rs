@@ -11041,8 +11041,8 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                                 {
                                     Ok(cm_resp) => {
                                         performed_open_refresh = true;
-                                        crate::chat::merge_group_history(
-                                            &mut t, &cm_resp,
+                                        crate::chat::merge_group_history_for_account(
+                                            &mut t, &cm_resp, Some(&uin),
                                         );
                                         let (
                                             has_more,
@@ -11151,8 +11151,8 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                                                 break;
                                             }
                                         };
-                                    crate::chat::merge_group_history(
-                                        &mut t, &cm_old,
+                                    crate::chat::merge_group_history_for_account(
+                                        &mut t, &cm_old, Some(&uin),
                                     );
                                     let new_len = t.messages.len();
                                     {

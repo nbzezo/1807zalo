@@ -2873,7 +2873,8 @@ impl<'a> TuiApp<'a> {
                 BgEvent::HistoryLoaded { thread_id, resp } => {
                     let mut count = 0usize;
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                        chat::merge_group_history(t, &resp);
+                        let uin = self.session.login.as_ref().map(|l| l.uin.as_str());
+                        chat::merge_group_history_for_account(t, &resp, uin);
                         count = t.messages.len();
                     }
                     if count > 0 {

@@ -11739,7 +11739,7 @@ impl ZaloGuiApp {
         rows
     }
 
-    /// New messages below the reading position, for the "scroll down" button. At the
+    /// Received messages below the reading position, for the "scroll down" button. At the
     /// bottom it records the newest message as seen and returns 0.
     fn count_new_below(&mut self, at_bottom: bool) -> usize {
         let Some(thread) = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index) else {
@@ -11758,7 +11758,7 @@ impl ZaloGuiApp {
             return 0;
         }
         let seen = self.chat_cull.seen_newest.as_deref().unwrap_or_default();
-        crate::row_layout::newer_than(thread.messages.iter().rev().map(key_of), seen, NEW_BELOW_CAP)
+        crate::row_layout::newer_than(thread.messages.iter().rev().map(|m| (key_of(m), m.is_outgoing)), seen, NEW_BELOW_CAP)
     }
 }
 

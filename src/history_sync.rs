@@ -213,7 +213,7 @@ pub async fn sync_thread(s: &Session, t: &mut Thread) -> Result<usize> {
             Err(e) => return Err(e),
         };
         let before = t.messages.len();
-        chat::merge_group_history(t, &resp);
+        chat::merge_group_history_for_account(t, &resp, Some(&uin));
         if t.messages.len() > before {
             added += persist_thread_snapshot(&db_path, t.clone()).await?;
         }
@@ -239,7 +239,7 @@ pub async fn sync_thread(s: &Session, t: &mut Thread) -> Result<usize> {
         };
         let (has_more, next_is_old, resp_cursor) = chat::parse_cloud_page_meta(&resp);
         let before = t.messages.len();
-        chat::merge_group_history(t, &resp);
+        chat::merge_group_history_for_account(t, &resp, Some(&uin));
         if t.messages.len() > before {
             added += persist_thread_snapshot(&db_path, t.clone()).await?;
         }
@@ -2776,13 +2776,13 @@ where
         );
         match chat::get_cloud_messages(s, &tid, "0", false, PAGE).await {
             Ok(response) => {
-                chat::merge_group_history(&mut threads[tidx], &response);
+                chat::merge_group_history_for_account(&mut threads[tidx], &response, Some(&uin));
                 let (has_more, is_old, last_msg_id) = chat::parse_cloud_page_meta(&response);
                 if has_more {
                     if let Some(oldest) = last_msg_id.or_else(|| next_cursor(&threads[tidx], "")) {
                         match chat::get_cloud_messages(s, &tid, &oldest, is_old, PAGE).await {
                             Ok(old_response) => {
-                                chat::merge_group_history(&mut threads[tidx], &old_response);
+                                chat::merge_group_history_for_account(&mut threads[tidx], &old_response, Some(&uin));
                             }
                             Err(error) if chat::is_cloud_stop_retry(&error) => {}
                             Err(error) => warnings.push(format!(

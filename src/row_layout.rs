@@ -425,13 +425,16 @@ pub fn draw_order(band: std::ops::Range<usize>, pinned: &[usize], len: usize) ->
     out
 }
 
-/// Messages newer than `seen`, counting from the newest (`keys_newest_first`) down to it,
-/// at most `cap`: `cap` when `seen` is not among the first `cap + 1` keys.
-pub fn newer_than<'a>(keys_newest_first: impl Iterator<Item = &'a str>, seen: &str, cap: usize) -> usize {
-    for (count, key) in keys_newest_first.take(cap + 1).enumerate() {
+/// Received messages newer than `seen`, counting from the newest down to it. Each item is a row
+/// key and whether the message is the account's own; own messages (also those sent from the
+/// phone) are not news. Returns `cap` when `seen` is not among the first `cap + 1` keys.
+pub fn newer_than<'a>(newest_first: impl Iterator<Item = (&'a str, bool)>, seen: &str, cap: usize) -> usize {
+    let mut count = 0;
+    for (key, own) in newest_first.take(cap + 1) {
         if key == seen {
             return count;
         }
+        count += usize::from(!own);
     }
     cap
 }
