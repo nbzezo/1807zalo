@@ -1677,7 +1677,6 @@ impl ZaloGuiApp {
                     OpenSchedule(usize),
                     DeleteConv(String, String, bool, String),
                     LeaveGroup(String, String),
-                    ReportConv(String),
                     /// Gán/bỏ thread vào Chat Folder (WaveA3).
                     AssignFolder(String, String, bool),
                 }
@@ -2423,16 +2422,6 @@ impl ZaloGuiApp {
                                     ));
                                     ui.close();
                                 }
-
-                                context_menu_divider(ui, pal);
-
-                                if context_menu_item(ui, Some(lucide::BAN), "Báo xấu", pal, false)
-                                    .clicked()
-                                {
-                                    pending_ctx_action =
-                                        Some(ThreadCtxAction::ReportConv(tname_cl.clone()));
-                                    ui.close();
-                                }
                             });
 
                             if row_resp.clicked() {
@@ -2803,9 +2792,6 @@ impl ZaloGuiApp {
                         }
                         ThreadCtxAction::LeaveGroup(group_id, name) => {
                             self.acct.dialogs.pending_leave_group = Some(LeaveQuestion { group_id, name });
-                        }
-                        ThreadCtxAction::ReportConv(tname) => {
-                            self.explain_missing_report(&tname);
                         }
                     }
                 }
@@ -4869,35 +4855,12 @@ impl ZaloGuiApp {
                             ui.painter().rect_filled(sep_sc, CornerRadius::ZERO, pal.bg_app);
                         }
 
-                        // ── SECTION 8: Báo xấu / Xoá lịch sử trò chuyện / Rời nhóm (Zalo style) ──
+                        // ── SECTION 8: Xoá lịch sử trò chuyện / Rời nhóm (Zalo style) ──
                         egui::Frame::new()
                             .inner_margin(Margin::symmetric(16, 12))
                             .show(ui, |ui| {
                                 let danger_col = pal.danger_text;
 
-                                let rep_resp = clickable_full_row(ui, pal, |ui| {
-                                    let (warn_r, _) = ui.allocate_exact_size(
-                                        Vec2::new(14.0, 14.0),
-                                        Sense::hover(),
-                                    );
-                                    draw_icon_warning(
-                                        ui.painter(),
-                                        warn_r.center(),
-                                        13.5,
-                                        pal.text_secondary,
-                                    );
-                                    ui.add_space(8.0);
-                                    ui.label(
-                                        RichText::new("Báo xấu")
-                                            .role(TextRole::Label)
-                                            .color(pal.text_primary),
-                                    );
-                                });
-                                if rep_resp.clicked() {
-                                    self.explain_missing_report(d_name);
-                                }
-
-                                ui.add_space(4.0);
                                 let del_resp = clickable_full_row(ui, pal, |ui| {
                                     ui.label(
                                         RichText::new(lucide::TRASH_2)
@@ -10732,14 +10695,6 @@ impl ZaloGuiApp {
             Page::Notes => self.nav_open_notes(),
             Page::Tasks => self.nav_open_tasks(),
         }
-    }
-
-    /// Reports are not sent by this app, and the reader has to know.
-    fn explain_missing_report(&mut self, name: &str) {
-        self.show_toast_kind(
-            format!("Ứng dụng này chưa gửi được báo xấu. Hãy báo xấu \"{name}\" trên Zalo điện thoại."),
-            super::toast::ToastKind::Warning,
-        );
     }
 
     /// "Cloud của tôi" is highlighted only on the Cloud page while the selected thread is the

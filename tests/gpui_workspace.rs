@@ -2434,7 +2434,7 @@ fn signing_out_closes_the_window_of_labels(cx: &mut TestAppContext) {
 /// Ask for "An" to be deleted.
 fn ask_to_delete(app: &mut App) {
     app.right_click(330.0, 206.0);
-    app.keys("up up enter");
+    app.keys("up enter");
     assert_eq!(app.top(), Some(Overlay::DeleteThreadConfirm));
 }
 

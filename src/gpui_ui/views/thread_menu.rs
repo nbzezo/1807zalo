@@ -154,8 +154,6 @@ impl Workspace {
         if thread.is_group {
             rows.push(does("leave", lucide::LOG_OUT, "Rời nhóm", Self::ask_to_leave).danger().into());
         }
-        rows.push(line());
-        rows.push(does("report", lucide::BAN, "Báo xấu", Self::report).into());
         rows
     }
 

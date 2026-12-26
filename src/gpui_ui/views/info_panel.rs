@@ -27,7 +27,7 @@ use crate::chat::{SidebarMember, Thread, VANISH_DURATIONS};
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::form_button::FormButton;
-use crate::gpui_ui::components::paint::{pencil_icon, spinner, warning_sign, SPINNER};
+use crate::gpui_ui::components::paint::{pencil_icon, spinner, SPINNER};
 use crate::gpui_ui::components::popup::MENU_PRIORITY;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::toggle::Toggle;
@@ -860,11 +860,13 @@ impl Workspace {
         let pal = palette(cx);
         let glyph = |glyph| icon(glyph, 13.5).into_any_element();
         type Run = fn(&mut Workspace, &str, &mut Context<Workspace>);
-        let warning = warning_sign(13.5).text_color(pal.text_secondary).into_any_element();
-        let mut ways: Vec<(&'static str, &'static str, AnyElement, Hsla, Run)> = vec![
-            ("info-report", "Báo xấu", warning, pal.text_primary, Self::report),
-            ("info-clear", "Xoá lịch sử trò chuyện", glyph(lucide::TRASH_2), pal.danger_text, Self::clear_history),
-        ];
+        let mut ways: Vec<(&'static str, &'static str, AnyElement, Hsla, Run)> = vec![(
+            "info-clear",
+            "Xoá lịch sử trò chuyện",
+            glyph(lucide::TRASH_2),
+            pal.danger_text,
+            Self::clear_history,
+        )];
         if group {
             ways.push(("info-leave", "Rời nhóm", glyph(lucide::LOG_OUT), pal.danger_text, Self::ask_to_leave));
         }
@@ -950,13 +952,6 @@ impl Workspace {
             self.data.fetching_group_members.insert(id.to_owned());
             send(WorkerCmd::FetchGroupMembers { group_id: id.to_owned() });
             cx.notify();
-        }
-    }
-
-    /// Reports are only possible on the phone.
-    pub(super) fn report(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(thread) = self.thread(id) {
-            cx.emit(WorkspaceEvent::Warned(info::no_report(&thread.name)));
         }
     }
 

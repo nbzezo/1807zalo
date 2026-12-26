@@ -2437,7 +2437,7 @@ fn choose_at(y: f32, keys: &'static str, cx: &mut VisualTestContext) {
 
 /// Ask for "An" to be deleted and click "Xoá vĩnh viễn".
 fn delete_an(shell: &Entity<Shell>, commands: &mut UnboundedReceiver<WorkerCmd>, cx: &mut VisualTestContext) -> u64 {
-    choose_at(206.0, "up up enter", cx);
+    choose_at(206.0, "up enter", cx);
     let asked = asks_about_thread(shell, cx).expect("asked");
     assert_eq!(asked[0], "Xoá cuộc trò chuyện với \"An\"?");
     sent(commands, |_| None::<()>);
@@ -2478,7 +2478,7 @@ fn a_conversation_is_deleted_here_and_then_on_the_server(cx: &mut TestAppContext
     let (shell, events, cx) = open_group(AppSettings::default(), cx);
     let view = workspace(&shell, cx);
     let waiting = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.planned().model.scheduled_items.len());
-    choose_at(206.0, "up up enter", cx);
+    choose_at(206.0, "up enter", cx);
     assert!(asks_about_thread(&shell, cx).is_some());
     press(cx, "escape");
     assert_eq!(asks_about_thread(&shell, cx), None);
@@ -2560,7 +2560,7 @@ fn a_group_is_left_silently_and_the_open_conversation_stays(cx: &mut TestAppCont
     let (shell, events, cx) = open_group(AppSettings::default(), cx);
     let view = workspace(&shell, cx);
     type_text(cx, "cho An");
-    choose_at(270.0, "up up enter", cx);
+    choose_at(270.0, "up enter", cx);
     let asked = asks_about_thread(&shell, cx).expect("asked");
     assert_eq!(asked[0], "Rời nhóm \"Nhóm bảy\"?");
     sent(&mut commands, leaves);
@@ -2702,8 +2702,8 @@ fn without_a_login_nothing_is_deleted_left_or_invited(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.is_stored_only()));
     assert_eq!(opened(&view, cx).as_deref(), Some("Nhóm bảy"));
     sent(&mut commands, |_| None::<()>);
+    choose_at(206.0, "up enter", cx);
     choose_at(206.0, "up up enter", cx);
-    choose_at(206.0, "up up up enter", cx);
     view.update(cx, |view, cx| view.invite_to_open_group(cx));
     cx.run_until_parked();
     assert_eq!(asks_about_thread(&shell, cx), None);

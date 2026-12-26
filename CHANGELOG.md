@@ -5,6 +5,54 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.3] - 2026-12-26
+
+Bản thử nghiệm thứ ba của đợt thay nền giao diện. Mở như bình thường thì vẫn là giao diện cũ. Các bản sửa lỗi dưới đây có ở cả hai giao diện.
+
+### Thêm mới
+
+- **Giao diện mới (`--gpui`) có thêm nhiều màn hình**: Cài đặt, khoá ứng dụng và mã PIN ẩn trò chuyện, danh bạ, tìm người theo số điện thoại, nhiều tài khoản, nhật ký, Kho của Cloud, khung thông tin hội thoại, hồ sơ, phân loại và thư mục.
+- **Giao diện mới làm được nhiều hơn với tin nhắn**: Thả cảm xúc, chia sẻ, ghim, đánh dấu sao, thu hồi, xoá, nhắc hẹn, hẹn giờ gửi, xem ảnh, phát video, mở và xem trước tài liệu, cửa sổ "Đã lưu".
+
+**Cách dùng thử**
+
+1. Nên tạo một bản sao lưu trước. Hai giao diện dùng chung dữ liệu và phiên đăng nhập, nên quay lại lúc nào cũng được.
+2. Thoát hẳn ứng dụng: bấm chuột phải vào biểu tượng ở khay, chọn thoát.
+3. Bấm chuột phải vào lối tắt 1807zalo, chọn **Properties**, thêm một dấu cách và `--gpui` vào cuối ô **Target**, rồi mở lại. Với bản portable, tạo lối tắt cho tệp `.exe` trước.
+4. Muốn về giao diện cũ thì thoát hẳn rồi xoá `--gpui` khỏi lối tắt.
+
+**Nên thử trên giao diện mới**
+
+- Hai tài khoản: khi có tin mới ở tài khoản kia, xem số tin chưa đọc, âm báo và thông báo, cả khi đã khoá hoặc ẩn xuống khay.
+- Chọn tệp ở một hội thoại, sang hội thoại khác rồi quay lại: tệp vẫn chờ ở chỗ cũ.
+- Kéo và đổi cỡ cửa sổ "Đã lưu", "Lịch sử sửa", "Quản lý thư mục".
+- Mở bản đồ, lăn chuột để phóng; mở ảnh thật lớn và để ý có bị khựng không.
+- Các nhóm từng hiện tin của nhóm khác: mở lại và xem tin đã về đúng nhóm chưa.
+
+**Giao diện mới chưa có**: gọi điện và nhận cuộc gọi, ghi chú, công việc, in ảnh, tệp trên Google Drive, sao lưu, kiểm tra bản cập nhật và thông báo nổi ở góc màn hình. Cần các phần này thì mở giao diện cũ.
+
+### Thay đổi
+
+- **Video, bản đồ và dấu trạng thái tin nhắn có kiểu mới**: Video tải ngay trên bong bóng. Bản đồ mở rộng phủ khung chat. Tin gửi đi dùng dấu tích, và chỉ báo "Đã nhận" khi có căn cứ.
+- **Tệp và bản ghi âm chờ gửi ở lại đúng hội thoại**: Sang hội thoại khác thì chúng không đi theo nữa, và hiện lại khi quay về. Rời đi khi đang ghi âm thì micro dừng, đoạn đã thu được giữ.
+- **"Đã lưu" giấu tin của hội thoại ẩn** cho tới khi nhập mã PIN, kể cả thông báo tới hạn.
+
+### Đã bỏ
+
+- **Mục "Báo xấu"** trong menu hội thoại và khung thông tin: Mục này chưa bao giờ gửi được gì cho Zalo. Hãy báo xấu trên Zalo điện thoại.
+
+### Sửa lỗi
+
+- **Tin của nhóm này hiện ở nhóm khác**: Không còn xảy ra, và tin đã lưu nhầm được đưa về đúng nhóm.
+- **Nhiều tài khoản**: Ghi chú, script, kết quả tìm và việc xoá dữ liệu không còn lẫn sang tài khoản kia.
+- **Lộ hội thoại ẩn**: Danh bạ, nhật ký, thông báo của tài khoản khác và ảnh, bản đồ, video đang mở không còn để lộ nội dung sau khi khoá.
+- **Hẹn giờ và nhắc hẹn**: "Mai 8h" và "Tối nay" hiểu đúng ngày; sửa hoặc gửi ngay tin hẹn giờ không còn làm mất chữ hay mất tin.
+- **Cửa sổ cuộc gọi**: Không còn bị cắt phần dưới; tên người trong cuộc gọi nhóm đọc được ở giao diện Sáng.
+- **Báo kết quả đúng thật**: Thả cảm xúc, thu hồi, xoá, kết bạn, xoá script và tải nhật ký thất bại thì ứng dụng nói rõ.
+- **Danh bạ**: Người lạ và tài khoản OA không còn bị tính là bạn bè; tên có dấu xếp đúng chữ cái.
+- **Xoá hội thoại không thành** không còn làm mất chữ và tệp chưa gửi.
+- **Dễ dùng hơn**: Phím Esc đóng được các cửa sổ còn thiếu, lăn chuột trên ảnh và bản đồ phóng vừa phải, đổi vị trí lưu trữ không làm đứng hình.
+
 ## [0.29.0-beta.2] - 2026-12-25
 
 Bản thử nghiệm có giao diện mới để dùng thử trên Windows. Mở như bình thường thì vẫn là giao diện cũ. Gồm mọi thay đổi tới 0.28.4.

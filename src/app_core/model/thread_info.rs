@@ -27,11 +27,6 @@ pub const SYNCING_ALL: &str = "Đang đồng bộ dữ liệu hội thoại…";
 pub const NOT_LOADED: &str = "Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.";
 pub const ID_COPIED: &str = "Đã sao chép ID hội thoại vào bộ nhớ tạm";
 
-/// Why a conversation cannot be reported here.
-pub fn no_report(name: &str) -> String {
-    format!("Ứng dụng này chưa gửi được báo xấu. Hãy báo xấu \"{name}\" trên Zalo điện thoại.")
-}
-
 /// Pinned messages the board lists.
 pub const PINNED_SHOWN: usize = 4;
 /// From this many members on, there is a search field over them.

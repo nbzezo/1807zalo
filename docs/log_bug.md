@@ -4,10 +4,10 @@ Các lỗi có sẵn của bản egui, phát hiện trong lúc chuyển giao di�
 
 Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo chữ trên màn hình hoặc tên hàm.
 
-- [ ] **"Báo xấu" không gửi gì** (ghi 25/12/2026, S4.3)
+- [x] **"Báo xấu" không gửi gì** (ghi 25/12/2026, S4.3)
   - Hiện tượng: bấm "Báo xấu" ở menu chuột phải hoặc khung thông tin hội thoại thì hiện "Đã gửi báo xấu … tới hệ thống Zalo", nhưng ứng dụng không gửi yêu cầu nào.
   - Vị trí: `ThreadCtxAction::ReportConv` và mục "Báo xấu" của khung thông tin trong `src/gui/workspace.rs`.
-  - Trạng thái: **sửa một phần** 25/12/2026. Ứng dụng không còn báo đã gửi, mà nói rõ là chưa gửi được và nhắc báo xấu trên Zalo điện thoại. Chưa gửi báo xấu thật được vì chưa có bản ghi yêu cầu của Zalo (`docs/re-notes/`). Người dùng chọn: ghi lại yêu cầu để làm thật, hoặc bỏ mục này.
+  - Trạng thái: **sửa một phần** 25/12/2026. Ứng dụng không còn báo đã gửi, mà nói rõ là chưa gửi được và nhắc báo xấu trên Zalo điện thoại. Chưa gửi báo xấu thật được vì chưa có bản ghi yêu cầu của Zalo (`docs/re-notes/`). **Đã xử lý** 26/12/2026: người dùng chọn bỏ mục này ở cả hai giao diện.
 - [x] **Nút "Xem lịch sử đã lưu" gần như không hiện khi mở máy** (ghi 25/12/2026, S4.3)
   - Hiện tượng: mở ứng dụng với phiên đã hết hạn thì chỉ thấy màn hình đăng nhập, không có nút.
   - Nguyên nhân: lệnh xin mã QR chạy cùng lúc đổi lượt tài khoản, nên danh sách đã lưu (`StartupThreadsLoaded`) bị coi là cũ và bị bỏ.

@@ -934,31 +934,6 @@ pub(super) fn draw_icon_clock(
     );
 }
 
-/// Draw a crisp vector warning triangle with exclamation mark (avoids missing `⚠` glyph boxes).
-pub(super) fn draw_icon_warning(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
-    let r = (size * 0.44).max(4.5);
-    let sw = (size * 0.11).clamp(1.2, 1.8);
-    let top = Pos2::new(center.x, center.y - r * 0.85);
-    let left = Pos2::new(center.x - r * 0.92, center.y + r * 0.78);
-    let right = Pos2::new(center.x + r * 0.92, center.y + r * 0.78);
-    painter.line_segment([top, right], Stroke::new(sw, color));
-    painter.line_segment([right, left], Stroke::new(sw, color));
-    painter.line_segment([left, top], Stroke::new(sw, color));
-    painter.line_segment(
-        [
-            Pos2::new(center.x, center.y - r * 0.25),
-            Pos2::new(center.x, center.y + r * 0.26),
-        ],
-        Stroke::new(sw, color),
-    );
-    painter.circle_filled(Pos2::new(center.x, center.y + r * 0.50), sw * 0.55, color);
-}
-
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
 pub fn load_app_icon() -> Option<egui::IconData> {
     let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();

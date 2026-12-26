@@ -281,19 +281,6 @@ pub(in crate::gpui_ui) fn clock_icon(size: f32) -> Div {
     })
 }
 
-/// Triangle with an exclamation mark, in the text color.
-pub(in crate::gpui_ui) fn warning_sign(size: f32) -> Div {
-    drawn(size, move |pen| {
-        let (r, stroke) = ((size * 0.44).max(4.5), (size * 0.11).clamp(1.2, 1.8));
-        let (top, left, right) = ((0.0, -r * 0.85), (-r * 0.92, r * 0.78), (r * 0.92, r * 0.78));
-        pen.stroke(top, right, stroke);
-        pen.stroke(right, left, stroke);
-        pen.stroke(left, top, stroke);
-        pen.stroke((0.0, -r * 0.25), (0.0, r * 0.26), stroke);
-        pen.stroke((0.0, r * 0.42), (0.0, r * 0.58), stroke);
-    })
-}
-
 /// "…" drawn as three dots.
 pub(in crate::gpui_ui) fn dots_icon(size: f32) -> Div {
     drawn(size, |pen| {

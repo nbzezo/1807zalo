@@ -49,6 +49,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S7.5d1 | Khung thông tin hội thoại trên GPUI, nằm cạnh khung chat hoặc trượt đè lên khi cửa sổ hẹp: đổi tên gợi nhớ, tắt thông báo, ghim, đồng bộ lại, thành viên, bảng tin, ảnh, tệp, link, ẩn trò chuyện, xoá lịch sử, rời nhóm; bảng chọn tin nhắn tự xoá; lọc tin đánh dấu sao; ghi chú, thống kê và từ khoá theo dõi của nhóm; script của hội thoại. Trạng thái và câu chữ dùng chung ở `app_core/model/{thread_info,group_workspace,thread_scripts}.rs` | Xong 26/12/2026 |
 | S7.5d2 | Hồ sơ mở từ tên người gửi và thẻ nhắc tên, kết quả kết bạn, dòng "Đang tìm tin nhắn gốc trên máy…", trích dẫn trong bản nháp. Quy tắc dùng chung ở `app_core/model/{profile_sheet,friendship}.rs` | Xong 26/12/2026 |
 | S7.5d3 | Cửa sổ "Đã lưu" trên GPUI; cửa sổ "Đã lưu", "Lịch sử sửa", "Quản lý thư mục" kéo và đổi cỡ được; bỏ tải các mức bản đồ đã lướt qua; tin lưu nhầm nhóm về đúng nhóm; bật script theo giờ, thông báo và số tin chưa đọc của tài khoản khác trên GPUI. Quy tắc dùng chung ở `app_core/model/{saved,rehoming,other_accounts}.rs`, `app_core/map_turns.rs`, `ui_core/window_place.rs`, `message_home.rs` | Xong 26/12/2026 |
+| β3 | Bản beta có đủ các màn hình của GĐ 7 trên `--gpui`; tệp chờ gửi ở lại đúng hội thoại, "Đã lưu" giấu tin của hội thoại ẩn | Người dùng đã duyệt 26/12/2026, đang phát hành v0.29.0-beta.3 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -71,7 +72,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S5: tab "Khác" và hội thoại lưu trữ (S5.10, S5.12).
 - [x] S5: các mục menu chuột phải của hội thoại không cần hộp thoại: ghim, Ưu tiên/Khác, đã đọc/chưa đọc, tắt thông báo, ẩn (S5.11, S5.12).
 - [x] S7: các mục menu hội thoại cần hộp thoại: phân loại, hẹn giờ, xoá, rời nhóm (S7.5c).
-- [ ] Trước β3: mục "Báo xấu": hỏi người dùng làm thật hay bỏ. Lý do: mục này chưa gửi gì cho Zalo ở cả hai giao diện.
+- [x] Trước β3: mục "Báo xấu": người dùng chọn bỏ ở cả hai giao diện, vì mục này chưa gửi gì cho Zalo.
 - [x] S6: trả lời, sửa, gửi lại và bỏ tin lỗi, chuyển động của tin vừa gửi (`Appear::Sent`), cùng ô soạn tin (S6.2).
 - [x] S6.3: bảng nhãn dán và emoji, dải gợi ý nhãn dán khi gõ.
 - [x] S7: hẹn giờ gửi: nút đồng hồ, bấm chuột phải vào nút Gửi, dải chờ gửi trên ô soạn (S7.5c).
@@ -153,7 +154,7 @@ Ghi nhớ cho phiên sau:
 - CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
 - S5: hội thoại lưu trữ (`Workspace::archived`) chỉ có sau khi nhận dữ liệu máy chủ; tới lúc đó tab "Khác" trống.
 - S5: `gpui_ui/scrolling.rs` áp tốc độ cuộn cho cả cửa sổ, khung chat không phải làm gì thêm. Nó phải được vẽ trước mọi thứ cuộn được.
-- S7: các mục còn lại của menu hội thoại (`views/thread_menu.rs`, hàm `missing`) mới báo chưa có. "Báo xấu": hỏi người dùng muốn làm thật hay bỏ ([log_bug.md](log_bug.md)).
+- S7: các mục còn lại của menu hội thoại (`views/thread_menu.rs`, hàm `missing`) mới báo chưa có. "Báo xấu": đã bỏ ([log_bug.md](log_bug.md)).
 - Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S9.4, cùng trang Sao lưu (nơi kết nối Drive): tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`). S8, cùng trang ghi chú: "Trích vào ghi chú đang mở" (`note_open`).
 - S7: xem lịch sử đã lưu rồi thì chưa quay lại màn hình đăng nhập được (cần menu tài khoản), phải mở lại ứng dụng.
 - Chụp ảnh thử cuộn trên Xvfb: `xdotool` làm egui nhận mỗi nấc hai lần, GPUI một lần; đừng dùng để so quãng cuộn.
