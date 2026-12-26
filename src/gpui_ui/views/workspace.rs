@@ -28,6 +28,7 @@ use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
 use crate::app_core::model::phone_lookup::{new_conversation, stored_vanish};
+use crate::app_core::model::print_work::PrintAsk;
 use crate::app_core::model::profile_sheet::{chat_opened, new_chat};
 use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
 use crate::app_core::model::threads::ThreadDataState;
@@ -134,6 +135,8 @@ pub enum WorkspaceEvent {
     AskThread(ThreadAsk),
     /// Photos to look at, and the place of the one to start with.
     ShowPhoto(Rc<[GalleryPhoto]>, usize),
+    /// A photo to print.
+    Print(PrintAsk),
     /// A document to look at, and how it was looked at last.
     ShowDocument(Arc<Document>, DocumentView),
     /// The box that adds a task from anywhere.

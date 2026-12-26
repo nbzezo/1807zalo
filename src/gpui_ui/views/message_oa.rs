@@ -10,6 +10,7 @@ use super::message_cards::{copy_link_row, link_part, with_link_menu};
 use super::message_media::{Ink, MediaAsk};
 use super::rich_text::{opens, GAP};
 use super::selected_text::MessageTexts;
+use crate::app_core::model::print_work::PrintAsk;
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::{ChatMessage, OaCardButton, OaCardItem, OaRichCard};
 use crate::gpui_ui::components::context_menu::context_menu;
@@ -69,9 +70,6 @@ struct Card<'a> {
     ink: Hsla,
     meta: Hsla,
     words: &'a MessageTexts,
-    missing: ClickHandler,
-    /// Shows the picture above the text large.
-    view: Option<ClickHandler>,
     url: Option<&'a str>,
     width: f32,
 }
@@ -118,8 +116,8 @@ impl Card<'_> {
             .when(reacts, |el| el.hover(|style| style.border_color(pal.primary)))
     }
 
-    /// Picture above the text.
-    fn banner(&self, url: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    /// Picture above the text, and what shows it large and prints it.
+    fn banner(&self, url: &str, [view, print]: [ClickHandler; 2], window: &mut Window, cx: &mut App) -> AnyElement {
         let pal = self.pal;
         let key = thumb_cache_key(url);
         let look = Look::of(&key, url, cx);
@@ -142,14 +140,13 @@ impl Card<'_> {
             Look::Ready(image) => {
                 let [across, down] = pixels(&image);
                 let (across, down) = compute_oa_banner_size(across, down, self.width);
-                let view = self.view.clone().unwrap_or_else(|| self.missing.clone());
                 let act = self.url.map_or_else(|| view.clone(), opens);
                 let frame = button(self.url.unwrap_or("Nhấn để xem ảnh phóng to"), act).render(window, cx);
                 let frame = frame.group(BANNER).w(pt(across)).h(pt(down));
                 let edge = div().absolute().inset_0().rounded(pt(BANNER_RADIUS)).border(pt(1.0));
                 let edge = edge.border_color(pal.border).group_hover(BANNER, |style| style.border_color(pal.primary));
                 let picture = img(image).size_full().rounded(pt(BANNER_RADIUS)).object_fit(ObjectFit::Cover);
-                let (url, missing) = (self.url.map(str::to_owned), self.missing.clone());
+                let url = self.url.map(str::to_owned);
                 let menu =
                     context_menu("oa-banner-menu", 176.0, frame.child(picture).child(edge), move |close, _, _| {
                         let row = |id: &'static str, text: &'static str, glyph: &'static str, act: &ClickHandler| {
@@ -160,7 +157,7 @@ impl Card<'_> {
                             })
                         };
                         let view = row("oa-view", "Xem ảnh phóng to", lucide::IMAGE, &view).into();
-                        let print = row("oa-print", "In ảnh…", lucide::PRINTER, &missing).into();
+                        let print = row("oa-print", "In ảnh…", lucide::PRINTER, &print).into();
                         [view, print].into_iter().chain(url.as_ref().map(|url| copy_link_row(url, close))).collect()
                     });
                 div().flex().child(menu).into_any_element()
@@ -362,18 +359,21 @@ pub(super) fn oa_card(
     let pal = ink.pal;
     let url = resolve_oa_card_primary_url(card);
     let (banner, title, detail, skips_first) = resolve_oa_card_header(card);
-    let view = banner.map(|banner| {
+    let banner = banner.map(|banner| {
         let title = title.map(normalize_oa_card_copy).filter(|title| !title.is_empty());
-        ink.asks(MediaAsk::Look(GalleryPhoto {
+        let title = title.unwrap_or_else(|| "Ảnh Zalo OA".to_owned());
+        let print = PrintAsk { url: banner.to_owned(), fallback_url: None, title: title.clone() };
+        let view = ink.asks(MediaAsk::Look(GalleryPhoto {
             tex_key: thumb_cache_key(banner),
             thumb_url: banner.to_owned(),
             full_url: banner.to_owned(),
-            title: title.unwrap_or_else(|| "Ảnh Zalo OA".to_owned()),
+            title,
             sender: if msg.is_outgoing { "Bạn".to_owned() } else { msg.sender.clone() },
             time: msg.time.clone(),
-        }))
+        }));
+        (banner, [view, ink.asks(MediaAsk::Print(print))])
     });
-    let look = Card { pal, ink: ink.text, meta, words: ink.words, missing: ink.missing.clone(), view, url, width };
+    let look = Card { pal, ink: ink.text, meta, words: ink.words, url, width };
     let coming = pictures::wants_oa_card(&msg.id, card, cx) && banner.is_none();
     // Space above a part, and the part.
     let mut parts: Vec<(f32, AnyElement)> = Vec::new();
@@ -392,8 +392,8 @@ pub(super) fn oa_card(
         parts.push((below, frame.into_any_element()));
         below = GAP + 6.0;
     }
-    if let Some(banner) = banner {
-        parts.push((below, look.banner(banner, window, cx)));
+    if let Some((banner, acts)) = banner {
+        parts.push((below, look.banner(banner, acts, window, cx)));
         below = GAP + 8.0;
     }
     let clean = |text: Option<&str>| text.map(normalize_oa_card_copy).filter(|text| !text.is_empty());

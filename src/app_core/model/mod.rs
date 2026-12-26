@@ -32,6 +32,7 @@ pub mod other_accounts;
 pub mod phone_lookup;
 pub mod phone_sync;
 pub mod planned;
+pub mod print_work;
 pub mod profile_sheet;
 pub mod rehoming;
 pub mod removal;

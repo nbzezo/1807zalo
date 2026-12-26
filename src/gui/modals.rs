@@ -1,6 +1,8 @@
 use super::corner_popup::{self, CardAction};
 use crate::app_core::model::friendship;
 use crate::app_core::model::planned;
+use crate::app_core::model::print_work::PrintWork;
+use crate::ui_core::print_window;
 use crate::ui_core::schedule;
 use super::*;
 use crate::app_core::model::contacts::{self, Contacts};
@@ -11714,20 +11716,16 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         let mut retry_load = false;
         let mut submit_print = false;
         let mut export_png = false;
-        let can_print_now = !modal.loading
-            && !modal.printing
-            && !modal.exporting
-            && modal.image_bytes.is_some()
-            && !modal.printers.is_empty();
-        let can_export_now =
-            !modal.loading && !modal.printing && !modal.exporting && modal.image_bytes.is_some();
+        let mut is_used = false;
+        let can_print_now = modal.work.can_print();
+        let can_export_now = modal.work.can_export();
 
         let viewport_id = egui::ViewportId::from_hash_of("zalo_dedicated_image_print_window");
-        let win_title = format!("In ảnh · {} — 1807zalo", modal.title);
+        let win_title = print_window::window_title(modal.work.title());
         let mut builder = egui::ViewportBuilder::default()
             .with_title(win_title)
-            .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([740.0, 520.0])
+            .with_inner_size(print_window::SIZE)
+            .with_min_inner_size(print_window::LEAST_SIZE)
             .with_resizable(true);
         if let Some(icon) = PRINT_WIN_ICON.get_or_init(|| load_app_icon().map(std::sync::Arc::new)) {
             builder = builder.with_icon(std::sync::Arc::clone(icon));
@@ -11736,6 +11734,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         ctx.show_viewport_immediate(viewport_id, builder, |vp_ui, _class| {
             let vp_ctx = &vp_ui.ctx().clone();
             sync_image_print_preview_texture(vp_ctx, &mut modal);
+            is_used = vp_ctx.input(|i| !i.events.is_empty());
 
             if modal.needs_focus {
                 vp_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -11746,25 +11745,26 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             }
             let popup_open = egui::Popup::is_any_open(vp_ctx);
             if !popup_open {
-                if !modal.printing && !modal.exporting && vp_ctx.input(|i| i.key_pressed(Key::Escape))
+                if !modal.work.is_busy() && vp_ctx.input(|i| i.key_pressed(Key::Escape))
                 {
                     close_modal = true;
                 }
-                if can_print_now && vp_ctx.input(|i| i.key_pressed(Key::Enter)) {
+                let no_control_has_it = vp_ctx.memory(|m| m.focused().is_none());
+                if can_print_now && no_control_has_it && vp_ctx.input(|i| i.key_pressed(Key::Enter)) {
                     submit_print = true;
                 }
-                if !modal.loading && !modal.printing && !modal.exporting {
+                if modal.work.can_edit() {
                     if vp_ctx.input(|i| i.key_pressed(Key::OpenBracket)) {
-                        modal.options.rotate_ccw();
+                        modal.work.options.rotate_ccw();
                     }
                     if vp_ctx.input(|i| i.key_pressed(Key::CloseBracket) || i.key_pressed(Key::R)) {
-                        modal.options.rotate_cw();
+                        modal.work.options.rotate_cw();
                     }
                 }
             }
 
             let vp_w = vp_ctx.content_rect().width();
-            let sidebar_w = if vp_w < 820.0 { 316.0_f32 } else { 356.0_f32 };
+            let sidebar_w = print_window::sidebar_width(vp_w);
 
             egui::Panel::right("image_print_vp_sidebar")
                 .resizable(false)
@@ -11777,10 +11777,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 )
                 .show(vp_ui, |ui| super::responsive::fixed_panel_body(ui, |ui| {
                     let side_rect = ui.max_rect();
-                    ui.painter().line_segment(
-                        [side_rect.left_top(), side_rect.left_bottom()],
-                        Stroke::new(1.0_f32, pal.border),
-                    );
 
                     {
                         let v = ui.visuals_mut();
@@ -11812,17 +11808,18 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         )
                         .show(ui, |ui| {
                             let foot_rect = ui.max_rect();
-                            ui.painter().line_segment(
-                                [foot_rect.left_top(), foot_rect.right_top()],
+                            ui.painter().hline(
+                                side_rect.x_range(),
+                                foot_rect.top() - 12.0,
                                 Stroke::new(1.0_f32, pal.border),
                             );
-                            if modal.printing || modal.exporting {
+                            if modal.work.is_busy() {
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    let status = if modal.printing {
-                                        "Đang gửi lệnh tới máy in…"
+                                    let status = if modal.work.printing {
+                                        print_window::PRINTING
                                     } else {
-                                        "Đang xuất trang in PNG…"
+                                        print_window::EXPORTING
                                     };
                                     ui.label(
                                         RichText::new(status)
@@ -11836,7 +11833,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             ui.allocate_ui(Vec2::new(foot_inner_w, 34.0), |ui| {
                                 ui.set_width(foot_inner_w);
                                 ui.horizontal(|ui| {
-                                    let save_label = if modal.exporting {
+                                    let save_label = if modal.work.exporting {
                                         "Đang lưu…".to_string()
                                     } else {
                                         format!("{} Lưu PNG", lucide::DOWNLOAD)
@@ -11861,7 +11858,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         } else {
                                             CursorIcon::Default
                                         })
-                                        .on_hover_text_named("Lưu trang in đã bố cục thành ảnh PNG")
+                                        .on_hover_text_named(print_window::SAVE_HINT)
                                         .clicked()
                                     {
                                         export_png = true;
@@ -11871,7 +11868,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
-                                            let print_label = if modal.printing {
+                                            let print_label = if modal.work.printing {
                                                 "Đang in…".to_string()
                                             } else {
                                                 format!("{} In ảnh", lucide::PRINTER)
@@ -11913,7 +11910,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                             .min_size(Vec2::new(66.0, 34.0));
                                             if ui
                                                 .add_enabled(
-                                                    !modal.printing && !modal.exporting,
+                                                    !modal.work.is_busy(),
                                                     cancel_btn,
                                                 )
                                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -11937,12 +11934,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             let inner_w = (sidebar_w - 44.0).max(240.0);
                             render_image_print_settings_pane(
                                 ui,
-                                &mut modal,
+                                &mut modal.work,
                                 pal,
                                 inner_w,
                                 &mut retry_load,
                             );
                         });
+                    ui.painter().vline(side_rect.left(), side_rect.y_range(), Stroke::new(1.0_f32, pal.border));
                 }));
 
             egui::CentralPanel::default()
@@ -11956,63 +11954,26 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 });
         });
 
+        if is_used {
+            self.lock.note_activity(self.ui_clock_secs);
+        }
         if close_modal {
             return;
         }
 
         if retry_load {
-            self.settings.print_options = modal.options.clone();
-            self.open_image_print_modal(modal.url, modal.fallback_url, modal.title);
-            return;
+            self.settings.print_options = modal.work.options.clone();
+            modal.work.load(worker::send_command);
         }
-
         if export_png {
-            modal.options.copies = modal.options.clamped_copies();
-            modal.options.scale_percent = modal.options.clamped_scale_percent();
-            self.settings.print_options = modal.options.clone();
-            self.settings.save();
-            if let Some(bytes) = modal.image_bytes.clone() {
-                let dispatched = WORKER_TX.get().is_some_and(|tx| {
-                    tx.send(WorkerCmd::ExportPrintPagePng {
-                        request_id: modal.request_id,
-                        image_bytes: bytes,
-                        doc_name: modal.title.clone(),
-                        options: modal.options.clone(),
-                        download_dir: self.settings.download_dir.clone(),
-                    })
-                    .is_ok()
-                });
-                if dispatched {
-                    modal.exporting = true;
-                    modal.error = None;
-                } else {
-                    modal.error = Some("Không thể gửi lệnh xuất trang in PNG".to_string());
-                }
-            }
+            modal.work.export(self.settings.download_dir.clone(), worker::send_command);
         }
-
         if submit_print {
-            modal.options.copies = modal.options.clamped_copies();
-            modal.options.scale_percent = modal.options.clamped_scale_percent();
-            self.settings.print_options = modal.options.clone();
+            modal.work.print(worker::send_command);
+        }
+        if export_png || submit_print {
+            self.settings.print_options = modal.work.options.clone();
             self.settings.save();
-            if let Some(bytes) = modal.image_bytes.clone() {
-                let dispatched = WORKER_TX.get().is_some_and(|tx| {
-                    tx.send(WorkerCmd::ExecuteImagePrint {
-                        request_id: modal.request_id,
-                        image_bytes: bytes,
-                        doc_name: modal.title.clone(),
-                        options: modal.options.clone(),
-                    })
-                    .is_ok()
-                });
-                if dispatched {
-                    modal.printing = true;
-                    modal.error = None;
-                } else {
-                    modal.error = Some("Không thể gửi lệnh tới luồng in ảnh".to_string());
-                }
-            }
         }
 
         self.acct.dialogs.image_print_modal = Some(modal);
@@ -13847,32 +13808,17 @@ fn feed_cover_uv(tex_w: f32, tex_h: f32, target_w: f32, target_h: f32) -> Rect {
 }
 
 fn sync_image_print_preview_texture(ctx: &egui::Context, modal: &mut ImagePrintModal) {
-    let key = (
-        modal.options.normalized_rotation(),
-        modal.options.flip_horizontal,
-        modal.options.flip_vertical,
-        modal.options.color_mode,
-    );
-    if modal.preview_key == Some(key) && modal.preview_tex.is_some() {
+    let key = modal.work.preview_key();
+    if modal.preview.as_ref().is_some_and(|(shown, _)| *shown == key) {
         return;
     }
-    let Some(ref src) = modal.preview_source else {
+    let Some(photo) = &modal.work.photo else {
+        modal.preview = None;
         return;
     };
-    if let Some((w, h, transformed_bytes)) = crate::image_print::apply_preview_rgba_transforms(
-        src.width() as usize,
-        src.height() as usize,
-        src.as_raw(),
-        &modal.options,
-    ) {
-        let color_img = egui::ColorImage::from_rgba_unmultiplied([w, h], &transformed_bytes);
-        modal.preview_tex = Some(ctx.load_texture(
-            format!("image_print_preview_{}", modal.request_id),
-            color_img,
-            TextureOptions::LINEAR,
-        ));
-        modal.preview_key = Some(key);
-    }
+    let picture = crate::image_print::apply_image_transforms(&photo.preview, &modal.work.options);
+    let texture = ctx.load_texture("image_print_preview", egui_image(&picture), TextureOptions::LINEAR);
+    modal.preview = Some((key, texture));
 }
 
 fn render_print_section_header(
@@ -14021,20 +13967,7 @@ fn render_image_print_preview_stage(
     modal: &mut ImagePrintModal,
     pal: &ThemePalette,
 ) {
-    let (raw_w, raw_h) = modal.image_dims.unwrap_or((4, 3));
-    let (img_w, img_h) = crate::image_print::transformed_dimensions(
-        raw_w,
-        raw_h,
-        modal.options.normalized_rotation(),
-    );
-    let (paper_w_mm, paper_h_mm) = crate::image_print::page_size_mm(
-        modal.options.paper_size,
-        modal.options.orientation,
-        img_w,
-        img_h,
-    );
-    let resolved = modal.options.orientation.resolve(img_w, img_h);
-    let can_edit_image = !modal.loading && !modal.printing && !modal.exporting;
+    let can_edit_image = modal.work.can_edit();
 
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);
@@ -14042,77 +13975,65 @@ fn render_image_print_preview_stage(
         if render_print_toolbar_btn(
             ui,
             lucide::ROTATE_CCW,
-            "Xoay trái 90° ([)",
+            print_window::TURN_LEFT,
             false,
             can_edit_image,
             pal,
         ) {
-            modal.options.rotate_ccw();
+            modal.work.options.rotate_ccw();
         }
         if render_print_toolbar_btn(
             ui,
             lucide::ROTATE_CW,
-            "Xoay phải 90° (])",
+            print_window::TURN_RIGHT,
             false,
             can_edit_image,
             pal,
         ) {
-            modal.options.rotate_cw();
+            modal.work.options.rotate_cw();
         }
         if render_print_toolbar_btn(
             ui,
             lucide::FLIP_HORIZONTAL,
-            "Lật ngang",
-            modal.options.flip_horizontal,
+            print_window::FLIP_ACROSS,
+            modal.work.options.flip_horizontal,
             can_edit_image,
             pal,
         ) {
-            modal.options.flip_horizontal = !modal.options.flip_horizontal;
+            modal.work.options.flip_horizontal = !modal.work.options.flip_horizontal;
         }
         if render_print_toolbar_btn(
             ui,
             lucide::FLIP_VERTICAL,
-            "Lật dọc",
-            modal.options.flip_vertical,
+            print_window::FLIP_DOWN,
+            modal.work.options.flip_vertical,
             can_edit_image,
             pal,
         ) {
-            modal.options.flip_vertical = !modal.options.flip_vertical;
+            modal.work.options.flip_vertical = !modal.work.options.flip_vertical;
         }
         if render_print_toolbar_btn(
             ui,
             lucide::FRAME,
-            "Hiện hoặc ẩn khung căn lề in",
-            modal.show_margin_guide,
+            print_window::MARGIN_GUIDE,
+            modal.work.show_margin_guide,
             true,
             pal,
         ) {
-            modal.show_margin_guide = !modal.show_margin_guide;
+            modal.work.show_margin_guide = !modal.work.show_margin_guide;
         }
         if render_print_toolbar_btn(
             ui,
             lucide::UNDO_2,
-            "Đặt lại chỉnh sửa và bố cục mặc định",
+            print_window::RESET,
             false,
-            can_edit_image && modal.options.has_custom_adjustments(),
+            can_edit_image && modal.work.options.has_custom_adjustments(),
             pal,
         ) {
-            modal.options.reset_layout_defaults();
+            modal.work.options.reset_layout_defaults();
         }
 
-        if let Some((dw, dh)) = modal.image_dims {
-            let (tw, th) = crate::image_print::transformed_dimensions(
-                dw,
-                dh,
-                modal.options.normalized_rotation(),
-            );
-            let dpi_est = crate::image_print::effective_print_dpi(dw, dh, &modal.options);
-            let meta_text = if let Some(dpi) = dpi_est {
-                format!("{tw} × {th} px · ~{dpi} DPI")
-            } else {
-                format!("{tw} × {th} px")
-            };
-            let low_dpi = dpi_est.is_some_and(|d| d < 120);
+        if let Some((meta_text, low_dpi)) = print_window::resolution(&modal.work) {
             let meta_color = if low_dpi { pal.warning } else { pal.text_muted };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let lbl = ui.add(
@@ -14120,9 +14041,7 @@ fn render_image_print_preview_stage(
                         .truncate(),
                 );
                 if low_dpi {
-                    lbl.on_hover_text_named(
-                        "Độ phân giải thực tế khi in hơi thấp (< 120 DPI), cân nhắc thu nhỏ hoặc chọn giấy nhỏ hơn.",
-                    );
+                    lbl.on_hover_text_named(print_window::FEW_PIXELS);
                 }
             });
         }
@@ -14134,15 +14053,16 @@ fn render_image_print_preview_stage(
     let stage_w = avail.x.max(120.0);
     let stage_h = (avail.y - 28.0).max(160.0);
     let (stage_rect, _) = ui.allocate_exact_size(Vec2::new(stage_w, stage_h), Sense::hover());
-    let inner_rect = stage_rect.shrink(12.0);
-    let scale = (inner_rect.width().max(24.0) / paper_w_mm)
-        .min(inner_rect.height().max(24.0) / paper_h_mm);
-    let paper_disp_w = (paper_w_mm * scale).max(24.0);
-    let paper_disp_h = (paper_h_mm * scale).max(24.0);
-    let paper_rect =
-        Rect::from_center_size(stage_rect.center(), Vec2::new(paper_disp_w, paper_disp_h));
+    let page = print_window::page(&modal.work, &modal.work.options, (stage_w, stage_h));
+    let on_stage = |area: &print_window::Area| {
+        Rect::from_min_size(
+            stage_rect.min + Vec2::new(area.x, area.y),
+            Vec2::new(area.width, area.height),
+        )
+    };
+    let paper_rect = on_stage(&page.paper);
 
-    if modal.loading {
+    if modal.work.loading {
         let skeleton_paper = if pal.is_dark {
             pal.bg_elevated
         } else {
@@ -14166,59 +14086,18 @@ fn render_image_print_preview_stage(
         ui.painter()
             .rect_filled(paper_rect, CornerRadius::ZERO, Color32::WHITE);
 
-        let v_cw = (paper_w_mm * 10.0).round().max(1.0) as u32;
-        let v_ch = (paper_h_mm * 10.0).round().max(1.0) as u32;
-        let margin_mm = modal.options.margin_preset.mm();
-        let margin_v = (margin_mm * 10.0).round().max(0.0) as u32;
-        let gutter_v = (crate::image_print::MULTI_UP_GUTTER_MM * 10.0)
-            .round()
-            .max(0.0) as u32;
-
-        let tiles = crate::image_print::compute_page_tiles(
-            img_w,
-            img_h,
-            v_cw,
-            v_ch,
-            margin_v,
-            margin_v,
-            gutter_v,
-            gutter_v,
-            &modal.options,
-        );
-
-        let rx = paper_rect.width() / v_cw as f32;
-        let ry = paper_rect.height() / v_ch as f32;
-        let uv_rect = tiles
-            .first()
-            .map(|first| {
-                Rect::from_min_max(
-                    Pos2::new(
-                        first.src_x as f32 / img_w.max(1) as f32,
-                        first.src_y as f32 / img_h.max(1) as f32,
-                    ),
-                    Pos2::new(
-                        (first.src_x + first.src_w) as f32 / img_w.max(1) as f32,
-                        (first.src_y + first.src_h) as f32 / img_h.max(1) as f32,
-                    ),
-                )
-            })
-            .unwrap_or_else(|| Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)));
+        let part = page.part;
+        let uv_rect = Rect::from_min_size(Pos2::new(part.x, part.y), Vec2::new(part.width, part.height));
 
         let clip_painter = ui.painter().with_clip_rect(paper_rect);
         let tile_border_col = pal.border.gamma_multiply(if pal.is_dark { 0.45 } else { 0.9 });
 
-        for tile in &tiles {
-            let dst_rect = Rect::from_min_size(
-                Pos2::new(
-                    paper_rect.min.x + tile.dst_x as f32 * rx,
-                    paper_rect.min.y + tile.dst_y as f32 * ry,
-                ),
-                Vec2::new(tile.dst_w as f32 * rx, tile.dst_h as f32 * ry),
-            );
-            if let Some(ref tex) = modal.preview_tex {
+        for tile in &page.tiles {
+            let dst_rect = on_stage(tile);
+            if let Some((_, tex)) = &modal.preview {
                 clip_painter.image(tex.id(), dst_rect, uv_rect, Color32::WHITE);
             }
-            if modal.options.draw_tile_border {
+            if modal.work.options.draw_tile_border {
                 clip_painter.rect_stroke(
                     dst_rect,
                     CornerRadius::ZERO,
@@ -14226,8 +14105,8 @@ fn render_image_print_preview_stage(
                     egui::StrokeKind::Inside,
                 );
             }
-            if modal.show_margin_guide
-                && modal.options.grid_layout != crate::image_print::PrintGridLayout::One
+            if modal.work.show_margin_guide
+                && modal.work.options.grid_layout != crate::image_print::PrintGridLayout::One
             {
                 clip_painter.rect_stroke(
                     dst_rect,
@@ -14238,13 +14117,8 @@ fn render_image_print_preview_stage(
             }
         }
 
-        if modal.show_margin_guide && margin_mm > 0.0 {
-            let max_mx = (paper_rect.width() * 0.32).max(1.0);
-            let max_my = (paper_rect.height() * 0.32).max(1.0);
-            let guide_rect = paper_rect.shrink2(Vec2::new(
-                (margin_mm * scale).min(max_mx),
-                (margin_mm * scale).min(max_my),
-            ));
+        if let Some(guide) = &page.guide {
+            let guide_rect = on_stage(guide);
             ui.painter().rect_stroke(
                 guide_rect,
                 CornerRadius::ZERO,
@@ -14262,23 +14136,7 @@ fn render_image_print_preview_stage(
     }
 
     ui.add_space(8.0);
-    let bottom_text = if modal.loading {
-        "Đang tải ảnh gốc…".to_string()
-    } else {
-        let copies = modal.options.clamped_copies();
-        let printer_name = modal.options.printer_name.trim();
-        let printer_suffix = if printer_name.is_empty() {
-            String::new()
-        } else {
-            format!(" · {printer_name}")
-        };
-        format!(
-            "{} ({paper_w_mm:.0} × {paper_h_mm:.0} mm) · {} · {} · {copies} bản{printer_suffix}",
-            modal.options.paper_size.short_label(),
-            resolved.label(),
-            modal.options.grid_layout.short_label()
-        )
-    };
+    let bottom_text = print_window::summary(&modal.work);
     ui.vertical_centered(|ui| {
         ui.add(
             egui::Label::new(RichText::new(bottom_text).role(TextRole::Caption).color(pal.text_muted))
@@ -14289,7 +14147,7 @@ fn render_image_print_preview_stage(
 
 fn render_image_print_settings_pane(
     ui: &mut egui::Ui,
-    modal: &mut ImagePrintModal,
+    modal: &mut PrintWork,
     pal: &ThemePalette,
     inner_w: f32,
     retry_load: &mut bool,
@@ -14331,7 +14189,7 @@ fn render_image_print_settings_pane(
                                     .corner_radius(CornerRadius::same(6));
                                     if ui
                                         .add_enabled(
-                                            !modal.loading && !modal.printing && !modal.exporting,
+                                            modal.can_edit(),
                                             reset_btn,
                                         )
                                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -14349,27 +14207,7 @@ fn render_image_print_settings_pane(
                 render_print_section_header(ui, inner_w, "Máy in", None, pal);
                 ui.add_space(6.0);
                 let combo_w = (inner_w - 38.0).max(150.0);
-                let selected_printer = modal
-                    .printers
-                    .iter()
-                    .find(|p| p.name.eq_ignore_ascii_case(&modal.options.printer_name))
-                    .cloned();
-                let selected_printer_label = if modal.printers.is_empty() {
-                    if modal.loading {
-                        "Đang dò máy in…".to_string()
-                    } else {
-                        "Không tìm thấy máy in".to_string()
-                    }
-                } else if let Some(ref p) = selected_printer {
-                    match (p.is_default, p.is_offline) {
-                        (true, true) => format!("{} (Mặc định · Ngoại tuyến)", p.name),
-                        (true, false) => format!("{} (Mặc định)", p.name),
-                        (false, true) => format!("{} (Ngoại tuyến)", p.name),
-                        (false, false) => p.name.clone(),
-                    }
-                } else {
-                    modal.options.printer_name.clone()
-                };
+                let is_offline = modal.printer().is_some_and(|p| p.is_offline);
 
                 ui.allocate_ui(Vec2::new(inner_w, 30.0), |ui| {
                     ui.set_width(inner_w);
@@ -14378,17 +14216,10 @@ fn render_image_print_settings_pane(
                         egui::ComboBox::from_id_salt("image_print_vp_printer_combo")
                             .width(combo_w)
                             .truncate()
-                            .selected_text(selected_printer_label)
+                            .selected_text(print_window::chosen_printer_label(modal))
                             .show_ui(ui, |ui| {
                                 for p in &modal.printers {
-                                    let label = match (p.is_default, p.is_offline) {
-                                        (true, true) => {
-                                            format!("{} (Mặc định · Ngoại tuyến)", p.name)
-                                        }
-                                        (true, false) => format!("{} (Mặc định)", p.name),
-                                        (false, true) => format!("{} (Ngoại tuyến)", p.name),
-                                        (false, false) => p.name.clone(),
-                                    };
+                                    let label = print_window::printer_label(p);
                                     let selected =
                                         p.name.eq_ignore_ascii_case(&modal.options.printer_name);
                                     if ui.selectable_label(selected, label).clicked() {
@@ -14407,11 +14238,11 @@ fn render_image_print_settings_pane(
                         .min_size(Vec2::splat(30.0));
                         if ui
                             .add_enabled(
-                                !modal.loading && !modal.printing && !modal.exporting,
+                                modal.can_edit(),
                                 refresh_btn,
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named("Tải lại danh sách máy in & ảnh")
+                            .on_hover_text_named(print_window::REFRESH_HINT)
                             .clicked()
                         {
                             *retry_load = true;
@@ -14419,12 +14250,10 @@ fn render_image_print_settings_pane(
                     });
                 });
 
-                if selected_printer.as_ref().is_some_and(|p| p.is_offline) {
+                if is_offline {
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(
-                            "Máy in đang ở chế độ ngoại tuyến — lệnh in sẽ chờ khi có kết nối.",
-                        )
+                        RichText::new(print_window::PRINTER_OFFLINE)
                         .role(TextRole::Label)
                         .color(pal.warning),
                     );
@@ -14439,7 +14268,7 @@ fn render_image_print_settings_pane(
                         .show(ui, |ui| {
                             ui.set_width((inner_w - 22.0).max(140.0));
                             ui.label(
-                                RichText::new("Chưa phát hiện máy in nào. Hãy bật máy in hoặc Microsoft Print to PDF rồi bấm làm mới.")
+                                RichText::new(print_window::NO_PRINTER)
                                     .role(TextRole::Label)
                                     .color(pal.text_secondary),
                             );
@@ -14515,19 +14344,7 @@ fn render_image_print_settings_pane(
                 });
 
                 ui.add_space(12.0);
-                let (raw_w, raw_h) = modal.image_dims.unwrap_or((4, 3));
-                let (tw, th) = crate::image_print::transformed_dimensions(
-                    raw_w,
-                    raw_h,
-                    modal.options.normalized_rotation(),
-                );
-                let (pw_mm, ph_mm) = crate::image_print::page_size_mm(
-                    modal.options.paper_size,
-                    modal.options.orientation,
-                    tw,
-                    th,
-                );
-                let paper_dim_hint = format!("{pw_mm:.0} × {ph_mm:.0} mm");
+                let paper_dim_hint = print_window::paper_hint(modal);
                 render_print_section_header(ui, inner_w, "Cỡ giấy", Some(&paper_dim_hint), pal);
                 ui.add_space(6.0);
                 ui.allocate_ui(Vec2::new(inner_w, 30.0), |ui| {
@@ -14547,15 +14364,7 @@ fn render_image_print_settings_pane(
                 });
 
                 ui.add_space(12.0);
-                let orient_hint = if modal.options.orientation
-                    == crate::image_print::PrintOrientation::Auto
-                {
-                    modal
-                        .image_dims
-                        .map(|_| format!("→ {}", modal.options.orientation.resolve(tw, th).label()))
-                } else {
-                    None
-                };
+                let orient_hint = print_window::orientation_hint(modal);
                 render_print_section_header(
                     ui,
                     inner_w,
@@ -14564,70 +14373,29 @@ fn render_image_print_settings_pane(
                     pal,
                 );
                 ui.add_space(6.0);
-                let orient_items = [
-                    (
-                        crate::image_print::PrintOrientation::Auto,
-                        "Tự động",
-                        "Tự xoay dọc hoặc ngang theo ảnh",
-                    ),
-                    (
-                        crate::image_print::PrintOrientation::Portrait,
-                        "Dọc",
-                        "Cố định khổ giấy đứng",
-                    ),
-                    (
-                        crate::image_print::PrintOrientation::Landscape,
-                        "Ngang",
-                        "Cố định khổ giấy ngang",
-                    ),
-                ];
                 render_print_segmented(
                     ui,
                     inner_w,
                     pal,
-                    &orient_items,
+                    &print_window::ORIENTATIONS,
                     &mut modal.options.orientation,
-                    11.5,
+                    print_window::CHOICE_TEXT,
                 );
 
                 ui.add_space(12.0);
                 render_print_section_header(ui, inner_w, "Chế độ màu", None, pal);
                 ui.add_space(6.0);
-                let color_items = [
-                    (
-                        crate::image_print::PrintColorMode::Color,
-                        "In màu",
-                        "Giữ nguyên màu sắc gốc của ảnh",
-                    ),
-                    (
-                        crate::image_print::PrintColorMode::Grayscale,
-                        "Đen trắng",
-                        "Chuyển thang xám tiết kiệm mực",
-                    ),
-                    (
-                        crate::image_print::PrintColorMode::DocumentEnhance,
-                        "Tài liệu",
-                        "Làm trắng nền giấy, rõ nét chữ chụp",
-                    ),
-                ];
                 render_print_segmented(
                     ui,
                     inner_w,
                     pal,
-                    &color_items,
+                    &print_window::COLOR_MODES,
                     &mut modal.options.color_mode,
-                    11.5,
+                    print_window::CHOICE_TEXT,
                 );
 
                 ui.add_space(12.0);
-                let grid_hint = if modal.options.grid_layout
-                    != crate::image_print::PrintGridLayout::One
-                {
-                    let (cols, rows) = modal.options.grid_layout.grid_dims(pw_mm > ph_mm);
-                    Some(format!("{cols} × {rows}"))
-                } else {
-                    None
-                };
+                let grid_hint = print_window::grid_hint(modal);
                 render_print_section_header(
                     ui,
                     inner_w,
@@ -14636,59 +14404,25 @@ fn render_image_print_settings_pane(
                     pal,
                 );
                 ui.add_space(6.0);
-                let grid_items = [
-                    (
-                        crate::image_print::PrintGridLayout::One,
-                        "1 ảnh",
-                        "In 1 ảnh lớn trên mỗi trang",
-                    ),
-                    (
-                        crate::image_print::PrintGridLayout::Two,
-                        "2 ảnh",
-                        "Xếp 2 bản ảnh cạnh nhau trên 1 trang",
-                    ),
-                    (
-                        crate::image_print::PrintGridLayout::Four,
-                        "4 ảnh",
-                        "Lưới 2 × 2 ảnh trên 1 trang",
-                    ),
-                    (
-                        crate::image_print::PrintGridLayout::Nine,
-                        "9 ảnh",
-                        "Lưới 3 × 3 ảnh nhỏ trên 1 trang",
-                    ),
-                ];
                 render_print_segmented(
                     ui,
                     inner_w,
                     pal,
-                    &grid_items,
+                    &print_window::GRIDS,
                     &mut modal.options.grid_layout,
-                    11.5,
+                    print_window::CHOICE_TEXT,
                 );
 
                 ui.add_space(12.0);
                 render_print_section_header(ui, inner_w, "Khớp khung", None, pal);
                 ui.add_space(6.0);
-                let fit_items = [
-                    (
-                        crate::image_print::PrintFitMode::FitInPage,
-                        "Vừa khung",
-                        crate::image_print::PrintFitMode::FitInPage.description(),
-                    ),
-                    (
-                        crate::image_print::PrintFitMode::FillFullPage,
-                        "Phủ kín",
-                        crate::image_print::PrintFitMode::FillFullPage.description(),
-                    ),
-                ];
                 render_print_segmented(
                     ui,
                     inner_w,
                     pal,
-                    &fit_items,
+                    &print_window::fit_modes(),
                     &mut modal.options.fit_mode,
-                    12.5,
+                    print_window::FIT_TEXT,
                 );
                 ui.add_space(4.0);
                 ui.label(
@@ -14706,35 +14440,13 @@ fn render_image_print_settings_pane(
                     pal,
                 );
                 ui.add_space(6.0);
-                let margin_items = [
-                    (
-                        crate::image_print::PrintMarginPreset::None,
-                        "0 mm",
-                        "Không chừa lề giấy",
-                    ),
-                    (
-                        crate::image_print::PrintMarginPreset::Narrow,
-                        "5 mm",
-                        "Lề hẹp 5 mm mỗi cạnh",
-                    ),
-                    (
-                        crate::image_print::PrintMarginPreset::Normal,
-                        "10 mm",
-                        "Lề chuẩn 10 mm mỗi cạnh",
-                    ),
-                    (
-                        crate::image_print::PrintMarginPreset::Wide,
-                        "15 mm",
-                        "Lề rộng 15 mm mỗi cạnh",
-                    ),
-                ];
                 render_print_segmented(
                     ui,
                     inner_w,
                     pal,
-                    &margin_items,
+                    &print_window::MARGINS,
                     &mut modal.options.margin_preset,
-                    11.5,
+                    print_window::CHOICE_TEXT,
                 );
 
                 ui.add_space(12.0);
@@ -14781,11 +14493,11 @@ fn render_image_print_settings_pane(
                     ui.set_width(inner_w);
                     ui.spacing_mut().slider_width = (inner_w - 8.0).max(120.0);
                     let mut slider_val = scale_pct;
-                    let slider = egui::Slider::new(&mut slider_val, 25..=200)
-                        .step_by(5.0)
+                    let slider = egui::Slider::new(&mut slider_val, print_window::SCALES)
+                        .step_by(f64::from(print_window::SCALE_STEP))
                         .show_value(false);
                     if ui.add(slider).changed() {
-                        modal.options.scale_percent = slider_val.clamp(25, 200);
+                        modal.options.scale_percent = slider_val;
                     }
                 });
 
@@ -14795,11 +14507,7 @@ fn render_image_print_settings_pane(
                 } else {
                     lucide::CHEVRON_RIGHT
                 };
-                let adv_summary = format!(
-                    "{} · {}",
-                    modal.options.alignment.label(),
-                    modal.options.quality.label()
-                );
+                let adv_summary = print_window::advanced_hint(&modal.options);
                 let adv_header_resp = egui::Frame::new()
                     .fill(pal.bg_input)
                     .stroke(Stroke::new(1.0_f32, pal.border))
@@ -14865,59 +14573,25 @@ fn render_image_print_settings_pane(
                                 pal,
                             );
                             ui.add_space(6.0);
-                            let align_items = [
-                                (
-                                    crate::image_print::PrintAlignment::Start,
-                                    "Đầu",
-                                    "Căn về mép trên hoặc mép trái",
-                                ),
-                                (
-                                    crate::image_print::PrintAlignment::Center,
-                                    "Giữa",
-                                    "Căn giữa cân đối trong khung",
-                                ),
-                                (
-                                    crate::image_print::PrintAlignment::End,
-                                    "Cuối",
-                                    "Căn về mép dưới hoặc mép phải",
-                                ),
-                            ];
                             render_print_segmented(
                                 ui,
                                 adv_w,
                                 pal,
-                                &align_items,
+                                &print_window::ALIGNMENTS,
                                 &mut modal.options.alignment,
-                                11.5,
+                                print_window::CHOICE_TEXT,
                             );
 
                             ui.add_space(10.0);
                             render_print_section_header(ui, adv_w, "Chất lượng in", None, pal);
                             ui.add_space(6.0);
-                            let quality_items = [
-                                (
-                                    crate::image_print::PrintQuality::Draft,
-                                    "Nháp",
-                                    "In nhanh tiết kiệm mực (180 DPI)",
-                                ),
-                                (
-                                    crate::image_print::PrintQuality::Standard,
-                                    "Tiêu chuẩn",
-                                    "Cân bằng tốc độ và độ nét (240 DPI)",
-                                ),
-                                (
-                                    crate::image_print::PrintQuality::High,
-                                    "Cao",
-                                    "Sắc nét tối đa cho ảnh (300 DPI)",
-                                ),
-                            ];
                             render_print_segmented(
                                 ui,
                                 adv_w,
                                 pal,
-                                &quality_items,
+                                &print_window::QUALITIES,
                                 &mut modal.options.quality,
-                                11.5,
+                                print_window::CHOICE_TEXT,
                             );
 
                             ui.add_space(10.0);
@@ -14945,7 +14619,7 @@ fn render_image_print_settings_pane(
                             ui.set_width((inner_w - 22.0).max(140.0));
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(err).role(TextRole::Label).color(pal.danger_text));
-                                if modal.image_bytes.is_none() {
+                                if modal.photo.is_none() {
                                     let retry_btn = egui::Button::new(
                                         RichText::new("Thử lại")
                                             .role(TextRole::Label)

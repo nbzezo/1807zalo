@@ -71,6 +71,11 @@ pub fn set_zoom(zoom: f32, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The scale in use.
+pub(super) fn zoom(cx: &App) -> f32 {
+    Theme::global(cx).font_size.as_f32() / REM
+}
+
 /// Text cursor, in the colors egui draws it with.
 fn caret(pal: &Palette) -> Hsla {
     Hsla::from_rgba(if pal.is_dark { [192, 222, 255, 255] } else { [0, 83, 125, 255] })

@@ -630,25 +630,6 @@ pub fn apply_image_transforms(rgba: &image::RgbaImage, options: &PrintOptions) -
     out
 }
 
-/// Applies preview rotation, flip, and color mode directly on raw RGBA preview bytes.
-pub fn apply_preview_rgba_transforms(
-    width: usize,
-    height: usize,
-    rgba_bytes: &[u8],
-    options: &PrintOptions,
-) -> Option<(usize, usize, Vec<u8>)> {
-    let w_u32 = u32::try_from(width).ok()?;
-    let h_u32 = u32::try_from(height).ok()?;
-    let expected = width.checked_mul(height)?.checked_mul(4)?;
-    if rgba_bytes.len() != expected || w_u32 == 0 || h_u32 == 0 {
-        return None;
-    }
-    let img = image::RgbaImage::from_raw(w_u32, h_u32, rgba_bytes.to_vec())?;
-    let transformed = apply_image_transforms(&img, options);
-    let (tw, th) = transformed.dimensions();
-    Some((tw as usize, th as usize, transformed.into_raw()))
-}
-
 /// Computes source crop and destination rectangle so live preview and OS output match identically.
 pub fn compute_print_layout(
     img_w: u32,
