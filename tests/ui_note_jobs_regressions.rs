@@ -187,22 +187,25 @@ fn a_job_that_never_ran_reports_a_failure_and_keeps_the_cleanup_draft() {
 #[test]
 fn note_writes_of_the_board_do_not_open_sqlite_on_the_ui_thread() {
     let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    for (signature, job) in [
-        ("fn note_card_action(", "NoteJob::CardSave"),
-        ("pub(super) fn undo_note_change(", "NoteJob::Undo"),
-        ("fn store_note_order(", "NoteJob::Order"),
-        ("fn render_board_delete(", "NoteJob::DeleteForever"),
+    // Which write is behind which button: `tests/notes_model.rs`. The frontend only queues it.
+    for signature in [
+        "fn note_card_action(",
+        "pub(super) fn undo_note_change(",
+        "fn move_note_by_key(",
+        "fn render_board_delete(",
+        "fn apply_card_step(",
     ] {
         let body = ui.split(signature).nth(1).unwrap_or_default();
-        let body = &body[..body.find("\n    }\n").unwrap_or(body.len())];
-        assert!(body.contains(job), "{signature}");
+        let body = &body[..body.find("\n    }\n").unwrap_or(0)];
+        assert!(body.contains("self.apply_card_step(step)") || body.contains("self.queue_note_job("), "{signature}");
         assert!(!body.contains("MessageStore::open"), "{signature}");
     }
+    assert!(!include_str!("../src/app_core/model/note_board.rs").contains("MessageStore::open"));
     let retry = ui.split("Some(\"Thử dọn tệp lại\"))\n").nth(1).unwrap_or_default();
-    let retry = &retry[..retry.find("if self.notes_ui.drafts.get(&self.user_uin)").unwrap_or(0)];
+    let retry = &retry[..retry.find("if !self.notes_ui.data.editor.open").unwrap_or(0)];
     assert!(retry.contains("NoteJob::Cleanup"), "{retry}");
     assert!(!retry.contains("MessageStore::open"), "{retry}");
-    let abandoned = ui.split("// Stale results belong only to this completed request").nth(1).unwrap_or_default();
+    let abandoned = ui.split("if let Some(draft) = picked.abandoned {").nth(1).unwrap_or_default();
     let abandoned = &abandoned[..abandoned.find("pub(super) fn note_live_files").unwrap_or(0)];
     assert!(abandoned.contains("NoteJob::Cleanup"), "{abandoned}");
     assert!(!abandoned.contains("MessageStore::open"), "{abandoned}");
@@ -210,19 +213,18 @@ fn note_writes_of_the_board_do_not_open_sqlite_on_the_ui_thread() {
 
 #[test]
 fn a_note_with_a_write_on_its_way_waits_but_reorders_do_not() {
+    use zalo_rust::app_core::model::note_board::{CardAction, CardStep};
+    use zalo_rust::app_core::model::notes::Notes;
+    let store = MessageStore::open(":memory:").unwrap();
+    let (first, second) = (saved(&store, "A"), saved(&store, "B"));
+    let mut notes = Notes::default();
+    notes.show_account(ACCOUNT);
+    notes.board.came(zalo_rust::app_core::model::note_board::read_board(&store, ACCOUNT, NoteView::All));
+    assert!(matches!(notes.card_action(ACCOUNT, CardAction::Pin, first.clone(), 1), CardStep::Write(_)));
+    assert!(matches!(notes.card_action(ACCOUNT, CardAction::Pin, first.clone(), 1), CardStep::Warn(_)));
+    assert!(matches!(notes.undo(first.clone(), 1, 1), CardStep::Warn(_)));
+    assert!(matches!(notes.card_action(ACCOUNT, CardAction::Pin, second.clone(), 1), CardStep::Write(_)));
+    assert!(notes.board.drop_on(first.id.unwrap(), second.id.unwrap()).is_some());
     let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    let order = ui.split("fn store_note_order(").nth(1).unwrap_or_default();
-    let order = &order[..order.find("\n    }\n").unwrap_or(0)];
-    assert!(order.contains("self.queue_note_job(account, NoteJob::Order"), "{order}");
-    for signature in ["fn note_card_action(", "pub(super) fn undo_note_change("] {
-        let body = ui.split(signature).nth(1).unwrap_or_default();
-        let body = &body[..body.find("\n    }\n").unwrap_or(0)];
-        assert!(body.contains("if !self.note_free("), "{signature}");
-    }
-    assert!(ui.contains("if let Some(note) = selected.filter(|note| note.id.is_none_or(|id| self.note_free(id))) {"));
-    let apply = ui.split("pub(super) fn apply_note_job(").nth(1).unwrap_or_default();
-    let apply = &apply[..apply.find("\n    }\n").unwrap_or(0)];
-    let ordered = apply.split("NoteJobDone::Ordered(result) => {").nth(1).unwrap_or_default();
-    assert!(ordered.trim_start().starts_with("self.notes_ui.loaded = false;"), "reload the stored order");
-    assert!(apply.contains("self.notes_ui.notes_in_flight.remove(&id);"));
+    assert!(ui.contains("if let Some(note) = selected.filter(|note| self.note_free(note.id)) {"));
 }

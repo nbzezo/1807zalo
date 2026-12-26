@@ -209,11 +209,11 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
         "controls::segmented(ui, pal, &mut view",
         "controls::search_field(",
         "controls::split_button(ui, pal, \"Ghi chú mới\"",
-        "controls::filter_chip(ui, pal, labels.is_empty(), \"Mọi nhãn\"",
+        "controls::filter_chip(ui, pal, narrow.labels.is_empty(), \"Mọi nhãn\"",
         "quick_capture(ui, pal)",
         "NoteCard {",
         ".step_by(columns)",
-        "controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.error",
+        "controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.data.board.error",
     ] {
         assert!(board.contains(call), "{call}");
     }
@@ -221,7 +221,7 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
     let pane = board.find("self.render_note_editor(root, pal);");
     let central = board.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
-    assert!(board.contains("!self.notes_ui.editor_open || !controls::pane_modal(ctx)"));
+    assert!(board.contains("!self.notes_ui.data.editor.open || !controls::pane_modal(ctx)"));
     // New notes open in the detail window instead of an inline capture box.
     assert!(!notes.contains("fn note_capture("));
     assert!(board.contains("if self.edit_personal_note(ctx, note) {"));
@@ -250,7 +250,7 @@ fn notices_stay_one_row_high_and_the_draft_notice_waits_for_the_editor_to_close(
     let notes = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
     let before = notes.split("\"Bạn có một bản nháp chưa lưu.\"").next().unwrap_or_default();
     let condition = before.rsplit("if ").next().unwrap_or_default();
-    assert!(condition.starts_with("!self.notes_ui.editor_open"));
+    assert!(condition.starts_with("!self.notes_ui.data.editor.open"));
 }
 
 /// Content wider than a right-hand panel is cut inside it. It must not move the panel's left

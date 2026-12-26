@@ -4,46 +4,8 @@
 //! same note is open in the app's editor, where the sticky turns read-only to avoid races.
 
 use super::*;
+use crate::app_core::model::note_stickies::{self, read_stickies, Sticky, StickyInput, MAX_STICKIES};
 use crate::personal_notes::{PersonalNote, PersonalNotes, StickyPlacement};
-
-/// Seconds after the last keystroke (or move) before a sticky is written to disk.
-const SAVE_DELAY_S: f64 = 0.8;
-/// Seconds between re-reads of an idle sticky, so edits made in the app show up.
-const REFRESH_S: f64 = 2.0;
-/// Most notes that can sit on the desktop at once.
-pub(super) const MAX_STICKIES: usize = 8;
-
-pub(super) struct Sticky {
-    placement: StickyPlacement,
-    /// Geometry the window was created with. The viewport builder must keep it, or egui
-    /// would move the window back every frame.
-    opened_at: StickyPlacement,
-    saved_place: StickyPlacement,
-    place_changed_at: Option<f64>,
-    note: PersonalNote,
-    body: String,
-    edited_at: Option<f64>,
-    refreshed_at: f64,
-    error: String,
-}
-
-#[derive(Default)]
-pub(super) struct StickiesUi {
-    account: String,
-    loaded: bool,
-    list: Vec<Sticky>,
-}
-
-/// What the user did in one sticky window this frame.
-#[derive(Default)]
-struct StickyOutcome {
-    close: bool,
-    open_in_app: bool,
-    toggle_on_top: bool,
-    edited: bool,
-    outer: Option<Rect>,
-    inner: Option<Rect>,
-}
 
 fn with_notes<T>(account: &str, run: impl FnOnce(&PersonalNotes) -> anyhow::Result<T>) -> anyhow::Result<T> {
     let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(account))?;
@@ -55,87 +17,68 @@ fn viewport_id(account: &str, note_id: i64) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("note_sticky", account, note_id))
 }
 
-fn sticky_from(placement: StickyPlacement, note: PersonalNote, now: f64) -> Sticky {
-    Sticky {
-        placement,
-        opened_at: placement,
-        saved_place: placement,
-        place_changed_at: None,
-        body: note.body.clone(),
-        note,
-        edited_at: None,
-        refreshed_at: now,
-        error: String::new(),
-    }
-}
-
 impl ZaloGuiApp {
     /// "Dán lên màn hình": open the note as its own window next to the app.
     pub(super) fn pin_note_to_desktop(&mut self, ctx: &egui::Context, note_id: i64) {
         let account = self.user_uin.clone();
         self.load_note_stickies(ctx);
-        if self.notes_ui.stickies.list.iter().any(|sticky| sticky.placement.note_id == note_id) {
+        if self.notes_ui.data.stickies.is_pinned(note_id) {
             ctx.send_viewport_cmd_to(viewport_id(&account, note_id), egui::ViewportCommand::Focus);
-            self.show_toast("Ghi chú này đã có trên màn hình.");
+            self.show_toast(note_stickies::ALREADY_THERE);
             return;
         }
-        if self.notes_ui.stickies.list.len() >= MAX_STICKIES {
-            self.show_toast(format!("Chỉ dán được tối đa {MAX_STICKIES} ghi chú lên màn hình. Hãy gỡ bớt một ghi chú."));
-            return;
-        }
-        let offset = 28.0 * self.notes_ui.stickies.list.len() as f32;
-        let (x, y) = ctx
-            .input(|input| input.viewport().outer_rect)
-            .map_or((120.0 + offset, 120.0 + offset), |main| (main.right() - StickyPlacement::DEFAULT_WIDTH - 24.0 - offset, main.top() + 72.0 + offset));
-        let placement = StickyPlacement {
-            note_id,
-            x,
-            y,
-            width: StickyPlacement::DEFAULT_WIDTH,
-            height: StickyPlacement::DEFAULT_HEIGHT,
-            on_top: true,
-        }
-        .sanitized();
-        let result = with_notes(&account, |notes| {
-            let note = notes
-                .load(note_id)?
-                .filter(|note| note.deleted_at_ms.is_none())
-                .ok_or_else(|| anyhow::anyhow!("Ghi chú không còn khả dụng"))?;
-            notes.save_sticky(placement)?;
-            Ok(note)
-        });
-        match result {
+        let corner = ctx.input(|input| input.viewport().outer_rect).map(|main| (main.right(), main.top()));
+        let placement = match self.notes_ui.data.stickies.place_for(note_id, corner) {
+            Ok(placement) => placement,
+            Err(full) => {
+                self.show_toast(full);
+                return;
+            }
+        };
+        match with_notes(&account, |notes| note_stickies::pin(notes, placement)) {
             Ok(note) => {
-                let now = ctx.input(|input| input.time);
-                self.notes_ui.stickies.list.push(sticky_from(placement, note, now));
-                self.show_toast("Đã dán ghi chú lên màn hình. Kéo để đặt chỗ, đóng cửa sổ để gỡ.");
+                self.notes_ui.data.stickies.pinned(placement, note, ctx.input(|input| input.time));
+                self.show_toast(note_stickies::PINNED);
             }
             Err(error) => self.show_error_toast(format!("Chưa dán được ghi chú: {error}"), None),
         }
     }
 
     fn load_note_stickies(&mut self, ctx: &egui::Context) {
-        let stickies = &mut self.notes_ui.stickies;
-        if stickies.loaded && stickies.account == self.user_uin {
-            return;
+        if self.notes_ui.data.stickies.wants_read(&self.user_uin) {
+            let read = with_notes(&self.user_uin, read_stickies);
+            self.notes_ui.data.stickies.came(read, ctx.input(|input| input.time));
         }
-        stickies.account = self.user_uin.clone();
-        stickies.loaded = true;
-        stickies.list.clear();
+    }
+
+    /// Before `note` opens in the app: save what was typed in its desktop window a moment ago, so
+    /// the editor starts from that text.
+    pub(super) fn settle_sticky_of(&mut self, ctx: &egui::Context, note: PersonalNote) -> PersonalNote {
+        let stickies = &mut self.notes_ui.data.stickies;
+        if !stickies.is_unsaved(note.id) {
+            return note;
+        }
         let now = ctx.input(|input| input.time);
-        let result = with_notes(&self.user_uin, |notes| {
-            let mut list = Vec::new();
-            for placement in notes.stickies()?.into_iter().take(MAX_STICKIES) {
-                if let Some(note) = notes.load(placement.note_id)? {
-                    list.push(sticky_from(placement, note, now));
-                }
+        let saved = with_notes(&self.user_uin, |notes| Ok(stickies.save_now(notes, note.id, now, chrono::Utc::now().timestamp_millis())));
+        self.notes_ui.data.board.loaded = false;
+        saved.ok().flatten().unwrap_or(note)
+    }
+
+    /// Save what was typed in desktop notes a moment ago, before the app closes, the account
+    /// changes or another note opens. Returns whether nothing is left.
+    pub(super) fn flush_note_stickies(&mut self) -> bool {
+        let stickies = &mut self.notes_ui.data.stickies;
+        let Some(account) = stickies.unsaved_account().map(str::to_owned) else { return true; };
+        let open_note = self.notes_ui.data.editor.draft(&account).and_then(|draft| draft.note.id);
+        let now = self.repaint_ctx.input(|input| input.time);
+        match with_notes(&account, |notes| Ok(stickies.save_all(notes, now, chrono::Utc::now().timestamp_millis(), open_note))) {
+            Ok(saved) => {
+                self.notes_ui.data.board.loaded = false;
+                saved
             }
-            Ok(list)
-        });
-        match result {
-            Ok(list) => self.notes_ui.stickies.list = list,
             Err(error) => {
-                crate::logger::log_error("notes", &format!("desktop notes not loaded: {error}"));
+                stickies.postpone(error, now);
+                false
             }
         }
     }
@@ -147,124 +90,46 @@ impl ZaloGuiApp {
             return;
         }
         self.load_note_stickies(ctx);
-        if self.notes_ui.stickies.list.is_empty() {
-            return;
-        }
         let account = self.user_uin.clone();
         let now = ctx.input(|input| input.time);
-        let editing = self.notes_ui.drafts.get(&account).and_then(|draft| draft.note.id);
+        let open_note = self.notes_ui.data.editor.draft(&account).and_then(|draft| draft.note.id);
         let animations = (self.settings.animations_enabled, self.settings.normalized_animation_speed());
-        let mut list = std::mem::take(&mut self.notes_ui.stickies.list);
-        let mut removed = Vec::new();
-        let mut open_in_app = None;
-        for sticky in &mut list {
-            let read_only = editing == sticky.note.id;
-            let outcome = show_sticky(ctx, pal, animations, &account, sticky, read_only);
-            if (outcome.close || outcome.open_in_app) && sticky.edited_at.is_some() && !read_only {
-                self.save_sticky_note(&account, sticky);
-            }
-            if outcome.close {
-                removed.push(sticky.placement.note_id);
-                continue;
-            }
-            if outcome.open_in_app {
-                open_in_app = Some(sticky.note.clone());
-            }
-            if outcome.toggle_on_top {
-                sticky.placement.on_top = !sticky.placement.on_top;
-                sticky.place_changed_at = Some(now - SAVE_DELAY_S);
-            }
-            if outcome.edited {
-                sticky.edited_at = Some(now);
-            }
-            if let (Some(outer), Some(inner)) = (outcome.outer, outcome.inner) {
-                let seen = StickyPlacement {
-                    x: outer.left(),
-                    y: outer.top(),
-                    width: inner.width(),
-                    height: inner.height(),
-                    ..sticky.placement
-                };
-                if seen != sticky.placement {
-                    sticky.placement = seen;
-                    sticky.place_changed_at = Some(now);
-                }
-            }
+        let stickies = &mut self.notes_ui.data.stickies;
+        for index in 0..stickies.list.len().min(MAX_STICKIES) {
+            let sticky = &mut stickies.list[index];
+            let read_only = open_note == sticky.note.id;
+            let input = show_sticky(ctx, pal, animations, &account, sticky, read_only);
+            stickies.input(index, input, now);
+        }
+        if stickies.list.is_empty() {
+            return;
         }
         let pointer_down = ctx.input(|input| input.pointer.any_down());
-        for sticky in &mut list {
-            if removed.contains(&sticky.placement.note_id) {
-                continue;
-            }
-            if sticky.edited_at.is_some_and(|at| now - at >= SAVE_DELAY_S) && editing != sticky.note.id {
-                self.save_sticky_note(&account, sticky);
-            }
-            if sticky.place_changed_at.is_some_and(|at| now - at >= SAVE_DELAY_S) && !pointer_down {
-                sticky.place_changed_at = None;
-                if sticky.placement != sticky.saved_place {
-                    match with_notes(&account, |notes| notes.save_sticky(sticky.placement)) {
-                        Ok(()) => sticky.saved_place = sticky.placement,
-                        Err(error) => crate::logger::log_error("notes", &format!("desktop note position not saved: {error}")),
+        if stickies.is_due(now, open_note, pointer_down) {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            match with_notes(&account, |notes| Ok(stickies.settle(notes, now, now_ms, open_note, pointer_down))) {
+                Ok(settled) => {
+                    if settled.notes_changed {
+                        self.notes_ui.data.board.loaded = false;
+                    }
+                    if let Some(note) = settled.open {
+                        self.open_sticky_in_app(ctx, note);
                     }
                 }
-            }
-            if sticky.edited_at.is_none() && now - sticky.refreshed_at >= REFRESH_S {
-                sticky.refreshed_at = now;
-                match with_notes(&account, |notes| notes.load(sticky.placement.note_id)) {
-                    Ok(Some(note)) if note.deleted_at_ms.is_none() => {
-                        if note.revision != sticky.note.revision {
-                            sticky.body = note.body.clone();
-                            sticky.note = note;
-                        }
-                    }
-                    Ok(_) => removed.push(sticky.placement.note_id),
-                    Err(error) => crate::logger::log_error("notes", &format!("desktop note not refreshed: {error}")),
-                }
+                Err(error) => stickies.postpone(error, now),
             }
         }
-        for id in &removed {
-            if let Err(error) = with_notes(&account, |notes| notes.remove_sticky(*id)) {
-                crate::logger::log_error("notes", &format!("desktop note not removed: {error}"));
-            }
-        }
-        list.retain(|sticky| !removed.contains(&sticky.placement.note_id));
-        self.notes_ui.stickies.list = list;
-        if let Some(note) = open_in_app {
-            self.nav_open_notes();
-            if self.page == Page::Notes && self.edit_personal_note(ctx, note) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            }
-        }
-        if !self.notes_ui.stickies.list.is_empty() {
+        if !self.notes_ui.data.stickies.list.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
     }
 
-    /// Write a sticky's body and checklist. When the note changed elsewhere meanwhile, keep
-    /// what was typed here on top of the newer note and try again on the next frame.
-    fn save_sticky_note(&mut self, account: &str, sticky: &mut Sticky) {
-        let mut note = sticky.note.clone();
-        note.body = sticky.body.clone();
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        match with_notes(account, |notes| notes.save(&note, now_ms)) {
-            Ok(saved) => {
-                sticky.note = saved;
-                sticky.edited_at = None;
-                sticky.error.clear();
-                self.notes_ui.loaded = false;
-            }
-            Err(error) => match with_notes(account, |notes| notes.load(sticky.placement.note_id)) {
-                Ok(Some(current)) if current.revision != sticky.note.revision && current.deleted_at_ms.is_none() => {
-                    sticky.note = PersonalNote { body: sticky.body.clone(), ..current };
-                    sticky.error = "Ghi chú vừa đổi ở nơi khác; đã giữ chữ bạn gõ và lưu lại.".into();
-                }
-                _ => {
-                    sticky.edited_at = None;
-                    sticky.error = format!("Chưa lưu được: {error}");
-                }
-            },
+    fn open_sticky_in_app(&mut self, ctx: &egui::Context, note: PersonalNote) {
+        self.nav_open_notes();
+        if self.page == Page::Notes && self.edit_personal_note(ctx, note) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
 }
@@ -276,10 +141,9 @@ fn show_sticky(
     account: &str,
     sticky: &mut Sticky,
     read_only: bool,
-) -> StickyOutcome {
-    let mut outcome = StickyOutcome::default();
-    let title = sticky.note.title.trim();
-    let title = if title.is_empty() { "Ghi chú không tiêu đề".to_owned() } else { super::note_board::preview(title, 60) };
+) -> StickyInput {
+    let mut outcome = StickyInput::default();
+    let title = note_board::preview(&note_board::title_or_untitled(&sticky.note), 60);
     let opened = sticky.opened_at;
     let mut builder = egui::ViewportBuilder::default()
         .with_title(format!("{title} — Ghi chú"))
@@ -316,7 +180,7 @@ fn show_sticky(
                     });
                 });
                 if read_only {
-                    ui.label(RichText::new("Đang mở trong cửa sổ soạn của ứng dụng; sửa ở đó.").role(TextRole::Caption).color(ink_soft));
+                    ui.label(RichText::new(note_stickies::READ_ONLY).role(TextRole::Caption).color(ink_soft));
                 }
                 if !sticky.error.is_empty() {
                     ui.label(RichText::new(&sticky.error).role(TextRole::Caption).color(ink));
@@ -332,8 +196,8 @@ fn show_sticky(
                                 .hint_text("Ghi nội dung…"),
                         ).named("Nội dung ghi chú");
                         outcome.edited |= body.changed();
-                        for (index, item) in sticky.note.checklist.iter_mut().enumerate() {
-                            let text = RichText::new(super::note_board::preview(&item.text, 120)).role(TextRole::Label);
+                        for (index, item) in sticky.checklist.iter_mut().enumerate() {
+                            let text = RichText::new(note_board::preview(&item.text, 120)).role(TextRole::Label);
                             let text = if item.checked { text.strikethrough().color(ink_soft) } else { text.color(ink) };
                             let row = ui.push_id(("sticky_check", index), |ui| ui.checkbox(&mut item.checked, text)).inner;
                             outcome.edited |= row.changed();
@@ -342,7 +206,8 @@ fn show_sticky(
                 });
             });
         outcome.close |= vp_ctx.input(|input| input.viewport().close_requested());
-        (outcome.outer, outcome.inner) = vp_ctx.input(|input| (input.viewport().outer_rect, input.viewport().inner_rect));
+        let (outer, inner) = vp_ctx.input(|input| (input.viewport().outer_rect, input.viewport().inner_rect));
+        outcome.place = outer.zip(inner).map(|(outer, inner)| [outer.left(), outer.top(), inner.width(), inner.height()]);
     });
     outcome
 }

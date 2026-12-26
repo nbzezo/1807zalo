@@ -293,7 +293,7 @@ impl ZaloGuiApp {
                             if editor.task.content.description.is_empty() {
                                 ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
                             }
-                            super::super::note_block_editor::block_editor(ui, pal, blocks, &mut self.tasks_ui.desc_ui, Id::unique(("task_description", nonce)));
+                            super::super::note_block_editor::block_editor(ui, pal, blocks, &mut self.tasks_ui.desc_ui, &HashMap::new(), Id::unique(("task_description", nonce)));
                             let text = crate::note_blocks::to_markdown(blocks);
                             if text != editor.task.content.description && !(editor.task.content.description.is_empty() && blocks.iter().all(|block| block.is_empty() && block.kind == crate::note_blocks::BlockKind::Text)) {
                                 editor.task.content.description = text;
@@ -1045,12 +1045,12 @@ impl ZaloGuiApp {
             });
         });
         if let Some(relative) = open_file.filter(|_| self.tasks_ui.files.file_loading.is_none()) {
-            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ResolveNoteFile { task: true, permit: self.notes_ui.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
+            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ResolveNoteFile { task: true, permit: self.notes_ui.data.editor.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
                 self.tasks_ui.files.file_loading = Some(relative);
             } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở tệp. Hãy thử lại.".into(); }
         }
         if let Some((relative, opener)) = view_image.filter(|_| self.tasks_ui.files.image_loading.is_none()) {
-            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::LoadNoteImage { task: true, permit: self.notes_ui.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
+            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::LoadNoteImage { task: true, permit: self.notes_ui.data.editor.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
                 self.tasks_ui.files.image_loading = Some(relative);
                 self.tasks_ui.files.image_opener = Some(opener);
             } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở ảnh. Hãy thử lại.".into(); }

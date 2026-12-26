@@ -55,7 +55,7 @@ pub(super) struct TasksUi {
     /// Blocks of the open task's description, kept while it is edited.
     pub(super) desc_blocks: Option<(u64, Vec<crate::note_blocks::NoteBlock>)>,
     /// Focus and "/" menu of the description editor.
-    pub(super) desc_ui: super::note_block_editor::BlockEditorUi,
+    pub(super) desc_ui: crate::ui_core::note_block_edit::BlockEdit,
     /// "Ẩn mục đã xong" in the detail pane's checklist.
     hide_done: bool,
     label_query: String,

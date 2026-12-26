@@ -87,7 +87,7 @@ impl ZaloGuiApp {
         self.tasks_ui.files.previews_loading = WORKER_TX.get().is_some_and(|tx| {
             tx.send(WorkerCmd::LoadNotePreviews {
                 task: true,
-                permit: self.notes_ui.image_work.permit(),
+                permit: self.notes_ui.data.editor.image_work.permit(),
                 account: task.account_id.clone(),
                 nonce: self.tasks_ui.editor_nonce,
                 paths,

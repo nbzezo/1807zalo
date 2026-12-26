@@ -83,7 +83,7 @@ fn task_file_viewer_history_and_resolver_are_scoped_and_off_ui() {
     let notes = include_str!("../src/gui/personal_notes.rs");
     assert!(files.contains("MAX_PREVIEWS.saturating_sub"));
     assert!(files.contains("self.cancel_note_media()"));
-    assert!(files.contains("self.notes_ui.image_work.permit()"));
+    assert!(files.contains("self.notes_ui.data.editor.image_work.permit()"));
     assert!(!files.contains("pub work:"));
     assert!(files.contains("self.task_image_current(&account, nonce)"));
     assert!(files.contains("full_url: String::new()"));

@@ -267,7 +267,7 @@ fn task_modal_boundaries_cancel_late_open_and_preserve_note_drafts() {
         .unwrap_or_default();
     assert!(tick
         .find("self.tasks_ui.editor.is_some()")
-        .zip(tick.find("draft.due(now)"))
+        .zip(tick.find("draft.due(ui_now_ms(ctx))"))
         .is_some_and(|(guard, save)| guard < save));
     let suspend = notes
         .split("fn suspend_note_editor_for_task(")
@@ -276,10 +276,13 @@ fn task_modal_boundaries_cancel_late_open_and_preserve_note_drafts() {
         .split("fn nav_open_notes(")
         .next()
         .unwrap_or_default();
-    assert!(suspend.contains("self.notes_ui.editor_open = false"));
-    assert!(suspend.contains("self.notes_ui.history_work.cancel()"));
-    assert!(!suspend.contains("drafts.clear"));
-    assert!(!suspend.contains("drafts.remove"));
+    assert!(suspend.contains("self.notes_ui.data.suspend_editor()"));
+    let mut open = zalo_rust::app_core::model::notes::Notes::default();
+    open.edit("1001", zalo_rust::personal_notes::PersonalNote::new("1001").unwrap());
+    let history = open.history_work.begin("1001", open.editor.nonce);
+    open.suspend_editor();
+    assert!(!open.editor.open && history.permit.is_cancelled());
+    assert!(open.editor.draft("1001").is_some(), "the draft waits for the task editor to close");
     assert!(editor.contains("self.suspend_note_editor_for_task()"));
     assert!(editor.contains("self.tasks_ui.editor.is_none() && matches!(self.tasks_ui.retry, Some(TaskJob::Open { .. }))"));
     let opened = tasks

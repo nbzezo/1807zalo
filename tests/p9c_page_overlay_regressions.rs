@@ -197,7 +197,7 @@ fn page_changes_run_the_leave_guards() {
 #[test]
 fn closing_the_note_import_returns_to_the_previous_page() {
     let notes = src("src/gui/personal_notes.rs");
-    assert!(notes.contains("previous_page: Page,"));
+    assert!(notes.contains("begin_import(import, initial_text, targets, self.page)"));
     assert!(notes.contains("self.page = pending.previous_page;"));
 }
 

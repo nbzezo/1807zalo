@@ -4,7 +4,8 @@
 //! and headings it starts the next one); new blocks come from the "+" and "Thêm khối" buttons
 //! or Ctrl+Enter. Backspace at a block's start turns it back into text or joins it to the
 //! block above, "/" opens the block menu and
-//! Markdown prefixes (`# `, `- `, `[] `, `> `, ...) change the block kind as they are typed.
+//! Markdown prefixes (`# `, `- `, `[] `, `> `, ...) change the block kind as they are typed. What
+//! each of them does to the blocks is in [`crate::ui_core::note_block_edit`].
 
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use super::*;
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::{Galley, Modifiers};
 use crate::note_blocks::{self, BlockKind, NoteBlock};
+use crate::ui_core::note_block_edit::{kind_icon, kind_role, placeholder, BlockEdit, CardPreview, Op};
 
 /// Room left of each block for its "+" and drag-handle buttons.
 const GUTTER: f32 = 40.0;
@@ -24,97 +26,9 @@ const SLASH_WIDTH: f32 = 260.0;
 /// Widest an image block is drawn.
 const IMAGE_MAX_WIDTH: f32 = 520.0;
 
-/// Editor state kept between frames: which block takes focus next and the "/" menu.
-#[derive(Default)]
-pub(super) struct BlockEditorUi {
-    /// Block to focus next frame and where the cursor goes (char index; `None` = the end).
-    pub focus: Option<(usize, Option<usize>)>,
-    slash: Option<usize>,
-    slash_pick: usize,
-    /// Block to scroll into view next frame (a table-of-contents click).
-    pub scroll_to: Option<usize>,
-    /// "Mở tin gốc" was clicked on a Zalo message block: the note screen jumps there.
-    pub open_source: Option<crate::personal_notes::MessageSource>,
-    /// Block that last had the cursor: pasted or dropped images go in after it.
-    pub current: Option<usize>,
-    /// Previews of the note's images, by attachment path, set by the note screen each frame.
-    pub images: HashMap<String, TextureHandle>,
-    /// Image attachments the note still has; a block whose image is gone says so.
-    pub files: std::collections::HashSet<String>,
-    /// An image block was clicked: the note screen opens that attachment in the viewer.
-    pub open_image: Option<String>,
-}
-
-impl BlockEditorUi {
-    /// Focus block `index` with the cursor at its end.
-    pub fn focus_end(&mut self, index: usize) {
-        self.focus = Some((index, None));
-    }
-}
-
-/// One structural change asked for while drawing; applied after every block is drawn.
-enum Op {
-    Split { index: usize, from: usize, to: usize },
-    MergeUp(usize),
-    Convert(usize, BlockKind),
-    Slash(usize, BlockKind),
-    Move(usize, isize),
-    Duplicate(usize),
-    Remove(usize),
-    InsertBelow { index: usize, slash: bool },
-    FocusPrev(usize),
-    FocusNext(usize),
-    Append,
-    /// New background of a block.
-    Color(usize, crate::personal_notes::NoteColor),
-    /// Multi-line text pasted over the selection `from..to` of a block.
-    Paste { index: usize, from: usize, to: usize, text: String },
-}
-
-/// Icon shown next to a kind in the "/" and block menus.
-fn kind_icon(kind: BlockKind) -> Option<&'static str> {
-    match kind {
-        BlockKind::Text => Some(lucide::PENCIL),
-        BlockKind::Todo => Some(lucide::SQUARE_CHECK),
-        BlockKind::Bullet => Some(lucide::LIST),
-        BlockKind::Numbered => Some(lucide::LIST_CHECKS),
-        BlockKind::Quote => Some(lucide::QUOTE),
-        BlockKind::Callout => Some(lucide::INFO),
-        BlockKind::Code => Some(lucide::FILE_TEXT),
-        BlockKind::Divider => Some(lucide::MINUS),
-        BlockKind::Message => Some(lucide::MESSAGE_SQUARE),
-        BlockKind::Image => Some(lucide::IMAGE),
-        BlockKind::Heading1 | BlockKind::Heading2 | BlockKind::Heading3 => None,
-    }
-}
-
-/// Text role and weight of a block kind.
-fn kind_font(kind: BlockKind) -> (TextRole, Weight) {
-    match kind {
-        BlockKind::Heading1 => (TextRole::Heading, Weight::SemiBold),
-        BlockKind::Heading2 => (TextRole::Title, Weight::SemiBold),
-        BlockKind::Heading3 => (TextRole::Body, Weight::SemiBold),
-        BlockKind::Code => (TextRole::Mono, Weight::Regular),
-        _ => (TextRole::Body, Weight::Regular),
-    }
-}
-
-/// Placeholder of an empty, focused block.
-fn kind_hint(kind: BlockKind) -> &'static str {
-    match kind {
-        BlockKind::Text => "Gõ “/” để chọn loại khối",
-        BlockKind::Heading1 => "Tiêu đề 1",
-        BlockKind::Heading2 => "Tiêu đề 2",
-        BlockKind::Heading3 => "Tiêu đề 3",
-        BlockKind::Bullet | BlockKind::Numbered => "Mục danh sách",
-        BlockKind::Todo => "Việc cần làm",
-        BlockKind::Quote => "Trích dẫn",
-        BlockKind::Callout => "Điều cần lưu ý",
-        BlockKind::Code => "Mã",
-        BlockKind::Divider => "",
-        BlockKind::Message => "Nội dung tin nhắn",
-        BlockKind::Image => "Thêm chú thích ảnh",
-    }
+/// Weight of text that is semi-bold (`strong`) or not.
+fn weight_of(strong: bool) -> Weight {
+    if strong { Weight::SemiBold } else { Weight::Regular }
 }
 
 /// How [`mark_job`] lays text out.
@@ -197,8 +111,9 @@ fn gutter_button(ui: &mut egui::Ui, pal: &ThemePalette, rect: Rect, id: Id, icon
     response
 }
 
-/// Draw and edit `blocks`. Keeps at least one block.
-pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut Vec<NoteBlock>, state: &mut BlockEditorUi, salt: Id) {
+/// Draw and edit `blocks`. Keeps at least one block. `images` are the previews of the attached
+/// images, by path.
+pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut Vec<NoteBlock>, state: &mut BlockEdit, images: &HashMap<String, TextureHandle>, salt: Id) {
     if blocks.is_empty() {
         blocks.push(NoteBlock::default());
     }
@@ -219,7 +134,7 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
         if focused && state.slash.is_some_and(|open| open != index) {
             state.slash = None;
         }
-        let slash_open = state.slash == Some(index) && block.text.starts_with('/');
+        let slash_open = state.slash_open(index, block);
         if focused && op.is_none() {
             op = block_keys(ui, &ctx, id, index, block, state, slash_open);
         }
@@ -236,7 +151,7 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
             ui.add_space(GUTTER);
             if block.kind == BlockKind::Image {
                 ui.vertical(|ui| {
-                    if image_view(ui, pal, block, state) {
+                    if image_view(ui, pal, block, state, images) {
                         state.open_image = block.image.clone();
                     }
                     block_body(ui, pal, block, id, numbers[index], count == 1, focused)
@@ -265,16 +180,11 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
                 state.focus = None;
             }
             if field.changed() {
-                if block.text.starts_with('/') && block.text.chars().count() == 1 {
-                    state.slash = Some(index);
-                    state.slash_pick = 0;
-                } else if state.slash == Some(index) && !block.text.starts_with('/') {
-                    state.slash = None;
-                } else if state.slash != Some(index) && op.is_none() {
-                    op = apply_shortcut(block, index, state);
+                if let Some(typed) = state.typed(block, index, op.is_some()) {
+                    op = Some(typed);
                 }
             }
-            if state.slash == Some(index) && block.text.starts_with('/') {
+            if state.slash_open(index, block) {
                 if let Some(kind) = slash_menu(ui, pal, salt, field, &block.text[1..], state) {
                     op = Some(Op::Slash(index, kind));
                 }
@@ -316,16 +226,16 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
         state.slash = None;
     }
     if let Some(op) = op {
-        apply(blocks, state, op);
+        state.apply(blocks, op);
         ctx.request_repaint();
     }
 }
 
 /// The picture of an image block: its preview, or a placeholder while it loads or once the
 /// file was taken off the note. Returns true when the picture was clicked.
-fn image_view(ui: &mut egui::Ui, pal: &ThemePalette, block: &NoteBlock, state: &BlockEditorUi) -> bool {
+fn image_view(ui: &mut egui::Ui, pal: &ThemePalette, block: &NoteBlock, state: &BlockEdit, images: &HashMap<String, TextureHandle>) -> bool {
     let path = block.image.as_deref().unwrap_or_default();
-    if let Some(texture) = state.images.get(path) {
+    if let Some(texture) = images.get(path) {
         let width = ui.available_width().min(IMAGE_MAX_WIDTH);
         let response = ui.add(egui::Image::new(texture).max_width(width).corner_radius(CornerRadius::same(8)).sense(Sense::click()));
         return response.on_hover_cursor(CursorIcon::ZoomIn).on_hover_text("Xem lớn").clicked();
@@ -347,7 +257,7 @@ fn blocks_kind(block: &NoteBlock) -> BlockKind {
 }
 
 /// Keys a focused block handles before its text field sees them.
-fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, block: &mut NoteBlock, state: &mut BlockEditorUi, slash_open: bool) -> Option<Op> {
+fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, block: &mut NoteBlock, state: &mut BlockEdit, slash_open: bool) -> Option<Op> {
     if block.kind != BlockKind::Code {
         let pasted = ui.input_mut(|input| {
             let at = input.events.iter().position(|event| matches!(event, egui::Event::Paste(text) if text.trim_matches(['\r', '\n']).contains('\n')))?;
@@ -363,7 +273,7 @@ fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, bloc
     }
     let shift = ui.input(|input| input.modifiers.shift);
     if slash_open {
-        let matches = note_blocks::slash_matches(&block.text[1..]);
+        let query = &block.text[1..];
         let (up, down, enter, escape) = ui.input_mut(|input| {
             (
                 input.consume_key(Modifiers::NONE, Key::ArrowUp),
@@ -372,18 +282,12 @@ fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, bloc
                 input.consume_key(Modifiers::NONE, Key::Escape),
             )
         });
-        let last = matches.len().saturating_sub(1);
-        if up {
-            state.slash_pick = state.slash_pick.saturating_sub(1);
-        }
-        if down {
-            state.slash_pick = (state.slash_pick + 1).min(last);
-        }
+        state.slash_step(isize::from(down) - isize::from(up), note_blocks::slash_matches(query).len());
         if escape {
             state.slash = None;
         }
         if enter {
-            return matches.get(state.slash_pick.min(last)).map(|kind| Op::Slash(index, *kind));
+            return state.slash_choice(query).map(|kind| Op::Slash(index, kind));
         }
         return None;
     }
@@ -436,26 +340,11 @@ fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, bloc
     None
 }
 
-/// A Markdown prefix typed at the start of a block changes its kind.
-fn apply_shortcut(block: &mut NoteBlock, index: usize, state: &mut BlockEditorUi) -> Option<Op> {
-    let found = note_blocks::shortcut(&block.text)?;
-    if found.kind == block.kind && found.kind != BlockKind::Text {
-        return None;
-    }
-    if found.kind == BlockKind::Divider {
-        return Some(Op::Slash(index, BlockKind::Divider));
-    }
-    block.kind = found.kind;
-    block.checked = found.checked;
-    block.text = block.text[found.len..].to_owned();
-    state.focus = Some((index, Some(0)));
-    None
-}
-
 /// The block itself: its marker column and text field (or the divider line). Returns the
 /// text field and whether a to-do box was ticked.
 fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: Id, number: Option<usize>, only: bool, focused: bool) -> (Option<egui::Response>, bool, bool) {
-    let (role, weight) = kind_font(block.kind);
+    let (role, strong) = kind_role(block.kind);
+    let weight = weight_of(strong);
     let line = type_scale::line_height(role);
     let mut toggled = false;
     let mut quote_bar = None;
@@ -485,13 +374,7 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
         }
         _ => {}
     }
-    let hint = if block.text.is_empty() && block.kind == BlockKind::Image {
-        kind_hint(block.kind)
-    } else if block.text.is_empty() && (focused || only) {
-        if only && !focused { "Viết ghi chú… gõ “/” để chèn khối" } else { kind_hint(block.kind) }
-    } else {
-        ""
-    };
+    let hint = placeholder(block, only, focused);
     let done = block.kind == BlockKind::Todo && block.checked;
     let (ink, faint, code_bg) = (pal.text_primary, pal.text_muted, pal.code_bg);
     let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| -> Arc<Galley> {
@@ -560,7 +443,7 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
 }
 
 /// The "/" menu under a block; returns the kind picked by click.
-fn slash_menu(ui: &mut egui::Ui, pal: &ThemePalette, salt: Id, field: &egui::Response, query: &str, state: &mut BlockEditorUi) -> Option<BlockKind> {
+fn slash_menu(ui: &mut egui::Ui, pal: &ThemePalette, salt: Id, field: &egui::Response, query: &str, state: &mut BlockEdit) -> Option<BlockKind> {
     let matches = note_blocks::slash_matches(query);
     state.slash_pick = state.slash_pick.min(matches.len().saturating_sub(1));
     let mut picked = None;
@@ -634,151 +517,6 @@ fn block_menu(ui: &mut egui::Ui, pal: &ThemePalette, index: usize, count: usize,
     op
 }
 
-/// Nearest block with text before (`step` -1) or after (`step` 1) `index`.
-fn text_neighbor(blocks: &[NoteBlock], index: usize, step: isize) -> Option<usize> {
-    if step < 0 {
-        (0..index).rev().find(|at| blocks[*at].kind.has_text())
-    } else {
-        (index + 1..blocks.len()).find(|at| blocks[*at].kind.has_text())
-    }
-}
-
-/// Make block `index` a `kind` block, adding a text block after a new divider.
-fn convert(blocks: &mut Vec<NoteBlock>, state: &mut BlockEditorUi, index: usize, kind: BlockKind) {
-    let block = &mut blocks[index];
-    block.kind = kind;
-    if kind != BlockKind::Todo {
-        block.checked = false;
-    }
-    if kind != BlockKind::Message {
-        block.source = None;
-    }
-    if kind != BlockKind::Image {
-        block.image = None;
-    }
-    if kind == BlockKind::Divider {
-        block.text.clear();
-        if blocks.get(index + 1).is_none_or(|next| !next.kind.has_text()) {
-            blocks.insert(index + 1, NoteBlock::default());
-        }
-        state.focus = Some((index + 1, Some(0)));
-    } else {
-        state.focus = Some((index, None));
-    }
-}
-
-fn apply(blocks: &mut Vec<NoteBlock>, state: &mut BlockEditorUi, op: Op) {
-    match op {
-        Op::Split { index, from, to } => {
-            let block = &blocks[index];
-            let kind = block.kind;
-            if block.text.is_empty() && kind != BlockKind::Text {
-                convert(blocks, state, index, BlockKind::Text);
-                return;
-            }
-            let chars: Vec<char> = block.text.chars().collect();
-            let left: String = chars[..from.min(chars.len())].iter().collect();
-            let right: String = chars[to.min(chars.len())..].iter().collect();
-            blocks[index].text = left;
-            let next_kind = if kind.continues() { kind } else { BlockKind::Text };
-            blocks.insert(index + 1, NoteBlock::new(next_kind, right));
-            state.focus = Some((index + 1, Some(0)));
-        }
-        Op::MergeUp(index) => {
-            if index == 0 {
-                return;
-            }
-            if !blocks[index - 1].kind.has_text() {
-                blocks.remove(index - 1);
-                state.focus = Some((index - 1, Some(0)));
-                return;
-            }
-            let text = blocks.remove(index).text;
-            let previous = &mut blocks[index - 1];
-            let at = previous.text.chars().count();
-            previous.text.push_str(&text);
-            state.focus = Some((index - 1, Some(at)));
-        }
-        Op::Convert(index, kind) => convert(blocks, state, index, kind),
-        Op::Color(index, color) => blocks[index].color = color,
-        Op::Paste { index, from, to, text } => {
-            let mut pasted = note_blocks::paste_blocks(&text);
-            pasted.truncate(note_blocks::MAX_BLOCKS.saturating_sub(blocks.len()).max(1));
-            let Some(first) = pasted.first().cloned() else { return; };
-            let chars: Vec<char> = blocks[index].text.chars().collect();
-            let (from, to) = (from.min(to).min(chars.len()), from.max(to).min(chars.len()));
-            let left: String = chars[..from].iter().collect();
-            let right: String = chars[to..].iter().collect();
-            if left.is_empty() && right.is_empty() {
-                blocks[index] = first;
-            } else {
-                blocks[index].text = format!("{left}{}", first.text);
-            }
-            let rest = pasted.len() - 1;
-            for (offset, block) in pasted.into_iter().skip(1).enumerate() {
-                blocks.insert(index + 1 + offset, block);
-            }
-            let last = &mut blocks[index + rest];
-            let at = last.text.chars().count();
-            last.text.push_str(&right);
-            state.slash = None;
-            state.focus = Some((index + rest, Some(at)));
-            state.scroll_to = Some(index + rest);
-        }
-        Op::Slash(index, kind) => {
-            blocks[index].text.clear();
-            state.slash = None;
-            convert(blocks, state, index, kind);
-        }
-        Op::Move(index, step) => {
-            let target = index as isize + step;
-            if (0..blocks.len() as isize).contains(&target) {
-                blocks.swap(index, target as usize);
-                state.focus = Some((target as usize, None));
-            }
-        }
-        Op::Duplicate(index) => {
-            let copy = blocks[index].clone();
-            blocks.insert(index + 1, copy);
-            state.focus = Some((index + 1, None));
-        }
-        Op::Remove(index) => {
-            blocks.remove(index);
-            if blocks.is_empty() {
-                blocks.push(NoteBlock::default());
-            }
-            state.focus = Some((index.saturating_sub(1).min(blocks.len() - 1), None));
-        }
-        Op::InsertBelow { index, slash } => {
-            blocks.insert(index + 1, NoteBlock::new(BlockKind::Text, if slash { "/" } else { "" }));
-            state.focus = Some((index + 1, None));
-            if slash {
-                state.slash = Some(index + 1);
-                state.slash_pick = 0;
-            }
-        }
-        Op::FocusPrev(index) => {
-            if let Some(at) = text_neighbor(blocks, index, -1) {
-                state.focus = Some((at, None));
-            }
-        }
-        Op::FocusNext(index) => {
-            if let Some(at) = text_neighbor(blocks, index, 1) {
-                state.focus = Some((at, Some(0)));
-            }
-        }
-        Op::Append => {
-            let last = blocks.len() - 1;
-            if blocks[last].kind == BlockKind::Text && blocks[last].text.is_empty() {
-                state.focus = Some((last, None));
-            } else {
-                blocks.push(NoteBlock::default());
-                state.focus = Some((last + 1, None));
-            }
-        }
-    }
-}
-
 /// Inks of a card preview.
 #[derive(Clone, Copy)]
 pub(super) struct PreviewInk {
@@ -793,37 +531,18 @@ pub(super) struct PreviewInk {
 /// block index, so a click there ticks it instead of opening the note.
 pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: PreviewInk, max_blocks: usize) -> Vec<(Rect, usize)> {
     let mut boxes = Vec::new();
-    let numbers = note_blocks::numbering(blocks);
-    let mut shown = 0;
-    let mut hidden_todos = 0;
-    for (index, block) in blocks.iter().enumerate() {
-        if block.is_empty() && block.kind != BlockKind::Todo {
-            continue;
-        }
-        if shown >= max_blocks {
-            hidden_todos += usize::from(block.kind == BlockKind::Todo);
-            continue;
-        }
-        shown += 1;
-        let (role, weight) = match block.kind {
-            BlockKind::Heading1 | BlockKind::Heading2 => (TextRole::Title, Weight::SemiBold),
-            BlockKind::Heading3 => (TextRole::Body, Weight::SemiBold),
-            BlockKind::Todo => (TextRole::Label, Weight::Regular),
-            BlockKind::Code => (TextRole::Mono, Weight::Regular),
-            _ => (TextRole::Body, Weight::Regular),
-        };
-        let text = super::note_board::preview(&block.text, 200);
-        let done = block.kind == BlockKind::Todo && block.checked;
+    let card = CardPreview::of(blocks, max_blocks);
+    for row in &card.rows {
+        let (role, weight, done) = (row.role, weight_of(row.strong), row.checked);
         let job = |wrap: f32| {
-            let mut job = mark_job(&text, MarkStyle { role, weight, color: colors.ink, faint: colors.faint, code_bg: colors.code_bg, show_markers: false, done });
+            let mut job = mark_job(&row.text, MarkStyle { role, weight, color: colors.ink, faint: colors.faint, code_bg: colors.code_bg, show_markers: false, done });
             job.wrap.max_width = wrap;
-            // One text block can hold the whole note, so it may use the card's full height.
-            job.wrap.max_rows = if block.kind == BlockKind::Text { max_blocks } else { 4 };
+            job.wrap.max_rows = row.max_lines;
             job
         };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            match block.kind {
+            match row.kind {
                 BlockKind::Divider => {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 8.0), Sense::hover());
                     ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, colors.faint));
@@ -833,19 +552,19 @@ pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: Pre
                     ui.label(egui::RichText::new("•").font(role_font_weighted(role, weight)).color(colors.soft));
                 }
                 BlockKind::Numbered => {
-                    ui.label(egui::RichText::new(format!("{}.", numbers[index].unwrap_or(1))).font(role_font_weighted(role, weight)).color(colors.soft));
+                    ui.label(egui::RichText::new(format!("{}.", row.number)).font(role_font_weighted(role, weight)).color(colors.soft));
                 }
                 BlockKind::Todo => {
                     let size = type_scale::line_height(role);
                     let (cell, _) = ui.allocate_exact_size(Vec2::new(14.0, size), Sense::hover());
                     let rect = Rect::from_center_size(cell.center(), Vec2::splat(12.0));
-                    if block.checked {
+                    if row.checked {
                         ui.painter().rect_filled(rect, CornerRadius::same(4), colors.faint);
                         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(10.0), colors.paper);
                     } else {
                         ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.2_f32, colors.soft), egui::StrokeKind::Middle);
                     }
-                    boxes.push((cell.expand(3.0), index));
+                    boxes.push((cell.expand(3.0), row.block));
                 }
                 BlockKind::Message => {
                     ui.label(egui::RichText::new(lucide::MESSAGE_SQUARE).font(icon_font(12.0)).color(colors.soft));
@@ -863,8 +582,8 @@ pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: Pre
             ui.add(egui::Label::new(job(wrap)).wrap());
         });
     }
-    if hidden_todos > 0 {
-        ui.label(egui::RichText::new(format!("+{hidden_todos} mục")).font(role_font_weighted(TextRole::Caption, Weight::Regular)).color(colors.faint));
+    if card.hidden_todos > 0 {
+        ui.label(egui::RichText::new(format!("+{} mục", card.hidden_todos)).font(role_font_weighted(TextRole::Caption, Weight::Regular)).color(colors.faint));
     }
     boxes
 }
