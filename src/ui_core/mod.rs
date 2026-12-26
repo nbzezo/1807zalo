@@ -10,6 +10,7 @@ pub mod chat_rows;
 pub mod cloud_library;
 pub mod composer_bar;
 pub mod control_metrics;
+pub mod corner_popup;
 pub mod count_pill;
 pub mod date_pick;
 pub mod detail_pane;

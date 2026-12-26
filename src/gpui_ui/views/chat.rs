@@ -728,7 +728,7 @@ impl Workspace {
         let unread = self.data.unread_counts.contains_key(&id) || self.data.reaction_unread_counts.contains_key(&id);
         if unread && window.is_window_active() {
             self.data.mark_read(&id, &self.account.uin);
-            self.show_unread(window);
+            self.show_unread(window, cx);
             self.refresh(cx);
         }
         if window.is_window_active() && self.page() == Page::Messages {
@@ -768,7 +768,7 @@ impl Workspace {
             let origin = self.stamp();
             let _ = tx.send(WorkerCmd::MarkThreadUnread { origin, thread_id: id.to_owned(), is_group, unread });
         }
-        self.show_unread(window);
+        self.show_unread(window, cx);
         self.refresh(cx);
     }
 

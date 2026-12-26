@@ -31,8 +31,14 @@ use crate::app_core::model::contacts::ContactsTab;
 use crate::app_core::model::inbox::{self, startup_selected_thread_index, Inbox, ListCache, ListQuery, ThreadFilter};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
-use crate::app_core::model::delivery::{mask_notification, Delivery, Reader};
+#[cfg(target_os = "windows")]
+use crate::app_core::model::corner_popup as corner_popup_model;
+#[cfg(not(target_os = "windows"))]
+use crate::app_core::model::delivery::mask_notification;
+use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::message_actions;
+#[cfg(target_os = "windows")]
+use crate::app_core::model::messages::ReactionNotice;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, Reacted};
 use crate::app_core::model::removal::{DeleteQuestion, LeaveQuestion};
 use crate::app_core::model::sending::{self, Outgoing};
@@ -119,8 +125,6 @@ use appearance::ConversationDensity;
 use navigation::Page;
 use overlay::Overlay;
 use crate::ui_core::poll_card::{poll_places, PollCardAction, PollCardState, PollPlace};
-#[cfg(windows)]
-use popup_state::IncomingPopupState;
 use toast::{prepare_toast_payload, ToastKind};
 pub use launch::run;
 pub use modals::{
@@ -5741,9 +5745,15 @@ impl ZaloGuiApp {
                 return;
             }
             #[cfg(target_os = "windows")]
-            let last_hidden = notices.last().is_some_and(|n| {
-                n.hidden && !self.acct.dialogs.unlocked_hidden_threads.contains(&n.thread_id)
-            });
+            {
+                let all_masked = self.should_mask_notifications();
+                let unlocked = &self.acct.dialogs.unlocked_hidden_threads;
+                let is_masked = |n: &ReactionNotice| all_masked || (n.hidden && !unlocked.contains(&n.thread_id));
+                let popup = &mut self.acct.thread_data.incoming_popup;
+                corner_popup_model::announce_reactions(popup, &notices, &self.settings, is_masked);
+                ctx.request_repaint();
+            }
+            #[cfg(not(target_os = "windows"))]
             let masked_reactions: Vec<(String, String, Option<String>, bool, String)> =
                 notices
                     .into_iter()
@@ -5754,38 +5764,15 @@ impl ZaloGuiApp {
                         (n.thread_id, title, avatar, n.is_group, body)
                     })
                     .collect();
+            #[cfg(not(target_os = "windows"))]
             match self.settings.tray_bubble_mode {
                 TrayBubbleMode::Off => {}
                 TrayBubbleMode::Simple => {
                     let simple_body =
                         format_simple_tray_notification(masked_reactions.len());
-                    #[cfg(target_os = "windows")]
-                    if let Some((tid, _, _, is_grp, _)) = masked_reactions.last() {
-                        self.acct.thread_data.incoming_popup = Some(IncomingPopupState::new(
-                            tid.clone(),
-                            "1807zalo".to_string(),
-                            simple_body.clone(),
-                            None,
-                            *is_grp,
-                            masked_reactions.len(),
-                        ));
-                        ctx.request_repaint();
-                    }
-                    #[cfg(not(target_os = "windows"))]
                     crate::os_notify::notify("1807zalo", &simple_body);
                 }
                 TrayBubbleMode::Full => {
-                    #[cfg(target_os = "windows")]
-                    if let Some((tid, title, avt, is_grp, body)) =
-                        masked_reactions.last().cloned()
-                    {
-                        let mut popup =
-                            IncomingPopupState::new(tid, title, body, avt, is_grp, 1);
-                        popup.is_message = false;
-                        popup.private = last_hidden || self.should_mask_notifications();
-                        popup_state::deliver(&mut self.acct.thread_data.incoming_popup, popup);
-                        ctx.request_repaint();
-                    }
                     #[cfg(not(target_os = "windows"))]
                     for (title, body) in reaction_os_notify_payloads(
                         self.should_mask_notifications(),
@@ -8116,25 +8103,15 @@ impl ZaloGuiApp {
                 TrayBubbleMode::Simple => {
                     let total_unread = self.acct.thread_data.unread_counts.values().sum::<usize>()
                         + self.background_unread.total();
-                    let simple_body = format_simple_tray_notification(total_unread);
                     #[cfg(target_os = "windows")]
                     if self.is_parked_in_windows_tray() {
                         self.notify_windows_tray_with_count("Bạn có tin nhắn mới", total_unread);
                         return;
                     }
                     #[cfg(target_os = "windows")]
-                    {
-                        self.acct.thread_data.incoming_popup = Some(IncomingPopupState::new(
-                            String::new(),
-                            "1807zalo".to_string(),
-                            simple_body,
-                            None,
-                            false,
-                            total_unread,
-                        ));
-                    }
+                    self.popup_of_other_account(&banners, activity.incoming, total_unread);
                     #[cfg(not(target_os = "windows"))]
-                    crate::os_notify::notify("1807zalo", &simple_body);
+                    crate::os_notify::notify("1807zalo", &format_simple_tray_notification(total_unread));
                 }
                 TrayBubbleMode::Full => {
                     #[cfg(target_os = "windows")]
@@ -8143,23 +8120,19 @@ impl ZaloGuiApp {
                         return;
                     }
                     #[cfg(target_os = "windows")]
-                    if let Some((title, body)) = banners.last().cloned() {
-                        let mut popup = IncomingPopupState::new(
-                            String::new(),
-                            title,
-                            body,
-                            None,
-                            false,
-                            activity.incoming,
-                        );
-                        popup.private = self.should_mask_notifications();
-                        popup_state::deliver(&mut self.acct.thread_data.incoming_popup, popup);
-                    }
+                    self.popup_of_other_account(&banners, activity.incoming, 0);
                     #[cfg(not(target_os = "windows"))]
                     crate::os_notify::notify_chat_batch(&banners);
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn popup_of_other_account(&mut self, banners: &[(String, String)], incoming: usize, unread: usize) {
+        let masked = self.should_mask_notifications();
+        let popup = &mut self.acct.thread_data.incoming_popup;
+        corner_popup_model::announce_other_account(popup, banners, &self.settings, incoming, unread, masked);
     }
 
     /// Refresh the cached saved-credentials flag without running disk checks per frame.

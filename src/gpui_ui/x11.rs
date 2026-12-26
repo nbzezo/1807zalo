@@ -1,7 +1,17 @@
-//! Hides and shows a window on X11, which GPUI cannot do.
+//! Hides, shows and moves a window on X11, which GPUI cannot do.
 
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{ConnectionExt, EventMask, UnmapNotifyEvent, UNMAP_NOTIFY_EVENT};
+use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, EventMask, UnmapNotifyEvent, UNMAP_NOTIFY_EVENT};
+
+/// `area`: left, top, width and height in pixels.
+pub(super) fn place(window: usize, area: [i32; 4]) -> anyhow::Result<()> {
+    let [x, y, width, height] = area;
+    let (width, height) = (u32::try_from(width)?.max(1), u32::try_from(height)?.max(1));
+    let (connection, _) = x11rb::connect(None)?;
+    let change = ConfigureWindowAux::new().x(x).y(y).width(width).height(height);
+    connection.configure_window(u32::try_from(window)?, &change)?.check()?;
+    Ok(())
+}
 
 pub(super) fn set_visible(window: u32, visible: bool) -> anyhow::Result<()> {
     let (connection, screen) = x11rb::connect(None)?;

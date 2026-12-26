@@ -10,6 +10,8 @@ pub mod composer;
 mod composer_view;
 mod contacts;
 pub mod document_viewer;
+pub mod corner_popup;
+mod corner_popup_card;
 mod feed;
 pub mod file_chooser;
 pub mod folder_dialog;

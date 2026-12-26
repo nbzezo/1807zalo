@@ -264,7 +264,13 @@ impl Workspace {
         if self.may_remind(cx) {
             self.notes.data.reminders.restore_popup(&self.account.uin, account_epoch(), time);
         }
-        let wanted = self.notes.data.reminders.popup.is_some() && self.may_remind(cx);
+        // A new message goes first; the reminder has its whole time once that window is gone.
+        let covered = self.corner.read(cx).popup().is_some();
+        let waits = covered || self.notes.seat.window.is_none();
+        if let Some(popup) = self.notes.data.reminders.popup.as_mut().filter(|_| waits) {
+            popup.shown_at = time;
+        }
+        let wanted = self.notes.data.reminders.popup.is_some() && self.may_remind(cx) && !covered;
         if self.notes.seat.turning || wanted == self.notes.seat.window.is_some() {
             return;
         }
@@ -317,6 +323,12 @@ fn open_window(page: WeakEntity<Workspace>, cx: &mut App) {
     let shown = page.clone();
     let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(TITLE);
+        let closed = shown.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            let closed = closed.clone();
+            cx.spawn(async move |cx| closed.update(cx, |view, cx| view.close_reminder(cx))).detach();
+            false
+        });
         let card = cx.new(|cx| ReminderCard::new(shown, window, cx));
         cx.new(|cx| Root::new(card, window, cx))
     });

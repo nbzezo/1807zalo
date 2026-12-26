@@ -83,6 +83,28 @@ impl IncomingPopupState {
         !self.thread_id.is_empty()
     }
 
+    /// Whether there is an answer to send and somebody to send it to.
+    pub fn can_send(&self) -> bool {
+        self.can_reply() && self.has_draft()
+    }
+
+    /// Take out names and text of the conversations that `is_secret` by now, such as one that was
+    /// hidden behind the PIN after it wrote. An unfinished reply stays.
+    pub fn conceal_if(&mut self, is_secret: impl Fn(&str) -> bool) {
+        let mut next = Some(self);
+        while let Some(popup) = next {
+            if !popup.private && popup.can_reply() && is_secret(&popup.thread_id) {
+                let count = popup.unread_total;
+                (popup.title, popup.text) = crate::app_lock::mask_notification_content(true, true, "", "", count);
+                popup.sender.clear();
+                popup.avatar_url = None;
+                popup.expanded = false;
+                popup.private = true;
+            }
+            next = popup.waiting.as_deref_mut();
+        }
+    }
+
     fn same_thread(&self, other: &Self) -> bool {
         self.can_reply() && self.thread_id == other.thread_id
     }

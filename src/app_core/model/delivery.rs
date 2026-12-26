@@ -3,9 +3,10 @@
 
 use std::collections::HashSet;
 
+use super::corner_popup::counting_popup;
 use super::inbox::{is_hidden_locked, startup_selected_thread_index};
 use super::threads::ThreadDataState;
-use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
+use crate::app_core::settings::{AppSettings, TrayBubbleMode};
 use crate::chat::{threads_represent_same_contact, ChatMessage, Thread};
 use crate::ui_core::popup_state::{self, IncomingPopupState};
 use crate::unread::{
@@ -138,16 +139,9 @@ fn announce(notice: Notice, mode: TrayBubbleMode, popup: &mut Popup, merged: &mu
     match mode {
         TrayBubbleMode::Off => *popup = None,
         TrayBubbleMode::Simple => {
-            let (title, body) = ("1807zalo".to_string(), format_simple_tray_notification(unread));
-            *popup = Some(IncomingPopupState::new(
-                thread.id.clone(),
-                title.clone(),
-                body.clone(),
-                None,
-                thread.is_group,
-                unread,
-            ));
-            merged.banners.push((title, body));
+            let next = counting_popup(thread.id.clone(), thread.is_group, unread);
+            merged.banners.push((next.title.clone(), next.text.clone()));
+            *popup = Some(next);
         }
         TrayBubbleMode::Full => {
             let (label, preview) = notification_text(&thread.name, thread.is_group, sender, text);

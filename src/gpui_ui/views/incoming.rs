@@ -16,6 +16,7 @@ use crate::app_core::model::arrivals::{
     admit, batch_mut, changes_message_data, save_threads, watch_vanishing, Admitted, Turn,
 };
 use crate::app_core::model::composer::FailedEdit;
+use crate::app_core::model::corner_popup::announce_reactions;
 use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::inbox::ThreadFilter;
 use crate::app_core::model::message_actions::shared_with;
@@ -134,7 +135,7 @@ impl Workspace {
         }
         let Some(changed) = self.apply(event, delivery, seat, cx) else { return };
         self.save(changed);
-        self.show_unread(window);
+        self.show_unread(window, cx);
         self.refresh(cx);
     }
 
@@ -468,6 +469,7 @@ impl Workspace {
                 self.chat.announce(self.data.selected(), update, now);
             }
         }
+        self.data.incoming_popup = self.corner.update(cx, |corner, _| corner.take());
         let mut parked = main_window::take_parked(cx);
         let reader = Reader {
             uin: &self.account.uin,
@@ -482,6 +484,8 @@ impl Workspace {
         };
         let merged = self.data.merge_batch(threads, how, &reader, &mut self.chat.shown, &mut record);
         main_window::put_parked(parked, cx);
+        let popup = self.data.incoming_popup.take();
+        self.corner.update(cx, |corner, cx| corner.show(popup, cx));
         if let Some((thread_id, message_id)) = merged.read_point {
             save_read_point(&self.account.uin, &thread_id, message_id);
         }
@@ -521,6 +525,11 @@ impl Workspace {
         }
         let count = reacted.notices.len();
         if count > 0 {
+            let unlocked = &self.unlocked;
+            let is_masked =
+                |notice: &ReactionNotice| seat.masked || (notice.hidden && !unlocked.contains(&notice.thread_id));
+            let tell = |popup: &mut _, settings: &_| announce_reactions(popup, &reacted.notices, settings, is_masked);
+            self.corner.update(cx, |corner, cx| corner.tell(tell, cx));
             let settings = self.settings.read(cx);
             let unread = self.data.unread_counts.values().sum();
             let simple = || vec![("1807zalo".to_owned(), format_simple_tray_notification(count))];
