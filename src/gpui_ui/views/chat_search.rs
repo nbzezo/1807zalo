@@ -104,6 +104,7 @@ impl Workspace {
     pub(super) fn shows_messages(&self, cx: &Context<Self>) -> bool {
         let locked = |id: &str, marked| is_hidden_locked(self.settings.read(cx), &self.unlocked, id, marked);
         matches!(self.page(), Page::Messages | Page::Cloud)
+            && !self.shows_map()
             && self.data.selected().is_some_and(|thread| !locked(&thread.id, thread.presentation.hidden))
     }
 

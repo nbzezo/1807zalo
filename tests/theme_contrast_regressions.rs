@@ -172,7 +172,7 @@ fn exported_theme_template_lists_every_palette_key() {
         "text_secondary", "text_muted", "text_on_selected_muted", "primary", "primary_text",
         "primary_hover", "accent_online", "danger", "danger_text", "warning", "warning_bg",
         "warning_border", "warning_fg", "success", "reaction_star", "code_bg", "link_text",
-        "bubble_out_bg", "bubble_out_text", "bubble_out_meta", "bubble_in_bg",
+        "bubble_out_bg", "bubble_out_text", "bubble_out_meta", "bubble_out_read", "bubble_in_bg",
         "bubble_in_border", "bubble_in_text", "bubble_in_meta",
     ];
     for mode in ["dark", "light"] {

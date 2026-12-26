@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::gpui_ui::theme::{pt, pt_px};
+use crate::ui_core::bubble::Receipt;
 
 /// Stroke through `points`.
 pub(in crate::gpui_ui) fn line(points: &[Point<Pixels>], width: Pixels, color: Hsla, window: &mut Window) {
@@ -32,6 +33,28 @@ pub(super) fn close_cross() -> impl IntoElement {
         line(&[at(1.0, -1.0), at(-1.0, 1.0)], width, color, window);
     };
     canvas(|_, _, _| (), paint).size_full()
+}
+
+/// Mark of what became of a message sent from here.
+pub(in crate::gpui_ui) fn receipt(mark: Receipt, color: Hsla) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let width = pt_px(Receipt::STROKE, window);
+        if let Some(radius) = mark.ring() {
+            const POINTS: u8 = 32;
+            let radius = pt_px(radius, window);
+            let at = |turn: u8| {
+                let angle = TAU * f32::from(turn) / f32::from(POINTS);
+                bounds.center() + point(radius * angle.cos(), radius * angle.sin())
+            };
+            line(&(0..=POINTS).map(at).collect::<Vec<_>>(), width, color, window);
+        }
+        for stroke in mark.lines() {
+            let points: Vec<_> =
+                stroke.iter().map(|(x, y)| bounds.origin + point(pt_px(*x, window), pt_px(*y, window))).collect();
+            line(&points, width, color, window);
+        }
+    };
+    canvas(|_, _, _| (), paint).flex_none().w(pt(mark.width())).h(pt(Receipt::HEIGHT))
 }
 
 /// Filled arrow of a dropdown.
@@ -72,6 +95,25 @@ pub(in crate::gpui_ui) fn spinner(id: impl Into<ElementId>, side: f32, color: Hs
     let cycle = Animation::new(Duration::from_secs(SPINNER_TURNS.into())).repeat();
     let area = div().flex_none().size(pt(side));
     area.with_animation(id, cycle, move |area, progress| area.child(arc(progress, side, color)))
+}
+
+/// Ring in a box of `side` points of which `percent` is drawn in `color`.
+pub(in crate::gpui_ui) fn progress_ring(percent: u8, side: f32, color: Hsla, rest: Hsla) -> impl IntoElement {
+    const POINTS: u8 = 40;
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let width = (side * 0.07).max(2.0);
+        let (radius, width) = (pt_px(side * 0.5 - width, window), pt_px(width, window));
+        for (share, color) in [(1.0, rest), (f32::from(percent) / 100.0, color)] {
+            let at = |step: u8| {
+                let angle = (share * f32::from(step) / f32::from(POINTS) - 0.25) * TAU;
+                bounds.center() + point(radius * angle.cos(), radius * angle.sin())
+            };
+            if share > 0.0 {
+                line(&(0..=POINTS).map(at).collect::<Vec<_>>(), width, color, window);
+            }
+        }
+    };
+    canvas(|_, _, _| (), paint).absolute().size_full()
 }
 
 fn arc(progress: f32, side: f32, color: Hsla) -> impl IntoElement {

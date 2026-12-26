@@ -5,7 +5,7 @@ use gpui::{
     ObjectFit, ParentElement, PathBuilder, Pixels, Styled, StyledImage, Window,
 };
 
-use super::message_media::Ink;
+use super::message_media::{Ink, MediaAsk};
 use super::rich_text::{opens, GAP};
 use super::selected_text::MessageTexts;
 use crate::gpui_ui::components::form_button::FormButton;
@@ -17,6 +17,7 @@ use crate::gpui_ui::theme::{pt, pt_px, see_through, shade, solid, white, Palette
 use crate::location::{format_coords, google_maps_url, LocationData};
 use crate::ui_core::location_card::{inline_map_key, inline_map_size, location_words, MarkCard};
 use crate::ui_core::lucide;
+use crate::ui_core::map_viewer::MapView;
 use crate::ui_core::tokens::fixed;
 use crate::ui_core::type_scale::{self, TextRole};
 
@@ -36,12 +37,12 @@ fn titled(glyph: &'static str, text: String, ink: Hsla, words: &MessageTexts) ->
         .child(words.written(text).min_w_0())
 }
 
-/// Red pin whose tip is `down` points below the middle of the map.
-fn pin(down: f32) -> impl IntoElement {
+/// Red pin whose tip is that many points right of and below the middle of the map.
+pub(super) fn pin((right, down): (f32, f32)) -> impl IntoElement {
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         const HEAD: f32 = 9.5;
         let unit = pt_px(1.0, window);
-        let at = |x: f32, y: f32| bounds.center() + point(unit * x, unit * (y + down));
+        let at = |x: f32, y: f32| bounds.center() + point(unit * (x + right), unit * (y + down));
         let disc = |y: f32, radius: f32, color: Hsla, window: &mut Window| {
             let corner = at(-radius, y - radius);
             let side = unit * (2.0 * radius);
@@ -67,7 +68,7 @@ fn pin(down: f32) -> impl IntoElement {
 }
 
 /// Drawn streets that stand for a map that is not there.
-fn streets(is_dark: bool) -> impl IntoElement {
+pub(super) fn streets(is_dark: bool) -> impl IntoElement {
     let (minor, major, park) = if is_dark {
         (fixed::MAP_DARK_MINOR_ROAD, fixed::MAP_DARK_MAJOR_ROAD, fixed::MAP_DARK_PARK)
     } else {
@@ -117,7 +118,7 @@ fn map_layers(shown: &Shown, pal: &Palette) -> Vec<AnyElement> {
         return vec![
             map.object_fit(ObjectFit::Fill).into_any_element(),
             hover.group_hover(MAP, |style| style.bg(shade(24))).into_any_element(),
-            pin(0.0).into_any_element(),
+            pin((0.0, 0.0)).into_any_element(),
             source.into_any_element(),
         ];
     }
@@ -130,12 +131,13 @@ fn map_layers(shown: &Shown, pal: &Palette) -> Vec<AnyElement> {
     // The middle of the badge is 18 points above the edge.
     let badge =
         div().absolute().left_0().right_0().bottom_0().h(pt(36.0)).flex().items_center().justify_center().child(badge);
-    vec![streets(pal.is_dark).into_any_element(), pin(-8.0).into_any_element(), badge.into_any_element()]
+    vec![streets(pal.is_dark).into_any_element(), pin((0.0, -8.0)).into_any_element(), badge.into_any_element()]
 }
 
 /// Map, name and address of a place, in a bubble whose content is `width` wide.
 pub(super) fn location_card(
     place: &LocationData,
+    view: MapView,
     width: f32,
     meta: Hsla,
     ink: &Ink,
@@ -147,9 +149,10 @@ pub(super) fn location_card(
     let shown = pictures::map(place, cx);
     let failed = matches!(shown, Shown::Missing);
     let ground = if pal.is_dark { fixed::MAP_DARK_BG } else { fixed::MAP_LIGHT_BG };
+    let open = ink.asks(MediaAsk::Map(Box::new(view)));
     let map = Press::new("map", "Mở bản đồ")
         .radius(MAP_RADIUS)
-        .on_click(Some(ink.missing.clone()))
+        .on_click(Some(open.clone()))
         .render(window, cx)
         .group(MAP)
         .w(pt(across))
@@ -164,7 +167,6 @@ pub(super) fn location_card(
         |text: String| div().pt(pt(GAP)).role_text(TextRole::Label).text_color(meta).child(ink.words.written(text));
     let button =
         |id: &'static str, text: &'static str, glyph: &'static str| FormButton::plain(id, text).small().glyph(glyph);
-    let missing = ink.missing.clone();
     let google = opens(&google_maps_url(place.lat, place.lon));
     let copied = coords.clone();
     let again = failed.then(|| {
@@ -177,9 +179,7 @@ pub(super) fn location_card(
         .gap_x(pt(6.0))
         .gap_y(pt(8.0))
         .pt(pt(GAP + 5.0))
-        .child(
-            button("map-open", "Mở rộng", lucide::SEARCH).on_click(move |event, window, cx| missing(event, window, cx)),
-        )
+        .child(button("map-open", "Mở rộng", lucide::SEARCH).on_click(move |event, window, cx| open(event, window, cx)))
         .child(
             button("map-google", "Google Maps", lucide::EXTERNAL_LINK)
                 .on_click(move |event, window, cx| google(event, window, cx)),

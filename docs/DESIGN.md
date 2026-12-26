@@ -35,6 +35,7 @@ colors:
   dark-bubble-out-bg: "#1A62D6"
   dark-bubble-out-text: "#FFFFFF"
   dark-bubble-out-meta: "#E3EEFF"
+  dark-bubble-out-read: "#8FF0FF"
   dark-bubble-in-bg: "#32343A"
   dark-bubble-in-border: "#32343A"
   dark-bubble-in-text: "#ECEDEF"
@@ -72,6 +73,7 @@ colors:
   light-bubble-out-bg: "#005FE8"
   light-bubble-out-text: "#FFFFFF"
   light-bubble-out-meta: "#E3EEFF"
+  light-bubble-out-read: "#8FF0FF"
   light-bubble-in-bg: "#EBEEF2"
   light-bubble-in-border: "#C4CAD3"
   light-bubble-in-text: "#1D1D1F"
@@ -182,7 +184,7 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 - **Cảnh báo** (`*-warning`): nhấn nhẹ cảnh báo; trạng thái sao "Đã lưu" dùng token `reaction-star` đạt >= 4.5:1 (Dark `#FBBF24`, Light `#9A5B00`).
 
 ### Bong bóng chat
-- **Tin gửi đi** (`*-bubble-out-*`): xanh navy đậm ở bản tối, xanh nhạt ở bản sáng. Chữ phụ (giờ, trạng thái) dùng `bubble-out-meta`.
+- **Tin gửi đi** (`*-bubble-out-*`): xanh navy đậm ở bản tối, xanh nhạt ở bản sáng. Chữ phụ (giờ, trạng thái) dùng `bubble-out-meta`; hai dấu tích "Đã xem" dùng `bubble-out-read`.
 - **Tin nhận** (`*-bubble-in-*`): trùng màu hover (tối, không viền) hoặc xám nhạt có viền `bubble-in-border` `#C4CAD3` (sáng, 1.65:1 với canvas trắng) để ranh giới bong bóng không bị mờ.
 - **Màu avatar chữ cái**: tám màu cố định trong `avatar_color_for`, chọn theo băm tên để cùng một người luôn cùng màu.
 
@@ -276,7 +278,9 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 
 ### Bong bóng tin nhắn
 - **Hình:** bo 18px, góc phía người gửi ở chân bong bóng thu còn 6px; bong bóng nối tiếp trong cụm thu cả góc đầu (`bubble_cluster_rounding`). Không viền.
-- **Tin gửi đi:** căn phải, nền màu nhấn đặc `bubble-out-bg`, chữ trắng. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được. Dòng cuối có giờ và trạng thái (Đang gửi / Đã nhận / Đã xem / Lỗi gửi) bằng chữ 11px.
+- **Tin gửi đi:** căn phải, nền màu nhấn đặc `bubble-out-bg`, chữ trắng. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được. Giờ (chữ 11px) nằm ở góc dưới phải, cùng dòng cuối nếu đủ chỗ, kèm dấu trạng thái: đồng hồ là đang gửi, một dấu tích là đã gửi, hai dấu tích sáng màu là đã xem, dấu than là lỗi. Trên ảnh, giờ và dấu nằm trong một viên thuốc tối ở góc ảnh. Không có trạng thái "Đã nhận" vì máy chủ không báo việc đó.
+- **Video:** bấm vào video là tải rồi mở ngay bằng trình xem của máy; vòng tiến độ vẽ trên chính bong bóng, bấm lần nữa để dừng. Tải hỏng thì nút "Thử lại" hiện tại chỗ.
+- **Bản đồ:** mở ra phủ kín khung chat (không phủ danh sách hội thoại), có thẻ nơi chốn ở góc dưới trái và cụm phóng to, thu nhỏ, về ghim ở góc dưới phải. Esc hoặc nút X để đóng.
 - **Tin nhận:** căn trái, nền xám nhạt `bubble-in-bg`, avatar 30px ở đầu cụm. Viền 1px chỉ vẽ khi `bubble_in_border` khác nền: bản sáng mặc định có viền, bản tối không.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
 - **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.

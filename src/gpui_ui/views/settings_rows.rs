@@ -107,7 +107,7 @@ pub(super) fn accent_button(id: impl Into<gpui::ElementId>, text: &'static str) 
 
 /// Button that is one of a few values, tinted while it is the one in use.
 pub(super) fn pill(
-    name: &'static str,
+    name: impl Into<SharedString>,
     chosen: bool,
     hint: Option<&'static str>,
     pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -117,7 +117,8 @@ pub(super) fn pill(
     let pal = palette(cx);
     let plain = if pal.is_dark { pal.bg_hover } else { pal.bg_input_track };
     let accent = if pal.is_dark { pal.primary_hover } else { pal.primary };
-    Press::new(name, name)
+    let name = name.into();
+    Press::new(name.clone(), name.clone())
         .toggle(gpui::accesskit::Role::RadioButton, chosen)
         .tooltip(hint.map(Into::into))
         .radius(8.0)

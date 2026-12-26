@@ -817,7 +817,6 @@ impl ZaloGuiApp {
             self.render_call_overlay(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
             self.render_image_print_modal(ctx, pal);
-            self.render_video_player_modal(ctx, pal);
             self.render_doc_viewer_modal(ctx, pal);
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
@@ -837,7 +836,6 @@ impl ZaloGuiApp {
             self.render_call_overlay(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
             self.render_image_print_modal(ctx, pal);
-            self.render_video_player_modal(ctx, pal);
             self.render_doc_viewer_modal(ctx, pal);
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
@@ -5819,67 +5817,38 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Play a chat video: from the local copy, or once it is downloaded.
-    pub(super) fn open_video_player(
-        &mut self,
-        url: String,
-        title: String,
-        sender: String,
-        time: String,
-        thumb_key: Option<String>,
-    ) {
-        let temp_path = self.video_file(&url);
-        let is_cached = playback::is_fetched(&temp_path);
-        let cached_path = if is_cached { Some(temp_path.clone()) } else { None };
-
-        self.acct.dialogs.video_player = Some(VideoPlayerModal {
-            url: url.clone(),
-            title,
-            sender,
-            time,
-            thumb_key,
-            is_downloaded: is_cached,
-            is_downloading: !is_cached,
-            play_on_download: !is_cached,
-            cached_path,
-        });
-
-        if is_cached {
-            self.play_video_file(&temp_path);
-        } else if !url.is_empty()
-            && (url.starts_with("http://") || url.starts_with("https://"))
-        {
-            self.show_toast("⏳ Đang tải video để phát…");
-            self.fetch_video(&url, temp_path);
+    /// The user clicked a video: play it from this machine, else download it first. Another click
+    /// stops the download.
+    pub(super) fn click_video(&mut self, url: &str) {
+        let target = playback::video_file(&self.user_uin, url);
+        match self.acct.dialogs.videos.click(url, playback::is_fetched(&target), chrono::Utc::now().timestamp_millis()) {
+            Click::Play => self.play_video_file(&target),
+            Click::Fetch(transfer) => self.fetch_video(url, target, &transfer),
+            Click::Stopped | Click::Repeated => {}
         }
     }
 
-    /// Where the local copy of a chat video is kept.
-    pub(super) fn video_file(&self, url: &str) -> std::path::PathBuf {
-        let videos = crate::storage_manager::MediaCategory::Videos;
-        crate::storage_manager::ensure_media_category_dir(&self.user_uin, videos).join(crate::drive_local::video_name(url))
-    }
-
     pub(super) fn play_video_file(&mut self, path: &std::path::Path) {
-        crate::drive_local::touch(path);
-        let _ = open_external_url(&path.display().to_string());
-        self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
+        playback::play_file(path);
+        self.show_toast(videos::PLAYING);
     }
 
-    pub(super) fn fetch_video(&self, url: &str, target: std::path::PathBuf) {
-        self.fetch_playback(playback::Ask::link(url), target, u64::MAX, |_| {});
+    pub(super) fn fetch_video(&self, url: &str, target: std::path::PathBuf, transfer: &std::sync::Arc<videos::Transfer>) {
+        let ctx = self.repaint_ctx.clone();
+        let ask = playback::ask_video(url, transfer, move || ctx.request_repaint());
+        self.fetch_playback(ask, target, u64::MAX, |_| {});
     }
 
     /// Play a voice message in the default player: from this machine, else once it is downloaded.
     fn play_voice_attachment(&mut self, url: String, file_name: &str, msg_id: &str) {
         let target = playback::voice_file(&self.user_uin, msg_id, file_name, &url);
         if playback::is_fetched(&target) {
-            return playback::play_voice(&target);
+            return playback::play_file(&target);
         }
         self.tell_download(fetching_voice(file_name));
         let (ask, most) = (playback::Ask::message(&url, msg_id), playback::VOICE_LIMIT);
         let uin = self.user_uin.clone();
-        self.fetch_playback(ask, target, most, move |path| playback::play_voice_of(&uin, path));
+        self.fetch_playback(ask, target, most, move |path| playback::play_file_of(&uin, path));
     }
 
     /// Download a chat attachment into the download folder.
@@ -5961,6 +5930,10 @@ impl ZaloGuiApp {
                     if let Some(tx) = WORKER_TX.get() {
                         let _ = tx.send(WorkerCmd::CancelDownload { id });
                     }
+                }
+                let shown_id = thread_meta.as_ref().filter(|_| !selected_is_hidden_locked).map(|meta| meta.0.as_str());
+                if self.render_map_pane(ui, pal, shown_id) {
+                    return;
                 }
                 if let Some((thread_id, thread_name, thread_avatar, is_group, _msg_count, thread_vanish)) =
                     thread_meta
@@ -7652,7 +7625,6 @@ impl ZaloGuiApp {
                                                 || self.acct.dialogs.mention_profile_sheet.is_some()
                                                 || self.acct.dialogs.image_viewer.is_some()
                                                 || self.map_viewer.is_some()
-                                                || self.acct.dialogs.video_player.is_some()
                                                 || self.acct.dialogs.doc_viewer.is_some()
                                                 || self.acct.dialogs.edit_history_open.is_some()
                                                 || selecting;
@@ -7801,14 +7773,14 @@ impl ZaloGuiApp {
                                                                 v.remaining_ms(ts_ms, vanish_now_ms)
                                                             }),
                                                             pending_translate: self.translations.is_waiting(&thread_id, &msg.id),
+                                                            video: msg.link_url.as_deref().map_or(VideoState::Idle, |url| {
+                                                                self.acct.dialogs.videos.state(url, || {
+                                                                    playback::is_fetched(&playback::video_file(&self.user_uin, url))
+                                                                })
+                                                            }),
                                                             saved_path: attachment_download_target(msg)
                                                                 .and_then(|url| self.downloads.path_for(url)),
-                                                            preview: self.doc_previews.get_text(&msg.id).as_deref(),
-                                                            preview_page: self.doc_preview_thumbs
-                                                                .get(&msg.id)
-                                                                .map(|(tex, count)| (tex, *count)),
-                                                            preview_loading: self.acct.workspace.doc_preview_loading.contains(&msg.id),
-                                                            preview_error: self.acct.workspace.doc_preview_errors.get(&msg.id).map(|s| s.as_str()),
+                                                            preview: self.doc_previews.card(&msg.id),
                                                             md: crate::ui_core::markdown::MdOptions {
                                                                 enabled: self.settings.render_markdown,
                                                                 zalo_bold: self.settings.zalo_single_star_bold,
@@ -8276,34 +8248,15 @@ impl ZaloGuiApp {
                                         gallery_index: 0,
                                     });
                                 }
-                                BubbleAction::OpenMapPopup {
-                                    lat,
-                                    lon,
-                                    title,
-                                    address,
-                                    sender,
-                                    time,
-                                } => {
-                                    self.map_viewer = Some(MapViewerModal {
-                                        lat,
-                                        lon,
-                                        center_lat: lat,
-                                        center_lon: lon,
-                                        zoom: 16,
-                                        drag_offset: Vec2::ZERO,
-                                        title,
-                                        address,
-                                        sender,
-                                        time,
-                                    });
+                                BubbleAction::OpenMapPopup(map) => {
+                                    self.close_map();
+                                    self.map_viewer = Some(map.of_thread(&thread_id));
                                 }
-                                BubbleAction::OpenVideoPlayer {
-                                    url,
-                                    title,
-                                    sender,
-                                    time,
-                                    thumb_key,
-                                } => self.open_video_player(url, title, sender, time, thumb_key),
+                                BubbleAction::ClickVideo(url) => self.click_video(&url),
+                                BubbleAction::CopyVideoLink(url) => {
+                                    ctx.copy_text(url);
+                                    self.show_toast(videos::LINK_COPIED);
+                                }
                                 BubbleAction::DownloadFile { url, file_name } => self.download_chat_file(url, file_name),
                                 BubbleAction::SaveMedia { url, file_name } => {
                                     self.save_media(url, file_name);
@@ -8327,27 +8280,14 @@ impl ZaloGuiApp {
                                     self.acct.dialogs.mention_profile_sheet = Some(sheet);
                                 }
                                 BubbleAction::FetchDocPreview { url, file_name, msg_id } => {
-                                    // Chặn gửi trùng khi user bấm liên tục.
-                                    if self.acct.workspace.doc_preview_loading.insert(msg_id.clone()) {
-                                        self.acct.workspace.doc_preview_errors.remove(&msg_id);
-                                        self.show_toast(format!(
-                                            "⏳ Đang trích nội dung \"{file_name}\"…"
-                                        ));
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::FetchDocPreview {
-                                                msg_id,
-                                                url,
-                                                file_name,
-                                            });
-                                        } else {
-                                            self.acct.workspace.doc_preview_loading.remove(&m.id);
-                                        }
+                                    let asked = self.doc_previews.ask(msg_id, url, file_name, worker::send_command);
+                                    if let Some(told) = asked {
+                                        self.show_toast(told);
                                     }
                                 }
                                 BubbleAction::OpenDocViewer { msg_id, file_name } => {
-                                    let text = self.doc_previews.get_text(&msg_id).unwrap_or_default();
-                                    if !text.is_empty() || self.doc_preview_blobs.contains_key(&msg_id) {
-                                        self.acct.dialogs.doc_viewer = Some((msg_id, file_name, text));
+                                    if let Some(document) = self.doc_previews.open(msg_id, file_name) {
+                                        self.acct.dialogs.doc_viewer = Some(document.into());
                                     }
                                 }
                                 BubbleAction::PlayVoice { url, file_name, msg_id } => {
@@ -9305,8 +9245,6 @@ impl ZaloGuiApp {
         self.render_call_overlay(ctx, pal);
         self.render_image_viewer_modal(ctx, pal);
         self.render_image_print_modal(ctx, pal);
-        self.render_map_viewer_modal(ctx, pal);
-        self.render_video_player_modal(ctx, pal);
         self.render_doc_viewer_modal(ctx, pal);
         self.render_phone_lookup_modal(ctx, pal);
         self.render_schedule_modal(ctx, pal);
@@ -12698,8 +12636,7 @@ impl ZaloGuiApp {
             (d.mention_profile_sheet.is_some(), Overlay::MentionProfile),
             (d.doc_viewer.is_some(), Overlay::DocViewer),
             (d.image_viewer.is_some(), Overlay::ImageViewer),
-            (self.map_viewer.is_some(), Overlay::MapViewer),
-            (d.video_player.is_some(), Overlay::VideoPlayer),
+            (on_chat && self.map_viewer.is_some(), Overlay::MapViewer),
             (d.pending_delete_thread.is_some(), Overlay::DeleteThreadConfirm),
             (d.pending_leave_group.is_some(), Overlay::LeaveGroupConfirm),
             (d.group_invite.is_some(), Overlay::GroupInvite),
@@ -12770,8 +12707,7 @@ impl ZaloGuiApp {
                 }
                 self.acct.dialogs.image_viewer = None;
             }
-            Overlay::MapViewer => self.map_viewer = None,
-            Overlay::VideoPlayer => self.acct.dialogs.video_player = None,
+            Overlay::MapViewer => self.close_map(),
             Overlay::DeleteThreadConfirm => self.acct.dialogs.pending_delete_thread = None,
             Overlay::LeaveGroupConfirm => self.acct.dialogs.pending_leave_group = None,
             Overlay::GroupInvite => self.acct.dialogs.group_invite = None,

@@ -7,6 +7,7 @@ use crate::app_core::model::imports;
 use crate::app_core::model::message_actions::{ShareKind, SharePreview, ShareTab};
 use crate::app_core::model::phone_lookup;
 use crate::app_core::model::phone_sync::{self, PhoneSync, SyncTone};
+use crate::ui_core::document_viewer::{self, found_label, page_label, pages_tab, ArchiveRow, Body, LineKind, ZOOM_STEP};
 use crate::ui_core::feed as feed_layout;
 use crate::app_core::model::settings_page::{
     add_quick_reply, font_choice, font_choices, is_animation_speed, is_text_size, language_code, reset_appearance,
@@ -6408,11 +6409,15 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
     fn lock_hidden_threads(&mut self) {
         let dialogs = &mut self.acct.dialogs;
         dialogs.unlocked_hidden_threads.clear();
+        dialogs.videos.stop_all();
         dialogs.share = None;
         dialogs.reactions_dialog = None;
         dialogs.edit_history_open = None;
         dialogs.image_viewer = None;
         dialogs.image_print_modal = None;
+        dialogs.doc_viewer = None;
+        self.acct.workspace.doc_viewer_textures = None;
+        self.close_map();
     }
 
     /// Lock the hidden conversations again after `task` changed their PIN, store that and tell the user.
@@ -9645,84 +9650,55 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
     }
 
     pub(super) fn render_doc_viewer_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some((msg_id, file_name, text)) = self.acct.dialogs.doc_viewer.clone() else {
+        let Some(document) = self.acct.dialogs.doc_viewer.clone() else {
             return;
         };
-        let ext = crate::chat::attachment_file_extension(&file_name);
-        let is_sheet = crate::doc_preview::is_spreadsheet_ext(&ext);
-        let is_code = crate::doc_preview::is_code_ext(&ext);
-        let is_archive = crate::doc_preview::is_archive_ext(&ext)
-            && text.starts_with("=== [Archive:");
-        let needs_decode = self.doc_preview_blobs.contains_key(&msg_id)
-            && self
-                .acct.workspace.doc_viewer_textures
-                .as_ref()
-                .is_none_or(|(id, _)| id != &msg_id);
-        if needs_decode {
-            if let Some(blobs) = self.doc_preview_blobs.get(&msg_id) {
-                let handles: Vec<TextureHandle> = blobs
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, png)| {
-                        let rgba = image::load_from_memory(png).ok()?.to_rgba8();
-                        let size = [rgba.width() as usize, rgba.height() as usize];
-                        let img = egui::ColorImage::from_rgba_unmultiplied(
-                            size,
-                            rgba.as_flat_samples().as_slice(),
-                        );
-                        Some(ctx.load_texture(
-                            format!("docview_{msg_id}_{i}"),
-                            img,
-                            TextureOptions::LINEAR,
-                        ))
-                    })
-                    .collect();
-                self.acct.workspace.doc_viewer_textures = Some((msg_id.clone(), handles));
-            }
+        let msg_id = document.msg_id.as_str();
+        let text = document.text.as_str();
+        let drawn = self.acct.workspace.doc_viewer_textures.as_ref();
+        if !document.pages.is_empty() && drawn.is_none_or(|(id, _)| id != msg_id) {
+            let handles: Vec<TextureHandle> = document
+                .pages
+                .iter()
+                .enumerate()
+                .filter_map(|(i, png)| {
+                    let rgba = image::load_from_memory(png).ok()?.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let img = egui::ColorImage::from_rgba_unmultiplied(
+                        size,
+                        rgba.as_flat_samples().as_slice(),
+                    );
+                    Some(ctx.load_texture(
+                        format!("docview_{msg_id}_{i}"),
+                        img,
+                        TextureOptions::LINEAR,
+                    ))
+                })
+                .collect();
+            self.acct.workspace.doc_viewer_textures = Some((msg_id.to_owned(), handles));
         }
         let visual_pages: Vec<TextureHandle> = self
             .acct.workspace.doc_viewer_textures
             .as_ref()
-            .filter(|(id, _)| id == &msg_id)
+            .filter(|(id, _)| id == msg_id)
             .map(|(_, v)| v.clone())
             .unwrap_or_default();
         let has_visual = !visual_pages.is_empty();
-        let search_id = egui::Id::unique("doc_viewer_search").with(&msg_id);
-        let sheet_id = egui::Id::unique("doc_viewer_sheet").with(&msg_id);
-        let mode_id = egui::Id::unique("doc_viewer_text_mode").with(&msg_id);
-        let zoom_id = egui::Id::unique("doc_viewer_zoom").with(&msg_id);
-        let mut query = ctx
-            .data(|d| d.get_temp::<String>(search_id))
-            .unwrap_or_default();
-        let mut active_sheet = ctx
-            .data(|d| d.get_temp::<usize>(sheet_id))
-            .unwrap_or(0);
-        let mut text_mode = ctx
-            .data(|d| d.get_temp::<bool>(mode_id))
-            .unwrap_or(!has_visual);
-        if !has_visual {
-            text_mode = true;
-        }
-        let mut zoom = ctx
-            .data(|d| d.get_temp::<f32>(zoom_id))
-            .unwrap_or(1.0_f32)
-            .clamp(0.5, 2.0);
-
-        let sheets = is_sheet.then(|| crate::doc_preview::parse_sheets_from_text(&text, &ext));
-        if let Some(ref s) = sheets {
-            active_sheet = active_sheet.min(s.len().saturating_sub(1));
-        }
+        let mut view = self.doc_previews.view(&document);
+        view.shows_text |= !has_visual;
+        view.sheet = view.sheet.min(document.sheets().len().saturating_sub(1));
 
         let mut open = true;
         let mut close = false;
-        let title = format!("{} {}", lucide::FILE_TEXT, truncate_chars(&file_name, 52));
-        egui::Window::new(title)
+        let main = ctx.content_rect();
+        let (width, height) = document_viewer::window_size((main.width(), main.height()));
+        egui::Window::new(format!("{} {}", lucide::FILE_TEXT, document_viewer::window_title(&document.file_name)))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .default_width((ctx.content_rect().width() * 0.78).clamp(480.0, 920.0))
-            .default_height((ctx.content_rect().height() * 0.82).clamp(380.0, 780.0))
+            .default_width(width)
+            .default_height(height)
             .frame(
                 egui::Frame::window(&ctx.global_style())
                     .fill(pal.bg_elevated)
@@ -9736,43 +9712,38 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     if has_visual {
                         if settings_pill_btn(
                             ui,
-                            &format!("Xem trực quan ({} trang)", visual_pages.len()),
-                            !text_mode,
+                            &pages_tab(visual_pages.len()),
+                            !view.shows_text,
                             pal,
                         )
                         .clicked()
                         {
-                            text_mode = false;
+                            view.shows_text = false;
                         }
-                        if !text.trim().is_empty()
-                            && settings_pill_btn(ui, "Văn bản", text_mode, pal).clicked()
+                        if document.has_text()
+                            && settings_pill_btn(ui, document_viewer::TEXT_TAB, view.shows_text, pal).clicked()
                         {
-                            text_mode = true;
+                            view.shows_text = true;
                         }
-                        if !text_mode {
+                        if !view.shows_text {
                             ui.add_space(6.0);
                             if settings_btn_secondary(ui, "−", pal).clicked() {
-                                zoom = (zoom - 0.15).clamp(0.5, 2.0);
+                                view.zoom_by(-ZOOM_STEP);
                             }
                             ui.label(
-                                RichText::new(format!("{}%", (zoom * 100.0).round() as i32))
+                                RichText::new(view.zoom_label())
                                     .role(TextRole::Label)
                                     .color(pal.text_secondary),
                             );
                             if settings_btn_secondary(ui, "+", pal).clicked() {
-                                zoom = (zoom + 0.15).clamp(0.5, 2.0);
+                                view.zoom_by(ZOOM_STEP);
                             }
                             if settings_btn_secondary(ui, "Vừa", pal).clicked() {
-                                zoom = 1.0;
+                                view.zoom = 1.0;
                             }
                         }
                     } else {
-                        let meta = if let Some(s) = &sheets {
-                            let rows = s.get(active_sheet).map(|sh| sh.rows.len()).unwrap_or(0);
-                            format!("{} sheet · {} dòng · {} ký tự", s.len(), rows, text.chars().count())
-                        } else {
-                            format!("{} dòng · {} ký tự", text.lines().count(), text.chars().count())
-                        };
+                        let meta = document.measures(view.sheet);
                         ui.label(RichText::new(meta).role(TextRole::Caption).color(pal.text_muted));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -9786,10 +9757,10 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            ui.ctx().copy_text(text.clone());
-                            self.show_toast("Đã sao chép nội dung xem trước.");
+                            ui.ctx().copy_text(text.to_owned());
+                            self.show_toast(document_viewer::COPIED);
                         }
-                        if !query.is_empty()
+                        if !view.query.is_empty()
                             && ui
                                 .add(egui::Button::new(
                                     RichText::new(lucide::X).icon_size(11.5).color(pal.text_muted),
@@ -9797,59 +9768,54 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 .on_hover_text_named("Xoá tìm kiếm")
                                 .clicked()
                         {
-                            query.clear();
+                            view.query.clear();
                         }
                         controls::search_field(
                             ui,
                             pal,
-                            &mut query,
-                            "Tìm trong tài liệu…",
-                            "Tìm trong tài liệu",
+                            &mut view.query,
+                            document_viewer::SEARCH_HINT,
+                            document_viewer::SEARCH_NAME,
                             185.0,
                         );
                     });
                 });
 
-                if let Some(ref s) = sheets {
-                    if s.len() > 1 {
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            for (idx, sheet) in s.iter().enumerate() {
-                                let selected = idx == active_sheet;
-                                if ui
-                                    .selectable_label(
-                                        selected,
-                                        RichText::new(&sheet.name).role(TextRole::Label).color(if selected {
-                                            pal.primary_text
-                                        } else {
-                                            pal.text_secondary
-                                        }),
-                                    )
-                                    .clicked()
-                                {
-                                    active_sheet = idx;
-                                }
+                if document.sheets().len() > 1 {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, sheet) in document.sheets().iter().enumerate() {
+                            let selected = idx == view.sheet;
+                            if ui
+                                .selectable_label(
+                                    selected,
+                                    RichText::new(&sheet.name).role(TextRole::Label).color(if selected {
+                                        pal.primary_text
+                                    } else {
+                                        pal.text_secondary
+                                    }),
+                                )
+                                .clicked()
+                            {
+                                view.sheet = idx;
                             }
-                        });
-                    }
+                        }
+                    });
                 }
 
                 ui.add_space(6.0);
                 let body_max_h = (ui.available_height() - 42.0).max(160.0);
-                let q_lower = query.trim().to_ascii_lowercase();
+                let search = view.search();
 
-                if has_visual && !text_mode {
+                if has_visual && !view.shows_text {
                     egui::ScrollArea::both()
                         .max_height(body_max_h)
                         .auto_shrink([false; 2])
                         .show(ui, |ui| {
-                            let base_w = (ui.available_width() - 24.0).max(240.0);
+                            let room = ui.available_width();
                             ui.vertical_centered(|ui| {
                                 for (p_idx, tex) in visual_pages.iter().enumerate() {
-                                    let [tw, th] = tex.resolution();
-                                    let aspect = (th.max(1) as f32) / (tw.max(1) as f32);
-                                    let draw_w = (base_w * zoom).max(200.0);
-                                    let draw_h = (draw_w * aspect).max(120.0);
+                                    let size = document_viewer::page_size(room, view.zoom, tex.resolution());
                                     egui::Frame::new()
                                         .fill(Color32::WHITE)
                                         .corner_radius(CornerRadius::same(8))
@@ -9858,17 +9824,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         .show(ui, |ui| {
                                             ui.add(
                                                 egui::Image::new(tex)
-                                                    .fit_to_exact_size(Vec2::new(draw_w, draw_h))
+                                                    .fit_to_exact_size(Vec2::from(size))
                                                     .corner_radius(CornerRadius::same(8)),
                                             );
                                         });
                                     ui.add_space(4.0);
                                     ui.label(
-                                        RichText::new(format!(
-                                            "Trang {} / {}",
-                                            p_idx + 1,
-                                            visual_pages.len()
-                                        ))
+                                        RichText::new(page_label(p_idx, visual_pages.len()))
                                         .role(TextRole::Caption)
                                         .color(pal.text_muted),
                                     );
@@ -9876,26 +9838,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 }
                             });
                         });
-                } else if let Some(s) = &sheets {
-                    if let Some(sheet) = s.get(active_sheet) {
-                        let col_count = sheet
-                            .rows
-                            .iter()
-                            .map(|r| r.len())
-                            .max()
-                            .unwrap_or(0)
-                            .min(crate::doc_preview::MAX_SHEET_COLS);
-                        let matched: Vec<(usize, &Vec<String>)> = sheet
-                            .rows
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, row)| {
-                                q_lower.is_empty()
-                                    || row
-                                        .iter()
-                                        .any(|c| c.to_ascii_lowercase().contains(&q_lower))
-                            })
-                            .collect();
+                } else if let Body::Sheets(sheets) = &document.body {
+                    if let Some(sheet) = sheets.get(view.sheet) {
+                        let (matched, col_count) = search.rows(sheet);
 
                         egui::ScrollArea::both()
                             .max_height(body_max_h)
@@ -9903,13 +9848,13 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             .show(ui, |ui| {
                                 if matched.is_empty() {
                                     ui.label(
-                                        RichText::new("Không có dòng nào khớp từ khoá.")
+                                        RichText::new(document_viewer::NO_ROWS)
                                             .role(TextRole::Label)
                                             .color(pal.text_muted),
                                     );
                                     return;
                                 }
-                                egui::Grid::new(("doc_sheet_grid", &msg_id, active_sheet))
+                                egui::Grid::new(("doc_sheet_grid", msg_id, view.sheet))
                                     .striped(true)
                                     .spacing([12.0, 4.0])
                                     .show(ui, |ui| {
@@ -9921,7 +9866,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         );
                                         for col in 0..col_count {
                                             ui.label(
-                                                RichText::new(Self::excel_col_label(col))
+                                                RichText::new(document_viewer::column_label(col))
                                                     .role(TextRole::Label)
                                                     .strong()
                                                     .color(pal.primary_text),
@@ -9929,9 +9874,9 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         }
                                         ui.end_row();
 
-                                        for (row_idx, row) in matched {
+                                        for (number, row) in matched {
                                             ui.label(
-                                                RichText::new((row_idx + 1).to_string())
+                                                RichText::new(number.to_string())
                                                     .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             );
@@ -9955,31 +9900,24 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             });
                     } else {
                         ui.label(
-                            RichText::new("Bảng tính không có dữ liệu.")
+                            RichText::new(document_viewer::EMPTY_SHEET)
                                 .role(TextRole::Label)
                                 .color(pal.text_muted),
                         );
                     }
-                } else if is_archive {
+                } else if document.body == Body::Archive {
                     egui::ScrollArea::both()
                         .max_height(body_max_h)
                         .auto_shrink([false; 2])
                         .show(ui, |ui| {
-                            let mut lines = text.lines();
-                            if let Some(hdr) = lines.next() {
-                                ui.label(
-                                    RichText::new(hdr.trim_matches(['=', ' ', '[', ']']))
-                                        .role(TextRole::Label)
-                                        .color(pal.primary_text)
-                                        .strong(),
-                                );
-                                ui.add_space(6.0);
-                            }
-                            egui::Grid::new(egui::Id::unique("doc_archive_grid").with(&msg_id))
+                            let (heading, rows) = document_viewer::archive(text, &search);
+                            ui.label(RichText::new(heading).role(TextRole::Label).color(pal.primary_text).strong());
+                            ui.add_space(6.0);
+                            egui::Grid::new(egui::Id::unique("doc_archive_grid").with(msg_id))
                                 .striped(true)
                                 .spacing(Vec2::new(14.0, 4.0))
                                 .show(ui, |ui| {
-                                    for col in ["Loại", "Gốc", "Nén", "Đường dẫn"] {
+                                    for col in document_viewer::ARCHIVE_COLUMNS {
                                         ui.label(
                                             RichText::new(col)
                                                 .role(TextRole::Caption)
@@ -9988,20 +9926,8 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                         );
                                     }
                                     ui.end_row();
-                                    for line in lines {
-                                        if !q_lower.is_empty()
-                                            && !line.to_ascii_lowercase().contains(&q_lower)
-                                        {
-                                            continue;
-                                        }
-                                        let mut parts = line.splitn(4, '\t');
-                                        if let (Some(kind), Some(sz), Some(pk), Some(path)) = (
-                                            parts.next(),
-                                            parts.next(),
-                                            parts.next(),
-                                            parts.next(),
-                                        ) {
-                                            let is_dir = kind == "DIR";
+                                    for row in rows {
+                                        if let ArchiveRow::Entry { is_folder: is_dir, size: sz, packed: pk, path } = row {
                                             ui.label(
                                                 RichText::new(if is_dir { lucide::FOLDER } else { lucide::FILE_TEXT })
                                                     .icon_size(12.0)
@@ -10030,7 +9956,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                                     .color(pal.text_primary),
                                             );
                                             ui.end_row();
-                                        } else {
+                                        } else if let ArchiveRow::Note(line) = row {
                                             ui.label(
                                                 RichText::new(line)
                                                     .role(TextRole::Caption)
@@ -10041,41 +9967,23 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     }
                                 });
                         });
-                } else if is_code {
+                } else if let Body::Code { is_patch } = document.body {
                     egui::ScrollArea::both()
                         .max_height(body_max_h)
                         .auto_shrink([false; 2])
                         .show(ui, |ui| {
-                            for (idx, line) in text.lines().enumerate() {
-                                if !q_lower.is_empty()
-                                    && !line.to_ascii_lowercase().contains(&q_lower)
-                                {
-                                    continue;
-                                }
-                                let trimmed = line.trim_start();
-                                let line_col = if trimmed.starts_with("//")
-                                    || trimmed.starts_with('#')
-                                    || trimmed.starts_with("--")
-                                    || trimmed.starts_with("/*")
-                                {
-                                    pal.text_muted
-                                } else if (ext == "diff" || ext == "patch")
-                                    && line.starts_with('+')
-                                {
-                                    pal.accent_online
-                                } else if (ext == "diff" || ext == "patch")
-                                    && line.starts_with('-')
-                                {
-                                    pal.danger_text
-                                } else if trimmed.starts_with('"') && trimmed.contains("\":") {
-                                    pal.primary_hover
-                                } else {
-                                    pal.text_primary
+                            for (number, line) in search.lines(text) {
+                                let line_col = match LineKind::of(line, is_patch) {
+                                    LineKind::Comment => pal.text_muted,
+                                    LineKind::Added => pal.accent_online,
+                                    LineKind::Removed => pal.danger_text,
+                                    LineKind::Named => pal.primary_hover,
+                                    LineKind::Plain => pal.text_primary,
                                 };
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 10.0;
                                     ui.label(
-                                        RichText::new(format!("{:>4}", idx + 1))
+                                        RichText::new(format!("{number:>4}"))
                                             .role(TextRole::Caption)
                                             .monospace()
                                             .color(pal.text_muted),
@@ -10097,32 +10005,26 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                         .max_height(body_max_h)
                         .auto_shrink([false; 2])
                         .show(ui, |ui| {
-                            if q_lower.is_empty() {
+                            if search.is_empty() {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&text).role(TextRole::Body).color(pal.text_primary),
+                                        RichText::new(text).role(TextRole::Body).color(pal.text_primary),
                                     )
                                     .wrap()
                                     .selectable(true),
                                 );
                             } else {
-                                let matches: Vec<(usize, &str)> = text
-                                    .lines()
-                                    .enumerate()
-                                    .filter(|(_, line)| {
-                                        line.to_ascii_lowercase().contains(&q_lower)
-                                    })
-                                    .collect();
+                                let matches: Vec<_> = search.lines(text).collect();
                                 ui.label(
-                                    RichText::new(format!("Tìm thấy {} dòng khớp:", matches.len()))
+                                    RichText::new(found_label(matches.len()))
                                         .role(TextRole::Label)
                                         .color(pal.primary_text),
                                 );
                                 ui.add_space(4.0);
-                                for (idx, line) in matches {
+                                for (number, line) in matches {
                                     ui.horizontal_top(|ui| {
                                         ui.label(
-                                            RichText::new(format!("L{}", idx + 1))
+                                            RichText::new(format!("L{number}"))
                                                 .role(TextRole::Caption)
                                                 .monospace()
                                                 .color(pal.text_muted),
@@ -10161,28 +10063,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                 });
             });
 
-        ctx.data_mut(|d| {
-            d.insert_temp(search_id, query);
-            d.insert_temp(sheet_id, active_sheet);
-            d.insert_temp(mode_id, text_mode);
-            d.insert_temp(zoom_id, zoom);
-        });
+        self.doc_previews.keep_view(msg_id, view);
         if !open || close {
             self.acct.dialogs.doc_viewer = None;
             self.acct.workspace.doc_viewer_textures = None;
         }
-    }
-
-    fn excel_col_label(mut idx: usize) -> String {
-        let mut out = Vec::new();
-        loop {
-            out.push((b'A' + (idx % 26) as u8) as char);
-            if idx < 26 {
-                break;
-            }
-            idx = idx / 26 - 1;
-        }
-        out.into_iter().rev().collect()
     }
 
     pub(super) fn render_wipe_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
@@ -12234,778 +12119,6 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                     self.request_sticker_image(g.tex_key.clone(), g.thumb_url.clone());
                 }
             }
-        }
-    }
-
-    pub(super) fn render_map_viewer_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(mut viewer) = self.map_viewer.clone() else {
-            return;
-        };
-
-
-        let screen_rect = ctx.content_rect();
-        let viewer_top = (screen_rect.top() + 32.0).min(screen_rect.bottom());
-        let toolbar_h = 46.0_f32;
-        let toolbar_rect = Rect::from_min_max(
-            Pos2::new(screen_rect.left(), viewer_top),
-            Pos2::new(
-                screen_rect.right(),
-                (viewer_top + toolbar_h).min(screen_rect.bottom()),
-            ),
-        );
-        let stage_area_rect = Rect::from_min_max(
-            Pos2::new(screen_rect.left(), toolbar_rect.bottom()),
-            screen_rect.max,
-        );
-        let mut should_close = false;
-
-        let scroll_y = ctx.input(|i| {
-            i.smooth_scroll_delta().y
-        });
-        if scroll_y.abs() > 0.1 {
-            if let Some(ptr) = ctx.input(|i| i.pointer.hover_pos()) {
-                if stage_area_rect.contains(ptr) {
-                    if scroll_y > 0.0 {
-                        viewer.zoom = (viewer.zoom + 1).clamp(3, 18);
-                    } else {
-                        viewer.zoom = viewer.zoom.saturating_sub(1).clamp(3, 18);
-                    }
-                    viewer.drag_offset = Vec2::ZERO;
-                }
-            }
-        }
-
-        let raw_w = (stage_area_rect.width() - 48.0).clamp(320.0, 768.0).round() as u32;
-        let raw_h = (stage_area_rect.height() - 48.0)
-            .clamp(240.0, 512.0)
-            .round() as u32;
-        let map_w = ((raw_w / 32) * 32).clamp(320, 768);
-        let map_h = ((raw_h / 32) * 32).clamp(224, 512);
-        let tex_key = crate::location::map_preview_cache_key(
-            viewer.center_lat,
-            viewer.center_lon,
-            viewer.zoom,
-            map_w,
-            map_h,
-        );
-
-        if !self.map_textures.contains_key(&tex_key)
-            && !self.failed_maps.contains_key(&tex_key)
-            && self.loading_maps.insert(tex_key.clone())
-        {
-            let sent = WORKER_TX.get().is_some_and(|tx| {
-                tx.send(WorkerCmd::FetchMapPreview {
-                    key: tex_key.clone(),
-                    lat: viewer.center_lat,
-                    lon: viewer.center_lon,
-                    zoom: viewer.zoom,
-                    width: map_w,
-                    height: map_h,
-                })
-                .is_ok()
-            });
-            if !sent {
-                self.loading_maps.remove(&tex_key);
-                self.failed_maps
-                    .insert(tex_key.clone(), "Kết nối nền không khả dụng".to_string());
-            }
-        }
-
-        let active_tex = self.map_textures.get(&tex_key).cloned();
-        let failed_err = self.failed_maps.get(&tex_key).cloned();
-        let coords_text = crate::location::format_coords(viewer.lat, viewer.lon);
-
-        egui::Area::new(Id::unique("map_viewer_backdrop"))
-            .order(egui::Order::Foreground)
-            .constrain(false)
-            .fixed_pos(stage_area_rect.min)
-            .show(ctx, |ui| {
-                let (bg_rect, bg_resp) =
-                    ui.allocate_exact_size(stage_area_rect.size(), Sense::click_and_drag());
-                let painter = ui.painter().with_clip_rect(bg_rect);
-                let bg_col = if pal.is_dark {
-                    rgba(fixed::MEDIA_BACKDROP_DARK)
-                } else {
-                    rgba(fixed::MEDIA_BACKDROP_LIGHT)
-                };
-                painter.rect_filled(bg_rect, CornerRadius::ZERO, bg_col);
-
-                let map_rect =
-                    Rect::from_center_size(bg_rect.center(), Vec2::new(map_w as f32, map_h as f32));
-                let map_painter = ui.painter().with_clip_rect(map_rect);
-
-                if bg_resp.dragged() {
-                    viewer.drag_offset += bg_resp.drag_delta();
-                    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-                } else if bg_resp.drag_stopped() && viewer.drag_offset.length_sq() > 1.0 {
-                    let (cx, cy) = crate::location::lat_lon_to_world_px(
-                        viewer.center_lat,
-                        viewer.center_lon,
-                        viewer.zoom,
-                    );
-                    let (new_lat, new_lon) = crate::location::world_px_to_lat_lon(
-                        cx - viewer.drag_offset.x as f64,
-                        cy - viewer.drag_offset.y as f64,
-                        viewer.zoom,
-                    );
-                    viewer.center_lat = new_lat;
-                    viewer.center_lon = new_lon;
-                    viewer.drag_offset = Vec2::ZERO;
-                } else if bg_resp.clicked() {
-                    if let Some(ptr) = bg_resp.interact_pointer_pos() {
-                        if !map_rect.contains(ptr) {
-                            should_close = true;
-                        }
-                    }
-                }
-
-                if let Some(ref tex) = active_tex {
-                    let shifted_rect = map_rect.translate(viewer.drag_offset);
-                    map_painter.rect_filled(
-                        map_rect,
-                        CornerRadius::same(10),
-                        rgb(fixed::MAP_PLACEHOLDER),
-                    );
-                    map_painter.image(
-                        tex.id(),
-                        shifted_rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                } else {
-                    messages::paint_map_fallback_grid(&map_painter, map_rect, pal.is_dark);
-                    let status_text = failed_err.as_deref().unwrap_or("Đang tải bản đồ chi tiết…");
-                    let galley = ui.fonts_mut(|f| {
-                        f.layout_no_wrap(
-                            status_text.to_string(),
-                            role_font(TextRole::Body),
-                            Color32::WHITE,
-                        )
-                    });
-                    let badge_rect = Rect::from_center_size(
-                        Pos2::new(map_rect.center().x, map_rect.bottom() - 28.0),
-                        galley.size() + Vec2::new(20.0, 10.0),
-                    );
-                    map_painter.rect_filled(
-                        badge_rect,
-                        CornerRadius::same(12),
-                        Color32::from_black_alpha(200),
-                    );
-                    map_painter.galley(
-                        badge_rect.min + Vec2::new(10.0, 5.0),
-                        galley,
-                        Color32::WHITE,
-                    );
-                }
-
-                let (pin_wx, pin_wy) =
-                    crate::location::lat_lon_to_world_px(viewer.lat, viewer.lon, viewer.zoom);
-                let (ctr_wx, ctr_wy) = crate::location::lat_lon_to_world_px(
-                    viewer.center_lat,
-                    viewer.center_lon,
-                    viewer.zoom,
-                );
-                let world_size = (1u64 << viewer.zoom.min(crate::location::MAX_ZOOM)) as f64
-                    * crate::location::TILE_SIZE as f64;
-                let half_world = world_size * 0.5;
-                let mut dx = pin_wx - ctr_wx;
-                if dx > half_world {
-                    dx -= world_size;
-                } else if dx < -half_world {
-                    dx += world_size;
-                }
-                let pin_pos = map_rect.center()
-                    + Vec2::new(dx as f32, (pin_wy - ctr_wy) as f32)
-                    + viewer.drag_offset;
-                messages::paint_map_pin(&map_painter, pin_pos);
-
-                let attr_galley = ui.fonts_mut(|f| {
-                    f.layout_no_wrap(
-                        "© OpenStreetMap contributors".to_string(),
-                        role_font(TextRole::Caption),
-                        rgb(fixed::MAP_ATTRIBUTION_TEXT),
-                    )
-                });
-                let pill_size = attr_galley.size() + Vec2::new(10.0, 6.0);
-                let pill_rect = Rect::from_min_size(
-                    Pos2::new(
-                        map_rect.right() - pill_size.x - 8.0,
-                        map_rect.bottom() - pill_size.y - 8.0,
-                    ),
-                    pill_size,
-                );
-                map_painter.rect_filled(
-                    pill_rect,
-                    CornerRadius::same(4),
-                    Color32::from_white_alpha(215),
-                );
-                map_painter.galley(
-                    pill_rect.min + Vec2::new(5.0, 3.0),
-                    attr_galley,
-                    rgb(fixed::MAP_ATTRIBUTION_TEXT),
-                );
-
-                painter.rect_stroke(
-                    map_rect,
-                    CornerRadius::same(10),
-                    Stroke::new(1.5_f32, Color32::from_white_alpha(70)),
-                    egui::StrokeKind::Middle,
-                );
-            });
-
-        egui::Area::new(Id::unique("map_viewer_toolbar"))
-            .order(egui::Order::Foreground)
-            .constrain(false)
-            .fixed_pos(toolbar_rect.min)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(rgba(fixed::MEDIA_TOOLBAR_BG))
-                    .inner_margin(Margin::symmetric(14, 6))
-                    .show(ui, |ui| {
-                        ui.set_min_size(Vec2::new(toolbar_rect.width(), toolbar_h - 12.0));
-                        ui.horizontal(|ui| {
-                            let heading = viewer
-                                .title
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or("Bản đồ vị trí");
-                            ui.label(
-                                RichText::new(format!("{} {heading}", lucide::PIN))
-                                    .role(TextRole::Body)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            );
-                            let mut meta_parts =
-                                vec![format!("({coords_text}) · z{}", viewer.zoom)];
-                            if let Some(addr) = viewer
-                                .address
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                            {
-                                meta_parts.push(addr.to_string());
-                            }
-                            if !viewer.sender.is_empty() {
-                                let by = if viewer.time.is_empty() {
-                                    viewer.sender.clone()
-                                } else {
-                                    format!("{} · {}", viewer.sender, viewer.time)
-                                };
-                                meta_parts.push(by);
-                            }
-                            ui.label(
-                                RichText::new(meta_parts.join(" · "))
-                                    .role(TextRole::Label)
-                                    .color(rgb(fixed::MEDIA_META_TEXT)),
-                            );
-
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button(format!("{} Đóng", lucide::X)).clicked() {
-                                    should_close = true;
-                                }
-                                if ui
-                                    .button(format!("{} Sao chép tọa độ", lucide::COPY))
-                                    .clicked()
-                                {
-                                    ctx.copy_text(coords_text.clone());
-                                    self.show_toast("Đã sao chép tọa độ".to_string());
-                                }
-                                if ui
-                                    .button(format!("{} OpenStreetMap", lucide::GLOBE))
-                                    .clicked()
-                                {
-                                    let _ =
-                                        crate::app_core::desktop::open_external_url(&crate::location::osm_web_url(
-                                            viewer.lat,
-                                            viewer.lon,
-                                            viewer.zoom,
-                                        ));
-                                }
-                                if ui
-                                    .button(format!("{} Google Maps", lucide::EXTERNAL_LINK))
-                                    .clicked()
-                                {
-                                    let _ = crate::app_core::desktop::open_external_url(
-                                        &crate::location::google_maps_url(viewer.lat, viewer.lon),
-                                    );
-                                }
-                                if ui.button(format!("{} Về ghim", lucide::PIN)).clicked() {
-                                    viewer.center_lat = viewer.lat;
-                                    viewer.center_lon = viewer.lon;
-                                    viewer.drag_offset = Vec2::ZERO;
-                                }
-                                if failed_err.is_some()
-                                    && ui.button(format!("{} Thử lại", lucide::REFRESH)).clicked()
-                                {
-                                    self.failed_maps.remove(&tex_key);
-                                    if self.loading_maps.insert(tex_key.clone()) {
-                                        let sent = WORKER_TX.get().is_some_and(|tx| {
-                                            tx.send(WorkerCmd::FetchMapPreview {
-                                                key: tex_key.clone(),
-                                                lat: viewer.center_lat,
-                                                lon: viewer.center_lon,
-                                                zoom: viewer.zoom,
-                                                width: map_w,
-                                                height: map_h,
-                                            })
-                                            .is_ok()
-                                        });
-                                        if !sent {
-                                            self.loading_maps.remove(&tex_key);
-                                            self.failed_maps.insert(
-                                                tex_key.clone(),
-                                                "Kết nối nền không khả dụng".to_string(),
-                                            );
-                                        }
-                                    }
-                                }
-                                if ui.button(lucide::PLUS).on_hover_text_named("Phóng to").clicked() {
-                                    viewer.zoom = (viewer.zoom + 1).clamp(3, 18);
-                                    viewer.drag_offset = Vec2::ZERO;
-                                }
-                                if ui.button(lucide::MINUS).on_hover_text_named("Thu nhỏ").clicked() {
-                                    viewer.zoom = viewer.zoom.saturating_sub(1).clamp(3, 18);
-                                    viewer.drag_offset = Vec2::ZERO;
-                                }
-                            });
-                        });
-                    });
-            });
-
-        if should_close {
-            self.map_viewer = None;
-        } else {
-            self.map_viewer = Some(viewer);
-        }
-    }
-
-    pub(super) fn render_video_player_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(mut viewer) = self.acct.dialogs.video_player.clone() else {
-            return;
-        };
-
-
-        let screen_rect = ctx.content_rect();
-        // Start below the 32px custom frameless title bar so window controls stay accessible
-        let viewer_top = (screen_rect.top() + 32.0).min(screen_rect.bottom());
-        let toolbar_h = 46.0_f32;
-        let toolbar_rect = Rect::from_min_max(
-            Pos2::new(screen_rect.left(), viewer_top),
-            Pos2::new(
-                screen_rect.right(),
-                (viewer_top + toolbar_h).min(screen_rect.bottom()),
-            ),
-        );
-        let stage_area_rect = Rect::from_min_max(
-            Pos2::new(screen_rect.left(), toolbar_rect.bottom()),
-            screen_rect.max,
-        );
-        let mut should_close = false;
-        let mut trigger_play = ctx.input(|i| i.key_pressed(Key::Space) || i.key_pressed(Key::Enter));
-
-        // Check if video file has finished downloading to media/videos dir
-        if !viewer.is_downloaded {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            let temp_file = self.video_file(&viewer.url);
-            if temp_file.exists()
-                && std::fs::metadata(&temp_file).map(|m| m.len() > 0).unwrap_or(false)
-            {
-                viewer.cached_path = Some(temp_file.clone());
-                viewer.is_downloaded = true;
-                viewer.is_downloading = false;
-                if viewer.play_on_download {
-                    viewer.play_on_download = false;
-                    self.play_video_file(&temp_file);
-                }
-            }
-        }
-
-        let active_tex = viewer
-            .thumb_key
-            .as_ref()
-            .and_then(|k| self.sticker_textures.get(k))
-            .cloned();
-
-        let max_stage_w = (stage_area_rect.width() - 48.0).max(160.0);
-        let max_stage_h = (stage_area_rect.height() - 96.0).max(120.0);
-
-        let (disp_w, disp_h) = if let Some(ref tex) = active_tex {
-            let [tw, th] = tex.resolution();
-            let tw_f = (tw.max(1)) as f32;
-            let th_f = (th.max(1)) as f32;
-            let fit_scale = (max_stage_w / tw_f).min(max_stage_h / th_f).min(2.0);
-            (tw_f * fit_scale, th_f * fit_scale)
-        } else {
-            (480.0_f32.min(max_stage_w), 270.0_f32.min(max_stage_h))
-        };
-
-        egui::Area::new(Id::unique("video_player_backdrop"))
-            .order(egui::Order::Foreground)
-            .constrain(false)
-            .fixed_pos(stage_area_rect.min)
-            .show(ctx, |ui| {
-                let (bg_rect, bg_resp) =
-                    ui.allocate_exact_size(stage_area_rect.size(), Sense::click());
-                let painter = ui.painter().with_clip_rect(bg_rect);
-                let bg_col = rgba(fixed::MEDIA_VIEWER_BG);
-                painter.rect_filled(bg_rect, CornerRadius::ZERO, bg_col);
-
-                let video_center = Pos2::new(bg_rect.center().x, bg_rect.center().y - 28.0);
-                let video_rect = Rect::from_center_size(video_center, Vec2::new(disp_w, disp_h));
-
-                if let Some(ref tex) = active_tex {
-                    painter.image(
-                        tex.id(),
-                        video_rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                    painter.rect_stroke(
-                        video_rect,
-                        CornerRadius::same(8),
-                        Stroke::new(1.0_f32, pal.border),
-                        egui::StrokeKind::Inside,
-                    );
-
-                    let center_btn_r =
-                        Rect::from_center_size(video_rect.center(), Vec2::splat(68.0));
-                    let is_hovered = bg_resp
-                        .hover_pos()
-                        .map(|p| video_rect.contains(p))
-                        .unwrap_or(false);
-
-                    let btn_col = if is_hovered {
-                        pal.primary
-                    } else {
-                        Color32::from_black_alpha(150)
-                    };
-                    painter.circle_filled(center_btn_r.center(), 34.0, btn_col);
-                    painter.circle_stroke(
-                        center_btn_r.center(),
-                        34.0,
-                        Stroke::new(1.5_f32, Color32::WHITE),
-                    );
-                    draw_icon_play(
-                        &painter,
-                        center_btn_r.center() + Vec2::new(3.0, 0.0),
-                        28.0,
-                        Color32::WHITE,
-                    );
-
-                    let hint_pos = center_btn_r.center() + Vec2::new(0.0, 48.0);
-                    painter.text(
-                        hint_pos,
-                        egui::Align2::CENTER_CENTER,
-                        if viewer.is_downloading { "⏳ Đang tải video…" } else { "▶ Bấm để phát video" },
-                        role_font(TextRole::Body),
-                        Color32::WHITE,
-                    );
-
-                    if bg_resp.clicked() {
-                        let ptr = bg_resp
-                            .interact_pointer_pos()
-                            .or_else(|| ctx.input(|i| i.pointer.latest_pos()));
-                        if let Some(p) = ptr {
-                            if video_rect.contains(p) {
-                                trigger_play = true;
-                            } else {
-                                should_close = true;
-                            }
-                        }
-                    }
-                } else {
-                    painter.rect_filled(video_rect, CornerRadius::same(8), pal.bg_elevated);
-                    painter.rect_stroke(
-                        video_rect,
-                        CornerRadius::same(8),
-                        Stroke::new(1.0_f32, pal.border),
-                        egui::StrokeKind::Inside,
-                    );
-                    painter.text(
-                        video_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        if viewer.is_downloading { "⏳ Đang tải video…" } else { "▶ Bấm để phát video" },
-                        role_font(TextRole::Body),
-                        pal.text_primary,
-                    );
-                    if bg_resp.clicked() {
-                        trigger_play = true;
-                    }
-                }
-            });
-
-        let controls_w = (stage_area_rect.width() - 48.0).clamp(320.0, 520.0);
-        let controls_h = 48.0_f32;
-        let controls_pos = Pos2::new(
-            stage_area_rect.center().x - controls_w * 0.5,
-            (stage_area_rect.bottom() - controls_h - 20.0).max(stage_area_rect.top() + 60.0),
-        );
-
-        egui::Area::new(Id::unique("video_player_controls"))
-            .order(egui::Order::Tooltip)
-            .fixed_pos(controls_pos)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(rgba(fixed::MEDIA_CONTROLS_BG))
-                    .stroke(Stroke::new(1.0_f32, pal.border))
-                    .corner_radius(CornerRadius::same(24))
-                    .inner_margin(Margin::symmetric(14, 6))
-                    .stroke_inside()
-                    .show(ui, |ui| {
-                        ui.set_min_size(Vec2::new(controls_w - 28.0, controls_h - 12.0));
-                        ui.set_max_size(Vec2::new(controls_w - 28.0, controls_h - 12.0));
-                        ui.horizontal_centered(|ui| {
-                            let play_label = if viewer.is_downloading {
-                                "⏳ Đang tải video…"
-                            } else {
-                                "▶  Phát video"
-                            };
-                            let play_btn = egui::Button::new(
-                                RichText::new(play_label)
-                                    .role(TextRole::Body)
-                                    .color(pal.primary_fg)
-                                    .strong(),
-                            )
-                            .fill(pal.primary)
-                            .stroke(Stroke::new(1.0_f32, pal.primary_hover))
-                            .corner_radius(CornerRadius::same(16))
-                            .min_size(Vec2::new(130.0, 32.0));
-                            if ui
-                                .add(play_btn)
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text_named("Phát video đầy đủ âm thanh và hình ảnh (Windows Media Player)")
-                                .clicked()
-                            {
-                                trigger_play = true;
-                            }
-
-                            ui.add_space(8.0);
-
-                            let status_text = if viewer.is_downloaded {
-                                "✅ Đã tải về bộ nhớ đệm"
-                            } else {
-                                "⏳ Đang kết nối máy chủ…"
-                            };
-                            ui.label(
-                                RichText::new(status_text)
-                                    .role(TextRole::Label)
-                                    .color(pal.text_muted),
-                            );
-
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-
-                                // Close button [Esc]
-                                let close_dock_btn = egui::Button::new(
-                                    RichText::new(format!("{} Đóng", lucide::X))
-                                        .role(TextRole::Label)
-                                        .color(pal.text_secondary),
-                                )
-                                .fill(pal.bg_elevated)
-                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                .corner_radius(CornerRadius::same(14))
-                                .min_size(Vec2::new(64.0, 28.0));
-                                if ui
-                                    .add(close_dock_btn)
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text_named("Đóng xem video (Esc)")
-                                    .clicked()
-                                {
-                                    should_close = true;
-                                }
-
-                                let os_btn = egui::Button::new(
-                                    RichText::new(format!("{} Mở trình phát máy", lucide::EXTERNAL_LINK))
-                                        .role(TextRole::Label)
-                                        .color(pal.text_primary),
-                                )
-                                .fill(pal.bg_elevated)
-                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                .corner_radius(CornerRadius::same(14))
-                                .min_size(Vec2::new(130.0, 28.0));
-                                if ui
-                                    .add(os_btn)
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    trigger_play = true;
-                                }
-                            });
-                        });
-                    });
-            });
-
-        // Handle Play request (from click, space, enter, dock)
-        if trigger_play {
-            if let Some(cp) = viewer.cached_path.as_deref().filter(|cp| cp.exists()) {
-                self.play_video_file(cp);
-            } else {
-                let temp_path = self.video_file(&viewer.url);
-                if temp_path.exists()
-                    && std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false)
-                {
-                    viewer.cached_path = Some(temp_path.clone());
-                    viewer.is_downloaded = true;
-                    viewer.is_downloading = false;
-                    self.play_video_file(&temp_path);
-                } else {
-                    if !viewer.is_downloading {
-                        viewer.is_downloading = true;
-                        self.fetch_video(&viewer.url, temp_path);
-                    }
-                    viewer.play_on_download = true;
-                    self.show_toast("⏳ Đang tải video để phát… Vui lòng đợi trong giây lát");
-                }
-            }
-        }
-
-        let clean_title = if viewer.title.trim().is_empty() || viewer.title == "Video" {
-            "Xem Video".to_string()
-        } else {
-            truncate_chars(&viewer.title, 40).to_string()
-        };
-
-        egui::Area::new(Id::unique("video_player_top_bar"))
-            .order(egui::Order::Tooltip)
-            .fixed_pos(toolbar_rect.min)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(pal.bg_sidebar)
-                    .stroke(Stroke::new(1.0_f32, pal.border))
-                    .inner_margin(Margin::symmetric(16, 6))
-                    .stroke_inside()
-                    .show(ui, |ui| {
-                        ui.set_min_size(Vec2::new(
-                            (toolbar_rect.width() - 32.0).max(200.0),
-                            toolbar_h - 12.0,
-                        ));
-                        ui.set_max_size(Vec2::new(
-                            (toolbar_rect.width() - 32.0).max(200.0),
-                            toolbar_h - 12.0,
-                        ));
-                        ui.horizontal_centered(|ui| {
-                            let (badge_r, _) =
-                                ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                            ui.painter()
-                                .rect_filled(badge_r, CornerRadius::same(6), pal.bg_elevated);
-                            draw_lucide_icon(
-                                ui.painter(),
-                                badge_r.center(),
-                                lucide::FILM,
-                                15.0,
-                                pal.primary_hover,
-                            );
-                            ui.add_space(4.0);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.label(
-                                    RichText::new(&clean_title)
-                                        .role(TextRole::Body)
-                                        .color(pal.text_primary)
-                                        .strong(),
-                                );
-                                let sub = if viewer.time.is_empty() {
-                                    viewer.sender.clone()
-                                } else {
-                                    format!("Gửi bởi {} lúc {}", viewer.sender, viewer.time)
-                                };
-                                ui.label(RichText::new(sub).role(TextRole::Caption).color(pal.text_muted));
-                            });
-
-                            // Right controls: Save to disk + Copy link + Close
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-
-                                // Close button [X]
-                                let (close_r, close_resp) =
-                                    ui.allocate_exact_size(Vec2::new(30.0, 28.0), Sense::click());
-                                ui.painter().rect_filled(
-                                    close_r,
-                                    CornerRadius::same(6),
-                                    if close_resp.hovered() {
-                                        pal.danger
-                                    } else {
-                                        pal.bg_elevated
-                                    },
-                                );
-                                ui.painter().rect_stroke(
-                                    close_r,
-                                    CornerRadius::same(6),
-                                    Stroke::new(1.0_f32, pal.border),
-                                    egui::StrokeKind::Inside,
-                                );
-                                draw_lucide_icon(
-                                    ui.painter(),
-                                    close_r.center(),
-                                    lucide::X,
-                                    14.5,
-                                    if close_resp.hovered() {
-                                        Color32::WHITE
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                if close_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text_named("Đóng xem video (Esc)")
-                                    .clicked()
-                                {
-                                    should_close = true;
-                                }
-
-                                let save_btn = egui::Button::new(
-                                    RichText::new(format!("{} Lưu về máy", lucide::DOWNLOAD))
-                                        .role(TextRole::Label)
-                                        .color(pal.text_primary),
-                                )
-                                .fill(pal.bg_elevated)
-                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(88.0, 28.0));
-                                if ui
-                                    .add(save_btn)
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text_named("Lưu video về máy")
-                                    .clicked()
-                                {
-                                    self.save_media_with_cache(
-                                        viewer.url.clone(),
-                                        viewer.title.clone(),
-                                        viewer.cached_path.clone(),
-                                    );
-                                }
-
-                                if !viewer.url.is_empty() {
-                                    let copy_btn = egui::Button::new(
-                                        RichText::new(format!("{} Sao chép", lucide::COPY))
-                                            .role(TextRole::Label)
-                                            .color(pal.text_secondary),
-                                    )
-                                    .fill(pal.bg_elevated)
-                                    .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(Vec2::new(78.0, 28.0));
-                                    if ui
-                                        .add(copy_btn)
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        ui.ctx().copy_text(viewer.url.clone());
-                                        self.show_toast(
-                                            "Đã sao chép liên kết video vào bộ nhớ tạm",
-                                        );
-                                    }
-                                }
-                            });
-                        });
-                    });
-            });
-
-        if should_close {
-            self.acct.dialogs.video_player = None;
-        } else {
-            self.acct.dialogs.video_player = Some(viewer);
         }
     }
 

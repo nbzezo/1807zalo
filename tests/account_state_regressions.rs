@@ -53,13 +53,11 @@ const GROUPS: [(&str, &str, &str); 7] = [
 
 /// Reset keeps state that `Default` would lose: monotonic sequence counters that tell stale
 /// replies from new ones, and cache capacities.
-const KEPT_OUTSIDE: [(&str, &str); 6] = [
+const KEPT_OUTSIDE: [(&str, &str); 4] = [
     ("history_jump", "self.history_jump.cancel();"),
     ("pin_tracker", "self.pin_tracker.clear();"),
     ("privacy_flags", "self.privacy_flags.clear();"),
     ("doc_previews", "self.doc_previews.clear();"),
-    ("doc_preview_blobs", "self.doc_preview_blobs.clear();"),
-    ("doc_preview_thumbs", "self.doc_preview_thumbs.clear();"),
 ];
 
 /// The files that declare the groups: the conversations and the composer are shared by the

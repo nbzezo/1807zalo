@@ -336,3 +336,15 @@ pub fn voice_duration(msg: &ChatMessage) -> String {
         None => "--:--".to_owned(),
     }
 }
+
+/// Disc in the middle of a video, which tells what a click on it does.
+pub const VIDEO_DISC: f32 = 50.0;
+/// How far the middle of the words on a video is below the middle of the disc.
+pub const VIDEO_WORDS_DROP: f32 = 43.0;
+/// Room the words take below the disc.
+pub const VIDEO_WORDS_ROOM: f32 = 30.0;
+
+/// Whether the picture of a video has room for words below the disc.
+pub fn shows_video_words((width, height): (f32, f32)) -> bool {
+    width >= 150.0 && height >= VIDEO_DISC + VIDEO_WORDS_ROOM + 16.0
+}

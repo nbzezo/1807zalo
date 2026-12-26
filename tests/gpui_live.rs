@@ -18,6 +18,7 @@ use zalo_rust::app_core::feed_lifecycle::FeedPermit;
 use zalo_rust::app_core::model::hidden_pin::PinTask;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
+use zalo_rust::app_core::model::videos::VideoState;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
 use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig};
@@ -25,6 +26,7 @@ use zalo_rust::chat::{ChatMessage, FriendshipStatus, LinkMetadata, PhoneLookupRe
 use zalo_rust::connection_state::{board, ConnEvent};
 use zalo_rust::feed::{FeedItem, SocialUserProfile};
 use zalo_rust::gpui_ui::bridge::event_channel;
+use zalo_rust::gpui_ui::files::{FileAsk, Files};
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::account_menu::AccountMenuEvent;
@@ -35,9 +37,13 @@ use zalo_rust::gpui_ui::views::message_windows::{HistoryWindow, ReactorWindow};
 use zalo_rust::gpui_ui::views::settings::SettingsEvent;
 use zalo_rust::gpui_ui::views::share_dialog::ShareDialog;
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
+use zalo_rust::location::LocationData;
 use zalo_rust::login::unix_now;
 use zalo_rust::message_edit::EditFailStage;
+use zalo_rust::message_model::MessageKind;
 use zalo_rust::socket::LinkStatus;
+use zalo_rust::ui_core::document_viewer::{Document, DocumentView};
+use zalo_rust::ui_core::map_viewer::is_large;
 use zalo_rust::ui_core::navigation::Page;
 
 const UIN: &str = "1000000000001";
@@ -1664,4 +1670,340 @@ fn locking_the_hidden_conversations_or_changing_their_pin_closes_the_photo(cx: &
     pin.update(cx, |_, cx| cx.emit(HiddenPinEvent::Managed(PinTask::Change)));
     cx.run_until_parked();
     assert_eq!(viewed(&shell, cx), None);
+}
+
+/// A conversation whose last message shares a place, and the large map of it once it is clicked.
+fn open_map(cx: &mut TestAppContext) -> (Entity<Shell>, GuiTx, &mut VisualTestContext) {
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let place = LocationData { label: Some("Văn phòng".into()), ..LocationData::new(10.77, 106.69).unwrap() };
+    let shared = ChatMessage { text: "[Vị trí]".into(), location: Some(place), ..incoming("1002") };
+    let threads = vec![an(vec![shared])];
+    let sent = events.send(GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads });
+    assert!(sent.is_ok());
+    take_events(cx);
+    for y in (100..600).step_by(20) {
+        cx.simulate_click(point(px(660.0), px(y as f32)), Modifiers::none());
+        cx.run_until_parked();
+        if map_zoom(&shell, cx).is_some() {
+            break;
+        }
+    }
+    assert!(map_zoom(&shell, cx).is_some(), "a click on the small map opens the large one");
+    (shell, events, cx)
+}
+
+fn map_zoom(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<u8> {
+    workspace(shell, cx).read_with(cx, |view, _| view.map_view().map(|map| map.zoom()))
+}
+
+fn large_maps(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<(String, [u32; 2])> {
+    sent(commands, |command| match command {
+        WorkerCmd::FetchMapPreview { key, width, height, .. } if is_large(&key) => Some((key, [width, height])),
+        _ => None,
+    })
+}
+
+#[gpui::test]
+fn a_shared_place_opens_over_the_conversation_until_esc(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_map(cx);
+    let asked = large_maps(&mut commands);
+    assert_eq!(asked.len(), 1);
+    let (key, [width, height]) = asked[0].clone();
+    assert!(width >= 440 && height >= 640, "it covers the pane: {width} x {height}");
+    let start = map_zoom(&shell, cx).unwrap();
+    // "Phóng to", above "Thu nhỏ" and "Về ghim".
+    cx.simulate_click(point(px(987.0), px(554.0)), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(map_zoom(&shell, cx), Some(start + 1));
+    let second = large_maps(&mut commands);
+    assert!(second.len() == 1 && second[0].0 != key);
+    type_text(cx, "chào");
+    assert!(texts(&mut commands).is_empty());
+    assert!(events.send(GuiEvent::MapImageFailed { key: second[0].0.clone(), error: "Mất mạng".into() }).is_ok());
+    take_events(cx);
+    assert!(large_maps(&mut commands).is_empty(), "it waits for the user");
+    press(cx, "escape");
+    assert_eq!(map_zoom(&shell, cx), None);
+}
+
+#[gpui::test]
+fn a_dragged_map_is_asked_for_once_it_is_let_go(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _, cx) = open_map(cx);
+    let _ = large_maps(&mut commands);
+    let from = point(px(700.0), px(200.0));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for x in [720.0, 760.0] {
+        cx.simulate_mouse_move(point(px(x), px(200.0)), Some(MouseButton::Left), Modifiers::none());
+    }
+    assert!(large_maps(&mut commands).is_empty());
+    cx.simulate_mouse_up(point(px(760.0), px(200.0)), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(large_maps(&mut commands).len(), 1);
+    // The round button in the corner.
+    cx.simulate_click(point(px(988.0), px(64.0)), Modifiers::none());
+    assert_eq!(map_zoom(&shell, cx), None);
+}
+
+#[gpui::test]
+fn locking_the_hidden_conversations_closes_the_map(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_map(cx);
+    workspace(&shell, cx).update(cx, |view, cx| view.lock_hidden(cx));
+    assert_eq!(map_zoom(&shell, cx), None);
+}
+
+#[gpui::test]
+fn a_second_click_stops_a_video_on_its_way(cx: &mut TestAppContext) {
+    const URL: &str = "https://video.example/a.mp4";
+    let _commands = worker();
+    let settings = cx.new(|_| AppSettings::default());
+    let files = cx.new(|_| Files::new(settings));
+    let state = |cx: &TestAppContext| files.read_with(cx, |files, _| files.video(URL, UIN));
+    let click = |cx: &mut TestAppContext| {
+        files.update(cx, |files, cx| files.ask(FileAsk::Video(URL.into()), stamp(), cx));
+    };
+    assert_eq!(state(cx), VideoState::Idle);
+    // Nobody answers what the proxy is, so nothing leaves this machine.
+    click(cx);
+    assert_eq!(state(cx), VideoState::Coming(None));
+    click(cx);
+    assert_eq!(state(cx), VideoState::Coming(None), "a double click is one click");
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    click(cx);
+    assert_eq!(state(cx), VideoState::Idle);
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    click(cx);
+    files.update(cx, |files, _| files.stop_videos());
+    assert_eq!(state(cx), VideoState::Idle, "locking the app stops it");
+}
+
+#[gpui::test]
+fn a_click_on_a_video_that_cannot_be_downloaded_is_told(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let video = ChatMessage {
+        kind: MessageKind::Video,
+        text: "[Video]".into(),
+        link_url: Some("backup-media:1".into()),
+        link_title: Some("Phim hè.mp4".into()),
+        ..incoming("1002")
+    };
+    let threads = vec![an(vec![video])];
+    let sent_all = events.send(GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads });
+    assert!(sent_all.is_ok());
+    take_events(cx);
+    let before = active_uin();
+    set_active_uin(UIN);
+    // No web address: it ends before it reaches the network.
+    for y in (100..600).step_by(6) {
+        cx.simulate_click(point(px(660.0), px(y as f32)), Modifiers::none());
+        cx.run_until_parked();
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            cx.executor().advance_clock(std::time::Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        if !toasts(&shell, cx).is_empty() {
+            break;
+        }
+    }
+    set_active_uin(&before);
+    let told = toasts(&shell, cx);
+    assert_eq!(told, ["Tin nhắn chưa có liên kết tệp"]);
+}
+
+/// A conversation with only the file `name` in it.
+fn open_file<'a>(name: &str, cx: &'a mut TestAppContext) -> (Entity<Shell>, GuiTx, &'a mut VisualTestContext) {
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let file = ChatMessage {
+        text: "[Tập tin]".into(),
+        link_title: Some(name.to_owned()),
+        link_url: Some("https://files.zdn.vn/1".into()),
+        ..incoming("1001")
+    };
+    let threads = vec![an(vec![file])];
+    let came = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads };
+    assert!(events.send(came).is_ok());
+    take_events(cx);
+    (shell, events, cx)
+}
+
+/// Click over the messages until the preview of the file is asked for.
+fn ask_preview(commands: &mut UnboundedReceiver<WorkerCmd>, cx: &mut VisualTestContext) -> Option<String> {
+    let asks = |command| match command {
+        WorkerCmd::FetchDocPreview { msg_id, .. } => Some(msg_id),
+        _ => None,
+    };
+    let rows = (0..44).map(|row| 100.0 + 12.0 * row as f32);
+    rows.into_iter().find_map(|y| click_along(commands, cx, (y, 390.0, 800.0), asks))
+}
+
+fn preview(id: &str, text: &str, pages: usize) -> GuiEvent {
+    let mut png = std::io::Cursor::new(Vec::new());
+    let page = image::RgbaImage::from_pixel(90, 120, image::Rgba([250, 250, 250, 255]));
+    page.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let pages_png = vec![png.into_inner().into_boxed_slice(); pages];
+    GuiEvent::DocPreviewReady { msg_id: id.into(), text: text.into(), thumb: (pages > 0).then_some(page), pages_png }
+}
+
+/// The name of the open document, its pages that can be shown, and how it is looked at.
+fn read(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<(String, Option<usize>, DocumentView)> {
+    shell.read_with(cx, |shell, cx| {
+        let viewer = shell.document_viewer()?.read(cx);
+        Some((viewer.document().file_name.clone(), viewer.pages(), viewer.view().clone()))
+    })
+}
+
+/// Click over the messages until the document opens.
+fn open_document(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    let mut y = 100.0;
+    while y < 640.0 {
+        for x in [660.0, 680.0, 700.0] {
+            cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+            cx.run_until_parked();
+            if read(shell, cx).is_some() {
+                return true;
+            }
+        }
+        y += 8.0;
+    }
+    false
+}
+
+fn file(name: &str, text: &str) -> Document {
+    Document::new("1001".into(), name.into(), text.into(), Vec::new().into())
+}
+
+fn show_document(shell: &Entity<Shell>, file: Document, cx: &mut VisualTestContext) {
+    let view = DocumentView::new(false);
+    workspace(shell, cx).update(cx, |_, cx| cx.emit(WorkspaceEvent::ShowDocument(file.into(), view)));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_document_is_previewed_in_its_card_and_opened(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_file("Báo cáo.pdf", cx);
+    let _ = sent(&mut commands, Some);
+    let id = ask_preview(&mut commands, cx).expect("the card offers it");
+    assert_eq!(id, "1001");
+    let told = "⏳ Đang trích nội dung \"Báo cáo.pdf\"…";
+    assert!(toasts(&shell, cx).iter().any(|text| text == told));
+    assert_eq!(ask_preview(&mut commands, cx), None, "it is on its way");
+
+    assert!(events.send(GuiEvent::DocPreviewFailed { msg_id: id.clone(), err: "hết hạn".into() }).is_ok());
+    take_events(cx);
+    assert!(ask_preview(&mut commands, cx).is_some(), "a failure can be tried again");
+    assert!(events.send(preview(&id, "Dòng một\nDòng hai", 3)).is_ok());
+    take_events(cx);
+    assert!(open_document(&shell, cx));
+    let (name, pages, view) = read(&shell, cx).unwrap();
+    assert_eq!((name.as_str(), pages, view.shows_text), ("Báo cáo.pdf", Some(3), false));
+    press(cx, "escape");
+    assert_eq!(read(&shell, cx), None);
+}
+
+#[gpui::test]
+fn every_kind_of_document_is_searched_and_remembers_it(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_shell(AppSettings::default(), cx);
+    for (name, text) in [
+        ("a.xlsx", "=== [Sheet: Một] ===\nTên\tSố\nĐỗ Ánh\t1\n=== [Sheet: Hai] ===\nBình\t2"),
+        ("a.zip", "=== [Archive: a.zip] ===\nDIR\t-\t-\tẢnh/\nFILE\t2 KB\t1 KB\tẢnh/ánh.jpg\n… và 3 mục nữa"),
+        ("a.rs", "// ánh\n\tfn main() {}\n"),
+        ("a.csv", "\n"),
+        ("a.docx", "Một dòng dài\r\nĐỗ Ánh\tBình"),
+    ] {
+        show_document(&shell, file(name, text), cx);
+        assert_eq!(read(&shell, cx).map(|seen| seen.0).as_deref(), Some(name));
+        let query = |cx: &VisualTestContext| read(&shell, cx).map(|seen| seen.2.query).unwrap_or_default();
+        // Somewhere in the header is the search field.
+        for place in 0..150 {
+            let (row, column) = (place / 15, place % 15);
+            cx.simulate_click(point(px(620.0 + 12.0 * column as f32), px(80.0 + 10.0 * row as f32)), Modifiers::none());
+            cx.simulate_input("ÁNH");
+            cx.run_until_parked();
+            if !query(cx).is_empty() {
+                break;
+            }
+        }
+        assert_eq!(query(cx), "ÁNH", "{name}");
+        press(cx, "escape");
+        assert_eq!(read(&shell, cx), None);
+        let left = workspace(&shell, cx).read_with(cx, |view, _| view.document_view(&file(name, text)));
+        assert_eq!(left.query, "ÁNH");
+    }
+}
+
+#[gpui::test]
+fn the_keys_go_back_to_the_message_box_after_a_document(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_shell(AppSettings::default(), cx);
+    show_document(&shell, file("a.txt", "Chữ"), cx);
+    press(cx, "escape");
+    assert_eq!(read(&shell, cx), None);
+    type_text(cx, "chào");
+    assert_eq!(workspace(&shell, cx).read_with(cx, |view, _| view.compose_text().to_owned()), "chào");
+}
+
+#[gpui::test]
+fn a_late_preview_does_not_show_after_the_account_changed(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_file("Báo cáo.docx", cx);
+    let _ = sent(&mut commands, Some);
+    let id = ask_preview(&mut commands, cx).expect("the card offers it");
+    workspace(&shell, cx).update(cx, |view, cx| view.forget_documents(cx));
+    assert!(events.send(preview(&id, "Của tài khoản trước", 0)).is_ok());
+    take_events(cx);
+    assert_eq!(ask_preview(&mut commands, cx).as_ref(), Some(&id), "the card offers it as if it never came");
+    assert!(events.send(preview(&id, "Của tài khoản này", 0)).is_ok());
+    take_events(cx);
+    assert!(open_document(&shell, cx));
+    let text = shell.read_with(cx, |shell, cx| shell.document_viewer().unwrap().read(cx).document().text.clone());
+    assert_eq!(text, "Của tài khoản này");
+}
+
+#[gpui::test]
+fn text_of_a_document_is_selected_and_copied(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_shell(AppSettings::default(), cx);
+    let text = "Dòng một\nDòng hai\nDòng ba\nDòng bốn\nDòng năm\nDòng sáu";
+    show_document(&shell, file("a.txt", text), cx);
+    let at = |x: f32, y: f32| point(px(x), px(y));
+    let copied = (0..15).find_map(|step| {
+        let y = 130.0 + 10.0 * step as f32;
+        cx.simulate_mouse_down(at(140.0, y), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(at(160.0, y + 40.0), Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(at(160.0, y + 40.0), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        press(cx, if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" });
+        cx.read_from_clipboard().and_then(|item| item.text())
+    });
+    let copied = copied.expect("some of the text");
+    assert!(text.contains(&copied) && copied.contains('\n'), "{copied:?}");
+}
+
+#[gpui::test]
+fn locking_the_hidden_conversations_or_changing_their_pin_closes_the_document(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _, cx) = open_shell(AppSettings::default(), cx);
+    cx.simulate_click(point(px(24.0), px(680.0)), Modifiers::none());
+    cx.run_until_parked();
+    let settings = cx.read(|cx| shell.read(cx).settings_window().cloned()).expect("open");
+    show_document(&shell, file("a.txt", "Bí mật"), cx);
+    assert!(read(&shell, cx).is_some());
+    settings.update(cx, |_, cx| cx.emit(SettingsEvent::LockHiddenChats));
+    cx.run_until_parked();
+    assert_eq!(read(&shell, cx), None);
+
+    show_document(&shell, file("a.txt", "Bí mật"), cx);
+    assert!(read(&shell, cx).is_some());
+    settings.update(cx, |_, cx| cx.emit(SettingsEvent::ManagePin(PinTask::Change)));
+    cx.run_until_parked();
+    let pin = cx.read(|cx| shell.read(cx).hidden_pin().cloned()).expect("asked");
+    pin.update(cx, |_, cx| cx.emit(HiddenPinEvent::Managed(PinTask::Change)));
+    cx.run_until_parked();
+    assert_eq!(read(&shell, cx), None);
 }

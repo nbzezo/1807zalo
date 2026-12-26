@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use super::events::{GuiEvent, GuiTx};
+use super::model::videos::Transfer;
 use super::worker::{self, applied_proxy_blocking};
 use crate::account_manager::AccountStamp;
 use crate::chat::ChatMessage;
 use crate::drive_fetch::{self, Found, Wanted};
 use crate::drive_local::{self, Month, MonthFile, Swept, Usage};
 use crate::drive_store::{self, Choice, FileStore, Inbox, Item, Origin, ThreadFiles, Totals, When};
-use crate::drive_sync::{FetchError, Sync, Uploading};
+use crate::drive_sync::{self, FetchError, Uploading};
 use crate::session::Session;
 
 const OFFLINE: &str = "Không có mạng. Tệp này nằm trên Drive, hãy thử lại khi có mạng";
@@ -92,7 +93,7 @@ pub(crate) struct Ask {
     /// Largest useful size.
     pub limit: u64,
     pub cancelled: Arc<AtomicBool>,
-    pub progress: Box<dyn Fn(u64, u64) + Send>,
+    pub progress: Arc<dyn Fn(u64, u64) + Send + Sync>,
 }
 
 impl Ask {
@@ -102,7 +103,7 @@ impl Ask {
             picture: false,
             limit: u64::MAX,
             cancelled: Arc::default(),
-            progress: Box::new(|_, _| {}),
+            progress: Arc::new(|_, _| {}),
         }
     }
 
@@ -263,7 +264,7 @@ async fn open_document(
     }
     let client = session.lock().await.media_store_client(true).map_err(|_| reason.clone())?;
     tokio::fs::create_dir_all(&dir).await.map_err(|_| reason.clone())?;
-    let path = worker::fetch_for_store(client, url.to_owned(), dir, u64::MAX).await.map_err(|_| reason.clone())?;
+    let path = worker::fetch_for_store(client, url.to_owned(), dir, u64::MAX, &|_, _| {}).await.map_err(|_| reason.clone())?;
     tokio::fs::rename(&path, &target).await.map_err(|_| reason)?;
     Ok(target)
 }
@@ -333,8 +334,9 @@ pub enum DriveFilesEvent {
     Opened(Result<PathBuf, String>),
     /// A picture was asked from Drive; look for it again.
     Picture { key: String, url: String, error: Option<String> },
-    /// A video or voice message, by its link, could not be had from anywhere.
-    PlaybackFailed { url: String, error: String },
+    /// The video or voice message at this link was brought here, or could not be. `stopped` is the
+    /// switch of the request.
+    Playback { url: String, stopped: Arc<AtomicBool>, result: Result<PathBuf, String> },
     /// A file was fetched to stay on this machine.
     Kept(Result<(), String>),
 }
@@ -465,7 +467,7 @@ fn upload_waiting(
         }
     };
     runtime.block_on(
-        Sync {
+        drive_sync::Sync {
             drive: &drive,
             db: &db,
             uin,
@@ -530,46 +532,88 @@ pub(crate) fn is_fetched(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0)
 }
 
-/// Play a voice message in the default player.
-pub(crate) fn play_voice(path: &Path) {
+/// Where the local copy of the video at `url` is kept for the account `uin`.
+pub(crate) fn video_file(uin: &str, url: &str) -> PathBuf {
+    let videos = crate::storage_manager::MediaCategory::Videos;
+    crate::storage_manager::ensure_media_category_dir(uin, videos).join(drive_local::video_name(url))
+}
+
+/// Play a video or voice message in the default player.
+pub(crate) fn play_file(path: &Path) {
     drive_local::touch(path);
     if let Err(e) = super::desktop::open_external_url(&path.display().to_string()) {
-        crate::logger::log_error("app_core::voice", &e);
+        crate::logger::log_error("app_core::playback", &e);
     }
 }
 
 /// The same once it is downloaded, unless another account than `uin` is on screen by then.
-pub(crate) fn play_voice_of(uin: &str, path: &Path) {
+pub(crate) fn play_file_of(uin: &str, path: &Path) {
     if crate::account_manager::active_stamp().uin == uin {
-        play_voice(path);
+        play_file(path);
     }
+}
+
+/// Ask for the video at `url`, telling `transfer` how far it is; `moved` runs when the percent
+/// changed.
+pub(crate) fn ask_video(url: &str, transfer: &Arc<Transfer>, moved: impl Fn() + Send + Sync + 'static) -> Ask {
+    let told = transfer.clone();
+    let progress = move |done, total| {
+        if told.report(done, total) {
+            moved();
+        }
+    };
+    Ask { cancelled: transfer.stopped().clone(), progress: Arc::new(progress), ..Ask::link(url) }
 }
 
 /// Bring a video or voice message to `target`: from Drive if it is there, else from Zalo.
 pub(crate) async fn fetch_to_play(ask: Ask, target: &Path, max: u64) -> Result<(), String> {
-    let url = ask.wanted.url.clone();
-    match ask.save(target.to_owned()).await {
-        Ok(Some(_)) => Ok(()),
-        Err(error) if error == crate::local_backup::CANCELLED => Err(error),
-        from_drive => download_playback(&url, target, max).await.map_err(|error| from_drive.err().unwrap_or(error)),
+    let (url, cancelled, progress) = (ask.wanted.url.clone(), ask.cancelled.clone(), ask.progress.clone());
+    let from_drive = match ask.save(target.to_owned()).await {
+        Ok(Some(_)) => return Ok(()),
+        Err(error) if error == crate::local_backup::CANCELLED => return Err(error),
+        from_drive => from_drive.err(),
+    };
+    let stopped = async {
+        while !cancelled.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        () = stopped => {
+            if let Some(dir) = playback_dir(&url, target) {
+                let _ = tokio::fs::remove_dir_all(dir).await;
+            }
+            Err(crate::local_backup::CANCELLED.to_owned())
+        }
+        done = download_playback(&url, target, max, progress.as_ref()) => done.map_err(|error| from_drive.unwrap_or(error)),
     }
 }
 
+/// Where the file of `url` is written before it is whole.
+fn playback_dir(url: &str, target: &Path) -> Option<PathBuf> {
+    Some(target.parent()?.join(format!(".tai_{}", crate::crypto::md5_hex(url))))
+}
+
 /// Download a video or voice message from Zalo to `target`.
-async fn download_playback(url: &str, target: &Path, max: u64) -> Result<(), String> {
+async fn download_playback(
+    url: &str,
+    target: &Path,
+    max: u64,
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
+) -> Result<(), String> {
     const FAILED: &str = "Không tải được tệp từ Zalo, hãy thử lại";
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("Tin nhắn chưa có liên kết tệp".into());
     }
     let client = playback_client(true).await.ok_or(FAILED)?;
-    let dir = target.parent().ok_or(FAILED)?.join(format!(".tai_{}", crate::crypto::md5_hex(url)));
+    let dir = playback_dir(url, target).ok_or(FAILED)?;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     tokio::fs::create_dir_all(&dir).await.map_err(|_| "Không ghi được tệp vào máy")?;
-    let done = worker::fetch_for_store(client, url.to_owned(), dir.clone(), max).await;
+    let done = worker::fetch_for_store(client, url.to_owned(), dir.clone(), max, progress).await;
     let done = match done {
-        Ok(path) if is_error_page(&path, drive_store::Kind::Video) => Err(crate::drive_sync::EXPIRED.to_owned()),
+        Ok(path) if is_error_page(&path, drive_store::Kind::Video) => Err(drive_sync::EXPIRED.to_owned()),
         Ok(path) => tokio::fs::rename(&path, target).await.map_err(|_| "Không ghi được tệp vào máy".to_owned()),
-        Err(FetchError::Gone) => Err(crate::drive_sync::EXPIRED.to_owned()),
+        Err(FetchError::Gone) => Err(drive_sync::EXPIRED.to_owned()),
         Err(FetchError::TooLarge(_)) => Err("Tệp quá lớn để phát trong ứng dụng".to_owned()),
         Err(FetchError::Offline | FetchError::Other(_)) => Err(FAILED.to_owned()),
     };
@@ -658,7 +702,7 @@ async fn fetch(
     let mut failure = FetchError::Gone;
     for url in urls {
         for client in &clients {
-            match worker::fetch_for_store(client.clone(), url.clone(), dir.clone(), limit).await {
+            match worker::fetch_for_store(client.clone(), url.clone(), dir.clone(), limit, &|_, _| {}).await {
                 Ok(path) if is_error_page(&path, item.kind) => {}
                 Err(FetchError::Gone) => {}
                 Err(FetchError::TooLarge(bytes)) => return Err(FetchError::TooLarge(bytes)),

@@ -11793,12 +11793,13 @@ pub(crate) fn other_host(host: &str) -> String {
 }
 
 /// Fetch one file of the Drive store into `dir`, stopping as soon as it turns out larger than
-/// `limit`.
+/// `limit`. `progress` hears how many bytes are here, of how many (0 when that is not known).
 pub(crate) async fn fetch_for_store(
     client: reqwest::Client,
     url: String,
     dir: std::path::PathBuf,
     limit: u64,
+    progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<std::path::PathBuf, crate::drive_sync::FetchError> {
     use crate::download::DownloadError;
     use crate::drive_sync::FetchError;
@@ -11806,6 +11807,7 @@ pub(crate) async fn fetch_for_store(
     let mut too_large = None;
     let mut watch_size = |received: u64, total: Option<u64>| {
         let size = received.max(total.unwrap_or(0));
+        progress(received, total.unwrap_or(0));
         if size > limit && too_large.is_none() {
             too_large = Some(size);
             let _ = stop.send(true);
@@ -12265,7 +12267,7 @@ async fn save_document_from_drive(
     let dir = download_folder(download_dir).await?;
     let name = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
     let mut ask = super::drive_files::Ask::link(url);
-    ask.progress = Box::new(move |done, total| reporter.report(done, Some(total)));
+    ask.progress = std::sync::Arc::new(move |done, total| reporter.report(done, Some(total)));
     let stop = ask.cancelled.clone();
     let mut saving = std::pin::pin!(super::drive_files::save_in_folder(ask, dir, move |_, _| name));
     tokio::select! {

@@ -27,7 +27,6 @@ pub enum Overlay {
     MentionProfile,
     ImageViewer,
     MapViewer,
-    VideoPlayer,
     DeleteThreadConfirm,
     LeaveGroupConfirm,
     GroupInvite,

@@ -55,9 +55,8 @@ pub(crate) struct OpenDialogsState {
     pub(super) reactions_tab: Option<i32>,
     pub(super) image_viewer: Option<ImageViewerModal>,
     pub(super) image_print_modal: Option<ImagePrintModal>,
-    pub(crate) video_player: Option<VideoPlayerModal>,
-    /// Popup xem đầy đủ text tài liệu (msg_id, file_name, text).
-    pub(super) doc_viewer: Option<(String, String, String)>,
+    pub(super) videos: Videos,
+    pub(super) doc_viewer: Option<std::sync::Arc<crate::ui_core::document_viewer::Document>>,
     /// Conversation waiting for delete confirmation: id, name, is_group, last message id and the
     /// scheduled messages it would cancel (`None` when that could not be read).
     pub(super) pending_delete_thread: Option<(String, String, bool, String, Option<usize>)>,
@@ -143,10 +142,6 @@ pub(crate) struct GroupWorkspaceState {
     /// Scripts panels of the conversations not shown (the fields above hold the shown one).
     pub(super) script_panels: crate::script_panel::ScriptPanels,
     pub(super) doc_viewer_textures: Option<(String, Vec<TextureHandle>)>,
-    /// msg_id đang tải xem trước (tránh gửi trùng mỗi frame).
-    pub(super) doc_preview_loading: HashSet<String>,
-    /// msg_id xem trước lỗi (msg_id → message): hiện lỗi + cho thử lại.
-    pub(super) doc_preview_errors: HashMap<String, String>,
 }
 
 impl Default for GroupWorkspaceState {
@@ -179,8 +174,6 @@ impl Default for GroupWorkspaceState {
             script_editor_thread: Default::default(),
             script_panels: Default::default(),
             doc_viewer_textures: Default::default(),
-            doc_preview_loading: Default::default(),
-            doc_preview_errors: Default::default(),
         }
     }
 }

@@ -52,6 +52,8 @@ pub struct PaletteTokens {
     pub bubble_out_bg: Rgb,
     pub bubble_out_text: Rgb,
     pub bubble_out_meta: Rgb,
+    /// Mark of a message the other side has read.
+    pub bubble_out_read: Rgb,
     pub bubble_in_bg: Rgb,
     pub bubble_in_border: Rgb,
     pub bubble_in_text: Rgb,
@@ -93,6 +95,7 @@ pub const DARK: PaletteTokens = PaletteTokens {
     bubble_out_bg: [0x1A, 0x62, 0xD6],
     bubble_out_text: [0xFF, 0xFF, 0xFF],
     bubble_out_meta: [0xE3, 0xEE, 0xFF],
+    bubble_out_read: [0x8F, 0xF0, 0xFF],
     bubble_in_bg: [0x32, 0x34, 0x3A],
     bubble_in_border: [0x32, 0x34, 0x3A],
     bubble_in_text: [0xEC, 0xED, 0xEF],
@@ -134,6 +137,7 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
     bubble_out_bg: [0x00, 0x5F, 0xE8],
     bubble_out_text: [0xFF, 0xFF, 0xFF],
     bubble_out_meta: [0xE3, 0xEE, 0xFF],
+    bubble_out_read: [0x8F, 0xF0, 0xFF],
     bubble_in_bg: [0xEB, 0xEE, 0xF2],
     bubble_in_border: [0xC4, 0xCA, 0xD3],
     bubble_in_text: [0x1D, 0x1D, 0x1F],
@@ -143,7 +147,7 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
 impl PaletteTokens {
     /// Every opaque color token as `(field name, rgb)`, in declaration order; `scrim` (the only
     /// translucent token) is read directly. Used by the design-doc sync test.
-    pub fn opaque_entries(&self) -> [(&'static str, Rgb); 36] {
+    pub fn opaque_entries(&self) -> [(&'static str, Rgb); 37] {
         [
             ("bg_app", self.bg_app),
             ("bg_sidebar", self.bg_sidebar),
@@ -177,6 +181,7 @@ impl PaletteTokens {
             ("bubble_out_bg", self.bubble_out_bg),
             ("bubble_out_text", self.bubble_out_text),
             ("bubble_out_meta", self.bubble_out_meta),
+            ("bubble_out_read", self.bubble_out_read),
             ("bubble_in_bg", self.bubble_in_bg),
             ("bubble_in_border", self.bubble_in_border),
             ("bubble_in_text", self.bubble_in_text),

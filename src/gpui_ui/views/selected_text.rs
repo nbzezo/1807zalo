@@ -167,6 +167,16 @@ impl Texts {
         });
         joined(parts)
     }
+
+    /// Copy what is selected. Returns `false` when nothing is.
+    pub fn copy(&self, window: &Window, cx: &mut App) -> bool {
+        let text = self.selected(pt_px(1.0, window));
+        if text.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        true
+    }
 }
 
 /// Makes the texts of one message selectable. They must be asked for in the same order each time.
@@ -258,13 +268,16 @@ impl MessageTexts {
     }
 }
 
-impl Workspace {
-    /// Select with the mouse while `messages` is on screen. Called when it is painted.
-    pub(super) fn watch_texts(&self, messages: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
-        if self.chat.texts.pressed {
+/// A view with texts that can be selected.
+pub(super) trait SelectsText: Sized + 'static {
+    fn texts(&mut self) -> &mut Texts;
+
+    /// Select with the mouse while `area` is on screen. Called when it is painted.
+    fn watch_texts(&mut self, area: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
+        if self.texts().pressed {
             window.set_window_cursor_style(CursorStyle::IBeam);
         }
-        let (view, area) = (cx.weak_entity(), messages.clone());
+        let (view, area) = (cx.weak_entity(), area.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase.capture() {
                 let over = area.is_hovered(window);
@@ -286,7 +299,7 @@ impl Workspace {
     }
 
     fn press_text(&mut self, event: &MouseDownEvent, over: bool, window: &Window, cx: &mut Context<Self>) {
-        let texts = &mut self.chat.texts;
+        let texts = self.texts();
         let begins = |(place, _): &(usize, usize)| texts.drawn.borrow().get(*place).is_some_and(|text| text.starts);
         let hit = texts.hit(event.position).filter(begins).filter(|_| over && event.button == MouseButton::Left);
         let unit = pt_px(1.0, window);
@@ -308,7 +321,7 @@ impl Workspace {
     }
 
     fn drag_text(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
-        let texts = &mut self.chat.texts;
+        let texts = self.texts();
         if !texts.pressed {
             return;
         }
@@ -326,19 +339,27 @@ impl Workspace {
     }
 
     fn release_text(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.chat.texts.pressed) {
+        if std::mem::take(&mut self.texts().pressed) {
             cx.notify();
         }
     }
 
     /// The texts moved, changed or went away. Also runs when no messages are drawn: what cannot be
     /// seen is not selected.
-    pub(super) fn settle_texts(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.chat.texts.settle(pt_px(1.0, window)) {
+    fn settle_texts(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.texts().settle(pt_px(1.0, window)) {
             cx.notify();
         }
     }
+}
 
+impl SelectsText for Workspace {
+    fn texts(&mut self) -> &mut Texts {
+        &mut self.chat.texts
+    }
+}
+
+impl Workspace {
     /// What is selected in the messages.
     pub fn selected_text(&self, window: &Window) -> String {
         self.chat.texts.selected(pt_px(1.0, window))
@@ -346,12 +367,7 @@ impl Workspace {
 
     /// Returns `false` when nothing is selected.
     pub fn copy_selected_text(&self, window: &Window, cx: &mut App) -> bool {
-        let text = self.selected_text(window);
-        if text.is_empty() {
-            return false;
-        }
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        true
+        self.chat.texts.copy(window, cx)
     }
 
     pub fn deselect_text(&mut self, cx: &mut Context<Self>) {

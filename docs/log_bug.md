@@ -316,3 +316,51 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: ví dụ "Không thể gửi lời mời kết bạn…" chỉ ghi vào dòng trạng thái không ai thấy.
   - Vị trí: các chỗ gửi `SendProgress` trong `src/app_core/worker.rs`.
   - Trạng thái: **chưa sửa**, làm ở S7.5d cùng khung thông tin và hồ sơ.
+- [x] **Lăn chuột trên bản đồ phóng quá nhanh** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: một nấc lăn có thể phóng hoặc thu nhiều mức, tuỳ số khung hình được vẽ.
+  - Vị trí: trình xem bản đồ cũ trong `src/gui/modals.rs`; nay ở `src/ui_core/map_viewer.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Khoá lại hội thoại ẩn mà bản đồ, video và tài liệu đang xem vẫn còn** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: "Khoá lại ngay" hoặc đổi mã PIN không đóng ba màn hình này.
+  - Vị trí: `lock_hidden_threads` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Cửa sổ video báo sai khi tải hỏng** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: tải hỏng vẫn ghi "Đang kết nối máy chủ…"; video không có địa chỉ web thì "Đang tải…" mãi; cửa sổ vẽ lại 4 lần mỗi giây dù không có gì đổi.
+  - Vị trí: cửa sổ video cũ, nay bỏ hẳn; trạng thái tải ở `src/app_core/model/videos.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Hàng nút của bản đồ bị cắt** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: ở cửa sổ rộng 1020 điểm ảnh, các nút dưới bản đồ đè lên nhau.
+  - Vị trí: trình xem bản đồ cũ, nay thay bằng `src/gui/map_pane.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Tin gửi đi ghi "Đã nhận" khi chưa có căn cứ** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: máy chủ chỉ báo đã gửi và đã xem, không báo máy người nhận đã nhận; giờ gửi cũng không thẳng hàng với chữ.
+  - Vị trí: `src/gui/messages.rs`; quy tắc ở `src/ui_core/bubble.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026. Một dấu tích là đã gửi, hai dấu tích sáng là đã xem.
+- [x] **Thanh nút nổi trên tin nhắn chặn lăn chuột** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: con trỏ nằm trên thanh thả tim, trả lời thì lăn chuột không cuộn khung chat.
+  - Vị trí: cuối hàm vẽ thanh nút trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Xem trước tài liệu hỏng thì không thử lại được** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: nút "Xem trước" biến mất tới khi mở lại ứng dụng; nếu yêu cầu không gửi đi được thì thẻ quay mãi.
+  - Vị trí: `src/gui/messages.rs`; trạng thái nay ở `src/app_core/model/document_previews.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Nút "Xem đầy đủ" bấm không có gì** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: tài liệu rỗng, hoặc trang đã bị xoá khỏi bộ nhớ đệm, vẫn có nút này.
+  - Vị trí: như trên.
+  - Trạng thái: **đã sửa** 26/12/2026. Tài liệu rỗng thì nói rõ; trang đã xoá thì có lại nút "Xem trước".
+- [x] **Bản xem trước tới sau khi đổi tài khoản** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: kết quả của tài khoản cũ được giữ cho tài khoản mới.
+  - Vị trí: nhánh `DocPreviewReady` trong `src/gui.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Tìm trong tài liệu phân biệt hoa thường với chữ có dấu** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: gõ "đỗ" không thấy "ĐỖ".
+  - Vị trí: cửa sổ tài liệu trong `src/gui/modals.rs`; nay ở `src/ui_core/document_viewer.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Báo "đã xem" khi bản đồ đang che tin nhắn** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: tin mới đến lúc đang mở bản đồ vẫn được báo với máy chủ là đã xem.
+  - Vị trí: `send_seen_for_active_thread` trong `src/gui.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Tải dở video để lại thư mục trống** (ghi 26/12/2026, S7.5b2)
+  - Hiện tượng: dừng tải giữa chừng thì còn thư mục ẩn `.tai_…` trong thư mục media.
+  - Vị trí: `fetch_to_play` trong `src/app_core/drive_files.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.

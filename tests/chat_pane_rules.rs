@@ -5,7 +5,8 @@ use zalo_rust::chat::{ChatMessage, FriendshipStatus, Thread};
 use zalo_rust::in_chat_filter::VisibleRows;
 use zalo_rust::member_lookup::MemberLookup;
 use zalo_rust::message_model::{DeliveryState, MessageKind};
-use zalo_rust::ui_core::bubble::{has_card, shows_time, spoken_label, spoken_status};
+use zalo_rust::ui_core::palette::ThemePalette;
+use zalo_rust::ui_core::bubble::{has_card, shows_time, spoken_label, time_note, Receipt};
 use zalo_rust::ui_core::chat_header::{HeaderTone, Members, Peer};
 use zalo_rust::ui_core::chat_rows::{chat_row_specs, new_below, sender_fallback, sender_is_name};
 
@@ -75,13 +76,16 @@ fn a_row_changes_its_signature_with_its_neighbors_but_keeps_its_key() {
 #[test]
 fn the_time_stands_at_the_end_of_a_group_and_under_what_needs_it() {
     let mut msg = message("1", "An", 1);
-    assert!(shows_time(&msg, false, false, false));
-    assert!(!shows_time(&msg, true, false, false));
-    assert!(shows_time(&msg, true, true, false) && shows_time(&msg, true, false, true));
+    assert!(shows_time(&msg, false, false));
+    assert!(!shows_time(&msg, true, false));
+    assert!(shows_time(&msg, true, true));
+    msg.is_outgoing = true;
+    assert!(shows_time(&msg, true, false), "what became of it is told on every message sent from here");
+    msg.is_outgoing = false;
     msg.is_starred = true;
-    assert!(shows_time(&msg, true, false, false));
+    assert!(shows_time(&msg, true, false));
     msg.time.clear();
-    assert!(!shows_time(&msg, false, true, true), "nothing to show");
+    assert!(!shows_time(&msg, false, true), "nothing to show");
     assert!(!has_card(&msg));
     msg.kind = MessageKind::Text;
     msg.link_title = Some("Bản đồ".into());
@@ -89,12 +93,34 @@ fn the_time_stands_at_the_end_of_a_group_and_under_what_needs_it() {
 }
 
 #[test]
-fn a_screen_reader_hears_the_status_of_what_was_sent() {
+fn a_mark_tells_what_became_of_a_sent_message() {
     let mut msg = ChatMessage { is_outgoing: true, ..message("1", "1", 1) };
-    msg.delivery = DeliveryState::Failed;
-    assert_eq!(spoken_status(&msg, false), Some("Lỗi gửi"));
-    msg.delivery = DeliveryState::Read;
-    assert_eq!((spoken_status(&msg, true), spoken_status(&msg, false)), (Some("Đã xem"), None));
+    let pal = ThemePalette::light().on_outgoing_bubble();
+    let told = [
+        (DeliveryState::Pending, "Đang gửi", pal.bubble_out_meta),
+        (DeliveryState::Unknown, "Đã gửi", pal.bubble_out_meta),
+        (DeliveryState::ServerAccepted, "Đã gửi", pal.bubble_out_meta),
+        (DeliveryState::Read, "Đã xem", pal.bubble_out_read),
+        (DeliveryState::Failed, "Lỗi gửi", pal.danger_text),
+        (DeliveryState::DeliveryUnknown, "Chưa rõ đã gửi", pal.danger_text),
+    ];
+    for (state, words, color) in told {
+        msg.delivery = state;
+        let mark = Receipt::of(&msg).expect("sent from here");
+        assert_eq!((mark.words(), mark.color(&pal)), (words, color));
+        assert_eq!(time_note(&msg, &pal).0, "09:00", "the state is not written beside the time");
+        let edges = mark.lines().iter().flat_map(|line| line.iter());
+        assert!(edges.clone().count() > 1);
+        assert!(edges.into_iter().all(|(x, y)| *x > 0.0 && *x < mark.width() && *y > 0.0 && *y < Receipt::HEIGHT));
+    }
+    msg.edited = true;
+    assert_eq!(time_note(&msg, &pal).0, "09:00 · (đã sửa)");
+    assert_eq!(Receipt::of(&message("2", "0", 1)), None);
+}
+
+#[test]
+fn a_screen_reader_hears_the_status_of_what_was_sent() {
+    let msg = ChatMessage { is_outgoing: true, ..message("1", "1", 1) };
     assert_eq!(spoken_label(&msg, false, "An", Some("Đã xem")), "Bạn, 09:00: Chào, Đã xem");
     assert_eq!(spoken_label(&message("2", "0", 1), false, "An", None), "An, 09:00: Chào");
 }

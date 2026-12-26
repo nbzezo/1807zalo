@@ -536,6 +536,9 @@ impl Workspace {
             self.message_menu.update(cx, |menu, cx| menu.forget(cx));
             return column.items_center().child(self.locked_card(cx));
         }
+        if let Some(map) = self.map_pane(width, window, cx) {
+            return column.child(map);
+        }
         self.ask_about_peer();
         if self.settle_library(cx) {
             self.show_open(window, cx);

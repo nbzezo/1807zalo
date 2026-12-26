@@ -89,25 +89,39 @@ pub(super) fn picture(key: String, url: &str, cx: &mut App) -> Shown {
 /// The same for a picture shown `side` points large at most. GPUI has no smaller copies of a
 /// texture to draw from, so a much larger picture would get jagged edges.
 pub(super) fn fitted(key: String, url: &str, side: f32, window: &mut Window, cx: &mut App) -> Shown {
+    match picture(key.clone(), url, cx) {
+        Shown::Ready(image) => Shown::Ready(fit(key, image, side, window, cx)),
+        shown => shown,
+    }
+}
+
+/// `image`, or a smaller copy of it, to be shown `side` points large at most. The copy goes with
+/// [`drop_picture`] of `key`.
+pub(super) fn fit(
+    key: String,
+    image: Arc<RenderImage>,
+    side: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Arc<RenderImage> {
     let side = (pt_px(side, window).as_f32() * window.scale_factor()).ceil() as u32;
+    if !pixels(&image).iter().any(|edge| *edge as f32 > side as f32 * MUCH_LARGER) {
+        return image;
+    }
     let name = format!("{key}@{side}");
-    let large = match picture(key, url, cx) {
-        Shown::Ready(image) if pixels(&image).iter().any(|edge| *edge as f32 > side as f32 * MUCH_LARGER) => image,
-        shown => return shown,
-    };
     let all = pictures(cx);
     if let Some(Picture::Ready(image)) = all.kept.get(&name) {
         all.used.touch(&name);
         all.drawn.insert(name);
-        return Shown::Ready(image.clone());
+        return image.clone();
     }
-    let Some(small) = shrunk(&large, side) else { return Shown::Ready(large) };
+    let Some(small) = shrunk(&image, side) else { return image };
     let bytes = small.as_raw().len() as u64;
     let small = Arc::new(RenderImage::new(vec![image::Frame::new(small)]));
     for old in keep(name, small.clone(), bytes, cx) {
         cx.drop_image(old, Some(window));
     }
-    Shown::Ready(small)
+    small
 }
 
 /// The same for a picture that fills a square `side` points large, cut at its longer edge.
@@ -147,6 +161,20 @@ pub(super) fn video_frame(key: String, url: &str, cx: &mut App) -> Shown {
     }
     let (name, url) = (key.clone(), url.to_owned());
     request(key, || WorkerCmd::FetchVideoThumbnail { scope: backup_media_scope(), key: name, url }, cx)
+}
+
+/// A picture that is here already.
+pub(super) fn kept(key: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let Pictures { kept, used, drawn, .. } = pictures(cx);
+    let Some(Picture::Ready(image)) = kept.get(key) else { return None };
+    used.touch(key);
+    drawn.insert(key.to_owned());
+    Some(image.clone())
+}
+
+/// Another map, which `command` asks for.
+pub(super) fn large_map(key: String, command: WorkerCmd, cx: &mut App) -> Shown {
+    request(key, || command, cx)
 }
 
 /// The map around a shared place.

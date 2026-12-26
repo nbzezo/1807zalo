@@ -930,7 +930,6 @@ fn photos_and_files_answer_a_click(cx: &mut TestAppContext) {
         (vec![album(1, 0), album(2, 1)], 880.0, Ok((2, 1))),
         (vec![file(MessageKind::File, "Bảng.xlsx")], 670.0, Err("⏳ Đang tải tập tin \"Bảng.xlsx\"…")),
         (vec![file(MessageKind::File, "ảnh.png")], 670.0, Err("⏳ Đang tải tập tin \"ảnh.png\"…")),
-        (vec![file(MessageKind::Video, "Phim hè.mp4")], 675.0, Err("Màn hình này chưa có trên giao diện mới")),
         (vec![voice], 675.0, Err("⏳ Đang tải thoại")),
     ];
     for (case, (messages, x, answer)) in cases.into_iter().enumerate() {

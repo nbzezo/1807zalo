@@ -20,10 +20,12 @@ use super::message_place::{location_card, mark_card};
 use super::rich_text::{RichText, TimePlace, GAP};
 use super::selected_text::MessageTexts;
 use super::workspace::Workspace;
+use crate::app_core::model::videos::VideoState;
 use crate::chat::{text_emoticons_to_emoji, ChatMessage, Thread};
 use crate::clock::normalize_ts_ms;
 use crate::gpui_ui::components::avatar::photo as avatar_photo;
 use crate::gpui_ui::components::bubble::{bubble, bubble_palette};
+use crate::gpui_ui::components::paint::receipt;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures::{self, Shown};
@@ -34,13 +36,15 @@ use crate::outgoing::can_retry;
 use crate::text_norm::{nfc, truncate_chars};
 use crate::ui_core::avatar;
 use crate::ui_core::bubble::{
-    cluster_corners, has_card, max_width, shows_time, spoken_label, spoken_status, time_note, MEASURE_SIZE, TIME_GAP,
+    cluster_corners, has_card, max_width, shows_time, spoken_label, time_note, Receipt, MEASURE_SIZE, TIME_DROP,
+    TIME_GAP,
 };
 use crate::ui_core::chat_rows::{
     format_time_divider_label, is_system_notice_message, same_message_cluster, sender_fallback, sender_is_name,
 };
 use crate::ui_core::location_card::{inline_map_size, location_width, text_beside_location};
 use crate::ui_core::lucide;
+use crate::ui_core::map_viewer::{sharer, MapView};
 use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
 use crate::ui_core::media::photo_caption;
 use crate::ui_core::message_kind::attachment_download_target;
@@ -201,14 +205,20 @@ impl Workspace {
         let reactions = Reactions::of(msg);
         let on_edge = !card && !is_sticker;
 
-        let time = shows_time(msg, shape.continued, shape.latest, card);
+        let time = shows_time(msg, shape.continued, card);
         let unsettled =
             matches!(msg.delivery, DeliveryState::Pending | DeliveryState::Failed | DeliveryState::DeliveryUnknown);
-        let note = ((time || (out && unsettled)) && !is_call && !bare).then(|| time_note(msg, shape.latest, &pal));
-        let strength = self.chat.receipt_strength(self.motion(cx), cx.background_executor().now());
-        let note = note.map(|(note, color)| (note, if shape.latest { color.opacity(strength) } else { color }));
+        let note = ((time || (out && unsettled)) && !is_call && !bare).then(|| time_note(msg, &pal));
+        let strength = if shape.latest {
+            self.chat.receipt_strength(self.motion(cx), cx.background_executor().now())
+        } else {
+            1.0
+        };
+        let mark = Receipt::of(msg).map(|mark| (mark, mark.color(&pal).opacity(strength)));
         let small = type_scale::size(TextRole::Caption);
-        let note_width = note.as_ref().map(|(note, _)| text_width(note.clone(), small, window).ceil() + TIME_GAP);
+        let note_width = note
+            .as_ref()
+            .map(|(note, _)| (text_width(note.clone(), small, window) + Receipt::room(msg)).ceil() + TIME_GAP);
 
         let named = sender_is_name(msg);
         let (fallback, picture) = sender_fallback(msg, thread, &self.chat.members);
@@ -296,13 +306,24 @@ impl Workspace {
         let has_time = note.is_some();
         let mut note = note;
         let held = file.as_ref().filter(|file| file.holds_time()).and_then(|_| note.take());
-        let held = held.map(|(note, color)| time_text(note, color, TextRole::Caption, msg, words).into_any_element());
+        let held = held.map(|(note, color)| time_text(note, color, mark, msg, words).into_any_element());
         let view = cx.entity();
         let ask = Rc::new(move |ask: MediaAsk, cx: &mut App| view.update(cx, |view, cx| view.media_asked(ask, cx)));
         let saved = attachment_download_target(msg).and_then(|url| self.files.read(cx).path_for(url));
         let saved = saved.map(ToOwned::to_owned);
-        let paint =
-            Ink { pal: &pal, text: ink, missing: missing.clone(), ask, saved, actions: &self.chat.actions, words };
+        let video = file.as_ref().and(msg.link_url.as_deref());
+        let video = video.map_or(VideoState::Idle, |url| self.files.read(cx).video(url, &self.account.uin));
+        let paint = Ink {
+            pal: &pal,
+            text: ink,
+            missing: missing.clone(),
+            ask,
+            saved,
+            video,
+            preview: self.previews.card(&msg.id),
+            actions: &self.chat.actions,
+            words,
+        };
         let body = match &content {
             Content::Gone(text) => div()
                 .w_full()
@@ -324,7 +345,15 @@ impl Workspace {
                     let text = text_emoticons_to_emoji(text);
                     rows(rich.draw(&text, inner, None, window, cx).0).pb(pt(GAP + 6.0))
                 });
-                let card = location_card(place, inside, meta, &paint, window, cx);
+                let card = location_card(
+                    place,
+                    MapView::new(place, sharer(msg, &thread.name), &msg.time),
+                    inside,
+                    meta,
+                    &paint,
+                    window,
+                    cx,
+                );
                 div().w_full().flex().flex_col().children(beside).child(card)
             }
             Content::Mark(card) => mark_card(card, ink, meta, &pal, words),
@@ -364,7 +393,7 @@ impl Workspace {
             line.child(words.written("Mã hóa đầu cuối"))
         });
         let foot = if card { GAP + 8.0 } else { GAP + 3.5 };
-        let time = note.map(|(note, color)| time_line(note, color, time_place, foot, msg, words));
+        let time = note.map(|(note, color)| time_line(time_text(note, color, mark, msg, words), time_place, foot));
         let (time_beside, time_foot) = if time_place == TimePlace::Foot { (None, time) } else { (time, None) };
         let translated = translation(msg, &pal, words);
         let (marks, edge_marks) = if on_edge { (None, reactions) } else { (reactions, None) };
@@ -386,7 +415,7 @@ impl Workspace {
             div().pt(pt(apart)).role_text(TextRole::Caption).italic().text_color(color).child(words.written(left))
         });
 
-        let status = if is_call { None } else { spoken_status(msg, shape.latest) };
+        let status = if is_call { None } else { Receipt::of(msg).map(Receipt::words) };
         let name = spoken_label(msg, thread.is_group, &thread.name, status);
         let hangs = edge_marks.is_some();
         let frame = if bare {
@@ -459,23 +488,30 @@ struct BubbleShape {
     end: usize,
 }
 
-fn time_text(note: String, color: Hsla, role: TextRole, msg: &ChatMessage, words: &MessageTexts) -> Stateful<Div> {
+fn time_text(
+    note: String,
+    color: Hsla,
+    mark: Option<(Receipt, Hsla)>,
+    msg: &ChatMessage,
+    words: &MessageTexts,
+) -> Stateful<Div> {
     const EDITED: &str = "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa.";
-    let line =
-        div().flex_none().whitespace_nowrap().role_text(role).text_color(color).child(words.written(note)).id("time");
-    line.when(msg.is_outgoing && msg.edited, |el| {
-        el.tooltip(|_, cx| tooltip::card(|_| div().max_w(pt(420.0)).child(EDITED).into_any_element(), cx))
-    })
+    let line = div().flex().flex_none().items_center().gap(pt(Receipt::GAP)).whitespace_nowrap();
+    let line = line.role_text(TextRole::Caption).text_color(color).child(words.written(note)).id("time");
+    let Some((mark, color)) = mark else { return line };
+    let told = if msg.edited { EDITED } else { mark.words() };
+    line.child(receipt(mark, color))
+        .tooltip(move |_, cx| tooltip::card(move |_| div().max_w(pt(420.0)).child(told).into_any_element(), cx))
 }
 
 /// `foot`: space above a time that stands apart.
-fn time_line(note: String, color: Hsla, place: TimePlace, foot: f32, msg: &ChatMessage, words: &MessageTexts) -> Div {
-    let role = if place == TimePlace::Foot && msg.is_outgoing { TextRole::Label } else { TextRole::Caption };
-    let line = time_text(note, color, role, msg, words);
+fn time_line(line: Stateful<Div>, place: TimePlace, foot: f32) -> Div {
     match place {
-        TimePlace::Beside => div().relative().w_full().h_0().child(line.absolute().right_0().bottom(pt(2.0))),
+        TimePlace::Beside => {
+            div().relative().w_full().h_0().child(line.absolute().right_0().bottom(pt(2.0 - TIME_DROP)))
+        }
         TimePlace::Below => div().w_full().flex().justify_end().pt(pt(GAP)).child(line),
-        TimePlace::Foot => div().w_full().flex().pt(pt(foot)).child(line),
+        TimePlace::Foot => div().w_full().flex().justify_end().pt(pt(foot)).child(line),
     }
 }
 

@@ -1,6 +1,7 @@
 //! Root view of the main window: owns the settings, the event stream and what is on screen.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
@@ -25,6 +26,7 @@ use super::title_bar::TitleBar;
 use super::toasts::{ToastAction, Toasts};
 use super::views::account_menu::{AccountMenu, AccountMenuEvent};
 use super::views::composer::PastedBy;
+use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::Seat;
@@ -66,6 +68,8 @@ use crate::event_budget::EVENT_BUDGET;
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
 use crate::thread_draft::LoadedDrafts;
+use crate::ui_core::document_viewer::{Document, DocumentView};
+use crate::ui_core::map_viewer::is_large;
 use crate::ui_core::navigation::{Direction, Page, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
 use crate::ui_core::photo_viewer::GalleryPhoto;
@@ -135,6 +139,7 @@ pub struct Shell {
     toasts: Entity<Toasts>,
     files: Entity<Files>,
     photo_viewer: Option<Entity<PhotoViewer>>,
+    document_viewer: Option<Entity<DocumentViewer>>,
     /// The font choice in use.
     font: String,
     /// Has the focus while no control does, so that shortcuts reach this view.
@@ -213,6 +218,7 @@ impl Shell {
             toasts,
             files,
             photo_viewer: None,
+            document_viewer: None,
             font,
             focus,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
@@ -295,6 +301,9 @@ impl Shell {
             WorkspaceEvent::AskFolder => shell.ask_folder(window, cx),
             WorkspaceEvent::AskMessage(ask) => shell.ask_message(ask.clone(), window, cx),
             WorkspaceEvent::ShowPhoto(photos, at) => shell.show_photo(photos.clone(), *at, window, cx),
+            WorkspaceEvent::ShowDocument(document, view) => {
+                shell.show_document(document.clone(), view.clone(), window, cx);
+            }
             WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), PinFor::Opening, window, cx),
             WorkspaceEvent::AskPinToShow(id) => shell.ask_pin(id.clone(), PinFor::Showing, window, cx),
         })
@@ -311,6 +320,7 @@ impl Shell {
             let _ = tx.send(WorkerCmd::ReconcileOutbox { origin });
         }
         self.workspace = Some(workspace);
+        self.files.update(cx, |files, _| files.leave_account());
         self.phone = None;
         self.folder = None;
         self.about_message = None;
@@ -325,7 +335,12 @@ impl Shell {
         if let Some(settings) = &self.settings_window {
             settings.update(cx, |settings, cx| settings.finish(cx));
         }
+        if let Some(viewer) = self.document_viewer.take() {
+            viewer.update(cx, |viewer, cx| viewer.finish(cx));
+            self.overlays.close(Overlay::DocViewer);
+        }
         let workspace = self.workspace.as_ref()?;
+        workspace.update(cx, |view, cx| view.forget_documents(cx));
         self.stickers = Some(workspace.update(cx, |view, _| view.take_stickers()));
         workspace.update(cx, |view, cx| Some((view.account().uin.clone(), view.put_drafts_aside(cx)?)))
     }
@@ -429,6 +444,30 @@ impl Shell {
         self.photo_viewer.as_ref()
     }
 
+    /// Show a document whose preview came.
+    fn show_document(
+        &mut self,
+        document: Arc<Document>,
+        view: DocumentView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        self.close_overlay(Overlay::DocViewer, window, cx);
+        let viewer = cx.new(|cx| DocumentViewer::new(document, view, workspace, window, cx));
+        cx.subscribe_in(&viewer, window, |shell, _, _: &document_viewer::ViewerClosed, window, cx| {
+            shell.close_overlay(Overlay::DocViewer, window, cx);
+        })
+        .detach();
+        self.document_viewer = Some(viewer);
+        self.overlays.open(Overlay::DocViewer);
+        cx.notify();
+    }
+
+    pub fn document_viewer(&self) -> Option<&Entity<DocumentViewer>> {
+        self.document_viewer.as_ref()
+    }
+
     fn show_held_toasts(&mut self, cx: &mut Context<Self>) {
         for (text, kind, action) in std::mem::take(&mut self.held) {
             self.toast_with(text, kind, action, cx);
@@ -515,6 +554,7 @@ impl Shell {
             self.leave_workspace(cx);
             self.keep_preferences("", cx);
             self.workspace = None;
+            self.files.update(cx, |files, _| files.leave_account());
             self.phone = None;
             self.folder = None;
             self.about_message = None;
@@ -588,6 +628,7 @@ impl Shell {
                 self.early_list = Some(Box::new(list));
             }
             self.workspace = None;
+            self.files.update(cx, |files, _| files.leave_account());
             self.phone = None;
             self.folder = None;
             self.about_message = None;
@@ -702,8 +743,18 @@ impl Shell {
                 Err(BackupImageError::Stale) => {}
                 Err(error) => pictures::failed(&key, matches!(error, BackupImageError::Permanent), cx),
             },
-            GuiEvent::MapImageReady { key, image } => pictures::loaded(key, image, cx),
-            GuiEvent::MapImageFailed { key, .. } => pictures::failed(&key, true, cx),
+            GuiEvent::MapImageReady { key, image } => {
+                let uses = |view: &Entity<Workspace>| view.read(cx).map_uses(&key);
+                if is_large(&key) && !self.workspace.as_ref().is_some_and(uses) {
+                    pictures::drop_picture(&key, cx);
+                } else {
+                    pictures::loaded(key, image, cx);
+                }
+            }
+            GuiEvent::MapImageFailed { key, error } => {
+                pictures::failed(&key, true, cx);
+                self.on_loaded(cx, |view, cx| view.map_failed(key, error, cx));
+            }
             GuiEvent::PollDetailLoaded { origin, poll_id, result } => {
                 self.on_loaded(cx, |view, cx| view.poll_loaded(&origin, poll_id, result, cx));
             }
@@ -712,6 +763,12 @@ impl Shell {
             }
             GuiEvent::ZInstantCardLoaded { msg_id, card } => {
                 self.on_loaded(cx, |view, cx| view.oa_card_loaded(&msg_id, &card, cx));
+            }
+            GuiEvent::DocPreviewReady { msg_id, text, thumb, pages_png } => {
+                self.on_loaded(cx, |view, cx| view.document_came(msg_id, &text, pages_png, thumb, cx));
+            }
+            GuiEvent::DocPreviewFailed { msg_id, err } => {
+                self.on_loaded(cx, |view, cx| view.document_refused(msg_id, err, cx));
             }
             GuiEvent::MessageTranslated { thread_id, msg_id, result, generation } => self.on_loaded(cx, |view, cx| {
                 view.translated((&thread_id, &msg_id), generation, result, cx);
@@ -1160,6 +1217,7 @@ impl Shell {
             self.close_overlay(*open, window, cx);
         }
         self.close_overlay(Overlay::ImageViewer, window, cx);
+        self.close_overlay(Overlay::DocViewer, window, cx);
     }
 
     fn pin_changed(&mut self, task: PinTask, window: &mut Window, cx: &mut Context<Self>) {
@@ -1423,6 +1481,10 @@ impl Shell {
                 viewer.update(cx, |viewer, cx| viewer.finish(cx));
                 true
             }),
+            Overlay::DocViewer => self.document_viewer.take().is_some_and(|viewer| {
+                viewer.update(cx, |viewer, cx| viewer.finish(cx));
+                true
+            }),
             Overlay::Settings => {
                 let view = self.settings_window.take();
                 if let Some(workspace) = &self.workspace {
@@ -1438,7 +1500,8 @@ impl Shell {
         if held_focus {
             let settings = self.settings_window.as_ref().map(|view| view.read(cx).focus_handle());
             let photo = self.photo_viewer.as_ref().map(|view| view.read(cx).focus_handle());
-            settings.or(photo).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+            let document = self.document_viewer.as_ref().map(|view| view.read(cx).focus_handle());
+            settings.or(photo).or(document).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
         }
         self.overlays.close(overlay);
         cx.notify();
@@ -1460,8 +1523,11 @@ impl Shell {
 
     /// Copy what is selected in the messages.
     fn copy_selection(&mut self, _: &CopySelection, window: &mut Window, cx: &mut Context<Self>) {
-        let mut copied = false;
-        self.on_workspace(cx, |workspace, cx| copied = workspace.copy_selected_text(window, cx));
+        let viewer = self.document_viewer.clone();
+        let mut copied = viewer.is_some_and(|view| view.update(cx, |view, cx| view.copy_selected_text(window, cx)));
+        if !copied {
+            self.on_workspace(cx, |workspace, cx| copied = workspace.copy_selected_text(window, cx));
+        }
         if !copied {
             cx.propagate();
         }
@@ -1495,7 +1561,8 @@ impl Shell {
             self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
-                if workspace.escape_floats(cx)
+                if workspace.close_map(window, cx)
+                    || workspace.escape_floats(cx)
                     || workspace.escape_picking(cx)
                     || workspace.escape_composer(cx)
                     || workspace.clear_search(window, cx)
@@ -1535,6 +1602,7 @@ impl Shell {
                 self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element())
             }
             Overlay::ImageViewer => self.photo_viewer.clone().map(IntoElement::into_any_element),
+            Overlay::DocViewer => self.document_viewer.clone().map(IntoElement::into_any_element),
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
             Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),

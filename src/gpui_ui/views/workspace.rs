@@ -3,12 +3,13 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, App, AppContext, Context, DragMoveEvent, Empty, Entity, EventEmitter, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    ParentElement, Render, RenderImage, StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::VirtualListScrollHandle;
@@ -18,6 +19,7 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{
     publish_known_threads, watch_new_conversation, watch_vanishing, DeleteMarks, Turn,
 };
+use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::feed::is_on;
 use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
@@ -46,6 +48,7 @@ use crate::login::unix_now;
 use crate::message_search::{search_store, DEBOUNCE_SECS};
 use crate::persist_queue::PersistLedger;
 use crate::thread_draft::LoadedDrafts;
+use crate::ui_core::document_viewer::{Document, DocumentView};
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
 use crate::ui_core::photo_viewer::GalleryPhoto;
@@ -61,7 +64,9 @@ use super::contacts::ContactsPage;
 use super::feed::FeedPage;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Changed, Seat};
+use super::map_pane::PlaceMap;
 use super::message_ops::{MessageAsk, MessageOps};
+use super::selected_text::SelectsText;
 use super::stickers::StickerBox;
 use super::sync_work::SyncWork;
 
@@ -107,6 +112,8 @@ pub enum WorkspaceEvent {
     AskMessage(MessageAsk),
     /// Photos to look at, and the place of the one to start with.
     ShowPhoto(Rc<[GalleryPhoto]>, usize),
+    /// A document to look at, and how it was looked at last.
+    ShowDocument(Arc<Document>, DocumentView),
 }
 
 /// Something opening or closing over time, such as the navigation.
@@ -230,9 +237,12 @@ pub struct Workspace {
     nav_slide: Slide,
     pub(super) chat: Chat,
     pub(super) chat_search: ChatSearch,
+    /// The large map over the conversation.
+    pub(super) map: Option<PlaceMap>,
     /// Jumps to a message that is being read, and the way back.
     pub(super) jumps: JumpState,
     pub(super) translations: Translations,
+    pub(super) previews: DocumentPreviews<Arc<RenderImage>>,
     pub(super) ops: MessageOps,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
@@ -324,8 +334,10 @@ impl Workspace {
             nav_slide: Slide::default(),
             chat: Chat::new(cx.background_executor().now()),
             chat_search,
+            map: None,
             jumps: JumpState::default(),
             translations: Translations::default(),
+            previews: DocumentPreviews::default(),
             ops: MessageOps::default(),
             message_menu,
             _subscriptions: [typed, entered, searched, changed, menu, saved],
@@ -672,9 +684,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Something is locked: what shows a place closes, and no video on its way is played.
+    fn cover_media(&mut self, cx: &mut Context<Self>) {
+        self.drop_map(cx);
+        self.files.update(cx, |files, _| files.stop_videos());
+    }
+
     /// Lock the hidden conversations again and leave one that is open.
     pub fn lock_hidden(&mut self, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.cover_media(cx);
         self.list.pin_entered = false;
         let settings = self.settings.read(cx);
         let hidden = |thread: &Thread| is_hidden(settings, &thread.id, thread.presentation.hidden);
@@ -690,6 +709,7 @@ impl Workspace {
     /// The PIN of the hidden conversations was set, changed or taken away.
     pub fn pin_changed(&mut self, task: PinTask, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.cover_media(cx);
         self.pin_checked = Default::default();
         self.list.pin_entered = false;
         if task == PinTask::Forget {
@@ -784,6 +804,7 @@ impl Workspace {
     /// The app is being locked: hidden conversations need their PIN again.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.cover_media(cx);
         self.ops.stop_picking();
         self.pin_checked = Default::default();
         self.message_menu.update(cx, |menu, cx| menu.forget(cx));

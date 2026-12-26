@@ -136,6 +136,7 @@ pub enum MenuChoice {
     Reply,
     Forward,
     CopyText,
+    CopyVideoLink(String),
     CopyImage {
         url: String,
         fallback_url: Option<String>,
@@ -365,6 +366,9 @@ fn content_entries(menu: &mut Menu, msg: &ChatMessage) {
     let is_media = matches!(kind, Some(AttachmentKind::Image | AttachmentKind::Video));
     let reveal = MenuChoice::RevealFile { url: url.clone(), file_name: file_name.clone(), is_media };
     menu.add(lucide::FOLDER_OPEN, "Mở thư mục", reveal);
+    if matches!(kind, Some(AttachmentKind::Video)) && !remote.is_empty() {
+        menu.add(lucide::COPY, "Sao chép liên kết video", MenuChoice::CopyVideoLink(remote.to_owned()));
+    }
     if is_media {
         menu.add(lucide::DOWNLOAD, "Tải về máy", MenuChoice::SaveMedia { url, file_name });
     } else {

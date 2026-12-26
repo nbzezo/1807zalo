@@ -9,12 +9,15 @@ use gpui::{App, AsyncApp, Context, Entity, EventEmitter};
 use crate::account_manager::{active_stamp, AccountStamp};
 use crate::app_core::desktop::reveal_in_file_manager;
 use crate::app_core::drive_files::{
-    fetch_to_play, in_background, is_fetched, play_voice, play_voice_of, remember_saved, voice_file, Ask, VOICE_LIMIT,
+    ask_video, fetch_to_play, in_background, is_fetched, play_file, play_file_of, remember_saved, video_file,
+    voice_file, Ask, VOICE_LIMIT,
 };
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::downloads::{fetching_voice, not_fetched, Downloads, Reveal, Told};
+use crate::app_core::model::videos::{Click, VideoState, Videos, PLAYING};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::{send_command, WorkerCmd};
+use crate::local_backup::CANCELLED;
 
 /// How often a thread that works for the user is asked whether it is done.
 const ASK_EVERY: Duration = Duration::from_millis(100);
@@ -43,18 +46,21 @@ pub enum FileAsk {
     Reveal { url: String, file_name: String, is_media: bool },
     /// Hear a voice message.
     Play { url: String, file_name: String, msg_id: String },
+    /// See a video, or stop its download.
+    Video(String),
 }
 
 pub struct Files {
     downloads: Downloads,
     settings: Entity<AppSettings>,
+    videos: Videos,
 }
 
 impl EventEmitter<Told> for Files {}
 
 impl Files {
     pub fn new(settings: Entity<AppSettings>) -> Self {
-        Self { downloads: Downloads::default(), settings }
+        Self { downloads: Downloads::default(), settings, videos: Videos::default() }
     }
 
     /// Files on their way to the account `shown`, with how far each is.
@@ -65,6 +71,21 @@ impl Files {
     /// Where the file at `url` was saved.
     pub fn path_for(&self, url: &str) -> Option<&Path> {
         self.downloads.path_for(url)
+    }
+
+    /// How far the video at `url` is, for the account `uin`.
+    pub fn video(&self, url: &str, uin: &str) -> VideoState {
+        self.videos.state(url, || is_fetched(&video_file(uin, url)))
+    }
+
+    /// Another account is on screen: the videos of the last one stop.
+    pub fn leave_account(&mut self) {
+        self.videos = Videos::default();
+    }
+
+    /// The app or the hidden conversations are locked: no video on its way is played any more.
+    pub fn stop_videos(&mut self) {
+        self.videos.stop_all();
     }
 
     /// Do what the user of the account `origin` asked for.
@@ -90,6 +111,7 @@ impl Files {
                 }
             }
             FileAsk::Play { url, file_name, msg_id } => self.play(&url, &file_name, &msg_id, origin.uin, cx),
+            FileAsk::Video(url) => self.click_video(url, origin.uin, cx),
         }
     }
 
@@ -132,7 +154,7 @@ impl Files {
     fn play(&mut self, url: &str, file_name: &str, msg_id: &str, uin: String, cx: &mut Context<Self>) {
         let target = voice_file(&uin, msg_id, file_name, url);
         if is_fetched(&target) {
-            return play_voice(&target);
+            return play_file(&target);
         }
         cx.emit(fetching_voice(file_name));
         let (ask, player) = (Ask::message(url, msg_id), uin.clone());
@@ -140,7 +162,7 @@ impl Files {
         in_background(move || async move {
             let fetched = fetch_to_play(ask, &target, VOICE_LIMIT).await;
             if fetched.is_ok() {
-                play_voice_of(&player, &target);
+                play_file_of(&player, &target);
             }
             let _ = done.send(fetched);
         });
@@ -152,6 +174,56 @@ impl Files {
             }
         })
         .detach();
+    }
+
+    /// Play a video in the default player: from this machine, else once it is downloaded. Another
+    /// click stops the download.
+    fn click_video(&mut self, url: String, uin: String, cx: &mut Context<Self>) {
+        let target = video_file(&uin, &url);
+        let transfer = match self.videos.click(&url, is_fetched(&target), chrono::Utc::now().timestamp_millis()) {
+            Click::Play => return self.show_video(&target, cx),
+            Click::Stopped | Click::Repeated => return cx.notify(),
+            Click::Fetch(transfer) => transfer,
+        };
+        let (ask, file) = (ask_video(&url, &transfer, || {}), target.clone());
+        let (done, answer) = channel();
+        in_background(move || async move {
+            let _ = done.send(fetch_to_play(ask, &file, u64::MAX).await);
+        });
+        cx.spawn(async move |files, cx| {
+            let mut told = transfer.percent();
+            let fetched = loop {
+                match answer.try_recv() {
+                    Ok(fetched) => break fetched,
+                    Err(TryRecvError::Disconnected) => break Err("Tác vụ tải video kết thúc ngoài dự kiến".to_owned()),
+                    Err(TryRecvError::Empty) => {}
+                }
+                if told != transfer.percent() {
+                    told = transfer.percent();
+                    let _ = files.update(cx, |_, cx| cx.notify());
+                }
+                cx.background_executor().timer(ASK_EVERY).await;
+            };
+            let _ = files.update(cx, |files, cx| {
+                if active_stamp().uin != uin {
+                    return;
+                }
+                let wanted = files.videos.ended(&url, transfer.stopped(), fetched.is_ok());
+                match fetched {
+                    Ok(()) if wanted => files.show_video(&target, cx),
+                    Err(why) if why != CANCELLED => cx.emit(not_fetched(why)),
+                    Ok(()) | Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn show_video(&mut self, path: &Path, cx: &mut Context<Self>) {
+        play_file(path);
+        cx.emit(Told::Info(PLAYING.into()));
     }
 
     /// Take the worker's news about a file. `is_ours` tells whether an account is still on screen.

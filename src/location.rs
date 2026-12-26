@@ -27,6 +27,9 @@ pub const MAX_MERCATOR_LAT: f64 = 85.051_128_78;
 /// Standard Slippy Map raster tile edge length in pixels.
 pub const TILE_SIZE: u32 = 256;
 
+/// Longest side of a stitched map, enough for a window as large as a 4K screen.
+pub const MAP_PREVIEW_MAX_SIDE: u32 = 4096;
+
 /// Minimum supported Slippy Map zoom level.
 pub const MIN_ZOOM: u8 = 0;
 
@@ -187,6 +190,11 @@ pub fn google_maps_url(lat: f64, lon: f64) -> String {
     format!("{GOOGLE_MAPS_BASE}?q={lat:.6},{lon:.6}")
 }
 
+/// Address of Google Maps that shows the way to `(lat, lon)`.
+pub fn google_directions_url(lat: f64, lon: f64) -> String {
+    format!("{GOOGLE_MAPS_BASE}/dir/?api=1&destination={lat:.6},{lon:.6}")
+}
+
 /// Build an OpenStreetMap web viewer URL centered with a marker at `(lat, lon)`.
 pub fn osm_web_url(lat: f64, lon: f64, zoom: u8) -> String {
     let z = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -263,8 +271,8 @@ pub fn lat_lon_to_tile(lat: f64, lon: f64, zoom: u8) -> TileCoord {
 /// viewport centered precisely on `(lat, lon)` at `zoom`.
 pub fn tile_grid_for_viewport(lat: f64, lon: f64, zoom: u8, width: u32, height: u32) -> TileGrid {
     let z = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-    let w = width.clamp(1, 2048);
-    let h = height.clamp(1, 2048);
+    let w = width.clamp(1, MAP_PREVIEW_MAX_SIDE);
+    let h = height.clamp(1, MAP_PREVIEW_MAX_SIDE);
     let n = (1u64 << z) as i64;
     let (center_wx, center_wy) = lat_lon_to_world_px(lat, lon, z);
 

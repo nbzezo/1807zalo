@@ -3,6 +3,7 @@
 
 use super::controls::{self, NavItem, NavMark};
 use super::*;
+use crate::app_core::drive_files as playback;
 use crate::app_core::cloud_items::{CloudItem, CloudLibraryEvent, OpenTarget, Tile};
 use crate::app_core::model::cloud_library::{
     self as model, tile_mark, CloudLibrary, Follow, FolderChange, Line, NameTarget, Scope, Sort, Told, KINDS,
@@ -356,6 +357,7 @@ impl ZaloGuiApp {
         let is_grid = lib.is_grid();
         let textures = &self.sticker_textures;
         let failed = &self.failed_stickers;
+        let (videos, uin) = (&self.acct.dialogs.videos, self.user_uin.as_str());
         let loading = &mut self.loading_stickers;
         // A new filter starts at the top.
         let scroll_id = ("kho_list", format!("{:?}", lib.query));
@@ -372,7 +374,7 @@ impl ZaloGuiApp {
             let (cols, cell_width) = grid(width);
             let list_height = if is_grid { view.items.len().div_ceil(cols) as f32 * (CELL_HEIGHT + CELL_GAP) } else { view.height };
             ui.set_height(list_height + FOOTER_HEIGHT);
-            let mut cx = RowContext { lib, pal, textures, loading, failed, narrow, actions };
+            let mut cx = RowContext { lib, pal, textures, loading, failed, narrow, videos, uin, actions };
             if is_grid {
                 let first = (viewport.top() / (CELL_HEIGHT + CELL_GAP)).floor().max(0.0) as usize * cols;
                 for (slot, &index) in view.items.iter().enumerate().skip(first) {
@@ -619,8 +621,7 @@ impl ZaloGuiApp {
                 });
             }
             OpenTarget::Video { url } => {
-                let thumb_key = item.thumb.as_deref().map(crate::gui::thumb_cache_key);
-                self.open_video_player(url, item.title, item.sender, item.time, thumb_key);
+                self.click_video(&url);
             }
             OpenTarget::File { url, name } => self.download_chat_file(url, name),
         }
@@ -690,6 +691,8 @@ struct RowContext<'a> {
     loading: &'a mut HashSet<String>,
     failed: &'a HashMap<String, (u8, std::time::Instant)>,
     narrow: bool,
+    videos: &'a Videos,
+    uin: &'a str,
     actions: &'a mut Vec<KhoAction>,
 }
 
@@ -749,6 +752,23 @@ impl RowContext<'_> {
         resp.on_hover_cursor(CursorIcon::PointingHand);
     }
 
+    /// How far a video is, or a film.
+    fn video_mark(&self, ui: &egui::Ui, at: Pos2, item: &CloudItem) {
+        let state = match &item.open {
+            OpenTarget::Video { url } => {
+                let is_here = || playback::is_fetched(&playback::video_file(self.uin, url));
+                self.videos.state(url, is_here)
+            }
+            _ => VideoState::Idle,
+        };
+        match state {
+            VideoState::Idle => draw_lucide_icon(ui.painter(), at, lucide::FILM, 14.0, Color32::WHITE),
+            VideoState::Here => draw_icon_play(ui.painter(), at + Vec2::new(1.0, 0.0), 13.0, Color32::WHITE),
+            VideoState::Failed => draw_lucide_icon(ui.painter(), at, lucide::REFRESH, 14.0, Color32::WHITE),
+            VideoState::Coming(percent) => messages::paint_video_ring(ui, at, 13.0, percent),
+        }
+    }
+
     fn thumb(&mut self, ui: &egui::Ui, rect: Rect, item: &CloudItem) {
         let rounding = CornerRadius::same(8);
         if let Some(url) = &item.thumb {
@@ -758,7 +778,7 @@ impl RowContext<'_> {
                 egui::Image::new(tex).uv(cover_uv(tex, rect.width() / rect.height())).corner_radius(rounding).paint_at(ui, rect);
                 if item.tile == Tile::Video {
                     ui.painter().circle_filled(rect.center(), 13.0, rgba(fixed::MEDIA_CONTROLS_BG));
-                    draw_lucide_icon(ui.painter(), rect.center(), lucide::FILM, 14.0, Color32::WHITE);
+                    self.video_mark(ui, rect.center(), item);
                 }
                 return;
             }
@@ -766,7 +786,9 @@ impl RowContext<'_> {
         let mark = tile_mark(item.tile);
         let color = mark.color.map_or(self.pal.primary, rgb);
         ui.painter().rect_filled(rect, rounding, color);
-        if mark.is_icon {
+        if item.tile == Tile::Video {
+            self.video_mark(ui, rect.center(), item);
+        } else if mark.is_icon {
             draw_lucide_icon(ui.painter(), rect.center(), mark.text, 18.0, Color32::WHITE);
         } else {
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, mark.text, role_font_weighted(TextRole::Label, Weight::SemiBold), Color32::WHITE);

@@ -86,6 +86,7 @@ palette! {
     bubble_out_bg: opaque,
     bubble_out_text: opaque,
     bubble_out_meta: opaque,
+    bubble_out_read: opaque,
     bubble_in_bg: opaque,
     bubble_in_border: opaque,
     bubble_in_text: opaque,
@@ -327,6 +328,7 @@ impl ThemePalette<Rgba> {
             self.bubble_out_bg = c;
             self.bubble_out_text = more_readable(DARK_INK, opaque([235, 240, 246]), effective);
             self.bubble_out_meta = more_readable(opaque([67, 88, 117]), opaque([157, 178, 204]), effective);
+            self.bubble_out_read = more_readable(opaque([0, 85, 204]), self.bubble_out_read, effective);
         }
         if let Some(c) = color(bubble_in_hex) {
             let effective = blend_over(c, self.bg_chat_canvas);

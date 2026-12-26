@@ -15,9 +15,10 @@ use gpui::{
 use gpui_component::input::InputState;
 use gpui_component::{v_virtual_list, VirtualListScrollHandle};
 
+use super::message_media::video_disc;
 use super::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
 use crate::account_manager::is_safe_uin;
-use crate::app_core::cloud_items::{CloudItem, OpenTarget, Tile};
+use crate::app_core::cloud_items::{CloudItem, OpenTarget};
 use crate::app_core::desktop::open_external_url;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::cloud_library::{
@@ -381,7 +382,7 @@ impl Workspace {
                 self.look_at(photo, cx);
             }
             OpenTarget::File { url, name } => self.file_asked(FileAsk::Download { url, file_name: name }, cx),
-            OpenTarget::Video { .. } => cx.emit(WorkspaceEvent::Missing),
+            OpenTarget::Video { url } => self.file_asked(FileAsk::Video(url), cx),
         }
     }
 
@@ -757,23 +758,31 @@ impl Workspace {
         on_top(button.child(icon(lucide::ELLIPSIS, 16.0)).child(measured))
     }
 
-    fn library_thumb(item: &CloudItem, (width, height): (f32, f32), window: &mut Window, cx: &mut App) -> Div {
+    fn library_thumb(&self, item: &CloudItem, (width, height): (f32, f32), window: &mut Window, cx: &mut App) -> Div {
         let frame = div().relative().flex().flex_none().items_center().justify_center();
         let frame = frame.w(pt(width)).h(pt(height)).rounded(pt(8.0)).overflow_hidden();
         let side = (2.0 * width.max(height) / FITTED_STEP).ceil() * FITTED_STEP;
         let shown = item.thumb.as_ref().map(|url| fitted(thumb_cache_key(url), url, side, window, cx));
+        let film = match &item.open {
+            OpenTarget::Video { url } => {
+                let state = self.files.read(cx).video(url, &self.account.uin);
+                Some(video_disc(state, 26.0, icon(lucide::FILM, 14.0).into_any_element()))
+            }
+            _ => None,
+        };
         if let Some(Shown::Ready(picture)) = shown {
-            let film = (item.tile == Tile::Video).then(|| {
-                let disc = div().absolute().flex().items_center().justify_center().size(pt(26.0)).rounded(pt(13.0));
-                let disc = disc.left(pt(0.5 * width - 13.0)).top(pt(0.5 * height - 13.0));
-                disc.bg(see_through(fixed::MEDIA_CONTROLS_BG)).text_color(white()).child(icon(lucide::FILM, 14.0))
+            let film = film.map(|film| {
+                let film = film.absolute().left(pt(0.5 * width - 13.0)).top(pt(0.5 * height - 13.0));
+                film.bg(see_through(fixed::MEDIA_CONTROLS_BG))
             });
             let picture = img(picture).size_full().rounded(pt(8.0)).object_fit(ObjectFit::Cover);
             return frame.child(picture).children(film);
         }
         let mark = tile_mark(item.tile);
         let frame = frame.bg(mark.color.map_or(palette(cx).primary, solid)).text_color(white());
-        if mark.is_icon {
+        if let Some(film) = film {
+            frame.child(film)
+        } else if mark.is_icon {
             frame.child(icon(mark.text, 18.0))
         } else {
             frame.role_text(TextRole::Label).strong().child(mark.text)
@@ -809,7 +818,7 @@ impl Workspace {
             .pr(pt(6.0))
             .map(|row| if selected { row.bg(pal.bg_selected) } else { row.hover(|style| style.bg(pal.bg_hover)) })
             .child(self.library_check(item, window, cx))
-            .child(Self::library_thumb(item, (THUMB, THUMB), window, cx).ml(pt(6.0)))
+            .child(self.library_thumb(item, (THUMB, THUMB), window, cx).ml(pt(6.0)))
             .child(words)
             .children(folder)
             .child(self.library_more(item, false, window, cx).ml(pt(8.0)))
@@ -828,7 +837,7 @@ impl Workspace {
         let picture = div()
             .relative()
             .flex_none()
-            .child(Self::library_thumb(item, (width, CELL_THUMB_HEIGHT), window, cx))
+            .child(self.library_thumb(item, (width, CELL_THUMB_HEIGHT), window, cx))
             .children(ring)
             .child(self.library_check(item, window, cx).absolute().left(pt(2.0)).top(pt(2.0)))
             .child(self.library_more(item, true, window, cx).absolute().right(pt(4.0)).top(pt(4.0)));

@@ -5,17 +5,19 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window,
+    div, AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::paint::close_cross;
 use super::press::{ClickHandler, Press};
-use crate::gpui_ui::text::TextRoleExt;
+use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, window_shadow};
-use crate::ui_core::type_scale::TextRole;
+use crate::ui_core::type_scale::{self, TextRole};
 
 const PAD: f32 = 13.0;
+/// The same at the sides of a window that shows a document.
+pub const ROOMY_PAD: f32 = 17.0;
 /// Title row with the line under it.
 const HEADER: f32 = 49.0;
 const CLOSE: f32 = 21.0;
@@ -26,9 +28,13 @@ const CLOSE_HINT: &str = "Đóng";
 pub struct FloatingWindow {
     id: ElementId,
     title: SharedString,
+    /// Icon before the title.
+    glyph: Option<&'static str>,
     content: AnyElement,
     /// Width and height of the card, when they do not follow its content.
     size: Option<(f32, f32)>,
+    /// The card has the measures of a window that shows a document.
+    roomy: bool,
     /// Width of a card in the upper left corner, as high as its content.
     corner: Option<f32>,
     /// Width of a card framed in the accent color.
@@ -45,11 +51,28 @@ impl FloatingWindow {
         content: impl IntoElement,
         on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), title: title.into(), content: content.into_any_element(), size: None, corner: None, framed: None, focus: None, on_close: Rc::new(on_close) }
+        Self {
+            id: id.into(),
+            title: title.into(),
+            glyph: None,
+            content: content.into_any_element(),
+            size: None,
+            roomy: false,
+            corner: None,
+            framed: None,
+            focus: None,
+            on_close: Rc::new(on_close),
+        }
     }
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Icon before the title.
+    pub fn led_by(mut self, glyph: &'static str) -> Self {
+        self.glyph = Some(glyph);
         self
     }
 
@@ -70,12 +93,20 @@ impl FloatingWindow {
         self.size = Some((width, height));
         self
     }
+
+    /// Window for a document, as large as given. Its content is narrower by twice [`ROOMY_PAD`].
+    pub fn holding(mut self, width: f32, height: f32) -> Self {
+        self.roomy = true;
+        self.size = Some((width, height));
+        self
+    }
 }
 
 impl RenderOnce for FloatingWindow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
         let (pad, header) = match self.framed {
+            _ if self.roomy => (ROOMY_PAD, HEADER),
             _ if self.size.is_some() || self.corner.is_some() => (5.0, 36.0),
             Some(_) => (19.0, 52.0),
             None => (PAD, HEADER),
@@ -88,6 +119,10 @@ impl RenderOnce for FloatingWindow {
             .size(pt(CLOSE))
             .text_color(pal.text_primary)
             .child(close_cross());
+        let title = div().min_w_0().truncate().role_text(TextRole::Heading).child(self.title.clone());
+        let glyph = self.glyph.map(|glyph| icon(glyph, type_scale::size(TextRole::Heading)));
+        let title =
+            div().flex().flex_1().min_w_0().items_center().justify_center().gap(pt(5.0)).children(glyph).child(title);
         let header = div()
             .flex()
             .items_center()
@@ -99,9 +134,9 @@ impl RenderOnce for FloatingWindow {
             .rounded_t(pt(radius - 1.0))
             .border_b(pt(1.0))
             .border_color(line)
-            .child(div().flex_1().min_w_0().truncate().text_center().role_text(TextRole::Heading).child(self.title.clone()))
+            .child(title)
             .child(close);
-        let content = div().p(pt(pad)).child(self.content);
+        let content = div().p(pt(pad)).when(self.roomy, |el| el.py(pt(PAD)).flex_1().min_h_0()).child(self.content);
         let content = content.when(self.framed.is_some(), |el| el.pt(pt(17.0)).pb(pt(15.0)));
         let card = div()
             .id(self.id)

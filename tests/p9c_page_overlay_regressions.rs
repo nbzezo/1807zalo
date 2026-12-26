@@ -72,7 +72,7 @@ fn duplicate_entries_are_kept_once() {
 }
 
 /// Main-window dialogs whose own Esc check moved into the overlay stack.
-const MOVED: [(&str, &str); 17] = [
+const MOVED: [(&str, &str); 16] = [
     ("src/gui/modals.rs", "render_profile_popover"),
     ("src/gui/modals.rs", "render_sync_popover"),
     ("src/gui/modals.rs", "render_phone_lookup_modal"),
@@ -83,8 +83,7 @@ const MOVED: [(&str, &str); 17] = [
     ("src/gui/modals.rs", "render_logout_confirm"),
     ("src/gui/modals.rs", "render_forward_dialog"),
     ("src/gui/modals.rs", "render_mention_profile_sheet"),
-    ("src/gui/modals.rs", "render_map_viewer_modal"),
-    ("src/gui/modals.rs", "render_video_player_modal"),
+    ("src/gui/map_pane.rs", "render_map_pane"),
     ("src/gui/stickers.rs", "render_sticker_picker_popover"),
     ("src/gui/workspace.rs", "render_pending_delete_thread_confirm"),
     ("src/gui/workspace.rs", "render_pending_leave_group_confirm"),

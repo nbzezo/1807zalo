@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{v_virtual_list, ActiveTheme, VirtualListScrollHandle};
 
-use super::selected_text::MessageTexts;
+use super::selected_text::{MessageTexts, SelectsText};
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
 use crate::app_core::events::GuiEvent;

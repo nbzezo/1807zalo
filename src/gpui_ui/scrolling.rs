@@ -128,9 +128,20 @@ fn ease_on(scrolling: Entity<Scrolling>, window: &mut Window, cx: &mut App) {
 
 /// The scroll bar of a list, at the right edge of the area around it.
 pub(super) fn bar<H: ScrollbarHandle + Clone>(handle: &H, window: &Window, cx: &App) -> Div {
+    let bar = dressed(Scrollbar::vertical(handle), window, cx);
+    div().absolute().top_0().bottom_0().right_0().w(pt_px(BAR_ROOM, window)).child(bar)
+}
+
+/// The scroll bar of something wide, at the lower edge of the area around it.
+pub(super) fn bar_below<H: ScrollbarHandle + Clone>(handle: &H, window: &Window, cx: &App) -> Div {
+    let bar = dressed(Scrollbar::horizontal(handle), window, cx);
+    div().absolute().left_0().right_0().bottom_0().h(pt_px(BAR_ROOM, window)).child(bar)
+}
+
+fn dressed(bar: Scrollbar, window: &Window, cx: &App) -> Scrollbar {
     let pal = palette(cx);
-    let (width, room) = (pt_px(BAR_WIDTH, window), pt_px(BAR_ROOM, window));
-    let bar = Scrollbar::vertical(handle).mode(ScrollbarMode::Always).styles(|styles| {
+    let width = pt_px(BAR_WIDTH, window);
+    bar.mode(ScrollbarMode::Always).styles(|styles| {
         let thumb =
             |ink| move |thumb: ScrollbarThumbStyle| thumb.bg(ink).width(width).radius(width * 0.5).inset(px(0.0));
         styles
@@ -138,6 +149,5 @@ pub(super) fn bar<H: ScrollbarHandle + Clone>(handle: &H, window: &Window, cx: &
             .thumb(thumb(pal.bg_elevated))
             .thumb_hover(thumb(pal.bg_hover))
             .thumb_active(thumb(pal.bg_selected))
-    });
-    div().absolute().top_0().bottom_0().right_0().w(room).child(bar)
+    })
 }

@@ -409,12 +409,14 @@ impl ZaloGuiApp {
                     Err(error) => self.report_fetch_error(error),
                 }
             }
-            DriveFilesEvent::PlaybackFailed { url, error } => {
-                if let Some(player) = self.acct.dialogs.video_player.as_mut().filter(|player| player.url == url) {
-                    player.is_downloading = false;
-                    player.play_on_download = false;
+            DriveFilesEvent::Playback { url, stopped, result } => {
+                self.drive_files.rev += u64::from(result.is_ok());
+                let wanted = self.acct.dialogs.videos.ended(&url, &stopped, result.is_ok());
+                match result {
+                    Ok(path) if wanted => self.play_video_file(&path),
+                    Err(error) if error != crate::local_backup::CANCELLED => self.report_fetch_error(error),
+                    Ok(_) | Err(_) => {}
                 }
-                self.report_fetch_error(error);
             }
         }
     }
@@ -461,17 +463,13 @@ impl ZaloGuiApp {
     pub(super) fn fetch_playback(&self, ask: Ask, target: PathBuf, max: u64, then: impl FnOnce(&Path) + Send + 'static) {
         let (uin, tx, ctx) = (self.user_uin.clone(), self.event_tx.clone(), self.repaint_ctx.clone());
         in_background(move || async move {
-            let url = ask.wanted.url.clone();
-            match fetch_to_play(ask, &target, max).await {
-                Ok(()) => {
-                    then(&target);
-                    let _ = tx.send(GuiEvent::DriveFiles { uin, event: DriveFilesEvent::Local });
-                }
-                Err(error) => {
-                    let event = DriveFilesEvent::PlaybackFailed { url, error };
-                    let _ = tx.send(GuiEvent::DriveFiles { uin, event });
-                }
+            let (url, stopped) = (ask.wanted.url.clone(), ask.cancelled.clone());
+            let result = fetch_to_play(ask, &target, max).await;
+            if result.is_ok() {
+                then(&target);
             }
+            let event = DriveFilesEvent::Playback { url, stopped, result: result.map(|()| target) };
+            let _ = tx.send(GuiEvent::DriveFiles { uin, event });
             ctx.request_repaint();
         });
     }

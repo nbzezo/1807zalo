@@ -15,9 +15,12 @@ use gpui::{
 use super::message_actions::Actions;
 use super::rich_text::{is_web, opens, GAP};
 use super::selected_text::MessageTexts;
+use crate::app_core::model::document_previews::CardPreview;
+use crate::app_core::model::videos::{VideoState, TRY_AGAIN};
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::{resolve_attachment_file_name, ChatMessage};
 use crate::gpui_ui::components::form_button::FormButton;
+use crate::gpui_ui::components::paint::{progress_ring, receipt, spinner, SPINNER};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::files::FileAsk;
@@ -25,18 +28,24 @@ use crate::gpui_ui::pictures::{self, has_content, pixels, Shown};
 use crate::gpui_ui::text::{icon, measure, text_width, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, white, Palette};
 use crate::text_norm::truncate_chars;
-use crate::ui_core::bubble::with_edited_mark;
+use crate::ui_core::bubble::{with_edited_mark, Receipt};
+use crate::ui_core::document_viewer::{
+    self, first_page_label, first_page_size, OPEN_PAGES_HINT, OPEN_PAGE_HINT, OPEN_TEXT_HINT, OPEN_VIEWER,
+};
 use crate::ui_core::lucide;
+use crate::ui_core::map_viewer::MapView;
 use crate::ui_core::media::{
     album_columns, album_order, album_rendered_width, album_tile, attachment_color, attachment_kind_label,
     attachment_meta, compute_video_thumb_size, image_file_preview_size, image_file_url, is_sharper, media_source_size,
     photo_display_size, photo_effective_url, photo_expired_width, photo_frame_size, photo_open_target,
     photo_placeholder_size, photo_time_fits_inside, photo_title, previewable_ext, save_button_size, sharper_photo_url,
-    video_thumb_key, video_thumb_url, video_title, voice_bars, voice_duration, voice_wave_width, ALBUM_GAP,
-    PHOTO_LOADING, PHOTO_MIN_BUBBLE_WIDTH, PHOTO_MIN_FRAME_WIDTH,
+    shows_video_words, video_thumb_key, video_thumb_url, video_title, voice_bars, voice_duration, voice_wave_width,
+    ALBUM_GAP, PHOTO_LOADING, PHOTO_MIN_BUBBLE_WIDTH, PHOTO_MIN_FRAME_WIDTH, VIDEO_DISC, VIDEO_WORDS_DROP,
+    VIDEO_WORDS_ROOM,
 };
 use crate::ui_core::message_kind::{attachment_download_target, strip_recall_prefix, AttachmentKind};
 use crate::ui_core::photo_viewer::GalleryPhoto;
+use crate::ui_core::tokens;
 use crate::ui_core::type_scale::{self, TextRole};
 
 /// Group of a photo or video and what shows over it under the pointer. It is only formed while the
@@ -48,7 +57,20 @@ const MEDIA: &str = "media";
 pub(super) enum MediaAsk {
     /// Look at a photo.
     Look(GalleryPhoto),
+    /// Look at a shared place on a large map.
+    Map(Box<MapView>),
     File(FileAsk),
+    /// Load the preview of the document at `url`.
+    Preview {
+        msg_id: String,
+        url: String,
+        file_name: String,
+    },
+    /// Look at a document whose preview came.
+    Document {
+        msg_id: String,
+        file_name: String,
+    },
 }
 
 pub(super) type AskHandler = Rc<dyn Fn(MediaAsk, &mut App)>;
@@ -62,6 +84,10 @@ pub(super) struct Ink<'a> {
     pub ask: AskHandler,
     /// Where the file of the message was saved.
     pub saved: Option<PathBuf>,
+    /// How far the video of the message is.
+    pub video: VideoState,
+    /// Preview of the document in the message.
+    pub preview: CardPreview<'a, Arc<RenderImage>>,
     pub actions: &'a Actions,
     pub words: &'a MessageTexts,
 }
@@ -70,6 +96,10 @@ impl Ink<'_> {
     pub fn asks(&self, ask: MediaAsk) -> ClickHandler {
         let act = self.ask.clone();
         Rc::new(move |_, _, cx| act(ask.clone(), cx))
+    }
+
+    fn plays(&self, url: &str) -> Option<ClickHandler> {
+        (!url.is_empty()).then(|| self.asks(MediaAsk::File(FileAsk::Video(url.to_owned()))))
     }
 
     fn saves(&self, url: &str, file_name: &str) -> ClickHandler {
@@ -144,6 +174,52 @@ fn play_triangle(size: f32, shift: f32, color: Hsla) -> impl IntoElement {
         }
     };
     canvas(|_, _, _| (), paint).size_full()
+}
+
+/// Round face of a video, `side` points wide, which tells what a click on it does. `idle` is shown
+/// for one that is not on this machine.
+pub(super) fn video_disc(video: VideoState, side: f32, idle: AnyElement) -> Div {
+    let ring = solid(tokens::DARK.primary_hover);
+    let disc = div().relative().flex().flex_none().items_center().justify_center();
+    let disc = disc.size(pt(side)).rounded(pt(side * 0.5)).text_color(white());
+    let sign = |glyph| icon(glyph, side * 0.38).top_0();
+    match video {
+        VideoState::Idle => disc.child(idle),
+        VideoState::Here => disc.child(play_triangle(side * 0.42, side * 0.04, white())),
+        VideoState::Failed => disc.child(sign(lucide::REFRESH)),
+        VideoState::Coming(Some(percent)) => {
+            disc.child(progress_ring(percent, side, ring, white().opacity(0.27))).child(sign(lucide::X))
+        }
+        VideoState::Coming(None) => {
+            let turning = div().absolute().inset_0().child(spinner("video-ring", side, ring));
+            disc.child(turning).child(sign(lucide::X))
+        }
+    }
+}
+
+/// What a click on a video does, and how far it is, over its picture.
+fn video_face(size: (f32, f32), video: VideoState) -> Div {
+    let words = video.words().filter(|_| shows_video_words(size));
+    let raised = if words.is_some() { VIDEO_WORDS_ROOM * 0.5 } else { 0.0 };
+    let middle = size.1 * 0.5 - raised;
+    let idle = play_triangle(VIDEO_DISC * 0.42, 2.0, white()).into_any_element();
+    let disc = if video == VideoState::Failed && words.is_some() {
+        let ink = solid(tokens::fixed::MAP_ATTRIBUTION_TEXT);
+        let button =
+            div().flex().items_center().gap(pt(4.0)).h(pt(34.0)).my(pt((VIDEO_DISC - 34.0) * 0.5)).px(pt(14.0));
+        let button = button.rounded(pt(17.0)).bg(white()).text_color(ink).role_text(TextRole::Label).strong();
+        button.child(icon(lucide::REFRESH, type_scale::size(TextRole::Label))).child(TRY_AGAIN)
+    } else {
+        video_disc(video, VIDEO_DISC, idle).bg(shade(150))
+    };
+    let row = || div().absolute().left_0().right_0().flex().justify_center();
+    let words = words.map(|words| {
+        let words = if video == VideoState::Here { format!("{} {words}", lucide::CHECK) } else { words };
+        let pill = div().flex().items_center().h(pt(24.0)).px(pt(10.0)).rounded(pt(12.0)).bg(shade(180));
+        let pill = pill.role_text(TextRole::Label).text_color(white()).whitespace_nowrap().child(words);
+        row().top(pt(middle + VIDEO_WORDS_DROP - 12.0)).child(pill)
+    });
+    div().absolute().inset_0().child(row().top(pt(middle - VIDEO_DISC * 0.5)).child(disc)).children(words)
 }
 
 /// Round button over the corner of a photo or video, shown while the pointer is over it.
@@ -352,7 +428,8 @@ impl<'a> Photo<'a> {
         let below = (bleed.is_none() && !time_inside && !msg.time.is_empty()).then(|| {
             let line = div().flex().pt(pt(GAP)).whitespace_nowrap().role_text(TextRole::Caption);
             let line = line.text_color(pal.text_muted).when(msg.is_outgoing, |el| el.justify_end());
-            line.child(with_edited_mark(msg, msg.time.clone()))
+            let line = line.items_center().gap(pt(Receipt::GAP)).child(with_edited_mark(msg, msg.time.clone()));
+            line.children(Receipt::of(msg).map(|mark| receipt(mark, mark.color_outside(pal))))
         });
         div().w_full().flex().flex_col().child(reach_out(box_view, bleed).self_start()).children(below)
     }
@@ -433,7 +510,12 @@ fn corner_time(msg: &ChatMessage) -> Option<Div> {
     let time = if msg.edited { format!("{} · đã sửa", msg.time) } else { msg.time.clone() };
     let label = div().absolute().right(pt(8.0)).bottom(pt(7.0)).px(pt(6.0)).py(pt(2.0)).min_h(pt(18.0));
     let label = label.flex().items_center().rounded(pt(8.0)).bg(shade(180)).text_color(white());
-    Some(label.whitespace_nowrap().role_text(TextRole::Caption).child(time))
+    let mark = Receipt::of(msg).map(|mark| {
+        let color = if mark == Receipt::Read { solid(tokens::DARK.bubble_out_read) } else { white() };
+        receipt(mark, color)
+    });
+    let label = label.gap(pt(Receipt::GAP)).whitespace_nowrap().role_text(TextRole::Caption);
+    Some(label.child(time).children(mark))
 }
 
 /// Width of an album inside the padding of its bubble.
@@ -631,7 +713,7 @@ impl<'a> FileCard<'a> {
         match self.kind {
             AttachmentKind::Image => match self.preview_size(width) {
                 Some(size) => self.image(size, ink, window, cx),
-                None => self.document(time, ink, window, cx),
+                None => self.document(width, time, ink, window, cx),
             },
             _ if self.msg.backup_media_ref.is_some() => {
                 let button = FormButton::plain("save-restored", format!("Lưu tệp đã khôi phục: {}", self.name));
@@ -647,7 +729,7 @@ impl<'a> FileCard<'a> {
                 None => self.plain_video(ink, window, cx),
             },
             AttachmentKind::Voice | AttachmentKind::Audio => self.voice(width, ink, window, cx),
-            _ => self.document(time, ink, window, cx),
+            _ => self.document(width, time, ink, window, cx),
         }
     }
 
@@ -714,18 +796,16 @@ impl<'a> FileCard<'a> {
     }
 
     fn video(self, size: (f32, f32), ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
-        const HINT: &str = "Bấm để xem video";
+        let hint = ink.video.hint();
         let url = self.msg.link_url.as_deref().unwrap_or_default();
         let save = ink.saves(url, video_title(self.msg, &self.name));
-        let disc = div().size(pt(46.0)).rounded(pt(23.0)).bg(shade(140)).child(play_triangle(20.0, 2.0, white()));
-        let disc = div().absolute().inset_0().flex().items_center().justify_center().child(disc);
-        let picture = Press::new("video", HINT)
-            .tooltip(Some(HINT.into()))
-            .on_click(Some(ink.missing.clone()))
+        let picture = Press::new("video", hint)
+            .tooltip(Some(hint.into()))
+            .on_click(ink.plays(url))
             .radius(8.0)
             .render(window, cx)
             .when(window.is_window_hovered(), |el| el.group(MEDIA))
-            .child(self.picture(size, ink).child(disc))
+            .child(self.picture(size, ink).child(video_face(size, ink.video)))
             .child(save_button([size.0, size.1], save));
         let title = truncate_chars(video_title(self.msg, &self.name), 60).into_owned();
         let line = div().w_full().pt(pt(GAP + 4.0)).role_text(TextRole::Label).text_color(ink.text);
@@ -738,8 +818,9 @@ impl<'a> FileCard<'a> {
         let (glyph, kind) = attachment_kind_label(AttachmentKind::Video);
         let title = truncate_chars(video_title(self.msg, &self.name), 48).into_owned();
         let title = labelled(glyph, TextRole::Body).text_color(ink.text).child(ink.words.written(title).min_w_0());
-        let hint = format!("{kind} · Bấm để xem");
-        let play = Press::new("video", hint.clone()).on_click(Some(ink.missing.clone())).render(window, cx);
+        let hint = ink.video.line(kind);
+        let play = ink.plays(self.msg.link_url.as_deref().unwrap_or_default());
+        let play = Press::new("video", hint.clone()).on_click(play).render(window, cx);
         let play = play.self_start().mt(pt(GAP + 2.0)).role_text(TextRole::Label).text_color(ink.pal.link_text);
         div().w_full().flex().flex_col().child(title).child(play.child(ink.words.linked(hint)))
     }
@@ -801,7 +882,7 @@ impl<'a> FileCard<'a> {
         (widths.sum::<f32>() + (buttons.len() - 1) as f32 * GAP).ceil()
     }
 
-    fn document(self, time: Option<AnyElement>, ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
+    fn document(self, width: f32, time: Option<AnyElement>, ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
         let pal = ink.pal;
         let color = attachment_color(self.kind).map_or(pal.primary, solid);
         let (glyph, _) = attachment_kind_label(self.kind);
@@ -851,11 +932,16 @@ impl<'a> FileCard<'a> {
                 _ => FileAsk::Reveal { url: target.clone(), file_name, is_media: false },
             })
         };
-        let buttons = self.buttons().into_iter().map(|button| {
+        let can_load = ink.preview.can_load();
+        let buttons = self.buttons().into_iter().filter(|button| can_load || button.id != "preview").map(|button| {
             let first = button.id == "open";
             let act = match button.id {
                 "open" if !address.is_empty() && !renewed => opens(address),
-                "preview" => ink.missing.clone(),
+                "preview" => ink.asks(MediaAsk::Preview {
+                    msg_id: self.msg.id.clone(),
+                    url: target.clone(),
+                    file_name: self.name.clone(),
+                }),
                 id => file(id).map_or_else(
                     || Rc::new(|_: &_, _: &mut _, _: &mut _| {}) as ClickHandler,
                     |ask| ink.asks(MediaAsk::File(ask)),
@@ -871,6 +957,61 @@ impl<'a> FileCard<'a> {
             .pb(pt(GAP + 4.0))
             .child(div().flex().items_start().gap(pt(10.0)).child(badge).child(words))
             .child(div().flex().flex_wrap().gap(pt(GAP)).pt(pt(GAP + 8.0)).children(buttons))
+            .children(self.preview(width, ink, window, cx))
+    }
+
+    /// What is below the buttons of a document whose preview was asked for.
+    fn preview(&self, width: f32, ink: &Ink, window: &mut Window, cx: &mut App) -> Option<Div> {
+        let pal = ink.pal;
+        let below = |gap: f32| div().w_full().flex().flex_col().items_start().gap(pt(gap + GAP)).pt(pt(gap + GAP));
+        let open = ink.asks(MediaAsk::Document { msg_id: self.msg.id.clone(), file_name: self.name.clone() });
+        let button = |hint: &'static str, open: ClickHandler| {
+            let button = FormButton::raised("open-document", OPEN_VIEWER).role(TextRole::Label).tooltip(hint);
+            button.width(92.0).height(26.0).on_click(move |event, window, cx| open(event, window, cx))
+        };
+        Some(match ink.preview {
+            CardPreview::None => return None,
+            CardPreview::Page(picture, pages) => {
+                let size = first_page_size(width, pixels(picture));
+                let name = format!("docthumb_{}", self.msg.id);
+                let picture = pictures::fit(name, picture.clone(), size.0.max(size.1), window, cx);
+                let label = div().absolute().right(pt(6.0)).bottom(pt(6.0)).w(pt(72.0)).h(pt(18.0)).rounded(pt(6.0));
+                let label = label.flex().items_center().justify_center().whitespace_nowrap().bg(shade(200));
+                let label = label.role_text(TextRole::Caption).text_color(white()).child(first_page_label(pages));
+                let edge = div().absolute().inset_0().rounded(pt(8.0)).border(pt(1.0)).border_color(pal.border);
+                let page = Press::new("document-page", OPEN_PAGE_HINT)
+                    .tooltip(Some(OPEN_PAGE_HINT.into()))
+                    .on_click(Some(open.clone()))
+                    .radius(8.0)
+                    .render(window, cx)
+                    .w(pt(size.0))
+                    .h(pt(size.1))
+                    .bg(white())
+                    .child(img(picture).size_full().rounded(pt(8.0)).object_fit(ObjectFit::Fill))
+                    .child(edge)
+                    .child(label);
+                below(6.0).child(page).child(button(OPEN_PAGES_HINT, open))
+            }
+            CardPreview::Text(snippet) => {
+                let text = (!snippet.trim().is_empty()).then(|| {
+                    let frame = div().w_full().px(pt(9.0)).py(pt(7.0)).rounded(pt(8.0)).bg(pal.bg_input);
+                    let frame = frame.border(pt(1.0)).border_color(pal.border);
+                    let text = ink.words.written(snippet.to_owned()).role_text(TextRole::Label);
+                    frame.child(text.text_color(ink.text.opacity(0.8)))
+                });
+                below(4.0).children(text).child(button(OPEN_TEXT_HINT, open))
+            }
+            CardPreview::Loading => {
+                let row = div().flex().items_center().gap(pt(8.0)).role_text(TextRole::Label);
+                let row =
+                    row.text_color(ink.text.opacity(0.7)).child(spinner("document-loading", SPINNER, pal.text_primary));
+                below(4.0).child(row.child(document_viewer::LOADING))
+            }
+            CardPreview::Failed(why) => {
+                let why = ink.words.written(format!("Lỗi: {why}")).w_full();
+                below(4.0).child(why.role_text(TextRole::Label).text_color(pal.danger_text))
+            }
+        })
     }
 }
 

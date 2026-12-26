@@ -12,10 +12,12 @@ use gpui::{
 use super::chat::send;
 use super::message_media::MediaAsk;
 use super::message_ops::MessageAsk;
+use super::selected_text::SelectsText;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::desktop::open_external_url;
+use crate::app_core::model::videos::LINK_COPIED;
 use crate::app_core::textures::backup_media_scope;
-use crate::app_core::worker::WorkerCmd;
+use crate::app_core::worker::{send_command, WorkerCmd};
 use crate::chat::{ChatMessage, CLEAR_REACTION_CODE};
 use crate::chat_motion::{menu_moving, menu_slide, reaction_motion};
 use crate::gpui_ui::components::context_menu::{menu_popup, Close, MenuLook, MenuRow, SubMenu};
@@ -28,8 +30,10 @@ use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{hover_bar_shadow, palette, pt, pt_px, reaction_picker_shadow};
 use crate::location::{format_coords, google_maps_url};
 use crate::outgoing::is_unconfirmed;
+use crate::ui_core::document_viewer::{Document, DocumentView};
 use crate::ui_core::hover_bar::{has_hover_bar, Area, Bubble, HoverBar, BAR_BUTTON, BAR_GAP, BAR_PAD, PICKER_PAD};
 use crate::ui_core::lucide;
+use crate::ui_core::map_viewer::{sharer, MapView};
 use crate::ui_core::message_menu::{
     answers_double_click, has_reactions, menu_entries, menu_width, photo_name, MenuChoice, MenuEntry, MenuFacts,
     MenuRows, MenuTone, AUTO_SOURCE, MORE_REACTIONS, REACTION_LIST, TRANSLATE_SOURCES,
@@ -256,8 +260,18 @@ impl Workspace {
     fn choose(&mut self, choice: &MenuChoice, msg: &ChatMessage, cx: &mut Context<Self>) {
         match choice {
             MenuChoice::CopyText => cx.write_to_clipboard(ClipboardItem::new_string(msg.text.clone())),
+            MenuChoice::CopyVideoLink(url) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                cx.emit(WorkspaceEvent::Told(LINK_COPIED.to_owned()));
+            }
             MenuChoice::CopyImage { url, fallback_url } => {
                 self.copy_picture(url.clone(), fallback_url.clone(), cx);
+            }
+            MenuChoice::ShowMap => {
+                let name = self.data.selected().map(|thread| thread.name.clone()).unwrap_or_default();
+                if let Some(place) = msg.resolved_location() {
+                    self.open_map(MapView::new(&place, sharer(msg, &name), &msg.time), cx);
+                }
             }
             MenuChoice::OpenGoogleMaps => {
                 if let Some(place) = msg.resolved_location() {
@@ -312,8 +326,55 @@ impl Workspace {
     pub(super) fn media_asked(&mut self, ask: MediaAsk, cx: &mut Context<Self>) {
         match ask {
             MediaAsk::Look(photo) => self.look_at(photo, cx),
+            MediaAsk::Map(view) => self.open_map(*view, cx),
             MediaAsk::File(ask) => self.file_asked(ask, cx),
+            MediaAsk::Preview { msg_id, url, file_name } => {
+                if let Some(told) = self.previews.ask(msg_id, url, file_name, send_command) {
+                    cx.emit(WorkspaceEvent::Told(told));
+                }
+                self.previews_changed(cx);
+            }
+            MediaAsk::Document { msg_id, file_name } => {
+                if let Some(document) = self.previews.open(msg_id, file_name) {
+                    let view = self.previews.view(&document);
+                    cx.emit(WorkspaceEvent::ShowDocument(document.into(), view));
+                }
+            }
         }
+    }
+
+    fn previews_changed(&mut self, cx: &mut Context<Self>) {
+        self.chat.changed();
+        cx.notify();
+    }
+
+    /// The preview of a document came.
+    pub fn document_came(
+        &mut self,
+        msg_id: String,
+        text: &str,
+        pages: Vec<Box<[u8]>>,
+        first_page: Option<image::RgbaImage>,
+        cx: &mut Context<Self>,
+    ) {
+        let dropped = self.previews.came(msg_id, text, pages, first_page, pictures::drawable);
+        dropped.into_iter().for_each(|picture| cx.drop_image(picture, None));
+        self.previews_changed(cx);
+    }
+
+    pub fn document_refused(&mut self, msg_id: String, why: String, cx: &mut Context<Self>) {
+        self.previews.refused(msg_id, why);
+        self.previews_changed(cx);
+    }
+
+    /// How `document` was looked at last.
+    pub fn document_view(&self, document: &Document) -> DocumentView {
+        self.previews.view(document)
+    }
+
+    /// Give back the memory of the previews before the screen closes.
+    pub fn forget_documents(&mut self, cx: &mut Context<Self>) {
+        self.previews.clear().into_iter().for_each(|picture| cx.drop_image(picture, None));
     }
 
     pub(super) fn file_asked(&mut self, ask: FileAsk, cx: &mut Context<Self>) {

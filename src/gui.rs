@@ -43,6 +43,7 @@ use crate::app_core::tray;
 #[cfg(windows)]
 use crate::app_core::windows_tray::{self, tray_notification_body, windows_close_action, WindowsCloseAction};
 use crate::app_core::desktop::reveal_in_file_manager;
+use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::downloads::{fetching_voice, not_fetched, open_fetched, Downloads, Reveal, Told};
 use crate::ui_core::title_bar::{lock_hint, LOCK_NEEDS_LOGIN};
 use crate::ui_core::login::{
@@ -57,6 +58,8 @@ use crate::ui_core::message_kind::{
     attachment_download_target, classify_attachment, is_sticker_message, is_zalo_file_or_video_message,
     is_zalo_photo_message, photo_primary_url, strip_recall_prefix, AttachmentKind,
 };
+use crate::app_core::model::videos::{self, Click, VideoState, Videos};
+use crate::ui_core::map_viewer::{self, sharer, MapView};
 use crate::ui_core::photo_viewer::{self, GalleryPhoto, Placing};
 use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::{
@@ -98,6 +101,7 @@ mod release_updates;
 mod history_jump;
 mod in_chat_db_search;
 mod launch;
+mod map_pane;
 mod controls;
 mod corner_popup;
 
@@ -920,38 +924,6 @@ struct ImagePrintModal {
     preview_tex: Option<TextureHandle>,
 }
 
-#[derive(Debug, Clone)]
-struct MapViewerModal {
-    /// Target pin latitude.
-    lat: f64,
-    /// Target pin longitude.
-    lon: f64,
-    /// Current viewport center latitude (changes when panning).
-    center_lat: f64,
-    /// Current viewport center longitude (changes when panning).
-    center_lon: f64,
-    /// Current Slippy Map zoom level (`3..=18`).
-    zoom: u8,
-    /// Visual drag offset while panning before releasing the pointer.
-    drag_offset: Vec2,
-    title: Option<String>,
-    address: Option<String>,
-    sender: String,
-    time: String,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct VideoPlayerModal {
-    pub url: String,
-    pub title: String,
-    pub sender: String,
-    pub time: String,
-    pub thumb_key: Option<String>,
-    pub is_downloaded: bool,
-    pub is_downloading: bool,
-    pub play_on_download: bool,
-    pub cached_path: Option<std::path::PathBuf>,
-}
 impl From<&egui::Context> for UiWaker {
     fn from(ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
@@ -1244,7 +1216,7 @@ pub struct ZaloGuiApp {
     pub(crate) send_hd_original: bool,
     active_call: Option<ActiveCallOverlay>,
     next_print_request_id: u64,
-    map_viewer: Option<MapViewerModal>,
+    map_viewer: Option<MapView>,
 
     info_drawer_open: bool,
     /// Ctrl+K quick switcher state (PR-7).
@@ -1317,11 +1289,8 @@ pub struct ZaloGuiApp {
     delete_marks: arrivals::DeleteMarks,
     /// Board pin calls in flight, one per message.
     pin_tracker: crate::pin_pending::PinTracker,
-    /// Xem trước tài liệu (session-only): msg_id → text đã trích.
-    doc_previews: crate::mem_compact::CompressedTextCache,
+    doc_previews: DocumentPreviews<TextureHandle>,
     memory_compact_ticks: u32,
-    doc_preview_blobs: crate::mem_compact::BoundedCache<String, Vec<Box<[u8]>>>,
-    doc_preview_thumbs: crate::mem_compact::BoundedCache<String, (TextureHandle, usize)>,
     /// Files being saved, and where those of this session went ("Mở thư mục").
     downloads: Downloads,
     allow_quit: bool,
@@ -1665,10 +1634,8 @@ impl ZaloGuiApp {
             next_clear_op: 0,
             delete_marks: arrivals::DeleteMarks::default(),
             pin_tracker: crate::pin_pending::PinTracker::default(),
-            doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
+            doc_previews: DocumentPreviews::default(),
             memory_compact_ticks: 0,
-            doc_preview_blobs: crate::mem_compact::BoundedCache::new(4, 4 * 1024 * 1024),
-            doc_preview_thumbs: crate::mem_compact::BoundedCache::new(6, 3 * 1024 * 1024),
             downloads: Downloads::default(),
             allow_quit: false,
             #[cfg(windows)]
@@ -3162,7 +3129,6 @@ impl ZaloGuiApp {
         crate::mem_compact::cap_hash_map(&mut self.failed_maps, 96, None);
         crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.polls, 96, None);
         crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.user_online_map, 384, None);
-        crate::mem_compact::cap_hash_map(&mut self.acct.workspace.doc_preview_errors, 96, None);
         if self.acct.dialogs.doc_viewer.is_none() {
             self.acct.workspace.doc_viewer_textures = None;
         }
@@ -3391,6 +3357,7 @@ impl ZaloGuiApp {
     /// Activate the application lock screen and close transient modals, popovers, and viewers.
     pub(super) fn lock_now(&mut self, ctx: &egui::Context) {
         self.lock.close();
+        self.acct.dialogs.videos.stop_all();
         self.acct.thread_data.incoming_popup = None;
         self.clear_toast();
         self.settings_modal_open = false;
@@ -3411,8 +3378,7 @@ impl ZaloGuiApp {
         self.dev_panel_open = false;
         self.acct.dialogs.image_viewer = None;
         self.acct.dialogs.image_print_modal = None;
-        self.map_viewer = None;
-        self.acct.dialogs.video_player = None;
+        self.close_map();
         self.acct.dialogs.doc_viewer = None;
         self.acct.workspace.doc_viewer_textures = None;
         self.acct.dialogs.share = None;
@@ -3627,7 +3593,7 @@ impl ZaloGuiApp {
 
     /// Clear the open map viewer modal and all cached map preview textures/states.
     pub(super) fn clear_map_cache_and_viewer(&mut self) {
-        self.map_viewer = None;
+        self.close_map();
         self.map_textures.clear();
         self.loading_maps.clear();
         self.failed_maps.clear();
@@ -3970,8 +3936,6 @@ impl ZaloGuiApp {
             self.acct.workspace = account_state::GroupWorkspaceState::default();
             self.privacy_flags.clear();
             self.doc_previews.clear();
-            self.doc_preview_blobs.clear();
-            self.doc_preview_thumbs.clear();
         }
         if clears(why, ResetGroup::MediaCaches) {
             self.clear_map_cache_and_viewer();
@@ -3985,12 +3949,19 @@ impl ZaloGuiApp {
         }
     }
 
+    /// A map covers the messages of the conversation `id`.
+    fn shows_map_of(&self, id: &str) -> bool {
+        self.map_viewer.as_ref().is_some_and(|map| map.thread_id() == id)
+    }
+
     /// The user has the messages of the open conversation in front of them.
     fn reads_open_thread(&self, ctx: &egui::Context) -> bool {
         let open = self.acct.thread_data.selected();
         matches!(self.page, Page::Messages | Page::Cloud)
             && self.effective_window_focused(ctx)
-            && open.is_some_and(|t| !self.is_thread_hidden_locked(&t.id, t.presentation.hidden))
+            && open.is_some_and(|t| {
+                !self.shows_map_of(&t.id) && !self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
+            })
     }
 
     /// Clear active thread's unread badge and advance its read-point when focused (#146).
@@ -4017,7 +3988,7 @@ impl ZaloGuiApp {
         let Some(t) = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index) else {
             return;
         };
-        if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
+        if self.shows_map_of(&t.id) || self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
             return;
         }
         let tid = t.id.clone();
@@ -4493,7 +4464,8 @@ impl ZaloGuiApp {
                 self.clear_feed_state();
                 self.is_logged_in = false;
                 self.acct.profile.shared_labels = shared_labels::SharedLabelsUi::default();
-                self.map_viewer = None;
+                self.close_map();
+                self.acct.dialogs.videos = Videos::default();
                 if was_logged_in || !self.login.qr.has_code {
                     self.reset_qr_loading(format!(
                         "{reason} — Quét mã QR bên dưới để khôi phục phiên trực tuyến."
@@ -4932,6 +4904,9 @@ impl ZaloGuiApp {
             GuiEvent::MapImageReady { key, image } => {
                 self.loading_maps.remove(&key);
                 self.failed_maps.remove(&key);
+                if map_viewer::is_large(&key) && !self.map_viewer.as_ref().is_some_and(|map| map.uses(&key)) {
+                    return EventFlow::Next;
+                }
                 if self.map_textures.len() >= 64 && !self.map_textures.contains_key(&key) {
                     self.map_textures.clear();
                 }
@@ -6054,35 +6029,13 @@ impl ZaloGuiApp {
                 thumb,
                 pages_png,
             } => {
-                self.acct.workspace.doc_preview_loading.remove(&msg_id);
-                self.acct.workspace.doc_preview_errors.remove(&msg_id);
-                let page_count = pages_png.len();
-                if !pages_png.is_empty() {
-                    let total_png_bytes: usize =
-                        pages_png.iter().map(|b| b.len()).sum();
-                    self.doc_preview_blobs
-                        .insert(msg_id.clone(), pages_png, total_png_bytes);
-                }
-                if let Some(img) = thumb {
-                    let thumb_bytes = (img.width() as usize)
-                        .saturating_mul(img.height() as usize)
-                        .saturating_mul(4);
-                    let handle = ctx.load_texture(
-                        format!("docthumb_{msg_id}"),
-                        egui_image(&img),
-                        TextureOptions::LINEAR,
-                    );
-                    self.doc_preview_thumbs.insert(
-                        msg_id.clone(),
-                        (handle, page_count.max(1)),
-                        thumb_bytes,
-                    );
-                }
-                self.doc_previews.insert(msg_id, &text);
+                let name = format!("docthumb_{msg_id}");
+                self.doc_previews.came(msg_id, &text, pages_png, thumb, |image| {
+                    ctx.load_texture(name, egui_image(&image), TextureOptions::LINEAR)
+                });
             }
             GuiEvent::DocPreviewFailed { msg_id, err } => {
-                self.acct.workspace.doc_preview_loading.remove(&msg_id);
-                self.acct.workspace.doc_preview_errors.insert(msg_id, err);
+                self.doc_previews.refused(msg_id, err);
             }
             GuiEvent::GroupSummaryReady { message } => {
                 self.show_toast(message);

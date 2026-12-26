@@ -44,6 +44,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S7.4 | Trang Kho của Cloud trên GPUI: nút chuyển "Tin nhắn \| Kho", danh sách và lưới ảnh, tìm kiếm, sắp xếp, thư mục (tạo, đổi tên, xoá), chọn nhiều, kéo thả vào thư mục, menu chuột phải. Phần xử lý (`app_core/model/cloud_library.rs`) dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 | S7.5a | Menu tin nhắn trên GPUI: thả và bỏ thả cảm xúc, chia sẻ, ghim, đánh dấu sao, chọn nhiều và xoá, lịch sử sửa, thu hồi, xoá ở phía tôi; cửa sổ người thả cảm xúc. Phần xử lý (`app_core/model/message_actions.rs`) dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 | S7.5b1 | Trình xem ảnh trên GPUI (phóng, kéo, dải ảnh, phím mũi tên, sao chép, tải về), mở từ khung chat, thẻ OA, Kho và Nhật ký; lưu ảnh và tệp, "Lưu thành…", mở thư mục, dải báo đang tải có nút "Hủy", phát tin thoại. Phần xử lý (`app_core/model/downloads.rs`, `ui_core/photo_viewer.rs`) dùng chung cho cả hai giao diện | Xong 26/12/2026 |
+| S7.5b2 | Video tải ngay trên bong bóng rồi mở bằng trình xem của máy; bản đồ lớn phủ khung chat; xem trước tài liệu trên thẻ và trong cửa sổ riêng; dấu trạng thái tin nhắn. Người dùng chọn thiết kế video, bản đồ và dấu trạng thái từ mockup ngày 26/12/2026, nên cả hai giao diện cùng đổi: đây là ngoại lệ của quy tắc "giữ nguyên giao diện", như bong bóng đang gõ | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -71,7 +72,8 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S7: hẹn giờ gửi: nút đồng hồ, bấm chuột phải vào nút Gửi, dải "Hẹn giờ gửi … Tiếp theo lúc …" trên ô soạn. Hiện báo chưa có.
 - [x] S7.5a: menu tin nhắn: thả cảm xúc, chia sẻ, ghim, đánh dấu sao, chọn nhiều, lịch sử sửa, thu hồi, xoá; danh sách người thả cảm xúc. Dải "Tin ghim" trên khung chat không cần làm: mã vẽ có trong bản egui nhưng không bao giờ được bật; tin ghim xem ở khung thông tin (S7.5d).
 - [x] S7.5b1: xem ảnh phóng to, lưu ảnh và tệp, mở thư mục, dòng "✓ Đã lưu" dưới tệp, báo đang tải, phát tin thoại.
-- [ ] S7.5b2: phát video, bản đồ lớn và xem trước tài liệu trên GPUI. Lý do: mỗi thứ là một cửa sổ riêng với cách tải riêng, tách ra để mỗi lần duyệt đủ nhỏ.
+- [x] S7.5b2: phát video, bản đồ lớn và xem trước tài liệu trên GPUI.
+- [ ] S7.5d: lăn nhanh qua nhiều mức trên bản đồ lớn thì các mức đã bỏ qua vẫn tải hết rồi mới tới mức đang xem (cả hai giao diện). Lý do: phải cho phần tải mảnh bản đồ trong worker biết dừng, và chỉ đo được khi có mạng thật.
 - [ ] S7.5d: mở hồ sơ từ tên người gửi và thẻ nhắc tên; dòng "Đang tìm tin nhắn gốc trên máy…". Lý do: màn hình hồ sơ và khung thông tin chưa chuyển sang.
 - [ ] S7.5c: nhắc hẹn từ tin nhắn. Lý do: làm cùng hẹn giờ gửi vì dùng chung hộp chọn ngày giờ.
 - [ ] S8: tạo ghi chú và công việc từ tin nhắn. Lý do: hai trang đó chưa chuyển sang.
@@ -89,7 +91,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.3: trang Nhật ký trên GPUI.
 - [x] S7.4: trang Kho trên GPUI.
 - [x] S7.5b1: mở ảnh và tải tệp từ trang Kho GPUI.
-- [ ] S7.5b2: mở video từ trang Kho GPUI. Lý do: đi cùng cửa sổ phát video.
+- [x] S7.5b2: mở video từ trang Kho GPUI.
 - [ ] S9.4: tệp trên Drive trong GPUI, cùng trang Sao lưu vì cần kết nối Drive ở đó: dòng "Trên Drive" dưới tệp, câu hỏi cho hội thoại ở "Khác", mục "Mở" bản lưu trên Drive, "Tải lên Drive" và "Giữ trên máy" trong menu, thẻ cài đặt, dung lượng, và bật lại việc tải lên trong worker.
 - [x] S7.5b1: bấm ảnh, ảnh bìa trên trang Nhật ký GPUI mở trình xem ảnh.
 - [ ] S7.5d: mở Nhật ký một người từ khung thông tin và danh sách thành viên. Lý do: hai chỗ đó chưa chuyển sang.
@@ -112,9 +114,9 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 Ghi nhớ cho phiên sau:
 
 - S5.3: nội dung bong bóng lấy từ `Content::of` (`ui_core/message_text.rs`) và `ui_core/markdown.rs`; GPUI vẽ ở `views/message_row.rs`, `message_cards.rs`, `rich_text.rs`. Mã phần tử và `use_keyed_state` trong bong bóng phải nằm trong `window.with_id(("bubble", place))`, nếu không các hàng dùng chung trạng thái.
-- S5.4: ảnh và tệp vẽ ở `views/message_media.rs`. Còn thiếu: phát video và xem trước tệp (S7.5b2), dòng "Trên Drive" (S9.4). Các nút đã vẽ mới báo chưa có.
+- S5.4: ảnh và tệp vẽ ở `views/message_media.rs`. Còn thiếu: dòng "Trên Drive" (S9.4). Các nút đã vẽ mới báo chưa có.
 - S5.5: bình chọn và thẻ OA tải thêm qua `app_core/model/cards.rs`; GPUI vẽ ở `views/message_place.rs`, `message_oa.rs`, `components/poll_card.rs`. Nhảy tới tin gốc nằm ở `views/chat.rs` (`open_message`, `follow_jump`, `center_target`). Worker chỉ đăng nhập nay nhận thêm `LoadAroundMessage`, `FetchPoll`, `VotePoll`, `FetchMapPreview`, `FetchZInstantCard`.
-- S5.5 còn thiếu trên GPUI: mở bản đồ lớn ("Mở rộng", S7.5b2), in ảnh (S9), dòng trạng thái "Đang tìm tin nhắn gốc trên máy…" (S7.5d). Nút đã vẽ mới báo chưa có.
+- S5.5 còn thiếu trên GPUI: in ảnh (S9), dòng trạng thái "Đang tìm tin nhắn gốc trên máy…" (S7.5d). Nút đã vẽ mới báo chưa có.
 - S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
 - S5.7: quy tắc chọn và ghép chữ ở `ui_core/text_selection.rs` (theo đúng egui), phần vẽ và chuột ở `views/selected_text.rs`. Chữ mới trong bong bóng phải vẽ qua `MessageTexts` (`written`, `linked` trong liên kết, `passed` trong khối trích dẫn) thì mới chọn được. Tên người gửi, nút, cảm xúc và chữ trong ô phương án bình chọn không chọn được, như egui. Vùng chọn mất khi một đầu cuộn khỏi màn hình, như egui, và cả khi tin ở một đầu bị sửa hay thu hồi. Hai dòng nhắc ở đầu danh sách ("tin nhắn cũ nhất đã lưu", "chưa có tin nhắn") chưa chọn được, để nguyên vì không phải nội dung tin. `Press` nay bỏ qua cú nhấp đã kéo quá 6 điểm.
 - S5.8: thanh tìm và danh sách tin cũ ở `views/chat_search.rs`, phần đọc tin trên máy ở `in_chat_db_search.rs` (dùng chung). Như egui, thanh tìm vẫn mở khi sang hội thoại khác và đóng khi nhảy tới một tin. Chữ gợi ý dài hơn ô ở cửa sổ rất hẹp bị cắt ngang thay vì có dấu "…" (ô nhập của gpui-component).
