@@ -127,7 +127,7 @@ pub fn update_window(
         .child(line)
         .child(div().role_text(TextRole::Title).child("Có gì mới?"))
         .child(all.child(notes(&info.release_notes, 0.0, cx).pb(pt(12.0))));
-    let card = FloatingWindow::new("update-window", "Đã có phiên bản mới", content, run(clicks.later));
+    let card = FloatingWindow::new("update-window", "Đã có phiên bản mới", content, run(clicks.later)).with_bare_title();
     let card = card.as_wide_as((width - 32.0).clamp(120.0, 560.0) - 12.0);
     Some(div().absolute().inset_0().occlude().bg(pal.scrim).child(card).into_any_element())
 }

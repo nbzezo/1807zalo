@@ -226,10 +226,6 @@ impl SecretField {
         *slot = Some(Self { input, _subscriptions: [typed, entered] });
     }
 
-    pub fn state(&self) -> &Entity<InputState> {
-        &self.input
-    }
-
     pub fn show(&self, shown: bool, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| input.set_masked(!shown, window, cx));
     }

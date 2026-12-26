@@ -13,7 +13,7 @@ use gpui_component::FocusTrapElement;
 
 use super::backup_work::{progress_bar, tone_color, working_mark, Secret, SecretField};
 use super::settings::SettingsWindow;
-use super::settings_rows::{body, button, caption, card, danger_button, divider, label, main_button, pill, ring, LINE};
+use super::settings_rows::{body, button, caption, card, danger_button, divider, label, main_button, parted, pill, ring, LINE};
 use super::workspace::Workspace;
 use crate::app_core::model::backup_page::{
     copies_about, copy_texts, password_button, password_title, password_warning, period_about, place_name, with_drive,
@@ -22,7 +22,7 @@ use crate::app_core::model::backup_page::{
     TURN_OFF_ABOUT,
 };
 use crate::auto_backup::{progress_fraction, AutoBackupView, BackupCopy, Destination, Period};
-use crate::gpui_ui::components::check_box::check_box;
+use crate::gpui_ui::components::check_box::faint_check_box;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
@@ -115,6 +115,21 @@ pub(super) fn usable(idle: bool, content: impl IntoElement) -> Div {
                 }
             })
     })
+}
+
+/// `rows` in a card, which keeps its look while a task runs.
+pub(super) fn usable_rows(idle: bool, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+    card(cx).child(usable(idle, parted(div().flex().flex_col(), rows, cx)))
+}
+
+/// `lead` with `text` right after it, which goes on below both when it is long.
+/// The space after the last word of a line takes no room.
+pub(super) fn running_text(lead: Option<AnyElement>, text: &str, role: TextRole, ink: Hsla) -> Div {
+    let space = type_scale::size(role) * 0.28;
+    let lead = div().flex().items_center().h(pt(LINE)).when(lead.is_some(), |el| el.pr(pt(8.0))).children(lead);
+    let words = text.split_whitespace().map(|word| div().max_w_full().pr(pt(space)).child(word.to_owned()));
+    let words: Vec<_> = words.collect();
+    div().flex().flex_wrap().items_center().mr(pt(-space)).role_text(role).text_color(ink).child(lead).children(words)
 }
 
 impl SettingsWindow {
@@ -352,8 +367,7 @@ impl SettingsWindow {
             .on_click(Self::on_page(cx, |page, _| page.open(Step::Password)));
         let password = self.button_row("Mật khẩu sao lưu", PASSWORD_ABOUT, password, cx);
         let rows = [Some(period.into_any_element()), Some(place.into_any_element()), media, Some(password.into_any_element())];
-        let rows = super::settings_rows::rows(rows.into_iter().flatten(), cx);
-        usable(idle, rows)
+        usable_rows(idle, rows.into_iter().flatten(), cx)
     }
 
     /// The stored backups, each with its restore button. `files`: with the buttons for single files.
@@ -404,7 +418,7 @@ impl SettingsWindow {
         };
         let drive = with_drive().then(|| choice(Destination::Drive, ("Google Drive", DRIVE_ABOUT), window, cx));
         let folder = choice(Destination::Folder, folder, window, cx);
-        let places = super::settings_rows::rows(drive.into_iter().chain([folder]), cx);
+        let places = usable_rows(idle, drive.into_iter().chain([folder]), cx);
         let go_on = cx.listener(move |view, _: &ClickEvent, _, cx| {
             view.on_work(cx, |work, cx| {
                 if let Some(job) = work.on_backup_page(cx, |page, uin| page.go_on(uin, connected)) {
@@ -429,7 +443,7 @@ impl SettingsWindow {
             let off = div().flex().pt(pt(10.0)).child(off);
             div().pt(pt(8.0)).child(caption(TURN_OFF_ABOUT, cx)).child(off).into_any_element()
         });
-        let parts = [Some(title.into_any_element()), self.status_line(cx), Some(usable(idle, places).into_any_element())];
+        let parts = [Some(title.into_any_element()), self.status_line(cx), Some(places.into_any_element())];
         parts.into_iter().flatten().chain([next.into_any_element()]).chain(off).collect()
     }
 
@@ -462,7 +476,7 @@ impl SettingsWindow {
             .bg(pal.warning_bg)
             .child(body(password_warning(changing)).text_color(pal.warning_fg));
         let note: ClickHandler = Rc::new(Self::on_page(cx, move |page, _| page.noted = !noted));
-        let noted = check_box("backup-noted", NOTED, noted, None, note, window, cx).role_text(TextRole::Body);
+        let noted = faint_check_box("backup-noted", NOTED, noted, note, window, cx).role_text(TextRole::Body);
         let first = div()
             .child(body(PASSWORD_LABEL))
             .child(div().flex().items_center().gap(pt(8.0)).pt(pt(12.0)).children(field).child(show))
@@ -473,7 +487,7 @@ impl SettingsWindow {
             let pills = Self::periods(period, pick, window, cx).pt(pt(12.0));
             div().child(body("Chu kỳ sao lưu")).child(pills).into_any_element()
         });
-        let rows = super::settings_rows::rows([first.into_any_element()].into_iter().chain(periods), cx);
+        let rows = usable_rows(idle, [first.into_any_element()].into_iter().chain(periods), cx);
         let take = cx.listener(move |view, _: &ClickEvent, _, cx| {
             let used = view.on_work(cx, |work, cx| {
                 let job = work.on_backup_page(cx, |page, uin| page.use_password(uin, changing));
@@ -486,7 +500,7 @@ impl SettingsWindow {
         let save = main_button("backup-use-password", password_button(changing));
         let save = save.enabled(idle && lacks.is_empty()).on_click(take);
         let last = buttons().child(save).child(label(lacks).text_color(pal.text_secondary));
-        let parts = [Some(title.into_any_element()), self.status_line(cx), Some(usable(idle, rows).into_any_element())];
+        let parts = [Some(title.into_any_element()), self.status_line(cx), Some(rows.into_any_element())];
         parts.into_iter().flatten().chain([last.into_any_element()]).collect()
     }
 
@@ -518,9 +532,9 @@ impl SettingsWindow {
         let ready = !self.workspace.read(cx).backup().restore_password.is_empty() && self.is_idle(cx);
         let field = self.backup_view.restore.as_ref()?;
         let focus = self.backup_view.asks.get_or_insert_with(|| {
-            let input = field.state().clone();
-            window.defer(cx, move |window, cx| input.update(cx, |input, cx| input.focus(window, cx)));
-            cx.focus_handle()
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            focus
         });
         let focus = focus.clone();
         let pal = palette(cx);
@@ -579,8 +593,8 @@ pub(super) fn backup_status_line<V: 'static>(
         return None;
     }
     let ink = if page.failed { pal.danger_text } else { pal.text_secondary };
-    let text = body(page.status.clone()).text_color(ink).min_w_0();
     let stops = busy && page.task != Task::List;
-    let line = buttons().min_h(pt(LINE)).when(busy, |el| el.child(working_mark(cx))).child(text);
+    let mark = busy.then(|| working_mark(cx).into_any_element());
+    let line = running_text(mark, &page.status, TextRole::Body, ink);
     Some(line.children(stops.then(|| stop_button(workspace, cx))).into_any_element())
 }

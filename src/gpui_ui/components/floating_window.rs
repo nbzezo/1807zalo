@@ -198,6 +198,8 @@ pub struct FloatingWindow {
     free: Option<f32>,
     /// Drawn without a cross, like a window whose content has a button to close it.
     plain: bool,
+    /// The title stands on the color of the card.
+    bare: bool,
     /// `None`: only the buttons of the content close it.
     on_close: Option<ClickHandler>,
 }
@@ -237,6 +239,7 @@ impl FloatingWindow {
             focus: None,
             free: None,
             plain: false,
+            bare: false,
             on_close: None,
         }
     }
@@ -273,6 +276,12 @@ impl FloatingWindow {
     /// Card this wide in the upper left corner, with less room around its content.
     pub fn in_corner(mut self, width: f32) -> Self {
         self.corner = Some(width);
+        self
+    }
+
+    /// Leave the title without a color of its own, as over a scrim.
+    pub fn with_bare_title(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -330,7 +339,7 @@ impl RenderOnce for FloatingWindow {
             .h(pt(header))
             .px(pt(pad))
             .gap(pt(8.0))
-            .bg(pal.bg_hover)
+            .when(!self.bare, |el| el.bg(pal.bg_hover))
             .rounded_t(pt(radius - 1.0))
             .border_b(pt(1.0))
             .border_color(line)

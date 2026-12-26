@@ -195,6 +195,7 @@ fn a_wrong_password_is_asked_for_again_and_a_restore_waits_for_the_next_start(cx
     app.press("Khôi phục…");
     app.press("Khôi phục");
     assert!(app.sent(task).is_empty(), "no password yet");
+    app.press("Mật khẩu sao lưu");
     app.type_text("sai mat khau");
     app.key("enter");
     let (asked, password, operation) = only(&mut app);
@@ -205,6 +206,7 @@ fn a_wrong_password_is_asked_for_again_and_a_restore_waits_for_the_next_start(cx
     finish(&mut app, &operation, Err(WRONG));
     assert_eq!(status(&app), (true, WRONG.to_owned()));
 
+    app.press("Mật khẩu sao lưu");
     app.type_text(PASSWORD);
     app.press("Khôi phục");
     let (_, password, operation) = only(&mut app);
@@ -222,6 +224,7 @@ fn esc_leaves_the_question_and_forgets_what_was_typed(cx: &mut TestAppContext) {
     let (_, _, listed) = only(&mut app);
     finish(&mut app, &listed, Ok(LocalBackupDone::Listed(vec![copy(true)])));
     app.press("Khôi phục…");
+    app.press("Mật khẩu sao lưu");
     app.type_text(PASSWORD);
     app.key("escape");
     let left = app.cx.read(|cx| {
