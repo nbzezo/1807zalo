@@ -22,9 +22,11 @@ actions!(
         TakeScreenshot,
         ShowPrivacy,
         ToggleTaskCapture,
-        NewTask,
-        SaveTask,
-        DuplicateTask
+        DuplicateTask,
+        NewOnPage,
+        FindOnPage,
+        SaveOnPage,
+        QuickNote
     ]
 );
 
@@ -53,9 +55,7 @@ pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-c" } else { "ctr
 pub const SEARCH_CHAT_KEYS: &str = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
 /// Keys of the box that adds a task from anywhere.
 pub const TASK_CAPTURE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-j" } else { "ctrl-j" };
-/// Keys of the Tasks page.
-pub const NEW_TASK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" };
-pub const SAVE_TASK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" };
+/// Key that copies the open task.
 pub const DUPLICATE_TASK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-d" } else { "ctrl-d" };
 /// Keys of a screenshot; the first one is told to the user.
 const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
@@ -66,6 +66,13 @@ const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
 const PASTE_KEYS: [&str; 2] = [if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" }, "shift-insert"];
 /// Keys of the privacy page of the settings.
 pub const PRIVACY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-p" } else { "ctrl-shift-p" };
+/// Keys that the page on screen answers: something new on it, a search in all of it, and storing
+/// what is open.
+pub const NEW_KEYS: &str = if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" };
+pub const FIND_KEYS: &str = if cfg!(target_os = "macos") { "cmd-p" } else { "ctrl-p" };
+pub const SAVE_KEYS: &str = "ctrl-s";
+/// Keys of a new note over any page.
+pub const QUICK_NOTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-n" } else { "ctrl-shift-n" };
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
@@ -102,9 +109,13 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new(PRIVACY_KEYS, ShowPrivacy, None),
         KeyBinding::new("ctrl-shift-p", ShowPrivacy, None),
         KeyBinding::new(TASK_CAPTURE_KEYS, ToggleTaskCapture, None),
-        KeyBinding::new(NEW_TASK_KEYS, NewTask, None),
-        KeyBinding::new(SAVE_TASK_KEYS, SaveTask, None),
         KeyBinding::new(DUPLICATE_TASK_KEYS, DuplicateTask, None),
+        KeyBinding::new(NEW_KEYS, NewOnPage, None),
+        KeyBinding::new(FIND_KEYS, FindOnPage, None),
+        KeyBinding::new(SAVE_KEYS, SaveOnPage, None),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-s", SaveOnPage, None),
+        KeyBinding::new(QUICK_NOTE_KEYS, QuickNote, None),
     ]);
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));

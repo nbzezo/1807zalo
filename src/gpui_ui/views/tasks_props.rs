@@ -338,7 +338,6 @@ impl Workspace {
             .child(chips);
         if let Some(before) = before {
             let shown = (before / 60_000).to_string();
-            // Not while something else is typed that is no number yet.
             if self.tasks.minutes_of.replace(before) != Some(before) {
                 self.tasks.minutes = shown;
             }

@@ -36,6 +36,11 @@ pub struct GalleryPhoto {
 }
 
 impl GalleryPhoto {
+    /// Whether the picture has no address: it is only there under its key, as those of notes are.
+    pub fn is_loaded_only(&self) -> bool {
+        self.thumb_url.is_empty() && self.full_url.is_empty()
+    }
+
     /// Photo of a message.
     pub fn of(msg: &ChatMessage) -> Option<Self> {
         let thumb = photo_primary_url(msg)?;

@@ -111,7 +111,6 @@ impl NoteBlocks {
         let card = div()
             .id("note-slash-menu")
             .occlude()
-            // A click there leaves the text cursor where it is.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down_out(cx.listener(|view, event: &MouseDownEvent, _, cx| {
                 view.clicked_beside_menu(event.position, cx);
@@ -140,7 +139,6 @@ impl NoteBlocks {
         let (kind, color) = (self.blocks[index].kind, self.blocks[index].color);
         let trigger = Handle { id: ("note-handle", key).into(), open: false };
         let rows = move |close: &Close, window: &mut Window, cx: &mut App| {
-            // The block may have moved since the menu was drawn.
             let act = |op: Rc<dyn Fn(usize) -> Op>| {
                 let (view, close) = (view.clone(), close.clone());
                 move |window: &mut Window, cx: &mut App| {
@@ -199,7 +197,6 @@ fn swatch(color: NoteColor, chosen: bool, act: Act, window: &mut Window, cx: &mu
     let pal = palette(cx);
     let name = SharedString::from(color.name());
     let (width, edge) = if chosen { (2.0, pal.primary) } else { (1.0, pal.border) };
-    // The outline straddles the edge of a dot of 16 points.
     let dot = div().size(pt(16.0 + width)).rounded(pt(8.0 + width)).border(pt(width)).border_color(edge);
     Press::new(("note-color", color as usize), name.clone())
         .tooltip(Some(name))

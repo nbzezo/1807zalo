@@ -783,7 +783,7 @@ impl ZaloGuiApp {
                 if found > IMPORT_ROWS {
                     ui.label(RichText::new(format!("Chỉ hiện {IMPORT_ROWS} kết quả đầu, hãy thu hẹp tìm kiếm.")).role(TextRole::Caption).color(pal.text_muted));
                 }
-                egui::ScrollArea::vertical().id_salt("note_import_results").max_height(260.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("note_import_results").max_height(260.0).min_scrolled_height(260.0).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for note in rows {
                         ui.push_id(note.id, |ui| {
@@ -908,10 +908,11 @@ impl ZaloGuiApp {
                     } else if hits.is_empty() {
                         ui.label(RichText::new("Không tìm thấy trang nào.").role(TextRole::Caption).color(pal.text_muted));
                     }
-                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height(360.0).show(ui, |ui| {
                         for (at, hit) in hits.iter().enumerate() {
                             let note = &board.notes[hit.note];
                             let title = if note.title.trim().is_empty() { "Không có tiêu đề".to_owned() } else { note_board::preview(&note.title, 70) };
+                            let behind = ui.painter().add(egui::Shape::Noop);
                             let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
@@ -924,7 +925,7 @@ impl ZaloGuiApp {
                             });
                             let response = row.response.on_hover_cursor(CursorIcon::PointingHand);
                             if at == search.pick || response.hovered() {
-                                ui.painter().rect_filled(response.rect, CornerRadius::same(6), pal.bg_hover.gamma_multiply(0.6));
+                                ui.painter().set(behind, egui::Shape::rect_filled(response.rect, CornerRadius::same(6), pal.bg_hover.gamma_multiply(0.6)));
                             }
                             if at == search.pick && (up || down) {
                                 response.scroll_to_me(None);
@@ -1032,7 +1033,7 @@ impl ZaloGuiApp {
                                     self.notes_ui.data.board.show_view(view);
                                 }
                                 let (hint, name) = note_board::search_texts(view);
-                                let width = (ui.available_width() - 120.0).clamp(160.0, 360.0);
+                                let width = (ui.available_size_before_wrap().x - 120.0).clamp(160.0, 360.0);
                                 controls::search_field(ui, pal, &mut self.notes_ui.data.board.narrow.query, hint, name, width);
                                 note_filter_button(ui, pal, &mut self.notes_ui.data.board.narrow.filter);
                                 if controls::icon_button(ui, pal, lucide::TAG, "Quản lý phân loại", true).clicked() {
@@ -1726,7 +1727,7 @@ impl ZaloGuiApp {
                                 for (index, file) in page.files.iter().enumerate() {
                                     ui.push_id((&file.source.thread_id, &file.source.message_id, index), |ui| {
                                         let detail = file_detail(file);
-                                        let kind = crate::ui_core::media::file_kind(&file.source.display_name, false);
+                                        let kind = crate::ui_core::file_kind::file_kind(&file.source.display_name, false);
                                         let active = chooser.selected == Some(index);
                                         let row = chooser_row(ui, pal, None, &file.source.display_name, Some((&kind, &detail)), active, !chooser.loading);
                                         if row.clicked() { chooser.selected = Some(index); }
@@ -1997,14 +1998,14 @@ impl ZaloGuiApp {
                                 ui.push_id(("note_attachment", index), |ui| {
                                     let response = match file {
                                         NoteAttachment::Conversation { source } => {
-                                            let kind = crate::ui_core::media::file_kind(&source.display_name, false);
+                                            let kind = crate::ui_core::file_kind::file_kind(&source.display_name, false);
                                             let tile = controls::FileTile { kind: &kind, name: &source.display_name, detail: "Tệp trong hội thoại · Mở", texture: None };
                                             let response = controls::file_tile(ui, pal, width, &tile, true);
                                             if response.open { source_to_open = Some(source.clone()); }
                                             response
                                         }
                                         NoteAttachment::LocalCopy { relative_path, display_name, is_image } => {
-                                            let kind = crate::ui_core::media::file_kind(display_name, *is_image);
+                                            let kind = crate::ui_core::file_kind::file_kind(display_name, *is_image);
                                             let detail = if *is_image { "Ảnh · Xem lớn" } else { "Mở tệp" };
                                             let tile = controls::FileTile { kind: &kind, name: display_name, detail, texture: previews.get(relative_path) };
                                             let response = controls::file_tile(ui, pal, width, &tile, true);
@@ -2062,6 +2063,7 @@ impl ZaloGuiApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let reminder = controls::icon_popover(ui, pal, lucide::BELL, "Nhắc lịch", draft.note.reminder.is_some(), live, |ui| {
+                    ui.vertical(|ui| {
                     use crate::personal_notes::NoteRepeat;
                     let form = self.notes_ui.data.editor.reminder_form(&draft.note);
                     ui.set_max_width(320.0_f32.min(ui.available_width()));
@@ -2105,6 +2107,7 @@ impl ZaloGuiApp {
                                 egui::Popup::close_all(ui.ctx());
                             }
                         });
+                    });
                     });
                 });
                 menu_open |= reminder.open;
@@ -2509,7 +2512,8 @@ impl NoteCard<'_> {
             let title = note.title.trim();
             if !title.is_empty() {
                 let room = if note.pinned { 18.0 } else { 0.0 };
-                ui.scope(|ui| {
+                // The columns justify their labels, which spreads the words of a long title.
+                ui.vertical(|ui| {
                     ui.set_max_width(ui.available_width() - room);
                     let text = RichText::new(note_board::preview(title, 100))
                         .font(role_font_weighted(TextRole::Title, Weight::SemiBold))

@@ -1,79 +1,226 @@
-//! Shape of the detail window of a task or a note: a column at the right, a floating window, a
-//! small bar, the whole page, or a sheet over a narrow window. Lengths are in points.
+//! Where the detail window of a note or a task goes: over the page, in a column at the right, in a
+//! small bar, or as a sheet over a narrow window.
 
-/// Screen width from which a pinned detail window may dock as a right-hand column.
+use super::hover_bar::Area;
+
+/// Narrowest window in which the detail window may stand as a column at the right.
 pub const DOCK_MIN_SCREEN: f32 = 1100.0;
-/// Below this width the detail window becomes a sheet over a scrim.
+/// In a window narrower than this it is a sheet over a scrim.
 pub const SHEET_BELOW: f32 = 800.0;
-/// Width of the right-hand column.
+/// Room around the contents, and between the window and the edges of the page.
+pub const PAD: f32 = 16.0;
+pub const TITLE_HEIGHT: f32 = 40.0;
+pub const ROUNDING: f32 = 12.0;
+/// Width of the column.
 pub const DOCK_WIDTH: f32 = 460.0;
-/// Room between a sheet and the edges of the screen.
+/// Room around the sheet.
 pub const SHEET_MARGIN: f32 = 12.0;
-pub const PANE_PAD: f32 = 16.0;
-pub const PANE_TITLE_HEIGHT: f32 = 40.0;
-pub const PANE_ROUNDING: f32 = 12.0;
-/// Smallest floating detail window.
+/// Smallest floating window: width and height.
 pub const MIN_FLOATING: (f32, f32) = (380.0, 320.0);
+const TALLEST: f32 = 860.0;
 
-/// A rectangle by its upper left corner and size.
+/// What the user chose for one kind of detail window, kept while the app runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Area {
-    pub x: f32,
-    pub y: f32,
+pub struct PaneState {
+    pub pinned: bool,
+    pub minimized: bool,
+    pub maximized: bool,
+    /// Place of the floating window, for when it comes back.
+    pub normal: Option<Area>,
+}
+
+/// Where the detail window is drawn now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PanePlace {
+    /// Over a scrim, in a narrow window.
+    Sheet(Area),
+    Column,
+    /// Only its title, in the lower right corner.
+    Bar,
+    Floating(Area),
+    Maximized(Area),
+}
+
+/// The measures of one kind of detail window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneSize {
+    /// Width it opens with.
     pub width: f32,
-    pub height: f32,
+    /// Widest its contents may read.
+    pub max_content: f32,
 }
 
-impl Area {
-    fn is_usable(&self) -> bool {
-        [self.x, self.y, self.width, self.height].iter().all(|v| v.is_finite()) && self.width > 0.0 && self.height > 0.0
+impl PaneState {
+    /// Leave the column and the full page: the window floats where it was.
+    pub fn float(&mut self) {
+        self.maximized = false;
+        self.pinned = false;
     }
 
-    /// The same rectangle without `by` at each side.
-    pub fn shrink(&self, by: f32) -> Self {
-        Self { x: self.x + by, y: self.y + by, width: self.width - 2.0 * by, height: self.height - 2.0 * by }
+    /// Fill the page, also from the column.
+    pub fn expand(&mut self) {
+        *self = Self { maximized: true, normal: self.normal, ..Self::default() };
+    }
+
+    pub fn fills_page(&self) -> bool {
+        self.maximized && !self.minimized && !self.pinned
+    }
+
+    pub fn toggle_pin(&mut self) {
+        self.pinned = !self.pinned;
+        self.maximized = false;
+    }
+
+    /// Where the window goes on `page`, the part of a `screen` of this size beside the navigation.
+    pub fn place(&self, screen: (f32, f32), page: Area, size: PaneSize) -> PanePlace {
+        if is_sheet(screen.0) {
+            let fit = |length: f32| (length - 2.0 * SHEET_MARGIN).max(200.0);
+            return PanePlace::Sheet(Area::sized(SHEET_MARGIN, SHEET_MARGIN, fit(screen.0), fit(screen.1)));
+        }
+        if self.pinned && can_dock(screen.0) {
+            return PanePlace::Column;
+        }
+        if self.minimized {
+            return PanePlace::Bar;
+        }
+        if self.maximized {
+            return PanePlace::Maximized(page.grown(-PAD));
+        }
+        let preferred = (size.width, (page.height() * 0.85).min(TALLEST));
+        PanePlace::Floating(floating_area(page, PAD, self.normal, preferred, size.max_content + 2.0 * PAD))
     }
 }
 
-/// Where a floating detail window sits inside `page` (the window minus the navigation), `pad`
-/// away from its edges.
+pub fn can_dock(screen_width: f32) -> bool {
+    screen_width >= DOCK_MIN_SCREEN
+}
+
+/// Whether the detail window covers its page, which then takes no input.
+pub fn is_sheet(screen_width: f32) -> bool {
+    screen_width < SHEET_BELOW
+}
+
+/// Place of a floating window on `page`, at least `pad` away from its edges.
 ///
-/// `saved` is the window's last place: it keeps its place and size, shrunk to `max_width` and
-/// moved back inside the page, so a window dragged wide or across the navigation comes back in
-/// bounds. Without a usable `saved` the window takes the `preferred` size, centered.
-pub fn floating_area(page: Area, pad: f32, saved: Option<Area>, preferred: (f32, f32), max_width: f32) -> Area {
-    let bounds = page.shrink(pad.max(0.0));
-    if !(bounds.width > 0.0 && bounds.height > 0.0) {
+/// `saved` is its last place: it keeps it and its size, shrunk to `max_width` and moved back onto
+/// the page. Without a usable one it takes the `preferred` size in the middle.
+pub fn floating_area(
+    page: Area,
+    pad: f32,
+    saved: Option<Area>,
+    preferred: (f32, f32),
+    max_width: f32,
+) -> Area {
+    let bounds = page.grown(-pad.max(0.0));
+    if !(bounds.width() > 0.0 && bounds.height() > 0.0) {
         return page;
     }
-    let max_width = if max_width.is_finite() { max_width.min(bounds.width) } else { bounds.width };
-    let fit = |width: f32, height: f32| {
-        let least = (MIN_FLOATING.0.min(max_width), MIN_FLOATING.1.min(bounds.height));
-        (width.min(max_width).max(least.0), height.min(bounds.height).max(least.1))
+    let widest = if max_width.is_finite() { max_width.min(bounds.width()) } else { bounds.width() };
+    let max = (widest, bounds.height());
+    let fit = |(width, height): (f32, f32)| {
+        let least = (MIN_FLOATING.0.min(max.0), MIN_FLOATING.1.min(max.1));
+        (width.min(max.0).max(least.0), height.min(max.1).max(least.1))
     };
-    match saved.filter(Area::is_usable) {
-        Some(saved) => {
-            let (width, height) = fit(saved.width, saved.height);
-            let x = saved.x.min(bounds.x + bounds.width - width).max(bounds.x);
-            let y = saved.y.min(bounds.y + bounds.height - height).max(bounds.y);
-            Area { x, y, width, height }
+    let is_finite = |area: &Area| [area.left, area.top, area.right, area.bottom].iter().all(|edge| edge.is_finite());
+    match saved.filter(|area| is_finite(area) && area.width() > 0.0 && area.height() > 0.0) {
+        Some(area) => {
+            let (width, height) = fit((area.width(), area.height()));
+            let left = area.left.min(bounds.right - width).max(bounds.left);
+            let top = area.top.min(bounds.bottom - height).max(bounds.top);
+            Area::sized(left, top, width, height)
         }
         None => {
-            let known = preferred.0.is_finite() && preferred.1.is_finite();
-            let preferred = if known { preferred } else { MIN_FLOATING };
-            let (width, height) = fit(preferred.0, preferred.1);
-            let x = bounds.x + (bounds.width - width) * 0.5;
-            let y = bounds.y + (bounds.height - height) * 0.5;
-            Area { x, y, width, height }
+            let usable = preferred.0.is_finite() && preferred.1.is_finite();
+            let (width, height) = fit(if usable { preferred } else { MIN_FLOATING });
+            let (middle_x, middle_y) = (0.5 * (bounds.left + bounds.right), 0.5 * (bounds.top + bounds.bottom));
+            Area::sized(middle_x - 0.5 * width, middle_y - 0.5 * height, width, height)
         }
     }
 }
 
-/// Side margin that keeps the contents of a detail window at most `max_content` wide, centered.
+/// Room at each side that keeps contents at most `max_content` wide in the middle.
 pub fn readable_margin(width: f32, pad: f32, max_content: f32) -> f32 {
     let pad = pad.max(0.0);
     if !(width.is_finite() && max_content.is_finite()) {
         return pad;
     }
     ((width - max_content) * 0.5).max(pad)
+}
+
+/// What of a floating window the pointer holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    /// All of it.
+    Move,
+    /// The edges that follow the pointer: -1 for left or top, 1 for right or bottom, 0 for neither.
+    Resize { x: i8, y: i8 },
+}
+
+/// `area` after the pointer moved by `moved` since it took `grip`, still on `page` and within the
+/// sizes allowed.
+pub fn dragged(area: Area, grip: Grip, moved: (f32, f32), page: Area, size: PaneSize) -> Area {
+    let within = |value: f32, least: f32, most: f32| value.min(most).max(least);
+    let (x, y) = match grip {
+        Grip::Move => {
+            let left = within(area.left + moved.0, page.left, page.right - area.width());
+            let top = within(area.top + moved.1, page.top, page.bottom - area.height());
+            return Area::sized(left, top, area.width(), area.height());
+        }
+        Grip::Resize { x, y } => (x, y),
+    };
+    let widest = (size.max_content + 2.0 * PAD).min(page.width());
+    let tallest = page.height() - 2.0 * PAD;
+    let least = (MIN_FLOATING.0.min(widest), MIN_FLOATING.1.min(tallest));
+    let mut to = area;
+    match x {
+        -1 => {
+            let left = within(area.left + moved.0, area.right - widest, area.right - least.0);
+            to.left = left.max(page.left);
+        }
+        1 => {
+            let right = within(area.right + moved.0, area.left + least.0, area.left + widest);
+            to.right = right.min(page.right);
+        }
+        _ => {}
+    }
+    match y {
+        -1 => {
+            let top = within(area.top + moved.1, area.bottom - tallest, area.bottom - least.1);
+            to.top = top.max(page.top);
+        }
+        1 => {
+            let bottom = within(area.bottom + moved.1, area.top + least.1, area.top + tallest);
+            to.bottom = bottom.min(page.bottom);
+        }
+        _ => {}
+    }
+    to
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinHint {
+    Unpin,
+    Pin,
+    /// The window is too narrow for a column.
+    TooNarrow,
+}
+
+impl PinHint {
+    pub fn of(state: &PaneState, screen_width: f32) -> Self {
+        if state.pinned {
+            Self::Unpin
+        } else if can_dock(screen_width) {
+            Self::Pin
+        } else {
+            Self::TooNarrow
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Unpin => "Bỏ ghim, trả về cửa sổ nổi",
+            Self::Pin => "Ghim thành cột bên phải",
+            Self::TooNarrow => "Cửa sổ hẹp, chưa ghim được",
+        }
+    }
 }

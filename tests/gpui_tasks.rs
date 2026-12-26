@@ -6,7 +6,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use chrono::{Duration, Local, NaiveTime};
 use gpui::{
-    point, px, AppContext, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+    point, px, AppContext, ClipboardEntry, ClipboardItem, ClipboardString, Entity, Image, ImageFormat, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -23,7 +24,7 @@ use zalo_rust::chat::{ChatMessage, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
-    DUPLICATE_TASK_KEYS, NEW_TASK_KEYS, PAGE_KEYS, QUIT_KEYS, SAVE_TASK_KEYS, TASK_CAPTURE_KEYS,
+    DUPLICATE_TASK_KEYS, NEW_KEYS, PAGE_KEYS, QUIT_KEYS, SAVE_KEYS, TASK_CAPTURE_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::tasks_fields::TaskField;
@@ -325,10 +326,10 @@ fn the_page_reads_tasks_and_lists_and_counts_the_overdue_ones(cx: &mut TestAppCo
 #[gpui::test]
 fn a_new_task_is_typed_saved_and_kept_open(cx: &mut TestAppContext) {
     let mut app = open(Stored::new(), cx);
-    app.keys(NEW_TASK_KEYS);
+    app.keys(NEW_KEYS);
     assert!(app.has_pane());
     app.type_text("Gọi khách");
-    app.keys(SAVE_TASK_KEYS);
+    app.keys(SAVE_KEYS);
     assert_eq!(app.stored.titles(), ["Gọi khách"]);
     app.keys("escape");
     assert!(!app.has_pane(), "nothing unsaved keeps it open");
@@ -352,7 +353,7 @@ fn an_open_task_saves_itself_after_a_pause(cx: &mut TestAppContext) {
 #[gpui::test]
 fn unsaved_changes_are_asked_about_and_can_be_dropped(cx: &mut TestAppContext) {
     let mut app = open(Stored::new(), cx);
-    app.keys(NEW_TASK_KEYS);
+    app.keys(NEW_KEYS);
     app.type_text("Nháp");
     app.keys("escape");
     assert!(app.tasks(|tasks| tasks.detail.confirm_discard));
@@ -372,7 +373,7 @@ fn unsaved_changes_are_asked_about_and_can_be_dropped(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_unsaved_task_keeps_the_app_open(cx: &mut TestAppContext) {
     let mut app = open(Stored::new(), cx);
-    app.keys(NEW_TASK_KEYS);
+    app.keys(NEW_KEYS);
     app.type_text("Nháp");
     app.keys(QUIT_KEYS);
     assert!(app.has_pane());
@@ -566,7 +567,7 @@ fn a_copy_is_opened_unsaved(cx: &mut TestAppContext) {
     assert!(app.has_pane());
     assert_eq!(app.open_task(), None, "not stored yet");
     assert_eq!(app.stored.all().len(), 1);
-    app.keys(SAVE_TASK_KEYS);
+    app.keys(SAVE_KEYS);
     assert_eq!(app.stored.all().len(), 2);
 }
 
@@ -594,7 +595,7 @@ fn a_message_becomes_a_task(cx: &mut TestAppContext) {
     app.work();
     assert_eq!(app.read(Workspace::page), Page::Tasks);
     assert!(app.has_pane());
-    app.keys(SAVE_TASK_KEYS);
+    app.keys(SAVE_KEYS);
     let task = app.stored.all().remove(0);
     assert_eq!(task.content.title, "Gửi báo cáo");
     assert_eq!(task.content.source.unwrap().message_id, "1001");
@@ -603,8 +604,8 @@ fn a_message_becomes_a_task(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_failed_job_is_told_and_can_be_tried_again(cx: &mut TestAppContext) {
     let mut app = open(Stored::new(), cx);
-    app.keys(NEW_TASK_KEYS);
-    app.keys(SAVE_TASK_KEYS);
+    app.keys(NEW_KEYS);
+    app.keys(SAVE_KEYS);
     assert!(app.has_pane(), "a task needs a title");
     assert!(app.stored.all().is_empty());
     assert!(app.tasks(|tasks| tasks.detail.editor.as_ref().is_some_and(|editor| !editor.error.is_empty())));
@@ -649,17 +650,17 @@ fn a_popover_does_not_outlive_its_pane(cx: &mut TestAppContext) {
     let mut app = open(stored, cx);
     app.open_from_list(id);
     app.click_until(920.0, (190.0, 260.0), |app| app.read(Workspace::has_task_card));
-    app.keys(SAVE_TASK_KEYS);
+    app.keys(SAVE_KEYS);
     assert!(!app.has_pane());
     assert!(!app.read(Workspace::has_task_card));
-    app.keys(NEW_TASK_KEYS);
+    app.keys(NEW_KEYS);
     assert!(app.has_pane(), "the page has its keys back");
 }
 
 #[gpui::test]
 fn page_keys_wait_for_an_answer(cx: &mut TestAppContext) {
     let mut app = open(Stored::new(), cx);
-    app.keys(NEW_TASK_KEYS);
+    app.keys(NEW_KEYS);
     app.type_text("Nháp");
     app.keys("escape");
     app.keys(PAGE_KEYS[0]);
@@ -672,10 +673,10 @@ fn page_keys_wait_for_an_answer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_is_typed_during_a_save_is_kept(cx: &mut TestAppContext) {
     let mut app = open(Stored::new(), cx);
-    app.keys(NEW_TASK_KEYS);
+    app.keys(NEW_KEYS);
     app.type_text("Một");
     // The worker answers only after more was typed.
-    app.cx.simulate_keystrokes(SAVE_TASK_KEYS);
+    app.cx.simulate_keystrokes(SAVE_KEYS);
     app.cx.simulate_input(" hai");
     app.work();
     assert_eq!(app.stored.titles(), ["Một"]);
@@ -694,4 +695,41 @@ fn a_minimized_column_keeps_its_keys(cx: &mut TestAppContext) {
     app.click(1252.0, 52.0);
     app.keys("escape");
     assert!(!app.has_pane());
+}
+
+#[gpui::test]
+fn the_description_is_typed_in_blocks_and_saved(cx: &mut TestAppContext) {
+    let mut stored = Stored::new();
+    let id = stored.task("Việc", |task| task.content.description = "Một\nHai".into());
+    let mut app = open(stored, cx);
+    app.open_from_list(id);
+    let workspace = app.workspace();
+    let blocks = app.cx.read(|cx| workspace.read(cx).description_blocks().cloned()).expect("drawn");
+    let field = app.cx.read(|cx| blocks.read(cx).field(0).cloned()).expect("a line");
+    app.cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+    app.keys("ctrl-end");
+    app.type_text(" ba");
+    app.wait(5);
+    assert_eq!(app.stored.get(id).content.description, "Một\nHai ba");
+    app.keys(SAVE_KEYS);
+    assert!(!app.has_pane(), "Ctrl+S reaches the page from the text");
+}
+
+#[gpui::test]
+fn text_copied_with_a_picture_of_it_is_pasted_as_text(cx: &mut TestAppContext) {
+    let mut stored = Stored::new();
+    let id = stored.task("Việc", |task| task.content.description = "Bảng:".into());
+    let mut app = open(stored, cx);
+    app.open_from_list(id);
+    let workspace = app.workspace();
+    let blocks = app.cx.read(|cx| workspace.read(cx).description_blocks().cloned()).expect("drawn");
+    let field = app.cx.read(|cx| blocks.read(cx).field(0).cloned()).expect("a line");
+    app.cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+    app.keys("ctrl-end");
+    let picture = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);
+    let entries = vec![ClipboardEntry::String(ClipboardString::new(" 1 2".into())), ClipboardEntry::Image(picture)];
+    app.cx.write_to_clipboard(ClipboardItem { entries });
+    app.keys("ctrl-v");
+    app.wait(5);
+    assert_eq!(app.stored.get(id).content.description, "Bảng: 1 2");
 }

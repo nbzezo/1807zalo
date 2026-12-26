@@ -28,7 +28,6 @@ pub enum TaskField {
     SendText,
     SendQuery,
     Title,
-    Description,
     Location,
     LabelQuery,
     RelatedQuery,
@@ -113,7 +112,6 @@ impl Workspace {
             TaskField::SendText => &mut view.send.as_mut()?.text,
             TaskField::SendQuery => &mut view.send.as_mut()?.query,
             TaskField::Title => &mut detail.editor.as_mut()?.task.content.title,
-            TaskField::Description => &mut detail.editor.as_mut()?.task.content.description,
             TaskField::Location => &mut detail.editor.as_mut()?.task.content.location,
             TaskField::LabelQuery => &mut detail.label_query,
             TaskField::RelatedQuery => &mut detail.related_query,
@@ -143,6 +141,7 @@ impl Workspace {
     /// Take the words an input method is still putting together: the fields do not report them
     /// before they are done.
     pub(super) fn take_marked_tasks(&mut self, cx: &mut Context<Self>) {
+        self.take_marked_description(cx);
         let marked: Vec<(TaskField, String)> = self
             .tasks
             .fields

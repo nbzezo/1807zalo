@@ -99,7 +99,6 @@ impl DropCard {
             .overflow_y_scroll()
             .track_focus(&self.focus)
             .on_mouse_down_out(move |event: &MouseDownEvent, window, cx| {
-                // The control itself closes it on the click that follows.
                 if !place.get().contains(&event.position) {
                     close(window, cx);
                 }

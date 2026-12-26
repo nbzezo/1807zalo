@@ -196,6 +196,15 @@ impl NoteBlocks {
         cx.notify();
     }
 
+    /// The same, when other pictures are there than last time.
+    pub fn show_previews(&mut self, previews: &HashMap<String, Arc<RenderImage>>, cx: &mut Context<Self>) {
+        let same = previews.len() == self.previews.len()
+            && previews.iter().all(|(path, image)| self.previews.get(path).is_some_and(|shown| Arc::ptr_eq(shown, image)));
+        if !same {
+            self.set_previews(previews.clone(), cx);
+        }
+    }
+
     /// A note in the trash is only shown.
     pub fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.enabled != enabled {
@@ -472,7 +481,6 @@ impl NoteBlocks {
             return self.step_slash(index, step, cx);
         }
         let edge = if step < 0 { 0 } else { self.blocks[index].text.chars().count() };
-        // On the first and last line the cursor goes to the edge of the text, and from there on.
         let state = field.read(cx);
         let ends = state.prepaint_caret_geometry().is_some_and(|caret| {
             let (caret, area) = (caret.cursor_bounds().center().y, state.input_bounds());
@@ -583,7 +591,6 @@ impl NoteBlocks {
         if stale || !marked || hinted {
             field.state.update(cx, |state, cx| {
                 if stale {
-                    // A new value puts the cursor at the start.
                     state.set_value(block.text.clone(), window, cx);
                 }
                 if stale || !marked {
@@ -595,7 +602,6 @@ impl NoteBlocks {
             });
         }
         if is_new {
-            // The field knows its height in its first frame.
             let (font, size) = field_font(kind, &self.font, window, cx);
             let wrap = pt_px(text_width(block, width), window) + px(FIELD_SPARE);
             field.state.update(cx, |state, cx| {

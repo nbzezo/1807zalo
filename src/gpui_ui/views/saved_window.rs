@@ -195,7 +195,6 @@ impl SavedWindow {
     pub fn save(&mut self, item: &SavedItem, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.update(cx, |page, cx| page.save_note(item, cx)) {
             self.focus.focus(window, cx);
-            // The fields are made again from what is stored.
             self.fields.remove(&item.msg_id);
             cx.notify();
         }

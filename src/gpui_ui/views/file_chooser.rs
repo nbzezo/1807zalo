@@ -23,7 +23,7 @@ use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, popup_shadow, pt, view_size};
 use crate::note_history::{HistoryJob, HistoryReply, HistoryRequest, HistorySelection, HistoryWork};
 use crate::ui_core::lucide;
-use crate::ui_core::media::file_kind;
+use crate::ui_core::file_kind::file_kind;
 use crate::ui_core::note_board::{page_range, PAGE_SIZE};
 use crate::ui_core::type_scale::TextRole;
 

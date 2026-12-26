@@ -936,7 +936,6 @@ impl Tasks {
         }
         if by_editor {
             let typed_on = self.detail.editor.as_ref().is_some_and(TaskEditor::edited_since_sent);
-            // What was typed meanwhile is not stored yet, so the pane stays with it.
             if std::mem::take(&mut self.detail.autosaving) || typed_on {
                 if let Some(editor) = self.detail.editor.as_mut() {
                     editor.accept_saved(task);

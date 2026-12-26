@@ -235,6 +235,19 @@ impl NoteBoard {
         self.notes.iter().find(|note| note.id == Some(id)).map(|note| note.pinned)
     }
 
+    /// The answers to the writes on their way will not come.
+    pub fn forget_writes(&mut self) {
+        self.writing.clear();
+    }
+
+    /// `note` was written: its card has the new revision while the board is read again.
+    pub fn stored(&mut self, note: &PersonalNote) {
+        if let Some(card) = self.notes.iter_mut().find(|card| card.id.is_some() && card.id == note.id) {
+            card.clone_from(note);
+        }
+        self.loaded = false;
+    }
+
     /// Whether no write of the note is on its way.
     pub fn is_free(&self, id: Option<i64>) -> bool {
         id.is_none_or(|id| !self.writing.contains(&id))
@@ -359,7 +372,7 @@ impl NoteBoard {
         match done {
             NoteJobDone::Cleaned { .. } => Told::Nothing,
             NoteJobDone::CardSaved { before, toast, saved: Ok(saved) } => {
-                self.loaded = false;
+                self.stored(&saved);
                 let undoable = |text| Told::Undoable { text, before, after_revision: saved.revision };
                 match toast {
                     CardSaveToast::None => Told::Nothing,
@@ -377,7 +390,8 @@ impl NoteBoard {
                 Told::Nothing
             }
             NoteJobDone::DeletedForever { result: Err(error), .. } => Told::Failed(format!("Không thể xóa: {error}")),
-            NoteJobDone::Undone { result, .. } => {
+            NoteJobDone::Undone { note_id, result } => {
+                self.notes.retain(|note| note.id != Some(note_id));
                 self.loaded = false;
                 match result {
                     Ok(()) => Told::Done("Đã hoàn tác."),

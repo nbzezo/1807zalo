@@ -6,7 +6,10 @@
 use super::*;
 use super::date_pick::{self, DateDraft};
 use crate::ui_core::control_metrics::*;
-use crate::ui_core::detail_pane::*;
+use crate::ui_core::detail_pane::{
+    readable_margin,
+    DOCK_MIN_SCREEN, DOCK_WIDTH, PAD as PANE_PAD, ROUNDING as PANE_ROUNDING, SHEET_BELOW, SHEET_MARGIN, TITLE_HEIGHT as PANE_TITLE_HEIGHT,
+};
 
 const DAY_CELL: f32 = 36.0;
 
@@ -713,6 +716,7 @@ pub(super) fn progress_bar(ui: &mut egui::Ui, pal: &ThemePalette, done: usize, t
     }
 }
 
+
 /// How a detail pane was shown this frame.
 pub(super) struct Pane {
     /// The pane asked to close: its ✕ button, the minimized bar's ✕, or the sheet's scrim.
@@ -1021,14 +1025,13 @@ pub(super) fn detail_pane(
             .fixed_pos(screen.right_bottom() - Vec2::splat(PANE_PAD))
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(pal.bg_elevated)
+                    .fill(spec.tint.map_or(pal.bg_elevated, |tint| pal.bg_elevated.blend(tint)))
                     .stroke(Stroke::new(1.0_f32, pal.border))
                     .corner_radius(CornerRadius::from(PANE_ROUNDING))
                     .shadow(ui.visuals().popup_shadow)
                     .inner_margin(Margin::symmetric(10, 2))
                     .stroke_inside()
                     .show(ui, |ui| {
-                        paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_SIZE + 4.0), Sense::hover());

@@ -22,6 +22,7 @@ use crate::gpui_ui::components::button::{Button, IconButton, TextButton};
 use crate::gpui_ui::components::chip::{Badge, Chip};
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::notice::{empty_state, section_header, Notice, Tone};
+use crate::gpui_ui::components::pager::Pager;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px, solid, transparent};
@@ -243,27 +244,14 @@ impl Workspace {
         div().flex().flex_none().flex_wrap().gap(pt(8.0)).children(chips)
     }
 
-    fn task_pager(&self, range: &Range<usize>, count: usize, cx: &Context<Self>) -> Div {
-        let turn = |forward: bool| {
-            cx.listener(move |view: &mut Self, _: &ClickEvent, _, cx| {
-                let page = &mut view.tasks.data.view.page;
-                *page = if forward { page.saturating_add(1) } else { page.saturating_sub(1) };
-                view.tasks.list_scroll = gpui::ScrollHandle::new();
-                cx.notify();
-            })
-        };
-        let before = IconButton::new("tasks-page-before", lucide::CHEVRON_LEFT, "Trang trước").enabled(range.start > 0);
-        let after = IconButton::new("tasks-page-after", lucide::CHEVRON_RIGHT, "Trang sau").enabled(range.end < count);
-        let first = if count == 0 { 0 } else { range.start + 1 };
-        let place = super::tasks_page::label_text(format!("{first}–{} / {count}", range.end), cx);
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(pt(8.0))
-            .child(before.on_click(turn(false)))
-            .child(place)
-            .child(after.on_click(turn(true)))
+    fn task_pager(&self, range: &Range<usize>, count: usize, cx: &Context<Self>) -> Pager {
+        let turn = cx.listener(|view: &mut Self, by: &isize, _, cx| {
+            let page = &mut view.tasks.data.view.page;
+            *page = page.saturating_add_signed(*by);
+            view.tasks.list_scroll = gpui::ScrollHandle::new();
+            cx.notify();
+        });
+        Pager::new("tasks-pager", range.clone(), count, move |by, window, cx| turn(&by, window, cx))
     }
 
     /// Titles of the table columns. Dragging the left edge of one changes its width, a double click
@@ -314,7 +302,6 @@ impl Workspace {
             .items_center()
             .h(pt(24.0))
             .pl(pt(TITLE_AT))
-            // The rows below leave room for the bar of the list.
             .pr(pt(8.0 + crate::gpui_ui::scrolling::BAR_ROOM))
             .border_b(pt(1.0))
             .border_color(pal.border)

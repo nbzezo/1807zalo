@@ -16,6 +16,7 @@ pub mod detail_pane;
 pub mod document_viewer;
 pub mod emoji;
 pub mod feed;
+pub mod file_kind;
 pub mod focus;
 pub mod hover_bar;
 pub mod location_card;

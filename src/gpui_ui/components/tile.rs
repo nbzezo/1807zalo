@@ -11,7 +11,7 @@ use gpui::{
 
 use super::paint::dashed_outline;
 use super::press::{ClickHandler, Press};
-use crate::gpui_ui::text::{icon, TextRoleExt};
+use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt};
 use crate::ui_core::control_metrics::FILE_TILE_HEIGHT;
 use crate::ui_core::lucide;
@@ -51,7 +51,7 @@ impl FileTile {
         }
     }
 
-    /// Small copy of the image that is attached.
+    /// Show a small picture of the file in place of its kind.
     pub fn picture(mut self, picture: Option<Arc<RenderImage>>) -> Self {
         self.picture = picture;
         self
@@ -78,9 +78,9 @@ impl RenderOnce for FileTile {
             .role_text(TextRole::Caption)
             .strong()
             .text_color(pal.text_secondary)
-            .map(|el| match self.picture {
-                Some(picture) => el.child(img(picture).size_full().rounded(pt(6.0)).object_fit(ObjectFit::Fill)),
-                None => el.child(self.kind),
+            .map(|badge| match self.picture {
+                Some(picture) => badge.child(img(picture).size_full().rounded(pt(6.0)).object_fit(ObjectFit::Fill)),
+                None => badge.child(self.kind),
             });
         let remove = self.on_remove.map(|remove| {
             let name = format!("Gỡ tệp {}", self.name);
@@ -119,7 +119,7 @@ impl RenderOnce for FileTile {
                     .min_w_0()
                     .mr(pt(if remove.is_some() { 4.0 } else { 28.0 }))
                     .gap(pt(1.0))
-                    .child(div().truncate().role_text(TextRole::Label).text_color(pal.text_primary).child(self.name))
+                    .child(div().truncate().role_text(TextRole::Label).text_color(pal.text_primary).child(written(self.name)))
                     .child(div().truncate().role_text(TextRole::Caption).text_color(pal.text_muted).child(self.detail)),
             )
             .children(remove)
@@ -131,6 +131,7 @@ impl RenderOnce for FileTile {
 pub struct AddFileTile {
     id: ElementId,
     text: SharedString,
+    hint: Option<SharedString>,
     enabled: bool,
     on_click: ClickHandler,
 }
@@ -141,7 +142,13 @@ impl AddFileTile {
         text: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), text: text.into(), enabled: true, on_click: Rc::new(on_click) }
+        Self { id: id.into(), text: text.into(), hint: None, enabled: true, on_click: Rc::new(on_click) }
+    }
+
+    /// Tooltip that tells the other ways to add a file.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -156,6 +163,7 @@ impl RenderOnce for AddFileTile {
         Press::new(self.id, self.text.clone())
             .enabled(self.enabled)
             .fade_disabled()
+            .tooltip(self.hint)
             .radius(8.0)
             .on_click(Some(self.on_click))
             .render(window, cx)

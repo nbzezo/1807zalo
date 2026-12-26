@@ -9,6 +9,7 @@ use super::note_board::{CardAction, CardStep, NoteBoard, Told};
 use super::note_editor::NoteEditor;
 use super::note_files::FileChooser;
 use super::note_reminders::{ReminderPopup, Reminders};
+use super::note_saving::Saves;
 use super::note_stickies::Stickies;
 use crate::note_draft::NoteDraft;
 use crate::note_history::{HistoryRequest, HistorySelection, HistoryWork};
@@ -61,6 +62,11 @@ impl NoteImport {
         self.notes.iter().filter(|note| contains(note, &query)).collect()
     }
 
+    /// The note `id` of those to choose from.
+    pub fn target(&self, id: Option<i64>) -> Option<&PersonalNote> {
+        self.notes.iter().find(|note| note.id == id)
+    }
+
     /// Whether it closes now; otherwise it asks about the edited text.
     pub fn leave(&mut self, how: Leave) -> bool {
         self.asks_discard = how == Leave::Close && self.is_edited();
@@ -92,11 +98,12 @@ pub struct Notes {
     pub stickies: Stickies,
     /// Drafts whose file copies could not be removed yet.
     pub cleanup: Vec<NoteDraft>,
+    pub(super) saves: Saves,
 }
 
 impl Notes {
     /// Keep a draft that is done only while it has file copies left to remove.
-    fn retire(&mut self, draft: Option<NoteDraft>) {
+    pub(super) fn retire(&mut self, draft: Option<NoteDraft>) {
         self.cleanup.extend(draft.filter(|draft| draft.cleanup_warning.is_some()));
     }
 

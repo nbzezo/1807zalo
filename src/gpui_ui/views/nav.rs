@@ -68,7 +68,7 @@ impl Workspace {
         };
         let scrolls = columns.height - 2.0 * pad_y < if wide { LIST_NEEDS } else { RAIL_NEEDS };
         let rows = if wide { self.nav_rows(window, cx) } else { self.nav_icons(columns, window, cx) };
-        div()
+        let nav = div()
             .id("nav")
             .flex()
             .flex_col()
@@ -84,7 +84,12 @@ impl Workspace {
             .pb(pt(foot))
             .when(!wide, |el| el.items_center())
             .when(scrolls, |el| el.overflow_y_scroll())
-            .children(rows)
+            .children(rows);
+        let shut = (self.page() == Page::Tasks && self.tasks.data.detail.editor.is_some())
+            || (self.page() == Page::Notes && (self.shows_note() || self.notes.data.import.is_some()));
+        div().relative().flex_none().h_full().child(nav.when(shut, |el| el.opacity(0.5))).when(shut, |el| {
+            el.child(div().absolute().inset_0().occlude())
+        })
     }
 
     fn entry(&self, page: Page, cx: &App) -> Entry {

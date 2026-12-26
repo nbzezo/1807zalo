@@ -53,6 +53,14 @@ pub enum Autosave {
     Now,
 }
 
+/// Put the blocks of a description into `text`; empty blocks alone do not count as one.
+pub fn store_blocks(blocks: &[NoteBlock], text: &mut String) {
+    let blank = |block: &NoteBlock| block.is_empty() && block.kind == BlockKind::Text;
+    if !(text.is_empty() && blocks.iter().all(blank)) {
+        *text = to_markdown(blocks);
+    }
+}
+
 #[derive(Default)]
 pub struct TaskDetail {
     pub editor: Option<TaskEditor>,
@@ -177,10 +185,7 @@ impl TaskDetail {
         let Some((_, blocks)) = &self.description else {
             return;
         };
-        let blank = |block: &NoteBlock| block.is_empty() && block.kind == BlockKind::Text;
-        if !(text.is_empty() && blocks.iter().all(blank)) {
-            *text = to_markdown(blocks);
-        }
+        store_blocks(blocks, text);
     }
 
     /// Add a checklist line after `index`, or at the end, with the cursor in it.

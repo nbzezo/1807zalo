@@ -1,6 +1,6 @@
 //! Files of the open task: the grid of tiles, adding and removing them, and looking at one.
 
-use gpui::{div, AppContext, ClipboardEntry, Context, Div, ParentElement, RenderImage, Styled, Window};
+use gpui::{div, App, AppContext, ClipboardEntry, Context, Div, ParentElement, RenderImage, Styled, Window};
 
 use super::file_chooser::{ChooserEvent, FileChooserView};
 use super::workspace::{Workspace, WorkspaceEvent};
@@ -14,7 +14,7 @@ use crate::gpui_ui::components::tile::{AddFileTile, FileTile};
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::pt;
 use crate::personal_notes::NoteAttachment;
-use crate::ui_core::media::file_kind;
+use crate::ui_core::file_kind::file_kind;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::photo_viewer::GalleryPhoto;
 
@@ -23,6 +23,14 @@ const GAP: f32 = 8.0;
 const TWO_TILES: f32 = 300.0;
 
 type Picture = std::sync::Arc<RenderImage>;
+
+/// The text on the clipboard. Text copied with a picture of it is text; copied files also have
+/// one, their paths, which does not count.
+pub(super) fn copied_text(cx: &App) -> Option<String> {
+    let item = cx.read_from_clipboard()?;
+    let has_files = item.entries().iter().any(|entry| matches!(entry, ClipboardEntry::ExternalPaths(_)));
+    item.text().filter(|text| !has_files && !text.is_empty())
+}
 
 impl Workspace {
     /// Drop the pictures of the pane, which closed or shows another task.
@@ -170,9 +178,7 @@ impl Workspace {
         if self.page() != Page::Tasks || !self.may_add_task_files() || !self.tasks.pane_shown {
             return false;
         }
-        let Some(item) = cx.read_from_clipboard() else { return false };
-        // Copied files also have a text, their paths.
-        if item.entries().iter().all(|entry| matches!(entry, ClipboardEntry::String(_))) {
+        if cx.read_from_clipboard().is_none() || copied_text(cx).is_some() {
             return false;
         }
         let nonce = self.tasks.data.detail.nonce;

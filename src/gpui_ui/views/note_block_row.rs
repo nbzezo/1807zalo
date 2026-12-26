@@ -266,10 +266,8 @@ impl NoteBlocks {
             .font_weight(if strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
             .when(role == TextRole::Mono, |el| el.font_family(cx.theme().mono_font_family.clone()))
             .text_color(if done { pal.text_muted } else { pal.text_primary });
-        // The field reaches beyond the text by the room it keeps around it.
         let field = div().ml(px(-FIELD_PAD)).mr(px(-FIELD_PAD - FIELD_SPARE)).child(input);
         let field = field.min_h(pt_px(least_height(), window).round());
-        // The room around the text belongs to it.
         let press = cx.listener(move |view, press: &MouseDownEvent, window, cx| {
             if view.enabled && !window.default_prevented() {
                 window.prevent_default();

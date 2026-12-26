@@ -27,6 +27,27 @@ pub fn avatar(name: &str, is_group: bool, diameter: f32) -> Div {
         .child(avatar::label(name, radius))
 }
 
+/// Disc with the initials of somebody a note or task is about. `ring` sets it off from what is behind.
+pub fn person(name: &str, diameter: f32, ring: Hsla) -> Div {
+    let role = if diameter >= 28.0 { TextRole::Label } else { TextRole::Caption };
+    let outer = diameter + 1.5;
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(pt(outer))
+        .m(pt(-0.75))
+        .rounded(pt(outer * 0.5))
+        .border(pt(1.5))
+        .border_color(ring)
+        .bg(solid(avatar::color(name, false)))
+        .role_text(role)
+        .strong()
+        .text_color(white())
+        .child(avatar::initials(name))
+}
+
 /// Photo of a contact or group, or the initials until it is loaded. A group without a photo shows
 /// those of its members.
 pub fn photo(name: &str, is_group: bool, url: Option<&str>, diameter: f32, cx: &mut App) -> Div {

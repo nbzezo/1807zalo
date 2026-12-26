@@ -107,6 +107,9 @@ impl PhotoViewer {
 
     /// Give back the memory of the full photo.
     pub fn finish(&self, cx: &mut App) {
+        if let Some(photo) = self.photo().filter(|photo| photo.is_loaded_only()) {
+            self.workspace.update(cx, |page, cx| page.note_picture_closed(&photo.tex_key, cx));
+        }
         if let Some(key) = self.photo().and_then(full_key) {
             pictures::drop_picture(&key, cx);
         }
@@ -129,6 +132,14 @@ impl PhotoViewer {
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let held = event.keystroke.modifiers;
         let prints = held.control || held.platform;
+        let step = match event.keystroke.key.as_str() {
+            "left" => -1,
+            "right" => 1,
+            _ => 0,
+        };
+        if step != 0 && self.workspace.update(cx, |page, cx| page.step_note_image(step, cx)) {
+            return cx.stop_propagation();
+        }
         match event.keystroke.key.as_str() {
             "left" if self.at > 0 => self.go_to(self.at - 1, cx),
             "right" => self.go_to(self.at + 1, cx),
@@ -167,9 +178,10 @@ impl PhotoViewer {
                 return (pictures::fitted(key.clone(), &photo.full_url, side, window, cx), Some(size));
             }
         }
-        let small = if photo.thumb_url.is_empty() {
-            // A picture of a file on this machine, which has no address.
+        let small = if photo.is_loaded_only() {
             pictures::kept(&photo.tex_key, cx).map_or(Shown::Missing, Shown::Ready)
+        } else if photo.thumb_url.is_empty() {
+            Shown::Missing
         } else {
             pictures::picture(photo.tex_key.clone(), &photo.thumb_url, cx)
         };

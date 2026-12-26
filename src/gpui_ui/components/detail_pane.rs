@@ -1,409 +1,349 @@
-//! Detail window of a task or a note. It is a column at the right of the page while pinned, else a
-//! window over the page that can be moved, resized, minimized and maximized. A narrow window gets
-//! a sheet over a scrim.
+//! Detail window of a note or a task: it floats over its page, stands beside it as a column, fills
+//! it, or waits as a small bar. Where it goes is decided in [`crate::ui_core::detail_pane`].
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::{
-    div, AnyElement, App, AppContext, Context, CursorStyle, Div, DragMoveEvent, Empty, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled,
-    Window,
+    canvas, div, point, AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, Empty, Entity, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderOnce, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::button::IconButton;
-use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px};
+use super::paint::line;
+use super::press::ClickHandler;
+use crate::gpui_ui::text::{icon, written, TextRoleExt};
+use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px, view_size};
 use crate::ui_core::control_metrics::ICON_SIZE;
 use crate::ui_core::detail_pane::{
-    floating_area, readable_margin, Area, DOCK_MIN_SCREEN, DOCK_WIDTH, MIN_FLOATING, PANE_PAD, PANE_ROUNDING,
-    PANE_TITLE_HEIGHT, SHEET_BELOW, SHEET_MARGIN,
+    dragged, readable_margin, Grip, PanePlace, PaneSize, PaneState, PinHint, DOCK_WIDTH, PAD, ROUNDING, TITLE_HEIGHT,
 };
+use crate::ui_core::hover_bar::Area;
 use crate::ui_core::lucide;
 use crate::ui_core::title_bar;
 use crate::ui_core::type_scale::TextRole;
 
-/// Room at the edge of a floating window that resizes it.
-const GRIP: f32 = 6.0;
-/// Widest title of a minimized window.
-const SMALL_TITLE: f32 = 240.0;
+/// How far in from an edge of the window the pointer takes hold of it.
+const EDGE: f32 = 6.0;
+/// The same along both edges of a corner.
+const CORNER: f32 = 14.0;
+/// Longest title in the small bar.
+const BAR_TITLE: f32 = 240.0;
 
-/// What a detail window shows in its title bar and how wide it may get.
-pub struct PaneSpec {
-    pub glyph: &'static str,
-    pub title: SharedString,
-    /// Width of the floating window at first.
-    pub width: f32,
-    /// Widest the contents may read: caps the floating window and centers them when maximized.
-    pub max_content: f32,
-    /// Note color washed over the window.
-    pub tint: Option<Hsla>,
-    /// Extra button before the pin: icon and name.
-    pub action: Option<(&'static str, &'static str)>,
+/// The choices of the user for one kind of detail window. The page keeps it and observes it.
+#[derive(Default)]
+pub struct PaneMemory {
+    pub state: PaneState,
+    /// Where the window and the pointer were when the drag under way began.
+    held: Option<(Area, Point<Pixels>)>,
 }
 
-/// How the user wants a kind of detail window, kept while the app runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PaneState {
-    pub pinned: bool,
-    pub minimized: bool,
-    pub maximized: bool,
-    /// Last place of the floating window.
-    pub normal: Option<Area>,
-}
-
-/// What the user did with the window.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PaneStep {
-    /// The cross, or a click beside a sheet.
-    Close,
-    /// The button of [`PaneSpec::action`].
-    Action,
-    TogglePin,
-    ToggleMaximized,
-    Minimize,
-    Restore,
-    Place(Area),
-}
-
-/// How the window is drawn. Areas are relative to the part of the window below its title bar.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PaneShape {
-    Sheet,
-    Docked,
-    Minimized,
-    Floating(Area),
-    Maximized(Area),
-}
-
-impl PaneState {
-    /// `screen`: size of the whole window; `page`: what the navigation leaves of it.
-    pub fn shape(&self, screen: (f32, f32), page: Area, spec: &PaneSpec) -> PaneShape {
-        if screen.0 < SHEET_BELOW {
-            PaneShape::Sheet
-        } else if self.pinned && can_dock(screen.0) {
-            PaneShape::Docked
-        } else if self.minimized {
-            PaneShape::Minimized
-        } else if self.maximized {
-            PaneShape::Maximized(page.shrink(PANE_PAD))
-        } else {
-            let preferred = (spec.width, (page.height * 0.85).min(860.0));
-            let widest = spec.max_content + 2.0 * PANE_PAD;
-            PaneShape::Floating(floating_area(page, PANE_PAD, self.normal, preferred, widest))
-        }
+impl PaneMemory {
+    /// Opens as `state` says until the user changes it.
+    pub fn new(state: PaneState) -> Self {
+        Self { state, held: None }
     }
 
-    /// Follow what the user did, besides [`PaneStep::Close`] and [`PaneStep::Action`].
-    pub fn step(&mut self, step: PaneStep) {
-        match step {
-            PaneStep::Close | PaneStep::Action => {}
-            PaneStep::TogglePin => {
-                self.pinned = !self.pinned;
-                self.maximized = false;
-            }
-            PaneStep::ToggleMaximized => self.maximized = !self.maximized,
-            PaneStep::Minimize => self.minimized = true,
-            PaneStep::Restore => self.minimized = false,
-            PaneStep::Place(area) => self.normal = Some(area),
-        }
-    }
-
-    /// Leave the column for a window over the whole page.
-    pub fn expand(&mut self) {
-        *self = Self { pinned: false, minimized: false, maximized: true, ..*self };
+    fn change(&mut self, change: impl FnOnce(&mut PaneState), cx: &mut Context<Self>) {
+        change(&mut self.state);
+        cx.notify();
     }
 }
 
-/// Whether a window this wide has room for the column.
-pub fn can_dock(screen_width: f32) -> bool {
-    screen_width >= DOCK_MIN_SCREEN
+/// Part of the window that the pointer drags.
+struct Held {
+    id: &'static str,
+    grip: Grip,
 }
 
-/// Whether the detail window covers the list, which then takes no input.
-pub fn is_sheet(screen_width: f32) -> bool {
-    screen_width < SHEET_BELOW
-}
-
-impl PaneShape {
-    /// Whether the contents are drawn.
-    pub fn shows_contents(self) -> bool {
-        self != Self::Minimized
-    }
-
-    /// Width of the window and room at each side of its contents.
-    fn widths(self, screen: (f32, f32), max_content: f32) -> (f32, f32) {
-        let width = match self {
-            Self::Sheet => (screen.0 - 2.0 * SHEET_MARGIN).max(200.0),
-            Self::Docked => DOCK_WIDTH,
-            Self::Minimized => 0.0,
-            Self::Floating(area) | Self::Maximized(area) => area.width,
-        };
-        (width, readable_margin(width, PANE_PAD, max_content))
-    }
-
-    /// Room for the contents, from left to right.
-    pub fn content_width(self, screen: (f32, f32), max_content: f32) -> f32 {
-        let (width, side) = self.widths(screen, max_content);
-        width - 2.0 * side
-    }
-}
-
-pub type StepHandler = Rc<dyn Fn(PaneStep, &mut Window, &mut App)>;
-
-/// The edge or title bar by which a floating window is dragged.
-struct PaneGrip {
-    /// Which edges follow the pointer: -1 the left or upper one, 1 the right or lower one. None of
-    /// them moves the window.
-    edges: (i8, i8),
-    area: Area,
-    from: Rc<Cell<Point<Pixels>>>,
-}
-
-impl Render for PaneGrip {
+impl Render for Held {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
 }
 
-/// `area` with an edge moved by `by`, no smaller than `least`.
-fn stretched(start: f32, length: f32, edge: i8, by: f32, least: f32) -> (f32, f32) {
-    match edge {
-        0 => (start, length),
-        1 => (start, (length + by).max(least)),
-        _ => {
-            let by = by.min(length - least);
-            (start + by, length - by)
-        }
-    }
+/// Button of the title bar besides the usual ones.
+pub struct PaneAction {
+    pub glyph: &'static str,
+    pub name: &'static str,
+    pub run: ClickHandler,
 }
 
-impl PaneGrip {
-    fn moved(&self, to: Point<Pixels>, window: &Window) -> Area {
-        let unit = pt_px(1.0, window);
-        let (dx, dy) = ((to.x - self.from.get().x) / unit, (to.y - self.from.get().y) / unit);
-        let area = self.area;
-        if self.edges == (0, 0) {
-            return Area { x: area.x + dx, y: area.y + dy, ..area };
-        }
-        let (x, width) = stretched(area.x, area.width, self.edges.0, dx, MIN_FLOATING.0.min(area.width));
-        let (y, height) = stretched(area.y, area.height, self.edges.1, dy, MIN_FLOATING.1.min(area.height));
-        Area { x, y, width, height }
-    }
+/// Covers the page area of its parent, which starts below the title bar, without blocking what is
+/// around the window. As [`PanePlace::Column`] it takes its place in the row of its parent instead.
+#[derive(IntoElement)]
+pub struct DetailPane {
+    /// Tells the windows of notes and tasks apart.
+    id: &'static str,
+    memory: Entity<PaneMemory>,
+    glyph: &'static str,
+    title: SharedString,
+    place: PanePlace,
+    page: Area,
+    size: PaneSize,
+    tint: Option<Hsla>,
+    action: Option<PaneAction>,
+    body: AnyElement,
+    on_close: ClickHandler,
 }
 
-/// Takes hold of a floating window.
-fn grip(id: &'static str, edges: (i8, i8), area: Area) -> gpui::Stateful<Div> {
-    let hold = PaneGrip { edges, area, from: Rc::default() };
-    div().id(id).on_drag(hold, |hold, _, window, cx| {
-        hold.from.set(window.mouse_position());
-        let (edges, area, from) = (hold.edges, hold.area, hold.from.clone());
-        cx.new(|_| PaneGrip { edges, area, from })
-    })
-}
-
-fn edge_grips(area: Area) -> Vec<AnyElement> {
-    let edge = |id, edges: (i8, i8), cursor| {
-        let grip = grip(id, edges, area).absolute().occlude().cursor(cursor);
-        let grip = match edges.0 {
-            -1 => grip.left(pt(-GRIP * 0.5)).w(pt(GRIP)),
-            1 => grip.right(pt(-GRIP * 0.5)).w(pt(GRIP)),
-            _ => grip.left(pt(GRIP)).right(pt(GRIP)),
-        };
-        match edges.1 {
-            -1 => grip.top(pt(-GRIP * 0.5)).h(pt(GRIP)),
-            1 => grip.bottom(pt(-GRIP * 0.5)).h(pt(GRIP)),
-            _ => grip.top(pt(GRIP)).bottom(pt(GRIP)),
-        }
-        .into_any_element()
+/// Width that contents get in a window at `place`.
+pub fn content_width(place: PanePlace, size: PaneSize) -> f32 {
+    let width = match place {
+        PanePlace::Sheet(area) | PanePlace::Floating(area) | PanePlace::Maximized(area) => area.width(),
+        PanePlace::Column => DOCK_WIDTH,
+        PanePlace::Bar => 0.0,
     };
-    use CursorStyle::{ResizeLeftRight, ResizeUpDown, ResizeUpLeftDownRight, ResizeUpRightDownLeft};
-    vec![
-        edge("pane-left", (-1, 0), ResizeLeftRight),
-        edge("pane-right", (1, 0), ResizeLeftRight),
-        edge("pane-top", (0, -1), ResizeUpDown),
-        edge("pane-bottom", (0, 1), ResizeUpDown),
-        edge("pane-top-left", (-1, -1), ResizeUpLeftDownRight),
-        edge("pane-bottom-right", (1, 1), ResizeUpLeftDownRight),
-        edge("pane-top-right", (1, -1), ResizeUpRightDownLeft),
-        edge("pane-bottom-left", (-1, 1), ResizeUpRightDownLeft),
-    ]
+    (width - 2.0 * readable_margin(width, PAD, size.max_content)).max(0.0)
 }
 
-/// Icon, title, then the buttons: the extra one, pin, minimize, maximize, close.
-fn title_row(
-    spec: &PaneSpec,
-    state: &PaneState,
-    shape: PaneShape,
-    dock_ok: bool,
-    on_step: &StepHandler,
-    cx: &App,
-) -> Div {
-    let pal = palette(cx);
-    let button = |id: &'static str, glyph, name: &'static str, step: PaneStep| {
-        let on_step = on_step.clone();
-        IconButton::new(id, glyph, name).on_click(move |_, window, cx| on_step(step, window, cx))
-    };
-    let mut buttons = div().flex().flex_none().items_center().gap(pt(2.0)).pr(pt(8.0));
-    buttons = buttons.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-    if let Some((glyph, name)) = spec.action {
-        buttons = buttons.child(button("pane-action", glyph, name, PaneStep::Action));
+impl DetailPane {
+    /// `place` and `page` are in points from the corner below the title bar of the app window.
+    pub fn new(
+        id: &'static str,
+        memory: &Entity<PaneMemory>,
+        (glyph, title): (&'static str, impl Into<SharedString>),
+        (place, page, size): (PanePlace, Area, PaneSize),
+        body: impl IntoElement,
+        on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id,
+            memory: memory.clone(),
+            glyph,
+            title: title.into(),
+            place,
+            page,
+            size,
+            tint: None,
+            action: None,
+            body: body.into_any_element(),
+            on_close: Rc::new(on_close),
+        }
     }
-    if shape != PaneShape::Sheet {
-        let hint = match (state.pinned, dock_ok) {
-            (true, _) => "Bỏ ghim, trả về cửa sổ nổi",
-            (false, true) => "Ghim thành cột bên phải",
-            (false, false) => "Cửa sổ hẹp, chưa ghim được",
+
+    /// Color washed over the window.
+    pub fn tint(mut self, tint: Option<Hsla>) -> Self {
+        self.tint = tint;
+        self
+    }
+
+    pub fn action(mut self, action: Option<PaneAction>) -> Self {
+        self.action = action;
+        self
+    }
+
+    fn part(&self, name: &str) -> SharedString {
+        format!("{}-{name}", self.id).into()
+    }
+
+    /// Icon and title at the left of the title bar.
+    fn heading(&self, cx: &App) -> [Div; 2] {
+        let pal = palette(cx);
+        let mark = div().flex().flex_none().items_center().justify_center().size(pt(ICON_SIZE + 4.0));
+        let mark = mark.text_color(pal.text_secondary).child(icon(self.glyph, ICON_SIZE));
+        let title = div().min_w_0().truncate().role_text(TextRole::Label).strong().text_color(pal.text_primary);
+        [mark, title.child(written(self.title.clone()))]
+    }
+
+    fn on_state(&self, change: impl Fn(&mut PaneState) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
+        let memory = self.memory.clone();
+        move |_, _, cx| memory.update(cx, |memory, cx| memory.change(&change, cx))
+    }
+
+    /// Title, then Toàn trang · Ghim · Thu nhỏ · Phóng to · Đóng; a sheet has no window buttons.
+    fn title_bar(&mut self, window: &Window, cx: &App) -> Div {
+        let state = self.memory.read(cx).state;
+        let hint = PinHint::of(&state, view_size(window).0);
+        let action = self.action.take().map(|PaneAction { glyph, name, run }| {
+            IconButton::new(self.part("action"), glyph, name).on_click(move |event, window, cx| run(event, window, cx))
+        });
+        let close = self.on_close.clone();
+        let close = IconButton::new(self.part("close"), lucide::X, "Đóng (Esc)")
+            .on_click(move |event, window, cx| close(event, window, cx));
+        let buttons = div().flex().flex_none().items_center().gap(pt(2.0)).pr(pt(5.0));
+        let buttons = if matches!(self.place, PanePlace::Sheet(_)) {
+            buttons.children(action).child(close)
+        } else {
+            let pin = IconButton::new(self.part("pin"), lucide::PIN, hint.text())
+                .active(state.pinned)
+                .enabled(hint != PinHint::TooNarrow)
+                .on_click(self.on_state(PaneState::toggle_pin));
+            let shrink = IconButton::new(self.part("minimize"), lucide::MINUS, "Thu nhỏ")
+                .on_click(self.on_state(|state| state.minimized = true));
+            let (glyph, name) =
+                if state.maximized { (lucide::MINIMIZE_2, "Thu về cỡ cũ") } else { (lucide::MAXIMIZE_2, "Phóng to") };
+            let grow = IconButton::new(self.part("maximize"), glyph, name)
+                .enabled(!state.pinned)
+                .on_click(self.on_state(|state| state.maximized = !state.maximized));
+            buttons.children(action).child(pin).child(shrink).child(grow).child(close)
         };
-        let (glyph, name) =
-            if state.maximized { (lucide::MINIMIZE_2, "Thu về cỡ cũ") } else { (lucide::MAXIMIZE_2, "Phóng to") };
-        buttons = buttons
-            .child(
-                button("pane-pin", lucide::PIN, hint, PaneStep::TogglePin)
-                    .active(state.pinned)
-                    .enabled(state.pinned || dock_ok),
-            )
-            .child(button("pane-minimize", lucide::MINUS, "Thu nhỏ", PaneStep::Minimize))
-            .child(button("pane-maximize", glyph, name, PaneStep::ToggleMaximized).enabled(!state.pinned));
+        let [mark, title] = self.heading(cx);
+        let title = div().flex().flex_1().min_w_0().pl(pt(8.0)).pr(pt(10.0)).child(title);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(pt(TITLE_HEIGHT))
+            .pl(pt(9.0))
+            .child(self.movable(div().id(self.part("title"))).h_full().child(mark).child(title))
+            .child(buttons)
     }
-    let title = div()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .role_text(TextRole::Label)
-        .strong()
-        .text_color(pal.text_primary)
-        .child(spec.title.clone());
-    let glyph = div().flex().flex_none().items_center().justify_center().size(pt(ICON_SIZE + 4.0)).ml(pt(12.0));
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(pt(PANE_TITLE_HEIGHT))
-        .child(glyph.mr(pt(8.0)).text_color(pal.text_secondary).child(icon(spec.glyph, ICON_SIZE)))
-        .child(title)
-        .child(buttons.child(button("pane-close", lucide::X, "Đóng (Esc)", PaneStep::Close)))
-}
 
-/// The bar a minimized window leaves in the corner.
-fn small_bar(spec: &PaneSpec, on_step: &StepHandler, window: &Window, cx: &App) -> AnyElement {
-    let pal = palette(cx);
-    let (open, close) = (on_step.clone(), on_step.clone());
-    let glyph = div().flex().items_center().justify_center().size(pt(ICON_SIZE + 4.0));
-    let title = div().max_w(pt(SMALL_TITLE)).truncate().role_text(TextRole::Label).strong();
-    div()
-        .absolute()
-        .right(pt(PANE_PAD))
-        .bottom(pt(PANE_PAD))
-        .flex()
-        .items_center()
-        .gap(pt(4.0))
-        .px(pt(10.0))
-        .py(pt(2.0))
-        .bg(spec.tint.map_or(pal.bg_elevated, |tint| pal.bg_elevated.blend(tint)))
-        .border(pt(1.0))
-        .border_color(pal.border)
-        .rounded(pt(PANE_ROUNDING))
-        .shadow(popup_shadow(&pal, window))
-        .occlude()
-        .child(glyph.text_color(pal.text_secondary).child(icon(spec.glyph, ICON_SIZE)))
-        .child(title.text_color(pal.text_primary).child(spec.title.clone()))
-        .child(
-            IconButton::new("pane-restore", lucide::CHEVRON_UP, "Mở lại cửa sổ")
-                .on_click(move |_, window, cx| open(PaneStep::Restore, window, cx)),
-        )
-        .child(
-            IconButton::new("pane-close", lucide::X, "Đóng")
-                .on_click(move |_, window, cx| close(PaneStep::Close, window, cx)),
-        )
-        .into_any_element()
-}
-
-/// The window around `contents`, which fill it below the title bar. A docked one belongs at the end
-/// of the row of columns, any other over all of them. The size is that of the whole window.
-pub fn detail_pane(
-    spec: &PaneSpec,
-    state: &PaneState,
-    (shape, screen): (PaneShape, (f32, f32)),
-    contents: impl IntoElement,
-    on_step: StepHandler,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    if shape == PaneShape::Minimized {
-        return small_bar(spec, &on_step, window, cx);
+    /// The part of the title bar that moves a floating window.
+    fn movable(&self, bar: Stateful<Div>) -> Stateful<Div> {
+        let bar = bar.flex().flex_1().min_w_0().items_center();
+        match self.place {
+            PanePlace::Floating(area) => self.draggable(bar, area, Grip::Move),
+            _ => bar,
+        }
     }
-    let pal = palette(cx);
-    let (width, side) = shape.widths(screen, spec.max_content);
-    let title = title_row(spec, state, shape, can_dock(screen.0), &on_step, cx);
-    let line = div().flex_none().h(pt(1.0)).bg(pal.border);
-    let body = div().flex().flex_col().flex_1().min_h_0().px(pt(side - 1.0)).pt(pt(PANE_PAD)).pb(pt(PANE_PAD - 1.0));
-    let body = body.child(contents);
-    let card = div()
-        .id("detail-pane")
-        .role(Role::Dialog)
-        .aria_label(spec.title.clone())
-        .relative()
-        .flex()
-        .flex_col()
-        .w(pt(width))
-        .bg(spec.tint.map_or(pal.bg_elevated, |tint| pal.bg_elevated.blend(tint)))
-        .border(pt(1.0))
-        .border_color(pal.border)
-        .occlude();
-    let floats = |card: gpui::Stateful<Div>| card.rounded(pt(PANE_ROUNDING)).shadow(popup_shadow(&pal, window));
-    match shape {
-        PaneShape::Docked | PaneShape::Minimized => {
-            card.flex_none().h_full().child(title).child(line).child(body).into_any_element()
-        }
-        PaneShape::Sheet => {
-            let close = on_step.clone();
-            let height = (screen.1 - 2.0 * SHEET_MARGIN).max(200.0);
-            let scrim = div()
-                .id("detail-pane-scrim")
-                .absolute()
-                .inset_0()
-                .bg(pal.scrim)
-                .occlude()
-                .on_click(move |_, window, cx| close(PaneStep::Close, window, cx));
-            let card = floats(card).absolute().left(pt(SHEET_MARGIN)).top(pt(SHEET_MARGIN)).h(pt(height));
-            div()
-                .absolute()
-                .left_0()
-                .top(pt(-title_bar::HEIGHT))
-                .w(pt(screen.0))
-                .h(pt(screen.1))
-                .child(scrim)
-                .child(card.child(title).child(line).child(body))
-                .into_any_element()
-        }
-        PaneShape::Maximized(area) => floats(card)
-            .absolute()
-            .left(pt(area.x))
-            .top(pt(area.y))
-            .h(pt(area.height))
-            .child(title)
-            .child(line)
-            .child(body)
-            .into_any_element(),
-        PaneShape::Floating(area) => {
-            let follow = move |event: &DragMoveEvent<PaneGrip>, window: &mut Window, cx: &mut App| {
-                let area = event.drag(cx).moved(event.event.position, window);
-                on_step(PaneStep::Place(area), window, cx);
+
+    /// Dragging `part` moves or resizes the window, which is at `area`.
+    fn draggable(&self, part: Stateful<Div>, area: Area, grip: Grip) -> Stateful<Div> {
+        let (memory, id) = (self.memory.clone(), self.id);
+        part.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).on_drag(
+            Held { id, grip },
+            move |held, _, window, cx| {
+                let at = window.mouse_position();
+                memory.update(cx, |memory, _| memory.held = Some((area, at)));
+                let (id, grip) = (held.id, held.grip);
+                cx.new(|_| Held { id, grip })
+            },
+        )
+    }
+
+    /// Strips along the edges of the window, which is at `area`, that resize it.
+    fn edges(&self, area: Area) -> Vec<Stateful<Div>> {
+        let mut strips = Vec::new();
+        for (x, y) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (1, -1), (-1, 1)] {
+            let corner = x != 0 && y != 0;
+            let cursor = match (x, y) {
+                (0, _) => CursorStyle::ResizeUpDown,
+                (_, 0) => CursorStyle::ResizeLeftRight,
+                _ if x == y => CursorStyle::ResizeUpLeftDownRight,
+                _ => CursorStyle::ResizeUpRightDownLeft,
             };
-            let title = grip("pane-title", (0, 0), area).child(title);
-            floats(card)
-                .absolute()
-                .left(pt(area.x))
-                .top(pt(area.y))
-                .h(pt(area.height))
-                .on_drag_move(follow)
-                .child(title)
-                .child(line)
-                .child(body)
-                .children(edge_grips(area))
-                .into_any_element()
+            let out = pt(-0.5 * EDGE);
+            let side = pt(if corner { CORNER } else { EDGE });
+            let strip = div().id(self.part(&format!("edge{x}{y}"))).absolute().cursor(cursor);
+            let strip = match x {
+                -1 => strip.left(out).w(side),
+                1 => strip.right(out).w(side),
+                _ => strip.left_0().right_0(),
+            };
+            let strip = match y {
+                -1 => strip.top(out).h(side),
+                1 => strip.bottom(out).h(side),
+                _ => strip.top_0().bottom_0(),
+            };
+            strips.push(self.draggable(strip.occlude(), area, Grip::Resize { x, y }));
+        }
+        strips
+    }
+
+    /// What the window is filled with: the surface, and the color of a note over it.
+    fn fill(&self, cx: &App) -> Hsla {
+        let surface = palette(cx).bg_elevated;
+        self.tint.map_or(surface, |tint| surface.blend(tint))
+    }
+
+    fn card(&self, window: &Window, cx: &App) -> Div {
+        let pal = palette(cx);
+        let card = div().flex().flex_col().bg(self.fill(cx)).border(pt(1.0)).border_color(pal.border);
+        card.rounded(pt(ROUNDING)).shadow(popup_shadow(&pal, window)).text_color(pal.text_primary)
+    }
+
+    /// Title bar, line and contents, for a window this wide.
+    fn contents(&mut self, width: f32, window: &Window, cx: &App) -> [Div; 2] {
+        let bar = self.title_bar(window, cx).border_b(pt(1.0)).border_color(palette(cx).border);
+        let side = readable_margin(width, PAD, self.size.max_content) - 1.0;
+        let body = std::mem::replace(&mut self.body, Empty.into_any_element());
+        let body = div().flex().flex_col().flex_1().min_h_0().px(pt(side)).py(pt(PAD - 1.0)).child(body);
+        [bar, body]
+    }
+
+    /// The small bar that stands for a minimized window.
+    fn bar(&self, window: &Window, cx: &App) -> Div {
+        let close = self.on_close.clone();
+        let close = IconButton::new(self.part("bar-close"), lucide::X, "Đóng")
+            .on_click(move |event, window, cx| close(event, window, cx));
+        let restore = IconButton::new(self.part("restore"), lucide::CHEVRON_UP, "Mở lại cửa sổ")
+            .on_click(self.on_state(|state| state.minimized = false));
+        let [mark, title] = self.heading(cx);
+        let bar = self.card(window, cx).flex_row().items_center().gap(pt(4.0)).px(pt(9.0)).py(pt(1.0));
+        let bar = bar.child(mark).child(title.max_w(pt(BAR_TITLE))).child(restore).child(close);
+        bar.absolute().right(pt(PAD)).bottom(pt(PAD)).occlude()
+    }
+}
+
+impl RenderOnce for DetailPane {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pal = palette(cx);
+        let layer = || div().absolute().inset_0();
+        let at = |card: Div, area: Area| {
+            let card = card.absolute().left(pt(area.left)).top(pt(area.top));
+            card.w(pt(area.width())).h(pt(area.height())).occlude()
+        };
+        let named = |card: Div, id: SharedString, title: SharedString| card.id(id).role(Role::Dialog).aria_label(title);
+        let (window_id, title) = (self.part("window"), self.title.clone());
+        match self.place {
+            PanePlace::Column => {
+                let column = div().flex().flex_col().flex_none().h_full().w(pt(DOCK_WIDTH));
+                let column = column.bg(self.fill(cx)).border(pt(1.0)).border_color(pal.border);
+                let column = column.text_color(pal.text_primary).children(self.contents(DOCK_WIDTH, window, cx));
+                named(column, window_id, title).into_any_element()
+            }
+            PanePlace::Bar => layer().child(self.bar(window, cx)).into_any_element(),
+            PanePlace::Maximized(area) => {
+                let card = at(self.card(window, cx), area).children(self.contents(area.width(), window, cx));
+                layer().child(named(card, window_id, title)).into_any_element()
+            }
+            PanePlace::Sheet(area) => {
+                let close = self.on_close.clone();
+                let veil = div().id(self.part("veil")).absolute().inset_0().bg(pal.scrim).occlude();
+                let veil = veil.on_click(move |event, window, cx| close(event, window, cx));
+                let card = at(self.card(window, cx), area).children(self.contents(area.width(), window, cx));
+                let sheet = div().absolute().left_0().right_0().bottom_0().top(pt(-title_bar::HEIGHT));
+                sheet.child(veil).child(named(card, window_id, title)).into_any_element()
+            }
+            PanePlace::Floating(area) => {
+                let (memory, id, page, size) = (self.memory.clone(), self.id, self.page, self.size);
+                let follow = move |event: &DragMoveEvent<Held>, window: &mut Window, cx: &mut App| {
+                    let (held, grip) = (event.drag(cx).id, event.drag(cx).grip);
+                    if held != id {
+                        return;
+                    }
+                    let (at, unit) = (event.event.position, pt_px(1.0, window));
+                    memory.update(cx, |memory, cx| {
+                        let Some((from, start)) = memory.held else { return };
+                        let moved = ((at.x - start.x) / unit, (at.y - start.y) / unit);
+                        memory.change(|state| state.normal = Some(dragged(from, grip, moved, page, size)), cx);
+                    });
+                };
+                let edges = self.edges(area);
+                let card = at(self.card(window, cx), area).children(self.contents(area.width(), window, cx));
+                let card = named(card, window_id, title).child(corner_mark(pal.border)).children(edges);
+                layer().on_drag_move(follow).child(card).into_any_element()
+            }
         }
     }
+}
+
+/// The lines in the lower right corner of a window that can be resized.
+fn corner_mark(ink: Hsla) -> impl IntoElement {
+    let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let (corner, unit) = (bounds.bottom_right(), pt_px(1.0, window));
+        for reach in [2.0, 6.0, 10.0].map(|reach| unit * reach) {
+            let ends = [point(corner.x - reach, corner.y), point(corner.x, corner.y - reach)];
+            line(&ends, unit, ink, window);
+        }
+    };
+    canvas(|_, _, _| (), draw).absolute().right(pt(3.0)).bottom(pt(3.0)).size(pt(12.0))
+}
+
+/// Size of the app window that [`PaneState::place`] asks for.
+pub fn screen(window: &Window) -> (f32, f32) {
+    view_size(window)
 }

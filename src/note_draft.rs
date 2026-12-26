@@ -86,6 +86,27 @@ impl NoteDraft {
         self.cleanup_files(notes, root);
     }
 
+    /// Take over `done`, the copy of this draft that was stored in the background as `sent`. What
+    /// was typed meanwhile stays, and is still to be saved.
+    pub fn take_saved(&mut self, sent: &PersonalNote, done: Self) {
+        if self.note == *sent {
+            *self = done;
+            return;
+        }
+        for attachment in done.file_candidates {
+            if !self.file_candidates.contains(&attachment) {
+                self.file_candidates.push(attachment);
+            }
+        }
+        self.cleanup_warning = done.cleanup_warning;
+        if !done.dirty {
+            self.note.id = done.note.id;
+            self.note.revision = done.note.revision;
+            self.note.created_at_ms = done.note.created_at_ms;
+            self.note.updated_at_ms = done.note.updated_at_ms;
+        }
+    }
+
     pub fn changed(&mut self, now_ms: u64) {
         self.dirty = true;
         self.error = None;

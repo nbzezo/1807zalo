@@ -25,6 +25,7 @@ pub mod note_board;
 pub mod note_editor;
 pub mod note_files;
 pub mod note_reminders;
+pub mod note_saving;
 pub mod note_stickies;
 pub mod notes;
 pub mod other_accounts;

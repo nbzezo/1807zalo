@@ -347,6 +347,11 @@ impl NoteEditor {
         self.reminder.insert(form.unwrap_or_else(|| ReminderForm::of(note, nonce)))
     }
 
+    /// When the open note reminds, as typed so far; `None` before its form was asked for.
+    pub fn reminder_text(&self) -> Option<&str> {
+        self.reminder.as_ref().filter(|form| form.nonce == self.nonce).map(|form| form.input.as_str())
+    }
+
     /// Previews of `draft` to ask the worker for; `None` when there is nothing to ask.
     pub fn previews_to_load(&mut self, draft: &NoteDraft) -> Option<Vec<String>> {
         if self.previews_requested || self.previews_loading {

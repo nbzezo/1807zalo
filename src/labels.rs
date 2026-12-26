@@ -1,7 +1,7 @@
 //! Account-scoped labels shared by conversations, personal notes, tasks and folder filters.
 
 use anyhow::{bail, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::collections::HashMap;
 
 use crate::app_core::settings::AppSettings;
@@ -95,14 +95,21 @@ impl<'a> Labels<'a> {
         threads: &HashMap<String, String>,
         folders: &[(String, Vec<String>)],
     ) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let done = || {
+            self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM shared_label_migrations WHERE account_id=?1)",
+                [self.account],
+                |row| row.get::<_, bool>(0),
+            )
+        };
+        if done()? {
+            return Ok(());
+        }
+        // Take the write lock first: SQLite refuses at once, without waiting, to let a
+        // transaction write after it read what another connection has changed since.
+        let tx = Transaction::new_unchecked(self.conn, TransactionBehavior::Immediate)?;
         let scoped = Labels::new(&tx, self.account)?;
-        let done: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM shared_label_migrations WHERE account_id=?1)",
-            [self.account],
-            |r| r.get(0),
-        )?;
-        if !done {
+        if !done()? {
             for (name, color) in DEFAULT_LABELS {
                 scoped.create(name, color)?;
             }

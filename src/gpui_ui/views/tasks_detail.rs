@@ -1,53 +1,53 @@
 //! The detail pane of a task: its form, checklist, files, subtasks and comments.
 
-use std::rc::Rc;
-
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    div, AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Subscription, Window,
 };
 use gpui_component::input::Paste;
 
+use super::note_blocks::{NoteBlocks, NoteBlocksEvent};
+use super::source_card::source_card;
 use super::tasks_fields::TaskField;
+use super::tasks_files::copied_text;
 use super::tasks_nav::one_line;
 use super::tasks_page::{busy_line, caption, card_line, label_text, now_ms, scrolled, SIGNED_OUT};
 use super::tasks_row::{copy_task_text, round_check, title_ink, tone_ink};
 use super::tasks_toolbar::{checked, chip_with_card};
 use super::workspace::{Workspace, WorkspaceEvent};
-use crate::app_core::model::task_detail::{after_choices, task_from_message, EventsTab};
+use crate::app_core::model::task_detail::{after_choices, store_blocks, task_from_message, EventsTab};
 use crate::app_core::model::task_quick::{QuickLine, TaskPlace};
 use crate::app_core::model::task_rows::{completion_job, subtask_progress};
 use crate::app_core::model::tasks::{PaneInput, Tasks};
 use crate::chat::ChatMessage;
-use crate::gpui_ui::components::avatar::avatar;
 use crate::gpui_ui::components::button::{Button, IconButton, TextButton};
 use crate::gpui_ui::components::chip::Chip;
 use crate::gpui_ui::components::date_editor::DateEditor;
-use crate::gpui_ui::components::detail_pane::{can_dock, detail_pane, PaneShape, PaneSpec, PaneStep};
+use crate::gpui_ui::components::detail_pane::{content_width, DetailPane, PaneAction};
 use crate::gpui_ui::components::dialog::{Dialog, DialogChoice};
 use crate::gpui_ui::components::menu::{MenuItem, NavItem, NavMark};
 use crate::gpui_ui::components::notice::{progress_bar, section_header, Notice, Tone};
 use crate::gpui_ui::components::paint::{spinner, SPINNER};
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::segmented::Segmented;
-use crate::gpui_ui::text::{icon, written, TextRoleExt};
+use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, solid};
+use crate::note_blocks::{from_legacy, NoteBlock};
 use crate::personal_tasks::{PersonalTask, TaskKind, TaskRepeat, TaskState};
 use crate::task_editor::TaskEditor;
 use crate::task_lists::{TaskEventKind, MAX_DEPENDENCIES};
 use crate::task_work::{task_as_text, TaskJob};
-use crate::ui_core::detail_pane::Area;
+use crate::ui_core::detail_pane::{PanePlace, PaneSize};
+use crate::ui_core::hover_bar::Area;
 use crate::ui_core::lucide;
 use crate::ui_core::note_board::preview;
-use crate::ui_core::note_source::{SourceCard, NOT_LOADED};
 use crate::ui_core::task_board::deadline_group;
 use crate::ui_core::task_props::{self, kind_name, Prop};
 use crate::ui_core::task_words::when_text;
 use crate::ui_core::type_scale::TextRole;
 
-const WIDTH: f32 = 760.0;
-const MAX_CONTENT: f32 = 1100.0;
+const SIZE: PaneSize = PaneSize { width: 760.0, max_content: 1100.0 };
 /// Width from which what can be added has a column of its own.
 const WIDE: f32 = 680.0;
 const SIDE_WIDTH: f32 = 200.0;
@@ -81,48 +81,35 @@ impl Workspace {
         page: Area,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(PaneShape, AnyElement)> {
+    ) -> Option<(PanePlace, AnyElement)> {
         let editor = self.open_editor()?;
         let glyph = match editor.task.content.kind {
             TaskKind::Appointment => lucide::CALENDAR,
             TaskKind::Work => lucide::SQUARE_CHECK,
         };
-        let nonce = self.tasks.data.detail.nonce;
-        let docked = self.tasks.pane.pinned && can_dock(screen.0);
-        let spec = PaneSpec {
-            glyph,
-            title: task_props::pane_title(editor).into(),
-            width: WIDTH,
-            max_content: MAX_CONTENT,
-            tint: None,
-            action: docked.then_some((lucide::MAXIMIZE_2, "Mở rộng")),
-        };
-        self.tasks.fields.show_pane(nonce);
-        let shape = self.tasks.pane.shape(screen, page, &spec);
-        if let PaneShape::Floating(area) = shape {
-            self.tasks.pane.normal = Some(area);
-        }
-        self.tasks.pane_shown = shape.shows_contents();
-        let contents = if shape.shows_contents() {
-            let width = shape.content_width(screen, MAX_CONTENT);
-            self.pane_contents(width, window, cx)
+        let title = task_props::pane_title(editor);
+        self.tasks.fields.show_pane(self.tasks.data.detail.nonce);
+        let place = self.tasks.pane.read(cx).state.place(screen, page, SIZE);
+        self.tasks.pane_shown = place != PanePlace::Bar;
+        let contents = if self.tasks.pane_shown {
+            self.pane_contents(content_width(place, SIZE), window, cx)
         } else {
             div()
         };
-        let step = cx.listener(|view, step: &PaneStep, _, cx| match step {
-            PaneStep::Close => view.use_task_pane(PaneInput { close: true, ..PaneInput::default() }, cx),
-            PaneStep::Action => {
-                view.tasks.pane.expand();
-                cx.notify();
-            }
-            step => {
-                view.tasks.pane.step(*step);
-                cx.notify();
-            }
+        let action = (place == PanePlace::Column).then(|| PaneAction {
+            glyph: lucide::MAXIMIZE_2,
+            name: "Mở rộng",
+            run: Self::on_click(cx, |view, _, cx| {
+                view.tasks.pane.update(cx, |pane, cx| {
+                    pane.state.expand();
+                    cx.notify();
+                });
+            }),
         });
-        let step = Rc::new(move |done: PaneStep, window: &mut Window, cx: &mut App| step(&done, window, cx));
-        let pane = detail_pane(&spec, &self.tasks.pane, (shape, screen), contents, step, window, cx);
-        Some((shape, pane))
+        let close =
+            cx.listener(|view, _, _, cx| view.use_task_pane(PaneInput { close: true, ..PaneInput::default() }, cx));
+        let pane = DetailPane::new("task-pane", &self.tasks.pane, (glyph, title), (place, page, SIZE), contents, close);
+        Some((place, pane.action(action).into_any_element()))
     }
 
     fn pane_contents(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -357,7 +344,7 @@ impl Workspace {
         let description = self.pane_description(appointment, window, cx);
         let checklist = self.pane_checklist(window, cx);
         let files = self.pane_files(width, window, cx);
-        let source = self.pane_source(window, cx);
+        let source = self.pane_source(cx);
         let subtasks = self.pane_subtasks(window, cx);
         let events = self.pane_events(window, cx);
         div()
@@ -521,12 +508,65 @@ impl Workspace {
         row.child(self.with_task_card("task-after-add", chip, 280.0, rows, window, cx))
     }
 
-    /// The description. Its text is that of the block editor, which takes this place once it is in
-    /// this frontend.
+    /// "Mô tả" in the block editor, made anew for every opening of the pane.
     fn pane_description(&mut self, appointment: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let nonce = self.tasks.data.detail.nonce;
+        let text = self.open_editor().map(|editor| editor.task.content.description.clone()).unwrap_or_default();
+        let blocks = match &self.tasks.description {
+            Some((made, blocks, _)) if *made == nonce => blocks.clone(),
+            _ => {
+                let scroll = self.tasks.pane_scroll.clone();
+                let blocks = cx.new(|_| NoteBlocks::new(from_legacy(&text, &[]), scroll));
+                let told = cx.subscribe_in(&blocks, window, |view, blocks, event, window, cx| match event {
+                    NoteBlocksEvent::Changed => {
+                        let blocks = blocks.read(cx).blocks().to_vec();
+                        view.description_typed(&blocks, cx);
+                    }
+                    NoteBlocksEvent::PasteFiles => {
+                        if view.paste_into_task(cx) {
+                            return;
+                        }
+                        if let Some(text) = copied_text(cx) {
+                            blocks.update(cx, |blocks, cx| blocks.insert_text(&text, window, cx));
+                        }
+                    }
+                    NoteBlocksEvent::OpenSource(source) => view.leave_pane_for(source.clone(), cx),
+                    NoteBlocksEvent::OpenImage(_) => {}
+                });
+                self.tasks.description = Some((nonce, blocks.clone(), told));
+                blocks
+            }
+        };
         let hint = if appointment { "Thêm ghi chú cho lịch hẹn" } else { "Thêm ghi chú cho công việc" };
-        let text = self.task_area(TaskField::Description, hint, "Mô tả", (2, 400), window, cx);
-        div().flex().flex_col().gap(pt(8.0)).pt(pt(4.0)).child(section_header("Mô tả", None, false, cx)).child(text)
+        let hint = text.is_empty().then(|| caption(hint, cx));
+        let title = section_header("Mô tả", None, false, cx);
+        div().flex().flex_col().gap(pt(8.0)).pt(pt(4.0)).child(title).children(hint).child(blocks)
+    }
+
+    /// The block editor of the description, for tests.
+    pub fn description_blocks(&self) -> Option<&Entity<NoteBlocks>> {
+        self.tasks.description.as_ref().map(|(_, blocks, _)| blocks)
+    }
+
+    fn description_typed(&mut self, blocks: &[NoteBlock], cx: &mut Context<Self>) {
+        if let Some(editor) = self.tasks.data.detail.editor.as_mut() {
+            store_blocks(blocks, &mut editor.task.content.description);
+        }
+        cx.notify();
+    }
+
+    /// Take the word an input method is still putting together in the description.
+    pub(super) fn take_marked_description(&mut self, cx: &mut Context<Self>) {
+        let nonce = self.tasks.data.detail.nonce;
+        let Some((made, blocks, _)) = &self.tasks.description else { return };
+        if *made != nonce {
+            return;
+        }
+        let before = blocks.read(cx).blocks().to_vec();
+        let blocks = blocks.update(cx, |blocks, cx| blocks.take_blocks(cx));
+        if blocks != before {
+            self.description_typed(&blocks, cx);
+        }
     }
 
     /// Checklist with its progress; Enter in a line adds one below.
@@ -581,7 +621,6 @@ impl Workspace {
             let remove = IconButton::new(("check-remove", at), lucide::X, "Gỡ mục checklist");
             let remove = remove.on_click(cx.listener(move |view, _, _, cx| {
                 view.take_marked_tasks(cx);
-                // The fields go by their place, which changes.
                 view.tasks.fields.forget_checks();
                 view.edit_task(
                     |editor| {
@@ -615,44 +654,12 @@ impl Workspace {
     }
 
     /// "Tin gốc": the message the task was made from.
-    fn pane_source(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn pane_source(&self, cx: &mut Context<Self>) -> Option<Div> {
         let content = &self.open_editor()?.task.content;
         let source = content.source.clone()?;
-        let card = SourceCard::of(&self.data.threads, &source);
-        let pal = palette(cx);
-        let quote = content.source_quote.clone().filter(|quote| !quote.trim().is_empty());
-        let quote =
-            quote.map(|quote| div().role_text(TextRole::Body).text_color(pal.text_primary).child(written(quote)));
-        let told = match card.problem {
-            Some(problem) => Some(problem),
-            None => (!card.loaded).then_some(NOT_LOADED),
-        };
-        let open = card.problem.is_none().then(|| {
-            let open = Self::on_click(cx, move |view, _, cx| view.leave_pane_for(source.clone(), cx));
-            let open = Press::new("task-source", "Mở trong hội thoại").on_click(Some(open)).render(window, cx);
-            let open = open.gap(pt(3.0)).role_text(TextRole::Label).text_color(pal.primary_text);
-            div().flex().child(open.child("Mở trong hội thoại").child(icon(lucide::EXTERNAL_LINK, 12.0)))
-        });
-        let text = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(pt(3.0))
-            .child(label_text("", cx).child(written(card.line.clone())))
-            .children(quote)
-            .children(told.map(|told| caption(told, cx)))
-            .children(open);
-        let sender = div().flex_none().child(avatar(&card.sender, false, 28.0));
-        let card = div()
-            .flex()
-            .gap(pt(8.0))
-            .px(pt(10.0))
-            .py(pt(8.0))
-            .rounded(pt(8.0))
-            .bg(pal.bg_input_track)
-            .child(sender)
-            .child(text);
+        let asked = source.clone();
+        let open = cx.listener(move |view, _: &ClickEvent, _, cx| view.leave_pane_for(asked.clone(), cx));
+        let card = source_card(&self.data.threads, &source, content.source_quote.as_deref(), open, cx);
         let title = section_header("Tin gốc", None, false, cx);
         Some(div().flex().flex_col().gap(pt(8.0)).child(title).child(card))
     }

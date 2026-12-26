@@ -1,6 +1,7 @@
 //! Life of the main window on the desktop: closing, hiding to the tray, coming back, quitting.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{AnyWindowHandle, App, AsyncApp, Global, WeakEntity, Window};
 use raw_window_handle::RawWindowHandle;
@@ -21,6 +22,9 @@ use crate::single_instance::{self, InstanceGuard};
 
 /// Raised by the tray and by a second launch, from their own threads.
 pub(super) type Wake = Arc<Notify>;
+
+/// How long the notes may take to be stored before the window comes up.
+const STORING: Duration = Duration::from_millis(500);
 
 struct Desktop {
     wake: Wake,
@@ -96,9 +100,11 @@ pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App
     let id = native_id(window);
     let closing = shell.clone();
     window.on_window_should_close(cx, move |window, cx| {
+        if !is_quitting(cx) && !closing.update(cx, |shell, cx| shell.closes_now(window, cx)).unwrap_or(true) {
+            return false;
+        }
         let close_to_tray = closing.update(cx, |shell, cx| shell.lock_before_hiding(window, cx)).unwrap_or(false);
-        let may_quit = |cx: &mut App| closing.update(cx, |shell, cx| shell.may_quit(cx)).unwrap_or(true);
-        (hides_to_tray(close_to_tray, cx) || may_quit(cx)) && close_requested(close_to_tray, window, cx)
+        close_requested(close_to_tray, window, cx)
     });
     cx.spawn(async move |cx| serve(wake, handle, id, shell, cx).await).detach();
 }
@@ -156,9 +162,26 @@ pub(super) fn alert(alert: &Alert, has_focus: bool, cx: &mut App) {
     }
 }
 
+/// Play the sound of something new, unless there is no desktop.
+pub(super) fn chime(cx: &App) {
+    if cx.has_global::<Desktop>() {
+        crate::media::play_notification_chime();
+    }
+}
+
+/// Bring the main window to the front, also out of the tray.
+pub(super) fn come_forward(cx: &App) {
+    if let Some(desktop) = cx.try_global::<Desktop>() {
+        single_instance::request_show();
+        desktop.wake.notify_one();
+    }
+}
+
 /// End the app without asking the tray.
 pub(super) fn quit(cx: &mut App) {
-    cx.global_mut::<Desktop>().quitting = true;
+    if cx.has_global::<Desktop>() {
+        cx.global_mut::<Desktop>().quitting = true;
+    }
     cx.quit();
 }
 
@@ -254,20 +277,26 @@ fn set_visible(window: Option<usize>, visible: bool) -> bool {
     false
 }
 
+/// Whether the app can end at once. Otherwise it does when the notes are stored, or its window
+/// comes up to say what is missing.
+async fn quits_from_tray(window: AnyWindowHandle, shell: &WeakEntity<Shell>, cx: &mut AsyncApp) -> bool {
+    let ask = |_, window: &mut Window, cx: &mut App| shell.update(cx, |shell, cx| shell.quits_now(window, cx));
+    if !matches!(window.update(cx, ask), Ok(Ok(false))) {
+        return true;
+    }
+    cx.background_executor().timer(STORING).await;
+    cx.update(|cx| come_forward(cx));
+    false
+}
+
 /// Follow the tray and other launches until the app quits.
 #[cfg(not(windows))]
 async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: WeakEntity<Shell>, cx: &mut AsyncApp) {
     loop {
         wake.notified().await;
         #[cfg(target_os = "linux")]
-        let quits = tray::take_quit_request();
-        #[cfg(not(target_os = "linux"))]
-        let quits = false;
-        if quits {
-            if shell.update(cx, |shell, cx| shell.may_quit(cx)).unwrap_or(true) {
-                return cx.update(quit);
-            }
-            single_instance::request_show();
+        if tray::take_quit_request() && quits_from_tray(window, &shell, cx).await {
+            return cx.update(quit);
         }
         if single_instance::take_show_request() {
             set_visible(id, true);
@@ -289,13 +318,9 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
     loop {
         wake.notified().await;
         let action = tray.as_ref().and_then(Tray::take_action);
-        let mut held = false;
-        if action == Some(Action::Quit) {
-            if shell.update(cx, |shell, cx| shell.may_quit(cx)).unwrap_or(true) {
-                drop(tray);
-                return cx.update(quit);
-            }
-            held = true;
+        if action == Some(Action::Quit) && quits_from_tray(window, &shell, cx).await {
+            drop(tray);
+            return cx.update(quit);
         }
         let icon_lost = action == Some(Action::ExplorerRestarted) && !tray.as_ref().is_some_and(Tray::register);
         match (cx.update(|cx| cx.global_mut::<Desktop>().news.take()), &tray, id) {
@@ -308,7 +333,7 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
             _ => {}
         }
         let park = cx.update(|cx| std::mem::take(&mut cx.global_mut::<Desktop>().park));
-        let show = single_instance::take_show_request() || icon_lost || held || action == Some(Action::Open);
+        let show = single_instance::take_show_request() || icon_lost || action == Some(Action::Open);
         if show {
             if let Some(tray) = tray.take() {
                 tray.restore_window();

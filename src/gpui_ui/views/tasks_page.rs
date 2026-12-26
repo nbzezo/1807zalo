@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use super::file_chooser::FileChooserView;
+use super::note_blocks::NoteBlocks;
 use super::tasks_detail::DateSlot;
 use super::tasks_fields::{TaskField, TaskFields};
 use super::tasks_list::RowMenu;
@@ -25,7 +26,7 @@ use crate::app_core::model::tasks::{DeleteAsk, Effect, FollowAsk, FollowChoice, 
 use crate::app_core::worker::{send_command, WorkerCmd};
 use crate::gpui_ui::components::button::{Button, IconButton};
 use crate::gpui_ui::components::context_menu::MenuState;
-use crate::gpui_ui::components::detail_pane::{is_sheet, PaneShape, PaneState};
+use crate::gpui_ui::components::detail_pane::PaneMemory;
 use crate::gpui_ui::components::dialog::{Dialog, DialogChoice};
 use crate::gpui_ui::components::drop_card::DropCard;
 use crate::gpui_ui::components::menu::MenuItem;
@@ -42,7 +43,8 @@ use crate::personal_tasks::{PersonalTask, TaskKind, TaskState};
 use crate::task_editor::{TaskEditor, TaskRecovery};
 use crate::task_work::{TaskJob, TaskPatch, TaskRequest};
 use crate::ui_core::control_metrics::{BUTTON_PAD_X, CONTROL_HEIGHT};
-use crate::ui_core::detail_pane::{Area, DOCK_WIDTH};
+use crate::ui_core::detail_pane::{is_sheet, PanePlace, PaneState, DOCK_WIDTH};
+use crate::ui_core::hover_bar::Area;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::title_bar;
@@ -67,7 +69,9 @@ pub(super) struct TasksPage {
     pub menu: Entity<MenuState>,
     pub menu_for: Option<RowMenu>,
     /// How the user wants the detail pane.
-    pub pane: PaneState,
+    pub pane: Entity<PaneMemory>,
+    /// Editor of the description, and the opening of the pane it belongs to.
+    pub description: Option<(u64, Entity<NoteBlocks>, Subscription)>,
     /// Pictures of [`crate::app_core::model::task_files::TaskFiles::previews`].
     pub previews: HashMap<String, Arc<RenderImage>>,
     pub images: ImageWork,
@@ -104,13 +108,16 @@ pub(super) struct TasksPage {
     /// Looks again when the open task may save itself.
     wake: Option<Task<()>>,
     _clock: Task<()>,
-    _redraw: Subscription,
+    _redraw: [Subscription; 2],
 }
 
 impl TasksPage {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let menu = cx.new(|cx| MenuState::new(window, cx));
         let redraw = cx.observe(&menu, |_, _, cx| cx.notify());
+        let pinned = PaneState { pinned: true, ..PaneState::default() };
+        let pane = cx.new(|_| PaneMemory::new(pinned));
+        let moved = cx.observe(&pane, |_, _, cx| cx.notify());
         let clock = cx.spawn(async move |view, cx| loop {
             cx.background_executor().timer(CLOCK).await;
             if view.update(cx, |_, cx| cx.notify()).is_err() {
@@ -123,7 +130,8 @@ impl TasksPage {
             card: DropCard::new(cx),
             menu,
             menu_for: None,
-            pane: PaneState { pinned: true, ..PaneState::default() },
+            pane,
+            description: None,
             previews: HashMap::new(),
             images: ImageWork::default(),
             chooser: None,
@@ -147,7 +155,7 @@ impl TasksPage {
             since: cx.background_executor().now(),
             wake: None,
             _clock: clock,
-            _redraw: redraw,
+            _redraw: [redraw, moved],
         }
     }
 }
@@ -217,7 +225,6 @@ pub(super) fn scrolled_when_long(
     let is_long = |handle: &ScrollHandle| handle.max_offset().y > gpui::Pixels::ZERO;
     let long = is_long(handle);
     let (measured, view) = (handle.clone(), cx.weak_entity());
-    // How much there is becomes known only once it is laid out.
     let check = canvas(
         move |_, _, cx| {
             if is_long(&measured) != long {
@@ -256,6 +263,9 @@ impl Workspace {
             return;
         }
         let Some(request) = self.tasks.data.begin(&self.account.uin, account_epoch()) else { return };
+        if Tasks::moves_reminders(&job) {
+            self.notes.data.reminders.invalidate();
+        }
         let sent = send_command(WorkerCmd::PersonalTask { request, job: job.clone() });
         self.tasks.data.started(job, sent);
         cx.notify();
@@ -372,11 +382,31 @@ impl Workspace {
         self.tasks.data.open_editor(editor);
         self.tasks.card.forget();
         self.tasks.date = None;
-        self.tasks.pane.minimized = false;
+        self.tasks.pane.update(cx, |pane, _| pane.state.minimized = false);
         self.tasks.pane_shown = true;
         self.tasks.minutes_of = None;
         self.tasks.pane_scroll = ScrollHandle::new();
         self.show_tasks_page(cx);
+        if self.shows_note() {
+            self.once_note_is_stored(Box::new(Self::hide_note), cx);
+        }
+    }
+
+    pub(super) fn is_choosing_task_file(&self) -> bool {
+        self.tasks.chooser.is_some()
+    }
+
+    /// Show the task a reminder was about. Returns whether the one open before allowed it.
+    pub fn open_reminded_task(&mut self, task: PersonalTask, cx: &mut Context<Self>) -> bool {
+        if task.id.is_some() && self.tasks.data.detail.open_id() == task.id {
+            self.show_tasks_page(cx);
+            return true;
+        }
+        let free = self.may_leave_task(false, cx);
+        if free {
+            self.install_task_editor(TaskEditor::new(task), cx);
+        }
+        free
     }
 
     /// An empty task of `kind`, in the open list.
@@ -465,7 +495,6 @@ impl Workspace {
     /// The page is no longer drawn.
     pub(super) fn leave_tasks(&mut self, cx: &mut Context<Self>) {
         self.close_task_menus(cx);
-        // A question that is still open takes the keys again when it is back.
         self.tasks.asked = None;
     }
 
@@ -495,7 +524,6 @@ impl Workspace {
             if self.tasks_ready() {
                 self.send_task_job(job, cx);
             } else {
-                // Nothing was sent, so there is no answer to wait for.
                 if let Some(editor) = self.tasks.data.detail.editor.as_mut() {
                     editor.cancel_save();
                 }
@@ -711,10 +739,10 @@ impl Workspace {
         let widths = self.settings.read(cx).task_column_widths_by_uin.get(&self.account.uin).cloned();
         self.tasks.data.view.use_widths(&self.account.uin, widths.as_ref());
         self.tasks.data.count_quick(now);
-        let page = Area { x: columns.nav_width, y: 0.0, width: screen.0 - columns.nav_width, height: columns.height };
+        let page = Area { left: columns.nav_width, top: 0.0, right: screen.0, bottom: columns.height };
         let pane = self.render_task_pane(screen, page, window, cx);
-        let docked = matches!(pane, Some((PaneShape::Docked, _)));
-        let room = page.width - if docked { DOCK_WIDTH } else { 0.0 };
+        let docked = matches!(pane, Some((PanePlace::Column, _)));
+        let room = page.width() - if docked { DOCK_WIDTH } else { 0.0 };
         let nav = self.tasks.data.view.nav_open && room >= NAV_MIN_PAGE;
         let nav_column = nav.then(|| self.render_tasks_nav(window, cx));
         let width = room - if nav { super::tasks_nav::NAV_WIDTH } else { 0.0 } - 2.0 * PAD.0;
@@ -745,7 +773,7 @@ impl Workspace {
         let question = self.task_question(window, cx);
         let send = self.render_send_picker(window, cx);
         let (docked, over) = match pane {
-            Some((PaneShape::Docked, pane)) => (Some(pane), None),
+            Some((PanePlace::Column, pane)) => (Some(pane), None),
             Some((_, pane)) => (None, Some(pane)),
             None => (None, None),
         };
