@@ -2603,10 +2603,13 @@ fn a_group_is_left_silently_and_the_open_conversation_stays(cx: &mut TestAppCont
     sent(&mut commands, leaves);
     // The check box comes first in the order of the keys, then "Huỷ" and "Rời nhóm".
     walk(cx, "tab space tab tab enter");
-    assert_eq!(sent(&mut commands, leaves), ["clear 700 LeftGroup", "leave 700 silent true"]);
+    assert_eq!(sent(&mut commands, leaves), ["leave 700 silent true"], "nothing is deleted before the answer");
     assert_eq!(asks_about_thread(&shell, cx), None);
-    assert_eq!(listed(&view, cx), ["An", "Bình", "Chi"]);
-    assert_eq!(opened(&view, cx).as_deref(), Some("An"));
+    let all = listed(&view, cx);
+    assert!(all.iter().any(|name| name == "Nhóm bảy"), "{all:?}");
+    choose_at(270.0, "up enter", cx);
+    walk(cx, "tab tab tab enter");
+    assert!(sent(&mut commands, leaves).is_empty(), "the first request still waits");
     assert_eq!(view.read_with(cx, |view, _| view.compose_text().to_owned()), "cho An");
     assert!(toasts(&shell, cx).iter().any(|text| text == "Đang rời nhóm \"Nhóm bảy\"…"));
     let left = |error: Option<&str>| GuiEvent::GroupLeft {
@@ -2617,10 +2620,22 @@ fn a_group_is_left_silently_and_the_open_conversation_stays(cx: &mut TestAppCont
         error: error.map(str::to_owned),
     };
     assert!(events.send(left(Some("mã 3"))).is_ok());
-    assert!(events.send(left(None)).is_ok());
     take_events(cx);
     let told = toasts(&shell, cx);
     assert!(told.iter().any(|text| text == "Rời nhóm thất bại: mã 3"), "{told:?}");
+    assert_eq!(listed(&view, cx), all, "the group stays when the server refuses");
+    assert!(sent(&mut commands, leaves).is_empty());
+
+    choose_at(270.0, "up enter", cx);
+    walk(cx, "tab tab tab enter");
+    assert_eq!(sent(&mut commands, leaves), ["leave 700 silent true"], "it can be tried again");
+    assert!(events.send(left(None)).is_ok());
+    take_events(cx);
+    assert_eq!(sent(&mut commands, leaves), ["clear 700 LeftGroup"]);
+    assert_eq!(listed(&view, cx), ["An", "Bình", "Chi"]);
+    assert_eq!(opened(&view, cx).as_deref(), Some("An"));
+    assert_eq!(view.read_with(cx, |view, _| view.compose_text().to_owned()), "cho An");
+    let told = toasts(&shell, cx);
     assert!(told.iter().any(|text| text == "Đã rời nhóm thành công"), "{told:?}");
 }
 

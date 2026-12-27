@@ -126,6 +126,11 @@ fn the_gui_no_longer_deletes_in_a_detached_thread() {
     assert!(ws.contains("self.clear_history(d_id);") && ws.contains("self.leave_group(&asked);"));
     let removal = src("src/gui/removal.rs");
     assert_eq!(removal.matches("self.send_clear_job(").count(), 2, "history clear and leave group");
+    let ask = after(&removal, "pub(super) fn leave_group(", 5000);
+    let ask = &ask[..ask.find("\n    }\n").expect("end of fn")];
+    assert!(ask.contains("WorkerCmd::LeaveGroup {") && !ask.contains("drop_left_group"));
+    let answer = after(&removal, "pub(super) fn group_left(", 300);
+    assert!(answer.contains("if success {\n            self.drop_left_group(group_id);"), "deleted once the server agreed");
 }
 
 #[test]

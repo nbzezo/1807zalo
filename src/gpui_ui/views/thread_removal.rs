@@ -17,7 +17,7 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::model::composer::DraftWrite;
 use crate::app_core::model::inbox::is_hidden_locked;
 use crate::app_core::model::removal::{
-    self, group_left, ClearEnd, DeleteEnd, DeleteQuestion, LeaveQuestion, Screen, NOT_READY,
+    self, group_left, ClearEnd, DeleteEnd, DeleteQuestion, LeaveQuestion, Screen, NOT_READY, NOT_SENT,
 };
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::matches_account_activation;
@@ -198,23 +198,40 @@ impl Workspace {
     }
 
     fn leave(&mut self, asked: &LeaveQuestion, silent: bool, cx: &mut Context<Self>) {
-        let origin = self.stamp();
-        self.take_marked(cx);
-        let (job, opened) = self.change_screen(|removals, screen| removals.leave(&asked.group_id, screen, origin));
-        self.write_draft(DraftWrite::Delete(asked.group_id.clone()));
-        if opened {
-            self.chat_switched();
-        }
-        self.clear_locally(job, cx);
-        hand_over(WorkerCmd::LeaveGroup {
+        let command = WorkerCmd::LeaveGroup {
             uin: self.account.uin.clone(),
             activation_gen: account_epoch(),
             group_id: asked.group_id.clone(),
             silent,
-        });
-        self.save(Changed::All);
+        };
+        if self.removals.start_leaving(&asked.group_id, &self.stamp()) && !hand_over(command) {
+            self.group_left(&asked.group_id, false, Some(NOT_SENT.to_owned()), cx);
+            return;
+        }
         cx.emit(WorkspaceEvent::Told(asked.told()));
-        self.refresh(cx);
+    }
+
+    /// Take the answer to leaving a group. What this machine has of it goes once it was left.
+    fn group_left(&mut self, id: &str, success: bool, error: Option<String>, cx: &mut Context<Self>) -> Changed {
+        self.removals.leaving_ended(id);
+        match group_left(success, error) {
+            Some(Ok(text)) => cx.emit(WorkspaceEvent::Told(text.to_owned())),
+            Some(Err(text)) => cx.emit(WorkspaceEvent::Failed(text)),
+            None => {}
+        }
+        if !success {
+            return Changed::Nothing;
+        }
+        let origin = self.stamp();
+        self.take_marked(cx);
+        let (job, opened) = self.change_screen(|removals, screen| removals.leave(id, screen, origin));
+        self.write_draft(DraftWrite::Delete(id.to_owned()));
+        if opened {
+            self.chat_switched();
+        }
+        self.clear_locally(job, cx);
+        self.archived.on_group_left(id);
+        Changed::All
     }
 
     fn clear_ended(&mut self, op_id: u64, result: Result<(), String>, cx: &mut Context<Self>) -> Changed {
@@ -260,15 +277,7 @@ impl Workspace {
             GuiEvent::GroupLeft { uin: of, activation_gen, group_id, success, error }
                 if same_turn(&of, activation_gen) =>
             {
-                if success {
-                    self.archived.on_group_left(&group_id);
-                }
-                match group_left(success, error) {
-                    Some(Ok(text)) => cx.emit(WorkspaceEvent::Told(text.to_owned())),
-                    Some(Err(text)) => cx.emit(WorkspaceEvent::Failed(text)),
-                    None => {}
-                }
-                Changed::Nothing
+                self.group_left(&group_id, success, error, cx)
             }
             GuiEvent::GroupInviteDone { uin: of, activation_gen, group_id, result }
                 if same_turn(&of, activation_gen) =>

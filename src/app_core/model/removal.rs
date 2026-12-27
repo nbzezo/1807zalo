@@ -2,6 +2,7 @@
 //!
 //! The local data goes first, in the queue of the thread writes. Meanwhile a deleted conversation is
 //! held here with all that was being written for it, and comes back if its data could not be deleted.
+//! A group is the other way round: it stays as it is until the server says that it was left.
 //! See [`crate::thread_delete`] for the rules.
 
 use std::collections::{BTreeMap, HashMap};
@@ -27,6 +28,8 @@ pub const LEAVE_BUTTON: &str = "Rời nhóm";
 pub const LEAVE_ABOUT: &str = "Bạn sẽ không thể đọc hoặc gửi tin nhắn trong nhóm này nữa trừ khi được mời lại.";
 pub const LEAVE_SILENTLY: &str = "Rời nhóm trong im lặng (không báo thành viên)";
 pub const KEEP_BUTTON: &str = "Huỷ";
+/// Why a group cannot be left when no worker took the request.
+pub const NOT_SENT: &str = "ứng dụng chưa sẵn sàng";
 /// Why a delete fails that no worker took.
 pub const NOT_READY: &str = "chưa sẵn sàng lưu dữ liệu";
 /// What a conversation without its history shows in the list.
@@ -315,13 +318,15 @@ pub enum ClearEnd {
 pub struct Removals<T> {
     deleting: BTreeMap<u64, Deleting<T>>,
     clearing: HashMap<u64, Clearing>,
+    /// Groups the server is being asked to leave, with the sign-in that asked.
+    leaving: HashMap<String, AccountStamp>,
     /// The members of a group are not told when the user leaves it: the last choice.
     pub silent: bool,
 }
 
 impl<T> Default for Removals<T> {
     fn default() -> Self {
-        Self { deleting: BTreeMap::new(), clearing: HashMap::new(), silent: false }
+        Self { deleting: BTreeMap::new(), clearing: HashMap::new(), leaving: HashMap::new(), silent: false }
     }
 }
 
@@ -447,7 +452,18 @@ impl<T> Removals<T> {
         ClearJob { origin, op_id, thread_id, kind, is_group, held }
     }
 
-    /// Take a group that is being left out of the list, with all that was being written for it. If it
+    /// Remember that the server is asked to leave a group. Returns whether it has to be asked: an
+    /// earlier request of this sign-in may still wait for its answer.
+    pub fn start_leaving(&mut self, group_id: &str, origin: &AccountStamp) -> bool {
+        self.leaving.insert(group_id.to_owned(), origin.clone()).as_ref() != Some(origin)
+    }
+
+    /// The server answered, or could not be asked.
+    pub fn leaving_ended(&mut self, group_id: &str) {
+        self.leaving.remove(group_id);
+    }
+
+    /// Take a group that was left out of the list, with all that was being written for it. If it
     /// was open its neighbour opens. Returns the job for the worker and whether another
     /// conversation opened.
     pub fn leave(&mut self, group_id: &str, screen: &mut Screen<T>, origin: AccountStamp) -> (ClearJob, bool) {

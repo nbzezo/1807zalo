@@ -220,7 +220,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [x] **Nút "Nhật ký & Hồ sơ Social" có biểu tượng mũi tên định vị thay vì tờ báo** (ghi 26/12/2026, S7.2)
   - Vị trí: `NEWSPAPER` trong `src/ui_core/lucide.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
-- [ ] **Trang Danh bạ có nút không làm gì** (ghi 26/12/2026, S7.2)
+- [x] **Trang Danh bạ có nút không làm gì** (ghi 26/12/2026, S7.2)
   - Hiện tượng: nút "Tên (A-Z)", "Tất cả" và dấu "•••" ở mỗi hàng không có chức năng; hai mục "Lời mời kết bạn" và "Lời mời vào nhóm và cộng đồng" luôn trống vì ứng dụng chưa bao giờ tải các lời mời đó. Giống nhau ở cả hai giao diện.
   - Vị trí: `src/gui/modals.rs`, `src/gpui_ui/views/contacts.rs`.
   - Trạng thái: **đã sửa** 27/12/2026, ở cả egui và GPUI. Ba nút đã hoạt động; hai mục lời mời được bỏ tới khi ứng dụng tải được lời mời. Test: `tests/contacts_model.rs`, `tests/gpui_workspace.rs`.
@@ -445,11 +445,11 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [ ] **Chưa có cách tạo thư mục hội thoại đầu tiên** (ghi 26/12/2026, S7.5c)
   - Hiện tượng: nút bánh răng chỉ hiện khi đã có ít nhất một thư mục; xoá thư mục cuối cùng thì không tạo lại được.
   - Vị trí: hàng thư mục trong `src/gui/workspace.rs`.
-  - Trạng thái: **chưa sửa** ở cả hai giao diện. Lý do: phải thêm một nút mới, mà đợt này giữ nguyên giao diện; chờ người dùng chọn chỗ đặt nút.
-- [ ] **Rời nhóm bị máy chủ từ chối mà nhóm vẫn biến mất trên máy** (ghi 26/12/2026, S7.5c)
+  - Trạng thái: **không sửa**, ở cả hai giao diện. Lý do: sửa phải thêm một chỗ bấm mới; người dùng chọn giữ nguyên ngày 27/12/2026.
+- [x] **Rời nhóm bị máy chủ từ chối mà nhóm vẫn biến mất trên máy** (ghi 26/12/2026, S7.5c)
   - Hiện tượng: chỉ có câu báo lỗi, nhóm không trở lại danh sách.
   - Vị trí: `src/app_core/model/removal.rs`.
-  - Trạng thái: **chưa sửa**. Lý do: tin của nhóm đã bị xoá trên máy trước khi máy chủ trả lời; sửa đúng phải đổi thứ tự thành hỏi máy chủ trước, là đổi cách hoạt động nên cần người dùng quyết định.
+  - Trạng thái: **đã sửa** 27/12/2026, ở cả egui và GPUI (người dùng chọn): hỏi máy chủ trước, được đồng ý mới xoá trên máy; bị từ chối thì nhóm và tin còn nguyên. Test: `tests/removal.rs`, `tests/gpui_live.rs`, `tests/clear_thread_local_regressions.rs`.
 - [x] **Nút "Đã lưu" ở khung thông tin không mở gì** (ghi 26/12/2026, S7.5d1)
   - Hiện tượng: bấm nút chỉ đọc lại danh sách, cửa sổ "Đã lưu" không bao giờ hiện ra.
   - Vị trí: khung thông tin trong `src/gui/workspace.rs`, `render_saved_modal` trong `src/gui/modals.rs`.

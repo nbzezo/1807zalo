@@ -341,6 +341,20 @@ fn leaving_the_open_group_leaves_its_text_behind() {
 }
 
 #[test]
+fn a_group_is_asked_to_be_left_once_until_the_server_answers() {
+    let mut app = App::new(&["g", "b"]);
+    assert!(app.removals.start_leaving("g", &stamp()));
+    assert!(!app.removals.start_leaving("g", &stamp()), "the answer is still awaited");
+    assert!(app.removals.start_leaving("h", &stamp()));
+    assert!(app.removals.start_leaving("g", &AccountStamp::new("100", 2)), "the old answer is not taken any more");
+    app.removals.leaving_ended("g");
+    assert!(app.removals.start_leaving("g", &AccountStamp::new("100", 2)));
+    let mut batch = vec![thread("g", &["g-2"])];
+    app.removals.hold(&mut batch);
+    assert_eq!((batch.len(), app.ids()), (1, vec!["g", "b"]), "nothing is taken yet");
+}
+
+#[test]
 fn the_answer_to_leaving_is_told() {
     assert_eq!(group_left(true, None), Some(Ok("Đã rời nhóm thành công")));
     assert_eq!(group_left(false, Some("mã 3".into())), Some(Err("Rời nhóm thất bại: mã 3".to_owned())));
