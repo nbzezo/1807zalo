@@ -4,7 +4,7 @@
 
 use zalo_rust::ui_core::workspace_layout::{
     conversation_list_max_width, drawer_docks, drawer_open_after_mode_change, drawer_placement, info_drawer_width,
-    DrawerPlacement, MAX_CONVERSATION_LIST_WIDTH, MIN_CHAT_WIDTH,
+    sheet_gap, workspace_breakpoints, DrawerPlacement, MAX_CONVERSATION_LIST_WIDTH, MIN_CHAT_WIDTH,
 };
 
 const RAIL_COLLAPSED: f32 = 62.0;
@@ -150,4 +150,11 @@ fn no_mode_change_keeps_the_current_state() {
         assert_eq!(drawer_open_after_mode_change(Some(true), true, open, !open), open);
         assert_eq!(drawer_open_after_mode_change(Some(false), false, open, !open), open);
     }
+}
+
+#[test]
+fn only_the_depth_style_leaves_room_around_the_sheet_and_not_in_a_narrow_window() {
+    let gap = |is_deep, width| sheet_gap(is_deep, workspace_breakpoints(width, false, false));
+    assert_eq!([480.0, 619.0, 620.0, 1920.0].map(|width| gap(true, width)), [0.0, 0.0, 8.0, 8.0]);
+    assert_eq!([480.0, 1920.0].map(|width| gap(false, width)), [0.0; 2]);
 }

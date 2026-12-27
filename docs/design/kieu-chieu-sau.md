@@ -83,8 +83,8 @@ Các trường còn lại lấy từ `LIGHT` / `DARK` rồi chỉnh cho đạt t
 
 ### 4.3. GPUI
 
-- Để sang bước 2, khi có chỗ vẽ cần biết kiểu: Global `ActiveStyle` cạnh `ActivePalette`, đặt trong `theme::apply`
-  (gọi `Theme::change` trước, ghi đè màu sau, như hiện nay). Hàm đọc `theme::style(cx)`.
+- Chỗ vẽ biết kiểu qua `ThemePalette::is_deep`, cạnh `is_dark` (bước 2). Không cần Global riêng, và các hàm
+  bóng giữ nguyên tham số.
 - `AppSettings::palette` tự lấy kiểu từ cài đặt, nên `shell.rs` và `launch.rs` không phải sửa.
 - `src/gpui_ui/views/settings_look.rs`: hàng "Kiểu giao diện" ngay dưới "Chế độ hiển thị", hai thẻ
   xem trước, dùng `Press` với vai trò `RadioButton` như hàng chế độ. Dùng lại `SettingsEvent::Look`.
@@ -112,7 +112,7 @@ Kết quả nhìn thấy: nền liền mạch, vùng nội dung nổi thành t�
 
 | Việc | Chỗ sửa dự kiến |
 |---|---|
-| Vẽ nền chuyển sắc một lần ở gốc cửa sổ | `shell.rs` (gốc đang `.bg(bg_app)`) |
+| Vẽ nền chuyển sắc một lần ở gốc cửa sổ | `shell.rs` (thay cho `.bg(bg_app)` ở gốc) |
 | Thanh tiêu đề, điều hướng, danh sách hội thoại để nền xuyên qua, bỏ đường kẻ ngăn | `title_bar.rs`, `views/nav.rs`, `views/inbox.rs` |
 | Vùng nội dung thành tấm bo 12, có bóng, cách mép phải và đáy 8 | `views/workspace.rs`, `views/chat.rs`, `views/chat_header.rs` |
 | Ô soạn tin nổi bo 18, có bóng (hiện bo 12, nền `bg_input`) | `views/composer_view.rs` |
@@ -125,13 +125,16 @@ Thang bóng (điểm, trước khi nhân cỡ chữ):
 | Mức | Dùng cho | Sáng | Tối |
 |---|---|---|---|
 | 1 | Ô lọc đang chọn, thẻ nhỏ | 0/1 mờ 2, đen 10% | 0/1 mờ 2, đen 40% |
-| 2 | Tấm nội dung, ô soạn tin | mức 1 + 0/8 mờ 24, đen 10% | mức 1 + 0/10 mờ 28, đen 38% |
-| 3 | Hộp thoại, tìm nhanh, menu | 0/2 mờ 6 + 0/28 mờ 70, đen 30% | 0/2 mờ 8 + 0/32 mờ 80, đen 62% |
+| 2 | Tấm nội dung, ô soạn tin, menu, chú giải | mức 1 + 0/8 mờ 24, đen 10% | mức 1 + 0/10 mờ 28, đen 38% |
+| 3 | Cửa sổ lớn: Cài đặt, tìm nhanh, chia sẻ, hồ sơ | 0/2 mờ 6 + 0/28 mờ 70, đen 30% | 0/2 mờ 8 + 0/32 mờ 80, đen 62% |
 
 Bóng của kiểu Tiêu chuẩn (`popup_shadow`, `sheet_shadow`…) giữ nguyên số.
 
 ### 5.2. Ràng buộc
 
+- GPUI không cắt nội dung theo góc bo: phần tử nào phủ kín góc của tấm thì phải tự bo (`SHEET_RADIUS`) hoặc
+  để tấm lộ ra (`theme::through`). Trang mới dùng `theme::sheet` và trừ `Columns::gap` khi tính bề rộng.
+- Người dùng tự đặt `bg_app` trong theme.json thì màu đó thay nền chuyển sắc.
 - Chỉ dùng bậc bo góc đã có trong `DESIGN.md` (4/6/8/10/11/12/16/18).
 - Cửa sổ 480×360 vẫn dùng được: dưới ngưỡng hẹp, lề của tấm về 0 và tấm hết bo. Soát quy tắc
   No-Clip cho thanh công cụ ô soạn tin và tiêu đề hội thoại.
@@ -151,6 +154,19 @@ Phiên GPUI chưa đo nền chuyển sắc lớn và bóng trên tấm hiện th
 | Bộ nhớ thường trú | như trên | tăng dưới 10 MB |
 
 Vượt ngưỡng thì lùi theo thứ tự: bóng mức 2 còn một lớp → nền chuyển sắc thành màu đặc `bg_app`.
+
+Kết quả trên Linux Xvfb, dựng hình phần mềm, 1440×900, bản tối (Windows chưa đo):
+
+| Phép đo | Tiêu chuẩn | Chiều sâu |
+|---|---|---|
+| Để yên 10 giây, không có hoạt ảnh | dưới 0,1% một nhân | dưới 0,1% một nhân |
+| Rê chuột trong Chat đang có hoạt ảnh tải, 6 giây, trung bình ba lượt | khoảng 49% một nhân | khoảng 62% một nhân (+27%) |
+| Bộ nhớ thường trú | 227 MB | 226 MB |
+
+Bản đầu dùng hai lớp `linear_gradient` tốn hơn gấp đôi mỗi khung hình. Bản hiện tại (`theme::backdrop`) ghép nền
+từ các dải màu đặc, vì GPUI bỏ qua phần bị che của hình chữ nhật đặc, còn chuyển sắc và ảnh thì phải trộn từng
+điểm. Khi có nền này, gốc cửa sổ không tô `bg_app` nữa để khỏi tô hai lần. Đã thử và bỏ: ảnh vẽ sẵn (+37%), ô
+màu 64 điểm (nhẹ nhất nhưng thấy bậc), tự cắt phần bóng bị tấm che (gần như không lợi).
 
 ### 5.4. Nghiệm thu
 
@@ -209,7 +225,7 @@ cargo clippy --all-targets -- -D warnings
 | S11 đổi tên tệp, plan lệch | Đối chiếu lại ở mục 3 trước khi sửa |
 | Nền chuyển sắc và bóng làm tốn CPU/GPU | Đo theo 5.3, có đường lùi |
 | Chữ trên nền chuyển sắc thiếu tương phản | Test trên cả ba điểm màu (4.4) |
-| GPUI 0.3.0 trước 1.0, API có thể đổi | Chỉ dùng `linear_gradient`, `BoxShadow`, `with_animation` đã có trong cây mã |
+| GPUI 0.3.0 trước 1.0, API có thể đổi | Chỉ dùng hình chữ nhật đặc, `BoxShadow`, `with_animation` đã có trong cây mã |
 | Hai kiểu làm tăng công soát mỗi thay đổi giao diện | Kiểu chỉ rẽ nhánh ở `theme.rs` và vài điểm vẽ đã liệt kê; không rẽ nhánh bố cục |
 | Kiểu Tiêu chuẩn vô tình đổi | So ảnh điểm-ảnh ở mỗi bước |
 

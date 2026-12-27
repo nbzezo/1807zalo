@@ -3,7 +3,7 @@
 //! typography entries must match `ui_core::type_scale`. Reads the repository file only.
 
 use std::collections::BTreeMap;
-use zalo_rust::ui_core::tokens::{palette, Rgb};
+use zalo_rust::ui_core::tokens::{PaletteTokens, Rgb, DARK, DEPTH_DARK, DEPTH_LIGHT, LIGHT};
 use zalo_rust::ui_core::type_scale::{line_height, size, TextRole};
 
 const DESIGN_MD: &str = include_str!("../docs/DESIGN.md");
@@ -56,8 +56,11 @@ fn field_for(doc_name: &str) -> String {
         .map_or(snake, |(_, field)| field.to_string())
 }
 
-fn mode_tokens(dark: bool) -> BTreeMap<String, String> {
-    let t = palette(dark);
+/// Prefix of the doc keys of each built-in palette.
+const PALETTES: [(&str, &PaletteTokens); 4] =
+    [("depth-dark-", &DEPTH_DARK), ("depth-light-", &DEPTH_LIGHT), ("dark-", &DARK), ("light-", &LIGHT)];
+
+fn documented_tokens(t: &PaletteTokens) -> BTreeMap<String, String> {
     let mut map: BTreeMap<String, String> =
         t.opaque_entries().iter().map(|(name, rgb)| (name.to_string(), hex(*rgb))).collect();
     let [r, g, b, a] = t.scrim;
@@ -71,16 +74,13 @@ fn every_documented_color_matches_the_token() {
     assert!(!colors.is_empty(), "no colors parsed from DESIGN.md");
     let mut mismatches = Vec::new();
     for (key, value) in &colors {
-        let (dark, name) = if let Some(rest) = key.strip_prefix("dark-") {
-            (true, rest)
-        } else if let Some(rest) = key.strip_prefix("light-") {
-            (false, rest)
-        } else {
-            mismatches.push(format!("{key}: must start with dark- or light-"));
+        let named = PALETTES.iter().find_map(|(prefix, tokens)| Some((*tokens, key.strip_prefix(prefix)?)));
+        let Some((tokens, name)) = named else {
+            mismatches.push(format!("{key}: must start with the prefix of a palette"));
             continue;
         };
         let field = field_for(name);
-        match mode_tokens(dark).get(&field) {
+        match documented_tokens(tokens).get(&field) {
             Some(expected) if expected.eq_ignore_ascii_case(value) => {}
             Some(expected) => mismatches.push(format!("{key}: doc {value}, code {expected}")),
             None => mismatches.push(format!("{key}: no token `{field}` in ui_core::tokens")),
@@ -92,19 +92,12 @@ fn every_documented_color_matches_the_token() {
 #[test]
 fn every_token_is_documented() {
     let (colors, _) = frontmatter();
-    let documented: Vec<(bool, String)> = colors
-        .keys()
-        .filter_map(|k| {
-            k.strip_prefix("dark-")
-                .map(|n| (true, field_for(n)))
-                .or_else(|| k.strip_prefix("light-").map(|n| (false, field_for(n))))
-        })
-        .collect();
     let mut missing = Vec::new();
-    for dark in [true, false] {
-        for field in mode_tokens(dark).keys() {
-            if !documented.contains(&(dark, field.clone())) {
-                missing.push(format!("{}-{}", if dark { "dark" } else { "light" }, field.replace('_', "-")));
+    for (prefix, tokens) in PALETTES {
+        let documented: Vec<String> = colors.keys().filter_map(|key| key.strip_prefix(prefix)).map(field_for).collect();
+        for field in documented_tokens(tokens).keys() {
+            if !documented.contains(field) {
+                missing.push(format!("{prefix}{}", field.replace('_', "-")));
             }
         }
     }

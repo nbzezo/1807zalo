@@ -39,7 +39,7 @@ use crate::gpui_ui::pictures::{self, Shown};
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{
-    drawer_shadow, palette, pt, shade, soft_stroke, soft_tint, solid, view_size, white, Palette,
+    drawer_shadow, palette, pt, shade, soft_stroke, soft_tint, solid, through, transparent, view_size, white, Palette,
 };
 use crate::login::unix_now;
 use crate::text_norm::{nfc, truncate_chars};
@@ -48,7 +48,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::type_scale::{self, TextRole};
-use crate::ui_core::workspace_layout::{drawer_docks, info_drawer_width};
+use crate::ui_core::workspace_layout::{drawer_docks, info_drawer_width, SHEET_RADIUS};
 use crate::unread::is_thread_muted;
 
 const SLIDE_SECS: f32 = 0.16;
@@ -221,7 +221,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<Placed> {
         let screen = view_size(window).0;
-        let overlay = !drawer_docks(screen, screen - columns.nav_width - columns.list_width);
+        let overlay = !drawer_docks(screen, screen - columns.nav_width - columns.list_width - columns.gap);
         let settings = self.settings.read(cx);
         self.info.model.place(overlay, settings.info_drawer_open);
         let lasts = if settings.animations_enabled { SLIDE_SECS / settings.normalized_animation_speed() } else { 0.0 };
@@ -248,7 +248,8 @@ impl Workspace {
         shared
     }
 
-    /// The panel, and under one that lies over the chat the veil that closes it.
+    /// The panel, and under one that lies over the chat the veil that closes it. In a sheet the list
+    /// ends above the round corner, which would not cut it off.
     pub(super) fn render_info(
         &mut self,
         placed: Placed,
@@ -271,8 +272,15 @@ impl Workspace {
             .track_scroll(scroll)
             .children(content);
         let body = div().relative().flex_1().min_h_0().w_full().child(body).child(scrolling::bar(scroll, window, cx));
-        let panel = div().flex().flex_col().flex_none().h_full().w(pt(placed.width)).bg(pal.bg_sidebar);
-        let panel = panel.border(pt(1.0)).border_color(pal.border).child(head).child(body);
+        let in_sheet = pal.is_deep && !placed.overlay;
+        let fill = if pal.is_deep { pal.bg_chat_canvas.blend(pal.bg_sidebar.opacity(0.4)) } else { pal.bg_sidebar };
+        let panel = div().flex().flex_col().flex_none().h_full().w(pt(placed.width)).bg(fill).border(pt(1.0));
+        let panel = panel.border_color(if in_sheet { transparent() } else { pal.border }).child(head).child(body);
+        if in_sheet {
+            let line = div().absolute().left(pt(-1.0)).top_0().bottom_0().w(pt(1.0)).bg(pal.border);
+            let panel = panel.relative().rounded_r(pt(SHEET_RADIUS)).pb(pt(SHEET_RADIUS)).child(line);
+            return vec![panel.into_any_element()];
+        }
         if !placed.overlay {
             return vec![panel.into_any_element()];
         }
@@ -924,7 +932,7 @@ impl Workspace {
             .child(div().font_family(cx.theme().mono_font_family.clone()).child(info::short_id(id)))
             .child(icon(lucide::COPY, 11.5));
         let count = plain(TextRole::Label, pal.text_secondary, format!("{count} tin nhắn"));
-        let foot = div().w_full().px(pt(SIDE)).py(pt(12.0)).pr(pt(14.0)).bg(pal.bg_app);
+        let foot = div().w_full().px(pt(SIDE)).py(pt(12.0)).pr(pt(14.0)).bg(through(&pal, pal.bg_app));
         let foot = foot.child(line("Tổng số tin nhắn:").h(pt(20.0)).child(count));
         let foot = foot.child(line("Mã định danh (ID):").h(pt(22.0)).mt(pt(10.0)).child(copy));
         let rule = div().w_full().h(pt(1.0)).mb(pt(6.0)).bg(pal.border);

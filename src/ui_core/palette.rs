@@ -32,17 +32,19 @@ macro_rules! palette {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub struct ThemePalette<C> {
             pub is_dark: bool,
+            /// The colors are those of [`ThemeStyle::Depth`], which also draws a backdrop and shadows.
+            pub is_deep: bool,
             $(pub $field: C,)+
         }
 
         impl ThemePalette<Rgba> {
-            fn from_tokens(is_dark: bool, t: &PaletteTokens) -> Self {
-                Self { is_dark, $($field: $read(t.$field),)+ }
+            fn from_tokens(is_dark: bool, style: ThemeStyle, t: &PaletteTokens) -> Self {
+                Self { is_dark, is_deep: matches!(style, ThemeStyle::Depth), $($field: $read(t.$field),)+ }
             }
 
             /// The same palette in the colors of a frontend.
             pub fn convert<C: PaletteColor>(&self) -> ThemePalette<C> {
-                ThemePalette { is_dark: self.is_dark, $($field: C::from_rgba(self.$field),)+ }
+                ThemePalette { is_dark: self.is_dark, is_deep: self.is_deep, $($field: C::from_rgba(self.$field),)+ }
             }
 
             /// Every color by its name.
@@ -167,7 +169,7 @@ impl<C: PaletteColor> ThemePalette<C> {
 
     /// Built-in palette of a mode and style, without the user's changes.
     pub fn built_in_styled(dark: bool, style: ThemeStyle) -> Self {
-        ThemePalette::<Rgba>::from_tokens(dark, tokens::styled(dark, style)).convert()
+        ThemePalette::<Rgba>::from_tokens(dark, style, tokens::styled(dark, style)).convert()
     }
 
     pub(crate) fn stranger_fg(&self) -> C {
@@ -236,11 +238,11 @@ impl<C: PaletteColor> ThemePalette<C> {
 
 impl ThemePalette<Rgba> {
     pub fn dark() -> Self {
-        Self::from_tokens(true, &tokens::DARK)
+        Self::from_tokens(true, ThemeStyle::Classic, &tokens::DARK)
     }
 
     pub fn light() -> Self {
-        Self::from_tokens(false, &tokens::LIGHT)
+        Self::from_tokens(false, ThemeStyle::Classic, &tokens::LIGHT)
     }
 
     /// Accent variant of `accent` that reads as text (>= 4.5:1) on every main surface,

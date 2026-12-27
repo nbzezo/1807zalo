@@ -766,7 +766,7 @@ impl Render for SettingsWindow {
             .border(pt(1.0))
             .border_color(pal.border)
             .rounded(pt(12.0))
-            .shadow(settings_shadow(window))
+            .shadow(settings_shadow(&pal, window))
             .text_color(pal.text_primary)
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

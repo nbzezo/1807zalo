@@ -26,7 +26,7 @@ use crate::gpui_ui::components::search_box::SearchBox;
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, sign, text_width, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, soft_stroke, soft_tint, white};
+use crate::gpui_ui::theme::{palette, pt, pt_px, soft_stroke, soft_tint, through, white};
 use crate::message_search::SearchState;
 use crate::store::{parse_search_query, SearchHas};
 use crate::ui_core::count_pill::{badge_count_label, badge_pill_width};
@@ -217,11 +217,11 @@ impl Workspace {
             .flex_none()
             .h_full()
             .w(pt(columns.list_width))
-            .bg(pal.bg_sidebar)
+            .bg(through(&pal, pal.bg_sidebar))
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
             .child(head)
-            .child(div().flex_none().h(pt(1.0)).bg(pal.border))
+            .child(div().flex_none().h(pt(1.0)).bg(through(&pal, pal.border)))
             .when(!rail && self.filter == ThreadFilter::Strangers, |el| el.child(self.strangers_chip(window, cx)))
             .when(is_phone_query(&query), |el| el.child(self.phone_card(&query, cx)))
             .when(!rail, |el| el.child(div().flex_none().pl(pt(11.0)).mt(pt(6.0)).child(self.label_filter(cx))))

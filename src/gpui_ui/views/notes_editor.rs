@@ -310,7 +310,8 @@ impl Workspace {
         let full_page = self.notes.data.editor.full_page;
         let screen = screen(window);
         let tree = if full_page { super::notes_tree::WIDTH } else { 0.0 };
-        let page = Area { left: columns.nav_width + tree, top: 0.0, right: screen.0, bottom: columns.height };
+        let (right, bottom) = (screen.0 - columns.gap, columns.height - columns.gap);
+        let page = Area { left: columns.nav_width + tree, top: 0.0, right, bottom };
         let mut state = self.notes.pane.read(cx).state;
         state.pinned &= on_page || matches!(self.page(), Page::Messages | Page::Cloud);
         let place = state.place(screen, page, SIZE);

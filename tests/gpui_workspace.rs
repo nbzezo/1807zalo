@@ -2020,6 +2020,24 @@ fn the_settings_window_changes_and_stores_what_is_clicked(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_depth_style_holds_every_page_in_a_sheet_inside_the_window(cx: &mut TestAppContext) {
+    let mut app = open_with_list(settings(serde_json::json!({ "theme_style": "depth" })), cx);
+    let workspace = app.workspace().unwrap();
+    for page in [Page::Messages, Page::Cloud, Page::Contacts, Page::Feed, Page::Notes, Page::Tasks] {
+        app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.open_page(page, cx)));
+        for width in [1400.0, 1020.0, 640.0] {
+            resize(&mut app, width);
+            let sheet = app.cx.debug_bounds("sheet").unwrap_or_else(|| panic!("{page:?} at {width}: no sheet"));
+            let corner = sheet.bottom_right();
+            assert_eq!((f32::from(corner.x), f32::from(corner.y)), (width - 8.0, 692.0), "{page:?} at {width}");
+            assert!(f32::from(sheet.size.width) >= 200.0, "{page:?} at {width}: {sheet:?}");
+        }
+        resize(&mut app, 480.0);
+        assert!(app.cx.debug_bounds("sheet").is_none(), "{page:?} fills a narrow window");
+    }
+}
+
+#[gpui::test]
 fn the_style_changes_the_colors_at_once_and_keeps_the_mode(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
     let colors = |app: &App| app.cx.read(zalo_rust::gpui_ui::theme::palette);

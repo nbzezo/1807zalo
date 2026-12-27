@@ -37,7 +37,7 @@ use crate::gpui_ui::components::press::{usable, ClickHandler, Press};
 use crate::gpui_ui::components::segmented::Segmented;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
-use crate::gpui_ui::theme::{hovered_fill, palette, pt, solid, view_size};
+use crate::gpui_ui::theme::{hovered_fill, palette, pt, sheet, solid, through, view_size};
 use crate::note_image_work::ImageWork;
 use crate::personal_tasks::{PersonalTask, TaskKind, TaskState};
 use crate::task_editor::{TaskEditor, TaskRecovery};
@@ -739,7 +739,8 @@ impl Workspace {
         let widths = self.settings.read(cx).task_column_widths_by_uin.get(&self.account.uin).cloned();
         self.tasks.data.view.use_widths(&self.account.uin, widths.as_ref());
         self.tasks.data.count_quick(now);
-        let page = Area { left: columns.nav_width, top: 0.0, right: screen.0, bottom: columns.height };
+        let (right, bottom) = (screen.0 - columns.gap, columns.height - columns.gap);
+        let page = Area { left: columns.nav_width, top: 0.0, right, bottom };
         let pane = self.render_task_pane(screen, page, window, cx);
         let docked = matches!(pane, Some((PanePlace::Column, _)));
         let room = page.width() - if docked { DOCK_WIDTH } else { 0.0 };
@@ -762,7 +763,7 @@ impl Workspace {
             .px(pt(PAD.0))
             .py(pt(PAD.1))
             .gap(pt(8.0))
-            .bg(pal.bg_app)
+            .bg(through(&pal, pal.bg_app))
             .child(header)
             .children(notices)
             .child(toolbar)
@@ -784,6 +785,8 @@ impl Workspace {
         self.follow_file_chooser(window, cx);
         let chooser = self.tasks.chooser.as_ref().map(|(chooser, _)| chooser.clone().into_any_element());
         let covering = question.or(chooser).or(send);
+        let contents = div().flex().flex_1().min_w_0().h_full();
+        let contents = contents.child(usable(main, enabled).flex_1().min_w_0()).children(docked);
         self.focus_task_fields(window, cx);
         if self.tasks.card.close_unless_drawn(window, cx) {
             self.tasks.date = None;
@@ -795,8 +798,7 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .children(nav_column.map(|column| usable(column, enabled).flex_none()))
-            .child(usable(main, enabled).flex_1().min_w_0())
-            .children(docked)
+            .child(sheet(contents, columns.gap, &pal, window))
             .children(menu)
             .children(over.map(|pane| whole(0.0, columns.height).child(pane)))
             .children(bulk.map(|bar| {

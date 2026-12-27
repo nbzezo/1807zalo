@@ -33,6 +33,7 @@ use crate::ui_core::bubble::cluster_corners;
 use crate::ui_core::chat_header::Peer;
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::{self, TextRole};
+use crate::ui_core::workspace_layout::SHEET_RADIUS;
 
 /// Narrower than this the buttons of the friend strip go below its text.
 const ONE_LINE: f32 = 420.0;
@@ -172,7 +173,7 @@ impl Workspace {
             .bg(fill)
             .border(pt(1.0))
             .border_color(edge)
-            .rounded(pt(8.0))
+            .rounded(pt(if pal.is_deep { SHEET_RADIUS } else { 8.0 }))
             .role_text(TextRole::Label)
             .text_color(ink)
             .child(icon(glyph, 14.0))

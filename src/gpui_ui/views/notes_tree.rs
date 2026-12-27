@@ -15,7 +15,7 @@ use crate::gpui_ui::components::menu::{MenuItem, NavItem, NavMark};
 use crate::gpui_ui::components::notice::section_header;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, transparent, view_size};
+use crate::gpui_ui::theme::{palette, pt, through, transparent, view_size};
 use crate::personal_notes::{page_icon, PersonalNote};
 use crate::ui_core::note_board::{preview, title_or_untitled};
 use crate::ui_core::note_tree::{self, page_name, MAX_DEPTH};
@@ -226,9 +226,9 @@ impl Workspace {
             .gap(pt(6.0))
             .px(pt(10.0))
             .py(pt(12.0))
-            .bg(pal.bg_sidebar)
+            .bg(through(&pal, pal.bg_sidebar))
             .border_r(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
             .child(div().flex().flex_none().items_start().child(title).child(new))
             .child(div().flex_none().child(back))
             .child(div().flex_none())

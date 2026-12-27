@@ -171,7 +171,7 @@ impl SettingsWindow {
                 .child(nav)
                 .child(list)
                 .child(chat);
-            let ink = if chosen { pal.primary } else { pal.text_primary };
+            let ink = if chosen { pal.primary_text } else { pal.text_primary };
             let title = label(name).text_color(ink).when(chosen, |el| el.strong());
             let text = div().flex().items_center().justify_center().w_full().h(pt(20.0)).gap(pt(5.5));
             let pick = cx.listener(move |view, _, _, cx| {
