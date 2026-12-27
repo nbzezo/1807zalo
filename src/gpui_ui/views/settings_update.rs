@@ -124,7 +124,8 @@ pub fn update_window(updates: &Entity<Updates>, clicks: UpdateClicks, window: &W
         .child(line)
         .child(div().role_text(TextRole::Title).child("Có gì mới?"))
         .child(all.child(notes(&info.release_notes, 0.0, cx).pb(pt(12.0))));
-    let card = FloatingWindow::new("update-window", "Đã có phiên bản mới", content, run(clicks.later));
+    let card =
+        FloatingWindow::new("update-window", "Đã có phiên bản mới", content, run(clicks.later)).with_bare_title();
     let card = card.as_wide_as((width - 32.0).clamp(120.0, 560.0) - 12.0);
     Some(div().absolute().inset_0().occlude().bg(pal.scrim).child(card).into_any_element())
 }
@@ -264,7 +265,8 @@ impl SettingsWindow {
                 let button = button
                     .role(TextRole::Label)
                     .height(30.0)
-                    .when(!downloading, |button| button.letter(lucide::DOWNLOAD));
+                    .when(!downloading, |button| button.letter(lucide::DOWNLOAD))
+                    .when(downloading, |button| button.width(132.0));
                 button.on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::InstallUpdate)))
             }
             _ => {
@@ -283,7 +285,7 @@ impl SettingsWindow {
             let line = div().flex().items_center().gap(pt(12.0)).child(mark).child(label(text));
             let bar = progress_bar(done, cx);
             let after = caption(INSTALLS_AFTER, cx);
-            div().flex().flex_col().pt(pt(18.0)).gap(pt(10.0)).child(line).child(bar).child(after)
+            div().flex().flex_col().pt(pt(24.0)).gap(pt(10.0)).child(line.pb(pt(4.0))).child(bar).child(after)
         });
         let failure = failure.map(|why| label(why).text_color(pal.danger).pt(pt(16.0)));
         let edge = if newer { pal.accent_online } else { pal.border };

@@ -398,7 +398,10 @@ impl Shell {
             WorkspaceEvent::SyncSettings => shell.open_settings_at(SettingsTab::Sync, window, cx),
             WorkspaceEvent::BackupSettings => shell.open_settings_at(SettingsTab::Backup, window, cx),
             WorkspaceEvent::StartAgain => shell.start_again(None, window, cx),
-            WorkspaceEvent::InstallUpdate => shell.install_update(window, cx),
+            WorkspaceEvent::InstallUpdate => {
+                shell.change_updates(cx, |updates| updates.show(false));
+                shell.install_update(window, cx);
+            }
             WorkspaceEvent::AccountMenu => shell.toggle_account_menu(window, cx),
             WorkspaceEvent::LookUp { ask } => shell.look_up_phone(*ask, window, cx),
             WorkspaceEvent::CaptureTask => shell.toggle_task_capture(&ToggleTaskCapture, window, cx),
@@ -1311,7 +1314,6 @@ impl Shell {
         self.settings.update(cx, |settings, cx| {
             let changed = updates.update(cx, |updates, cx| {
                 cx.notify();
-                updates.show(false);
                 updates.install(settings)
             });
             if changed {

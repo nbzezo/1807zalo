@@ -141,7 +141,7 @@ impl RestoreWelcome {
                 radio_row(("welcome-copy", place), made, about, place == picked, pick, window, cx).into_any_element()
             });
             let rows: Vec<_> = rows.collect();
-            let list = div().id("welcome-copies").flex().flex_col().flex_none().gap(pt(GAP)).h(pt(COPIES));
+            let list = div().id("welcome-copies").flex().flex_col().flex_none().gap(pt(GAP + 3.0)).max_h(pt(COPIES));
             parts.push(list.overflow_y_scroll().children(rows).into_any_element());
             if copies.as_ref().is_some_and(Vec::is_empty) {
                 parts.push(body(CHOOSE_EMPTY).text_color(pal.text_secondary).into_any_element());
@@ -188,7 +188,7 @@ impl RestoreWelcome {
                 let mark = match place.cmp(&current) {
                     std::cmp::Ordering::Less => mark.child(icon(lucide::CHECK, size).text_color(pal.accent_online)),
                     std::cmp::Ordering::Equal => {
-                        mark.child(paint::spinner("welcome-step", paint::SPINNER, pal.primary))
+                        mark.child(paint::spinner("welcome-step", paint::SPINNER, pal.text_primary))
                     }
                     std::cmp::Ordering::Greater => mark.text_color(pal.text_muted).child("•"),
                 };
@@ -196,7 +196,7 @@ impl RestoreWelcome {
                 let row = div().flex().items_center().gap(pt(GAP)).min_h(pt(LINE - 6.0));
                 row.child(mark).child(body(step).text_color(ink))
             });
-            div().flex().flex_col().gap(pt(GAP)).children(rows).into_any_element()
+            div().flex().flex_col().gap(pt(4.0)).children(rows).into_any_element()
         });
         let head = [Self::title(WORKING_TITLE), body(status).text_color(pal.text_secondary)];
         let stop = div().flex().child(stop_button(&self.workspace, cx)).into_any_element();

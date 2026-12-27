@@ -127,7 +127,8 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 if ui.button("Đóng").clicked() { close = true; }
-                egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 180.0).max(48.0)).show(ui, |ui| {
+                let tallest = (ctx.content_rect().height() - 180.0).max(48.0);
+                egui::ScrollArea::vertical().max_height(tallest).min_scrolled_height(tallest).show(ui, |ui| {
                     if let Some(release) = &release {
                         render_notes(ui, &release.body, pal);
                         if ui.button("Xem trên GitHub").clicked() && crate::app_core::desktop::open_external_url(&release.url).is_err() { self.show_toast(model::PAGE_NOT_OPENED); }
@@ -230,9 +231,11 @@ impl ZaloGuiApp {
                 }
                 ui.separator();
                 ui.label(RichText::new("Có gì mới?").role(TextRole::Title));
+                let tallest = (screen.height() - 300.0).max(48.0);
                 egui::ScrollArea::vertical()
                     .id_salt("update_modal_notes_scroll")
-                    .max_height((screen.height() - 300.0).max(48.0))
+                    .max_height(tallest)
+                    .min_scrolled_height(tallest)
                     .show(ui, |ui| render_notes(ui, &info.release_notes, pal));
             });
         if let Some(card) = &card {

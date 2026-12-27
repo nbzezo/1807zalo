@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::{div, AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString, Styled, Window};
 
 use super::settings::SettingsWindow;
-use super::settings_backup::{buttons, usable};
-use super::settings_rows::{body, button, caption, danger_button, label, main_button, pill, rows, LINE};
+use super::settings_backup::{buttons, usable_rows};
+use super::settings_rows::{body, button, caption, danger_button, label, main_button, pill, LINE};
 use crate::app_core::model::backup_page::{Job, Step};
 use crate::app_core::model::drive_files::{
     rule_names, settings_changed, shows_card, stop_uploading, sweep_now, KEEP, KEEP_ABOUT, KEEP_NOTE, KINDS, LARGE,
@@ -15,7 +15,7 @@ use crate::app_core::model::drive_files::{
 };
 use crate::auto_backup::AutoBackupView;
 use crate::drive_store::FileStore;
-use crate::gpui_ui::components::check_box::check_box;
+use crate::gpui_ui::components::check_box::faint_check_box;
 use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt};
@@ -98,7 +98,7 @@ impl SettingsWindow {
             parts.push(self.totals_row(view, cx).into_any_element());
             parts.extend(self.store_rows(store, window, cx));
         }
-        Some(usable(idle, rows(parts, cx)).into_any_element())
+        Some(usable_rows(idle, parts, cx).into_any_element())
     }
 
     fn store_rows(&self, store: &FileStore, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -118,7 +118,7 @@ impl SettingsWindow {
             let flip: ClickHandler = Rc::new(cx.listener(move |view, _: &ClickEvent, _, cx| {
                 view.change_store(|store| store.set_wanted(kind, !on), cx);
             }));
-            check_box(name, name, on, None, flip, window, cx).role_text(TextRole::Body)
+            faint_check_box(name, name, on, flip, window, cx).role_text(TextRole::Body)
         });
         let kinds =
             div().flex().flex_wrap().items_center().min_h(pt(27.0)).gap(pt(20.0)).children(kinds).into_any_element();

@@ -66,7 +66,11 @@ pub(super) fn divider(cx: &App) -> Div {
 
 /// `rows` in a card, parted by lines.
 pub(super) fn rows(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
-    let mut body = card(cx);
+    parted(card(cx), rows, cx)
+}
+
+/// `rows` in `body`, parted by lines.
+pub(super) fn parted(mut body: Div, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
     for (index, row) in rows.into_iter().enumerate() {
         body = body.when(index > 0, |el| el.child(divider(cx))).child(row);
     }

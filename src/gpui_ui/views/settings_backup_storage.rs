@@ -7,7 +7,7 @@ use gpui::{
 
 use super::backup_work::working_mark;
 use super::settings::SettingsWindow;
-use super::settings_backup::{buttons, usable};
+use super::settings_backup::{buttons, running_text, usable};
 use super::settings_rows::{act, body, button, caption, card, divider, label, LINE};
 use crate::app_core::model::drive_storage::{
     fraction, kind_label, month_row, total, LargeThread, Storage, CHOICES, EMPTY, LARGEST_ABOUT, MONTHS_ABOUT,
@@ -63,8 +63,8 @@ impl SettingsWindow {
         let pal = palette(cx);
         let all = total(usage);
         let (title, room) = self.workspace.read(cx).drive.files.storage.heading(usage);
-        let room = label(room).max_w_full().text_color(pal.text_secondary);
-        let head = buttons().min_h(pt(LINE)).child(div().role_text(TextRole::Title).child(title)).child(room);
+        let title = div().role_text(TextRole::Title).text_color(pal.text_primary).child(title);
+        let head = running_text(Some(title.into_any_element()), &room, TextRole::Label, pal.text_secondary);
         let card = card(cx).child(head);
         if all == 0 {
             return card.child(body(EMPTY).text_color(pal.text_secondary).pt(pt(6.0)));
