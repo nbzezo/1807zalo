@@ -310,6 +310,7 @@ impl Workspace {
         let left = div().flex().items_center().gap(pt(8.0)).child(flip.role_text(role).text_color(ink).min_w_0());
         let id = thread_id.to_owned();
         let edit = cx.listener(move |view, _, _, cx| {
+            view.take_marked_script(cx);
             view.script_work.model.edit(&id, script_id);
             cx.notify();
         });
@@ -464,6 +465,7 @@ impl Workspace {
         });
         let id = thread_id.to_owned();
         let back = cx.listener(move |view, _, _, cx| {
+            view.take_marked_script(cx);
             view.script_work.model.list(&id);
             cx.notify();
         });
@@ -473,6 +475,33 @@ impl Workspace {
             div().flex().flex_col().gap(pt(GAP)).child(title).child(row().child(label(model::NAME)).child(name));
         let editor = editor.child(row().child(label(model::TRIGGER)).child(trigger).children(arg)).children(old);
         Some(editor.child(code).child(buttons))
+    }
+
+    /// Asks whether the script in the editor, which is not stored, is dropped.
+    fn script_question(&self, thread_id: &str, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.script_work.model.is_asking(thread_id) {
+            return None;
+        }
+        let pal = palette(cx);
+        let id = thread_id.to_owned();
+        let on_keep = cx.listener(move |view, _, _, cx| {
+            view.script_work.model.answer(&id, false);
+            cx.notify();
+        });
+        let id = thread_id.to_owned();
+        let on_drop = cx.listener(move |view, _, _, cx| {
+            view.script_work.model.answer(&id, true);
+            cx.notify();
+        });
+        let keep = FormButton::plain("script-keep-writing", model::KEEP_WRITING).role(TextRole::Label).radius(6.0);
+        let discard = FormButton::danger("script-drop", model::DROP).role(TextRole::Label).radius(6.0);
+        let buttons = div().flex().flex_wrap().gap(pt(8.0)).pt(pt(6.0));
+        let buttons = buttons.child(keep.on_click(on_keep)).child(discard.on_click(on_drop));
+        let question = div().role_text(TextRole::Label).text_color(pal.text_primary).child(model::DROP_QUESTION);
+        let about = div().role_text(TextRole::Caption).text_color(pal.text_secondary).child(model::DROP_ABOUT);
+        let frame = div().flex().flex_col().p(pt(10.0)).bg(pal.bg_input).rounded(pt(8.0));
+        let frame = frame.border(pt(1.0)).border_color(pal.border);
+        Some(frame.child(question).child(about).child(buttons))
     }
 
     /// "Tự động hóa & Script" in the info panel, without the header of the section. `width`: usable
@@ -490,12 +519,14 @@ impl Workspace {
         let ink = |active: bool| if active { pal.primary_hover } else { pal.text_muted };
         let id = thread_id.to_owned();
         let list = cx.listener(move |view, _, _, cx| {
+            view.take_marked_script(cx);
             view.script_work.model.list(&id);
             cx.notify();
         });
         let list = text_press("script-list", model::LIST, ink(!editing), None, list, window, cx);
         let id = thread_id.to_owned();
         let new = cx.listener(move |view, _, _, cx| {
+            view.take_marked_script(cx);
             view.script_work.model.write_new(&id);
             cx.notify();
         });
@@ -505,6 +536,7 @@ impl Workspace {
         let dot = sign("·", 10.5).text_color(pal.text_muted);
         let tabs = div().flex().items_center().gap(pt(8.0)).child(new).child(dot).child(list);
         let body = div().flex().flex_col().w(pt(width)).gap(pt(GAP)).child(ends(title, tabs));
+        let body = body.children(self.script_question(thread_id, cx));
         let result = self.script_result(thread_id, cx);
         if editing {
             return body.children(self.script_editor(thread_id, window, cx)).children(result).into_any_element();

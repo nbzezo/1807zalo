@@ -127,6 +127,7 @@ fn a_late_answer_closes_only_the_editor_it_is_about() {
         zalo_rust::script_panel::ScriptPanel { tab: 1, name: "mới".into(), code: "1".into(), ..Default::default() };
     let saved = change(model.save("a").unwrap());
     model.edit("a", id);
+    model.answer("a", true);
     model.written(&saved, true);
     assert_eq!(model.panel("a").unwrap().editing_id, Some(id), "another script was opened meanwhile");
     let gone = change(model.delete_edited("a").unwrap());
@@ -134,6 +135,48 @@ fn a_late_answer_closes_only_the_editor_it_is_about() {
     assert_eq!(model.written(&gone, true), Some(("Đã xóa script".into(), false)));
     model.show("a");
     assert_eq!(model.panel("a").map(|panel| panel.tab), Some(0));
+}
+
+#[test]
+fn text_that_is_not_stored_is_dropped_only_when_the_user_agrees() {
+    let (mut model, mut store) = two();
+    let id = model.scripts("a")[0].id;
+    let code = |model: &ThreadScripts| model.panel("a").unwrap().code.clone();
+    model.write_new("a");
+    model.write_new("a");
+    assert!(!model.is_asking("a"), "nothing was typed");
+    model.panel_mut("a").unwrap().code = "đang viết".into();
+    model.write_new("a");
+    assert!(model.is_asking("a"));
+    assert_eq!(code(&model), "đang viết");
+    model.answer("a", false);
+    assert_eq!((model.is_asking("a"), code(&model).as_str()), (false, "đang viết"));
+
+    // Also by way of the list, and for another script.
+    model.list("a");
+    model.edit("a", id);
+    assert!(model.is_asking("a"));
+    model.answer("a", false);
+    let panel = model.panel("a").unwrap();
+    assert_eq!((panel.tab, panel.editing_id, panel.code.as_str()), (1, None, "đang viết"));
+    model.edit("a", id);
+    model.answer("a", true);
+    assert_eq!(model.panel("a").unwrap().editing_id, Some(id));
+
+    // A stored script counts as unsaved only once it was changed, and stays the same script.
+    model.write_new("a");
+    assert_eq!((model.is_asking("a"), model.panel("a").unwrap().editing_id), (false, None));
+    model.edit("a", id);
+    model.panel_mut("a").unwrap().code = "sửa dở".into();
+    model.list("a");
+    model.write_new("a");
+    model.answer("a", false);
+    assert_eq!(model.panel("a").unwrap().editing_id, Some(id));
+    let kind = model.save("a").unwrap();
+    write(&kind, &mut store).unwrap();
+    model.written(&change(kind), true);
+    model.write_new("a");
+    assert_eq!((model.is_asking("a"), code(&model).as_str()), (false, ""), "it is stored");
 }
 
 #[test]

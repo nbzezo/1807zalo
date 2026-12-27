@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use crate::account_manager::{active_stamp, AccountStamp};
 use crate::app_core::worker::{WorkerCmd, SWITCH_IN_PROGRESS};
 use crate::chat::{ChatMessage, Thread};
-use crate::script_panel::{ScriptPanel, ScriptPanels, DEFAULT_TRIGGER};
+use crate::script_panel::{OpenNext, ScriptPanel, ScriptPanels};
 use crate::store::{db_path_for_account, MessageStore};
 use crate::store_reads::{StoreReadKind, SCRIPT_LOG_LINES};
 use crate::store_writes::StoreWriteKind;
@@ -41,6 +41,11 @@ pub const CODE_HINT: &str = "// rhai: get_messages(thread_id, 50), thread_stats(
 pub const SAVE: &str = "Lưu";
 pub const DELETE: &str = "Xóa";
 pub const BACK: &str = "← Danh sách";
+/// Asked before text in the editor that is not stored makes room for another script.
+pub const DROP_QUESTION: &str = "Bỏ phần đang viết?";
+pub const DROP_ABOUT: &str = "Script trong ô soạn chưa được lưu.";
+pub const DROP: &str = "Bỏ";
+pub const KEEP_WRITING: &str = "Viết tiếp";
 
 const NO_NAME: &str = "⚠️ Nhập tên script trước khi lưu";
 const NO_CODE: &str = "⚠️ Script rỗng — chưa lưu";
@@ -125,32 +130,66 @@ impl ThreadScripts {
     /// Leave the editor.
     pub fn list(&mut self, id: &str) {
         if let Some(panel) = self.panel_mut(id) {
-            (panel.tab, panel.editing_id) = (0, None);
+            panel.close();
         }
     }
 
-    /// Start a new script.
+    /// Start a new script. Asks first when the editor holds text that is not stored.
     pub fn write_new(&mut self, id: &str) {
-        if let Some(panel) = self.panel_mut(id) {
-            let output = std::mem::take(&mut panel.output);
-            *panel = ScriptPanel { tab: 1, trigger: DEFAULT_TRIGGER.to_owned(), output, ..ScriptPanel::default() };
+        self.open_next(id, OpenNext::New);
+    }
+
+    /// Change a script of the conversation. Asks first like [`Self::write_new`].
+    pub fn edit(&mut self, id: &str, script_id: i64) {
+        self.open_next(id, OpenNext::Edit(script_id));
+    }
+
+    fn open_next(&mut self, id: &str, next: OpenNext) {
+        match self.panel_mut(id) {
+            Some(panel) if panel.is_unsaved() => panel.asking = Some(next),
+            _ => self.open_now(id, next),
         }
     }
 
-    /// Change a script of the conversation.
-    pub fn edit(&mut self, id: &str, script_id: i64) {
-        let Some(script) = self.script(id, script_id).cloned() else { return };
-        if let Some(panel) = self.panel_mut(id) {
-            *panel = ScriptPanel {
+    fn open_now(&mut self, id: &str, next: OpenNext) {
+        let script = match next {
+            OpenNext::New => None,
+            OpenNext::Edit(script_id) => {
+                let Some(script) = self.script(id, script_id).cloned() else { return };
+                Some(script)
+            }
+        };
+        let Some(panel) = self.panel_mut(id) else { return };
+        *panel = match script {
+            None => ScriptPanel { tab: 1, output: std::mem::take(&mut panel.output), ..ScriptPanel::default() },
+            Some(script) => ScriptPanel {
                 tab: 1,
                 editing_id: Some(script.id),
+                stored: [&script.name, &script.trigger, &script.trigger_arg, &script.code].map(String::clone),
                 name: script.name,
                 trigger: script.trigger,
                 arg: script.trigger_arg,
                 code: script.code,
-                output: String::new(),
-            };
+                ..ScriptPanel::default()
+            },
+        };
+    }
+
+    /// The user answers whether the text in the editor is dropped for what was asked to be opened.
+    /// If not, the editor shows it again.
+    pub fn answer(&mut self, id: &str, drop_text: bool) {
+        let Some(panel) = self.panel_mut(id) else { return };
+        let Some(next) = panel.asking.take() else { return };
+        if drop_text {
+            self.open_now(id, next);
+        } else {
+            panel.tab = 1;
         }
+    }
+
+    /// Whether the user is asked if the text in the editor is dropped.
+    pub fn is_asking(&self, id: &str) -> bool {
+        self.panel(id).is_some_and(|panel| panel.asking.is_some())
     }
 
     /// What to read before the list of a conversation can be drawn as it is now, if anything.
@@ -256,10 +295,16 @@ impl ThreadScripts {
             _ => None,
         };
         if edited.is_some_and(|edited| self.panel(id).is_some_and(|panel| panel.editing_id == edited)) {
+            let text = match &done.change {
+                ScriptChange::Add { text, .. } | ScriptChange::Update { text, .. } => {
+                    Some([&text.name, &text.trigger, &text.trigger_arg, &text.code].map(String::clone))
+                }
+                _ => None,
+            };
             if self.shown == *id {
-                self.list(id);
+                self.panel.close_stored(text);
             } else {
-                self.kept.close_editor(id);
+                self.kept.close_editor(id, text);
             }
         }
         Some((ok, false))

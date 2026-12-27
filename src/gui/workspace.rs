@@ -8615,6 +8615,9 @@ impl ZaloGuiApp {
             });
         });
         ui.add_space(4.0);
+        if self.acct.workspace.scripts.is_asking(thread_id) {
+            self.render_script_question(ui, pal, thread_id);
+        }
         if editing {
             self.render_script_editor(ui, pal, thread_id);
             self.render_script_output(ui, pal, thread_id);
@@ -8622,6 +8625,45 @@ impl ZaloGuiApp {
             self.render_script_list(ui, pal, thread_id);
             self.render_script_output(ui, pal, thread_id);
             self.render_script_log(ui, pal, thread_id);
+        }
+    }
+
+    /// Asks whether the script in the editor, which is not stored, is dropped.
+    fn render_script_question(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
+        let mut drop_text = None;
+        egui::Frame::new()
+            .fill(pal.bg_input)
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(10))
+            .stroke_inside()
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let question = RichText::new(thread_scripts::DROP_QUESTION).role(TextRole::Label);
+                ui.label(question.color(pal.text_primary).strong());
+                let about = RichText::new(thread_scripts::DROP_ABOUT).role(TextRole::Caption);
+                ui.label(about.color(pal.text_secondary));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let button = |text: &str, ink: Color32, fill: Color32, edge: Color32| {
+                        egui::Button::new(RichText::new(text).role(TextRole::Label).color(ink))
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0_f32, edge))
+                            .corner_radius(CornerRadius::same(6))
+                    };
+                    let keep = button(thread_scripts::KEEP_WRITING, pal.text_primary, pal.bg_elevated, pal.border);
+                    if ui.add(keep).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        drop_text = Some(false);
+                    }
+                    let discard = button(thread_scripts::DROP, Color32::WHITE, pal.danger, pal.danger);
+                    if ui.add(discard).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        drop_text = Some(true);
+                    }
+                });
+            });
+        ui.add_space(6.0);
+        if let Some(drop_text) = drop_text {
+            self.acct.workspace.scripts.answer(thread_id, drop_text);
         }
     }
 

@@ -2975,6 +2975,15 @@ fn a_script_is_written_run_and_kept_to_its_conversation(cx: &mut TestAppContext)
     cx.run_until_parked();
     let written = panel(cx, "700").unwrap();
     assert_eq!((written.name.as_str(), written.code.contains("send_queued")), ("chào", true));
+    let press = |name: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn"));
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+    };
+    press("+ Mới", cx);
+    assert_eq!(panel(cx, "700").map(|panel| (panel.asking.is_some(), panel.code)), Some((true, written.code.clone())));
+    press("Viết tiếp", cx);
+    assert_eq!(panel(cx, "700"), Some(written.clone()));
 
     section.update(cx, |section, cx| {
         section.id = "800".into();

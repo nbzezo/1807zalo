@@ -482,10 +482,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: tin gửi cho người lại mang loại nhóm, hoặc ngược lại.
   - Vị trí: khung thông tin hội thoại; nay ở `src/app_core/model/thread_scripts.rs`.
   - Trạng thái: **đã sửa** 26/12/2026. Lấy loại theo hội thoại nhận.
-- [ ] **Bấm "+ Mới" khi đang viết script thì bỏ phần chưa lưu mà không hỏi** (ghi 26/12/2026, S7.5d1)
+- [x] **Bấm "+ Mới" khi đang viết script thì bỏ phần chưa lưu mà không hỏi** (ghi 26/12/2026, S7.5d1)
   - Hiện tượng: phần đang viết mất luôn.
   - Vị trí: `src/app_core/model/thread_scripts.rs`.
-  - Trạng thái: **chưa sửa** ở cả hai giao diện. Lý do: phải thêm một câu hỏi mới trên màn hình, là đổi cách dùng nên cần người dùng quyết định.
+  - Trạng thái: **đã sửa** 27/12/2026, ở cả egui và GPUI (người dùng chọn): chỉ khi có phần chưa lưu, phần Scripts hỏi "Bỏ phần đang viết?" với hai nút "Viết tiếp" và "Bỏ"; bấm "Sửa" một script khác cũng hỏi. Test: `tests/thread_scripts_model.rs`, `tests/gpui_live.rs`.
 - [ ] **"Xoá lịch sử trò chuyện" xoá luôn ghi chú nhóm và từ khoá theo dõi** (ghi 26/12/2026, S7.5d1)
   - Hiện tượng: xoá lịch sử của một nhóm thì ghi chú riêng và các từ khoá của nhóm đó cũng mất, không có câu báo. Trước đây khung thông tin còn hiện chúng tới lần mở máy sau.
   - Vị trí: `delete_thread_rows` trong `src/store.rs`.

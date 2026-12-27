@@ -13,7 +13,7 @@ fn editing(code: &str) -> ScriptPanel {
         trigger: "keyword".into(),
         arg: "xin chào".into(),
         code: code.into(),
-        output: String::new(),
+        ..ScriptPanel::default()
     }
 }
 
@@ -63,10 +63,12 @@ fn a_result_for_a_hidden_conversation_waits_for_it() {
 fn saving_closes_only_that_conversations_editor() {
     let mut panels = ScriptPanels::default();
     let _ = panels.switch("A", editing("x"), "B");
-    panels.close_editor("A");
+    let stored = |code: &str| Some(["chào".into(), "keyword".into(), "xin chào".into(), code.into()]);
+    panels.close_editor("A", stored("w"));
     let a = panels.get("A").unwrap();
-    assert_eq!((a.tab, a.editing_id), (0, None));
-    assert_eq!(a.code, "x", "the draft text itself is kept");
+    assert_eq!((a.tab, a.editing_id, a.code.as_str()), (0, Some(7), "x"), "typed after saving: still unsaved");
+    panels.close_editor("A", stored("x"));
+    assert!(panels.get("A").unwrap().is_blank(), "nothing is left to lose");
     panels.forget("A");
     assert!(panels.get("A").is_none());
     let _ = panels.switch("A", editing("y"), "B");
