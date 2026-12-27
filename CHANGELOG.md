@@ -5,6 +5,31 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.5] - 2026-12-27
+
+Bản thử nghiệm thứ năm của đợt thay nền giao diện. Từ bản này, mở ứng dụng như bình thường là vào giao diện mới.
+
+**Cách dùng thử**
+
+1. Nên tạo một bản sao lưu trước. Hai giao diện dùng chung dữ liệu và phiên đăng nhập, nên quay lại lúc nào cũng được.
+2. Cài rồi mở như bình thường. Nếu lối tắt của bạn đang có `--gpui`, để nguyên cũng được.
+3. Khi giao diện mới gặp trục trặc: thoát hẳn từ biểu tượng ở khay, bấm chuột phải vào lối tắt, chọn **Properties**, thêm một dấu cách và `--egui` vào cuối ô **Target**, rồi mở lại.
+
+**Nên thử**
+
+- Dùng giao diện mới làm chính vài ngày. Để ý xem có lần nào phải quay về giao diện cũ không, và vì việc gì.
+- Gõ tiếng Việt bằng UniKey hoặc EVKey trong khung chat, ghi chú và ô tìm kiếm.
+- Thu xuống khay hoặc để yên trên 15 phút rồi mở lại.
+- Cuộc gọi, popup tin nhắn ở góc, ghi chú dán trên màn hình, in ảnh, sao lưu và Google Drive.
+- Cài lại từ Cài đặt → Phiên bản ứng dụng khi có bản sau, xem ứng dụng có tự mở lại không.
+
+**Lỗi và giới hạn đã biết**
+
+- "Khởi động cùng Windows" luôn mở giao diện mới, kể cả khi bạn đang dùng giao diện cũ.
+- Công tắc "Chỉ vẽ tin nhắn đang hiển thị" không có tác dụng trên giao diện mới, vì giao diện mới luôn làm như vậy.
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+- Các phần cần Windows thật (cuộc gọi, popup góc, in ảnh, Drive, cập nhật) mới được kiểm tra tự động.
+
 ### Thay đổi
 
 - **Giao diện mới là mặc định**: Mở ứng dụng như bình thường là vào giao diện mới, không cần `--gpui`. Muốn về giao diện cũ thì thêm `--egui` vào lối tắt. Hai giao diện dùng chung dữ liệu và phiên đăng nhập. Nếu máy không mở được giao diện mới, ứng dụng tự mở giao diện cũ.
@@ -19,6 +44,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Giao diện mới trên Linux tối giản**: Không còn thoát ngay khi máy chưa cài phông chữ nào.
 - **Giao diện mới trên Linux**: Biểu tượng cảm xúc hiện đủ màu, chế độ "Hệ thống" chọn đúng sáng hoặc tối, và cửa sổ mở đúng kích thước.
 - **Giao diện mới**: Thanh trượt chỉnh được bằng phím mũi tên; đổi được kích thước cửa sổ "Danh sách nhắc hẹn" và cửa sổ xem trước tài liệu. Trên Windows, cửa sổ in ẩn và hiện cùng cửa sổ chính khi thu xuống khay.
+- **Giao diện mới dùng ít bộ nhớ hơn khi không dùng tới**: Ảnh đã xem được trả lại khi cửa sổ ẩn, khoá hoặc để yên. Bộ đệm trên máy được tự dọn khi quá 64 MB.
 - **Giao diện mới trên macOS**: Bộ cài kèm giao diện mới, với ba nút tròn bên trái, menu ứng dụng, thu về Dock khi đóng cửa sổ, ghim ghi chú trên cùng và mục "Quyền thông báo macOS" trong Cài đặt.
 
 ## [0.29.0-beta.4] - 2026-12-27

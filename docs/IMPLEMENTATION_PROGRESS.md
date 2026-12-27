@@ -63,6 +63,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S10.2 | macOS: GPUI biên dịch được và nằm trong gói `.dmg`; ba nút tròn bên trái, menu ứng dụng, đóng cửa sổ thì thu về Dock, ghi chú ghim trên cùng, mục "Quyền thông báo macOS". Chưa mở trên máy Mac thật | Xong 27/12/2026 |
 | S10.3 | GPUI là giao diện mặc định, `--egui` mở giao diện cũ; không tạo được cửa sổ mới thì tự mở giao diện cũ. Hai giao diện cùng nằm trong tính năng build mặc định, gói và CI theo đó. Nghiệm thu từng mục ở `docs/FEATURE_CHECKLIST.md` phần 6; sửa hai chỗ thiếu về bộ nhớ và bộ đệm | Xong 27/12/2026 |
 | β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đã phát hành [v0.29.0-beta.4](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.4) ngày 27/12/2026 từ `00efe8c`, chờ người dùng dùng thử |
+| β6 | Bản beta mở giao diện mới theo mặc định, `--egui` là đường lùi. Cổng: có lần nào phải dùng `--egui` không, và đồng ý gỡ egui | v0.29.0-beta.5, 27/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
