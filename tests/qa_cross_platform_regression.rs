@@ -11,10 +11,7 @@
 //! 2. Quản lý Đa tài khoản & Chuyển đổi nhanh (`src/account_manager.rs` + `src/data_dir.rs`):
 //!    - Lưu snapshot, liệt kê, chuyển đổi (`switch_to_account`), xóa tài khoản trong thư mục tạm cô lập.
 //!    - Kiểm chứng `--profile` và `--data-dir` đa nền tảng (Windows, macOS `.app` bundle, Linux).
-//! 3. Độ co giãn DPI Đa nền tảng (100%, 125%, 150%, 200%) & An toàn Clamp Layout:
-//!    - Kiểm chứng tính toán độ rộng sidebar / panel trên dải kích thước cửa sổ siêu hẹp (`screen_w = 120.0..1920.0`),
-//!      đảm bảo không bao giờ xảy ra panic `min > max` khi `clamp()`.
-//! 4. Khả năng chống chịu Mạng chập chờn / Thứ tự thời gian lộn xộn & Trình cập nhật an toàn (`src/updater.rs`):
+//! 3. Khả năng chống chịu Mạng chập chờn / Thứ tự thời gian lộn xộn & Trình cập nhật an toàn (`src/updater.rs`):
 //!    - Kiểm chứng các bản tin Nhật ký đến sai thứ tự thời gian hoặc trùng timestamp được sắp xếp tất định (deterministic).
 //!    - Kiểm chứng trình cập nhật kiểm tra SHA-256, chữ ký PE/ELF và hoàn tác (rollback) nguyên tử khi lỗi.
 
@@ -633,56 +630,7 @@ fn qa_cross_platform_data_dir_and_profile_isolation() {
 }
 
 // ============================================================================
-// 3. CROSS-PLATFORM DPI SCALING & CLAMP SAFETY (`120.0..=1920.0`)
-// ============================================================================
-
-/// Mô phỏng công thức tính độ rộng sidebar và các hộp thoại (`modals.rs` / `gui.rs`)
-/// trên mọi mức DPI (100%, 125%, 150%, 200%) và kích thước cửa sổ (`screen_w`).
-fn compute_safe_layout_widths(screen_w: f32, dpi_scale: f32) -> (f32, f32, f32, f32) {
-    // Đảm bảo kích thước điểm logic hợp lệ ngay cả khi cửa sổ bị thu nhỏ cực đại trên Windows/Wayland/macOS
-    let logical_w = (screen_w / dpi_scale.max(0.5)).max(1.0);
-
-    // 1. Sidebar danh sách hội thoại (`gui.rs`): bảo vệ `max_sidebar >= min_sidebar` trước khi clamp
-    let min_sidebar = 180.0_f32.min((logical_w * 0.45).max(60.0));
-    let max_sidebar = (logical_w - 120.0).max(min_sidebar);
-    let sidebar_w = (logical_w * 0.28).clamp(min_sidebar, max_sidebar);
-
-    // 2. Cửa sổ Nhật ký / Social Feed (`modals.rs`): `(screen_w - 36.0).clamp(320.0, 560.0)`
-    // Khi `logical_w` siêu hẹp (< 356px), giới hạn phải tự co lại hoặc giữ `min <= max`
-    let feed_min = 320.0_f32.min(logical_w);
-    let feed_max = 560.0_f32.max(feed_min);
-    let feed_modal_w = (logical_w - 36.0).clamp(feed_min, feed_max);
-
-    // 3. Cửa sổ Hồ sơ cá nhân (`modals.rs`): `(screen_w - 40.0).clamp(320.0, 440.0)`
-    let prof_min = 320.0_f32.min(logical_w);
-    let prof_max = 440.0_f32.max(prof_min);
-    let profile_modal_w = (logical_w - 40.0).clamp(prof_min, prof_max);
-
-    // 4. Vùng nội dung chat chính còn lại
-    let chat_panel_w = (logical_w - sidebar_w).max(0.0);
-
-    (sidebar_w, feed_modal_w, profile_modal_w, chat_panel_w)
-}
-
-#[test]
-fn qa_dpi_scaling_and_narrow_window_clamp_never_panics() {
-    let dpi_scales = [1.0_f32, 1.25_f32, 1.5_f32, 1.75_f32, 2.0_f32];
-
-    for &dpi in &dpi_scales {
-        let mut w = 120.0_f32;
-        while w <= 1920.0 {
-            let (sidebar_w, feed_w, profile_w, chat_w) = compute_safe_layout_widths(w, dpi);
-            assert!(sidebar_w.is_finite() && sidebar_w > 0.0);
-            assert!(feed_w.is_finite() && feed_w > 0.0);
-            assert!(profile_w.is_finite() && profile_w > 0.0);
-            assert!(chat_w.is_finite() && chat_w >= 0.0);
-            w += 15.0;
-        }
-    }
-}
-
-// ============================================================================
-// 4. UNSTABLE NETWORK / OUT-OF-ORDER TIMESTAMP RESILIENCE & UPDATER SAFETY
+// 3. UNSTABLE NETWORK / OUT-OF-ORDER TIMESTAMP RESILIENCE & UPDATER SAFETY
 // ============================================================================
 
 #[test]

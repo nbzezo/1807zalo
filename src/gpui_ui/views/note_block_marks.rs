@@ -9,7 +9,6 @@ use crate::gpui_ui::theme::{pt_px, solid, Palette};
 use crate::note_blocks::{inline_spans, BlockKind, Span};
 use crate::personal_notes::NoteColor;
 use crate::ui_core::tokens::fixed;
-use crate::ui_core::type_scale::TextRole;
 
 /// Inks of the text of a block.
 #[derive(Clone, Copy, PartialEq)]
@@ -59,23 +58,12 @@ pub(super) fn typed_marks(text: &str, kind: BlockKind, ink: MarkInk, window: &Wi
         .collect()
 }
 
-/// `text` to read, such as on the card of a note: its marks applied and left out. Weight and role
-/// are those of [`crate::ui_core::note_block_edit::kind_role`].
-pub fn marked_text(
-    text: &str,
-    (role, strong): (TextRole, bool),
-    ink: MarkInk,
-    window: &Window,
-    cx: &App,
-) -> StyledText {
-    let mono = cx.theme().mono_font_family.clone();
+/// `text` to read, such as on the card of a note: its marks applied and left out.
+pub(super) fn marked_text(text: &str, strong: bool, ink: MarkInk, window: &Window, cx: &App) -> StyledText {
+    let mono = &cx.theme().mono_font_family;
     let mut base = window.text_style().to_run(0);
     base.font.weight = if strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     base.color = ink.text;
-    if role == TextRole::Mono {
-        base.font.family = mono;
-        return StyledText::new(text.to_owned()).with_runs(vec![TextRun { len: text.len(), ..base }]);
-    }
     let (mut plain, mut runs) = (String::with_capacity(text.len()), Vec::new());
     for span in inline_spans(text).into_iter().filter(|span| !span.marker) {
         let style = style_of(&span, ink, window);

@@ -149,7 +149,7 @@ cargo clippy --all-targets -- -D warnings
 - **Tài nguyên bên thứ ba:** Bộ ảnh `src/assets/ami_fat_cat/` thuộc về họa sĩ gốc và sẽ được gỡ ngay khi chủ sở hữu yêu cầu.
 - **Phản hồi trong 72 giờ:** Mọi yêu cầu hợp pháp (gỡ bỏ, đổi tên, điều chỉnh nội dung) gửi qua [GitHub Issues](https://github.com/nbzezo/1807zalo/issues) đều được phản hồi trong vòng 72 giờ.
 
-**Ghi công dự án gốc:** Phần lõi (giao thức, gọi thoại/video, đồng bộ lịch sử, giao diện `egui`, REST/MCP) đến từ [`ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) do **TIPC1110**, **Đỗ Trung Thành** cùng hơn 100 người đóng góp xây dựng. Danh sách đầy đủ: [Bảng vàng contributors của ctdozlite](https://ctdozlite.ctdo.net/contributors.html).
+**Ghi công dự án gốc:** Phần lõi (giao thức, gọi thoại/video, đồng bộ lịch sử, giao diện đồ họa ban đầu, REST/MCP) đến từ [`ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) do **TIPC1110**, **Đỗ Trung Thành** cùng hơn 100 người đóng góp xây dựng. Danh sách đầy đủ: [Bảng vàng contributors của ctdozlite](https://ctdozlite.ctdo.net/contributors.html).
 
 ## Giấy phép
 

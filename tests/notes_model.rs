@@ -13,15 +13,13 @@ use zalo_rust::chat::ChatMessage;
 use zalo_rust::labels::Label;
 use zalo_rust::note_blocks::{BlockKind, NoteBlock};
 use zalo_rust::note_filter::{KeyStep, NoteFlag};
-use zalo_rust::note_history::{HistoryJob, HistoryReply};
+use zalo_rust::note_history::{HistoryJob, HistoryReply, HistoryWork};
 use zalo_rust::note_image::MAX_PREVIEWS;
 use zalo_rust::note_jobs::{run, NoteJob, NoteJobDone};
 use zalo_rust::note_message::MessageImport;
 use zalo_rust::note_reminder_work::{ReminderJob, ReminderPreview};
 use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
-use zalo_rust::personal_notes::{
-    ChecklistItem, NoteAttachment, PersonalNote, PersonalNotes, StickyPlacement,
-};
+use zalo_rust::personal_notes::{ChecklistItem, NoteAttachment, PersonalNote, PersonalNotes, StickyPlacement};
 use zalo_rust::store::MessageStore;
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::task_board::Snooze;
@@ -590,7 +588,7 @@ fn catalog(chooser: &mut FileChooser) {
 
 #[test]
 fn the_file_chooser_searches_again_at_every_letter() {
-    let mut chooser = FileChooser::new(false, ME, 3);
+    let mut chooser = FileChooser::new(ME, 3);
     chooser.started(HistoryJob::Catalog { loaded: Vec::new(), locked: Default::default() }, true);
     assert!(chooser.loading && chooser.retry().is_none());
     catalog(&mut chooser);
@@ -616,16 +614,13 @@ fn the_file_chooser_searches_again_at_every_letter() {
 
 #[test]
 fn only_the_last_history_request_is_accepted() {
-    let mut notes = editing(blank());
-    let nonce = notes.editor.nonce;
-    let first = notes.history_work.begin(ME, nonce);
-    assert!(!notes.accepts_history(&first, ME), "no chooser is open");
-    notes.chooser = Some(FileChooser::new(false, ME, nonce));
-    assert!(notes.accepts_history(&first, ME) && !notes.accepts_history(&first, OTHER));
-    let second = notes.history_work.begin(ME, nonce);
-    assert!(!notes.accepts_history(&first, ME) && notes.accepts_history(&second, ME));
-    notes.close_editor(ME);
-    assert!(notes.chooser.is_none() && second.permit.is_cancelled());
+    let mut work = HistoryWork::default();
+    let first = work.begin(ME, 3);
+    assert!(work.accepts(&first, ME, 3) && !work.accepts(&first, OTHER, 3) && !work.accepts(&first, ME, 4));
+    let second = work.begin(ME, 3);
+    assert!(!work.accepts(&first, ME, 3) && work.accepts(&second, ME, 3));
+    drop(work);
+    assert!(second.permit.is_cancelled(), "closing the chooser stops the read");
 }
 
 #[test]
@@ -636,24 +631,25 @@ fn a_file_from_the_history_is_attached_once_and_saved() {
     store.conn.execute(insert, [r#"{"link_title":"Báo cáo.pdf"}"#]).unwrap();
     let mut notes = editing(blank());
     let nonce = notes.editor.nonce;
-    let mut chooser = FileChooser::new(false, ME, nonce);
-    let answer = |notes: &mut Notes, job: HistoryJob| {
-        let request = notes.history_work.begin(ME, nonce);
+    let mut chooser = FileChooser::new(ME, nonce);
+    let mut work = HistoryWork::default();
+    let mut answer = |job: HistoryJob| {
+        let request = work.begin(ME, nonce);
         job.execute(&store, &request).map_err(|error| error.to_string())
     };
     let job = chooser.choose_thread("thread").unwrap();
-    assert!(chooser.came(answer(&mut notes, job)).is_none());
+    assert!(chooser.came(answer(job)).is_none());
     assert!(file_detail(&chooser.history.as_ref().unwrap().files[0]).starts_with("An · "));
     for now in [5, 6] {
         let job = chooser.attach(0).unwrap();
-        let selection = chooser.came(answer(&mut notes, job)).unwrap();
+        let selection = chooser.came(answer(job)).unwrap();
         notes.editor.drafts.get_mut(ME).unwrap().dirty = false;
         notes.attach_history(ME, nonce, selection, &[], now).unwrap();
         assert_eq!(notes.editor.draft(ME).unwrap().dirty, now == 5, "the second time changes nothing");
     }
     assert_eq!(notes.editor.draft(ME).unwrap().note.attachments.len(), 1);
     let job = chooser.attach(0).unwrap();
-    let selection = chooser.came(answer(&mut notes, job)).unwrap();
+    let selection = chooser.came(answer(job)).unwrap();
     assert!(notes.attach_history(ME, nonce + 1, selection, &[], 7).is_err());
 }
 

@@ -1,5 +1,7 @@
 # Kế hoạch triển khai cải thiện UI/UX — `1807zalo`
 
+> Viết khi giao diện còn dùng egui: các đường dẫn `src/gui*` bên dưới là của giao diện cũ, đã gỡ ngày 27/12/2026. Mã tương ứng nay ở `src/gpui_ui/`, xem [Kiến trúc hệ thống](KIEN_TRUC_HE_THONG.md).
+
 > Nguồn: đợt review bằng bộ quy tắc `ui-ux-pro-max` (2026-12-16) và mockup
 > "1807zalo – Thang cỡ chữ đề xuất". Tài liệu này là kế hoạch, chưa có mã nào được sửa.
 >

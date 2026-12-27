@@ -1,5 +1,7 @@
 # Đề xuất nâng cấp Ghi chú — học từ "Ghi chú nhanh" của CRM
 
+> Viết khi giao diện còn dùng egui: các đường dẫn `src/gui*` bên dưới là của giao diện cũ, đã gỡ ngày 27/12/2026. Mã tương ứng nay ở `src/gpui_ui/`, xem [Kiến trúc hệ thống](KIEN_TRUC_HE_THONG.md).
+
 Nguồn tham khảo: `nbzezo/crm_project`, thư mục `client/src/components/quickNotes/`
 (`QuickNotesBoard.tsx`, `QuickNoteCard.tsx`, `QuickNoteWindows.tsx`, `palette.ts`,
 `useMasonrySpan.ts`) và `client/src/components/layout/QuickCreateFab.tsx`.

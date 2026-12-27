@@ -1010,7 +1010,7 @@ fn apply_cleared_senders_to_base(
 impl ReactionInbox {
     /// Store events by message and event id. Returns the subset actually
     /// inserted (replays and duplicates excluded) so callers can count each
-    /// accepted event exactly once (#473, gui.rs:1773).
+    /// accepted event exactly once (#473).
     pub fn record_new(&mut self, events: &[ReactionEvent]) -> Vec<ReactionEvent> {
         let mut accepted = Vec::new();
         for ev in events {

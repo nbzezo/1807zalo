@@ -1,5 +1,5 @@
 ---
-name: 1807zalo (ứng dụng desktop egui)
+name: 1807zalo (ứng dụng desktop)
 description: Ứng dụng Zalo native gọn nhẹ, tối ưu cho người dùng làm việc cả ngày; bố cục và bề mặt theo phong cách macOS, màu nhấn xanh Zalo.
 colors:
   dark-bg-app: "#26272B"
@@ -134,10 +134,10 @@ components:
     padding: "6px 2.5px"
 ---
 
-# Design System: 1807zalo (ứng dụng desktop egui)
+# Design System: 1807zalo (ứng dụng desktop)
 
-> Tài liệu này mô tả **app desktop** (`src/gui/`). Trang landing có file riêng: `ctdozlite_landing/DESIGN.md`.
-> Giá trị màu, bo góc, khoảng cách ở đây được đọc trực tiếp từ code (`src/ui_core/tokens.rs`, `src/ui_core/palette.rs`, `src/gui/theme.rs`, `messages.rs`, `workspace.rs`, `main.rs`). Khi code đổi thì cập nhật file này trong cùng commit.
+> Tài liệu này mô tả **app desktop** (`src/gpui_ui/`). Trang landing có file riêng: `ctdozlite_landing/DESIGN.md`.
+> Giá trị màu, bo góc, khoảng cách ở đây được đọc trực tiếp từ code (`src/ui_core/tokens.rs`, `src/ui_core/palette.rs`, `src/gpui_ui/theme.rs`, `src/gpui_ui/components/`, `src/gpui_ui/views/`). Khi code đổi thì cập nhật file này trong cùng commit.
 > **Frontmatter là nguồn chuẩn cho token.** Phần văn xuôi giải thích cách dùng, không lặp lại giá trị khác.
 
 ## Overview
@@ -186,10 +186,10 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 ### Bong bóng chat
 - **Tin gửi đi** (`*-bubble-out-*`): xanh navy đậm ở bản tối, xanh nhạt ở bản sáng. Chữ phụ (giờ, trạng thái) dùng `bubble-out-meta`; hai dấu tích "Đã xem" dùng `bubble-out-read`.
 - **Tin nhận** (`*-bubble-in-*`): trùng màu hover (tối, không viền) hoặc xám nhạt có viền `bubble-in-border` `#C4CAD3` (sáng, 1.65:1 với canvas trắng) để ranh giới bong bóng không bị mờ.
-- **Màu avatar chữ cái**: tám màu cố định trong `avatar_color_for`, chọn theo băm tên để cùng một người luôn cùng màu.
+- **Màu avatar chữ cái**: tám màu cố định trong `tokens::fixed`, lấy qua `ui_core::avatar::color`, chọn theo băm tên để cùng một người luôn cùng màu.
 
 ### Named Rules
-**The Palette-Only Rule.** Màu chỉ lấy từ `ThemePalette`. Cần màu mới thì thêm trường vào `tokens::DARK`/`LIGHT` cho cả hai chế độ (tự có trong `theme.json` mẫu), không viết `Color32::from_rgb` tại chỗ. Màu cố định có chủ đích (ba nút cửa sổ, màu nhãn phân loại, màu loại tệp, bảng màu nhấn mẫu, bản đồ, khung tối của trình xem ảnh/video/bản đồ) là hằng có tên trong `tokens::fixed`, dùng qua `rgb()`/`rgba()`; lớp phủ trung tính dùng `Color32::from_black_alpha`/`from_white_alpha`; bề mặt trong suốt dùng `with_alpha(pal.x, a)`. `scripts/check_invariants.py` (R14) chặn mọi `Color32::from_rgb*` ngoài `theme.rs`/`tokens.rs`.
+**The Palette-Only Rule.** Màu chỉ lấy từ `ThemePalette`. Cần màu mới thì thêm trường vào `tokens::DARK`/`LIGHT` cho cả hai chế độ (tự có trong `theme.json` mẫu), không viết `rgb(`/`hsla(` tại chỗ. Màu cố định có chủ đích (ba nút cửa sổ, màu nhãn phân loại, màu loại tệp, bảng màu nhấn mẫu, bản đồ, khung tối của trình xem ảnh/video/bản đồ) là hằng có tên trong `tokens::fixed`, dùng qua `theme::solid`/`theme::see_through`; lớp phủ trung tính dùng `theme::shade`; bề mặt trong suốt dùng `pal.x.opacity(a)`. `scripts/check_invariants.py` (R14) chặn màu viết bằng số ngoài `theme.rs`.
 
 **The Doc-Sync Rule.** Frontmatter của tài liệu này được `tests/design_doc_sync.rs` so với `ui_core::tokens` và `ui_core::type_scale`: đổi màu hoặc cỡ chữ trong code mà không sửa ở đây thì test đỏ, ghi rõ khoá nào lệch.
 
@@ -203,34 +203,34 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 
 **Font chính:** Be Vietnam Pro (`BeVietnamPro-Regular.ttf` + `BeVietnamPro-SemiBold.ttf` đóng gói sẵn, bảo đảm đủ dấu tiếng Việt và phân cấp đậm/nhạt rõ ràng)
 **Font biểu tượng:** Lucide (`lucide.ttf` đóng gói sẵn, dùng cho toàn bộ icon UI dạng glyph)
-**Emoji:** ảnh màu Twemoji v17.0.3 (`src/assets/emoji/twemoji72.pack`, đồ hoạ © Twitter, Inc. và các cộng tác viên, giấy phép CC-BY 4.0, xem `TWEMOJI-LICENSE-GRAPHICS.txt`) vẽ đè lên glyph emoji; Noto Emoji (`NotoEmoji-Regular.ttf`, OFL) là glyph đơn sắc giữ chỗ và dự phòng.
+**Emoji:** phông emoji màu của hệ điều hành (Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji trên Linux), chọn trong `gpui_ui/fonts.rs` và gắn vào chữ bằng `text::written`.
 **Dự phòng:** font hệ thống cho CJK (YaHei, SimSun, Malgun, YuGothic, PingFang, Noto CJK), chỉ nạp khi cần.
 
-**Hiển thị chữ:** egui 0.38 bật hinting mặc định (`HintingTarget::Smooth` kiểu light, `subpixel_binning` bật); chữ giữ nguyên mặc định này. Đã so ở zoom 1.0, 1.1 và 1.25 với Segoe UI và Be Vietnam Pro: `Mono` làm nét chỗ đậm chỗ nhạt, tắt `subpixel_binning` làm khoảng cách ký tự không đều. Riêng font Lucide tắt hinting (`FontTweak::hinting = Some(false)`) vì hinting bóp méo icon vuông.
+**Hiển thị chữ:** GPUI dùng bộ dựng chữ của hệ điều hành (DirectWrite trên Windows, Core Text trên macOS), nên khử răng cưa theo máy. Icon là chữ của phông Lucide đi kèm (`src/assets/fonts/lucide.ttf`); glyph "thiếu" của phông này phải rộng đúng một em, nếu không DirectWrite không vẽ icon (`tests/bundled_fonts.rs`).
 
-**Character:** Sans hình học, gọn, đọc tốt ở cỡ nhỏ và với dấu tiếng Việt chồng. Không dùng font thứ hai cho chữ; icon luôn là Lucide hoặc ảnh emoji đóng gói.
+**Character:** Sans hình học, gọn, đọc tốt ở cỡ nhỏ và với dấu tiếng Việt chồng. Không dùng font thứ hai cho chữ; icon luôn là Lucide hoặc ảnh cảm xúc đóng gói.
 
 ### Hierarchy
-Thang cỡ chữ nằm ở `src/ui_core/type_scale.rs` (`TextRole`), là nguồn duy nhất của cỡ chữ. Đơn vị là pt egui trước khi nhân "Cỡ chữ" trong Cài đặt (90/100/110/125%, `ctx.set_zoom_factor`).
+Thang cỡ chữ nằm ở `src/ui_core/type_scale.rs` (`TextRole`), là nguồn duy nhất của cỡ chữ. Đơn vị là pt trước khi nhân "Cỡ chữ" trong Cài đặt (90/100/110/125%, `theme::set_zoom`).
 
 | Role | Cỡ / dòng | Dùng cho |
 |---|---|---|
 | `Caption` | 11 / 15 | giờ, trạng thái gửi, số trên badge, nhãn nhóm ("Trưởng nhóm", "nháp"), tiêu đề mục sidebar |
 | `Label` | 12 / 16 | xem trước tin, tab, tên người gửi, chữ phụ có nghĩa |
-| `Body` | 13,5 / 19 | nội dung bong bóng, ô soạn tin, ô tìm kiếm, tên hội thoại, mục điều hướng, nút (mặc định của egui) |
+| `Body` | 13,5 / 19 | nội dung bong bóng, ô soạn tin, ô tìm kiếm, tên hội thoại, mục điều hướng, nút |
 | `Title` | 15 / 20 | tên hội thoại trên header, tiêu đề hộp thoại |
 | `Heading` | 18 / 24 | tiêu đề trang Cài đặt, màn hình trống, đăng nhập |
 
-Ngoại lệ có tên: `EmojiJumbo`, `AvatarInitial`, `Mono` (khối code, 12,5). Glyph icon (Lucide, emoji dùng như icon) không theo role mà theo cỡ ô icon: `.icon_size(px)` / `icon_font(px)`. Chữ đơn cách cỡ nhỏ (ID ngắn) dùng `mono_font(TextRole::Caption)`.
+Ngoại lệ có tên: `EmojiJumbo`, `AvatarInitial`, `Mono` (khối code, 12,5). Glyph icon (Lucide, emoji dùng như icon) không theo role mà theo cỡ ô icon: `text::icon(glyph, cỡ)`.
 
-Cách dùng: `RichText::new(t).role(TextRole::Caption)`, `role_font(TextRole::Body)` cho `painter.text`/galley, `role_font_weighted(role, Weight::SemiBold)` cho chữ đậm. Không chữ đọc nào nhỏ hơn `MIN_TEXT_SIZE` = 11.
+Cách dùng: `div().role_text(TextRole::Caption)`, thêm `.strong()` cho chữ đậm; chữ người dùng viết đi qua `text::written` để emoji có màu. Không chữ đọc nào nhỏ hơn `MIN_TEXT_SIZE` = 11.
 
-**Badge đếm:** pill cao 18px, rộng tối thiểu 18px, đo từ chữ nên chứa được "99+" (`responsive::badge_pill_width`, `theme::paint_count_pill`). Tim trên chấm cảm xúc là icon Lucide `heart`, không phải ký tự.
+**Badge đếm:** pill cao 18px, rộng tối thiểu 18px, đo từ chữ nên chứa được "99+" (`count_pill::badge_pill_width`, `components/avatar.rs`). Tim trên chấm cảm xúc là icon Lucide `heart`, không phải ký tự.
 
 ### Named Rules
 **The Vietnamese-First Rule.** Chuỗi hiển thị viết bằng tiếng Việt có dấu. Không dùng tiếng Anh cho nhãn, toast, tooltip. Bình luận trong code vẫn bằng tiếng Anh (xem `AGENTS.md`).
 
-**The Type-Role Rule.** Không viết cỡ chữ bằng số trong `src/gui*` (ngoài `theme.rs`): chọn một `TextRole`. `scripts/check_invariants.py` (R13) chặn mọi `.size(<số>)`, `FontId::proportional(<số>)`, `FontId::monospace(<số>)`, `FontId::new(<số>`.
+**The Type-Role Rule.** Không viết cỡ chữ bằng số trong `src/gpui_ui/` (ngoài `text.rs`): chọn một `TextRole`. `scripts/check_invariants.py` (R13) chặn `text_size(<số>)`, `sized_text(<số>)` và các dạng tương tự.
 
 **The Real-Icon Rule.** Icon cảm xúc dùng ảnh đóng gói trong `src/assets/emojis/` qua `emoji_to_tex_key`; chỉ rơi về ký tự emoji khi chưa có texture.
 
@@ -241,7 +241,7 @@ Bố cục desktop ba cột (chế độ rộng >= 880px): **sidebar nguồn** (
 - **Cửa sổ:** mặc định 1020×700, tối thiểu 480×360. Giao diện phải còn dùng được ở 480×360; Composer & nội dung không được bị đẩy khỏi đáy hoặc cắt ở mép phải.
 - **Chuyển động (Animations):** Tích hợp chuyển động mượt cho trượt tab, hover reaction bar, Info Overlay, Sticker Picker và Toast; có nút **Bật/Tắt** và thanh chỉnh tốc độ **50%–200%** trong **Cài đặt → Giao diện** (`animations_enabled`, `animation_speed`). Khi tắt, mọi chuyển trạng thái diễn ra tức thì (0ms). **Lần chạy đầu** (chưa có `app_settings.json`), giá trị mặc định theo thiết lập giảm chuyển động của hệ điều hành (`src/system_motion.rs`: Windows `SPI_GETCLIENTAREAANIMATION`, GNOME `enable-animations`, macOS `reduceMotion`); không đọc được thì giữ bật. Sau đó luôn theo lựa chọn của người dùng.
 - **Chuyển động trong khung chat** (`src/chat_motion.rs` giữ mọi thời lượng và đường cong): tin gửi đi trượt lên 56px trong 320ms; tin đến hiện dần, danh sách trôi theo và bong bóng "đang soạn tin" cùng dùng 260ms để danh sách chỉ đi một chiều. Chỉ tin được báo là mới mới chuyển động (`AppearTracker::announce`); mở hội thoại, tin cũ, đồng bộ và phản hồi của máy chủ đứng yên. Bong bóng "đang soạn tin" cao 44px kể cả khoảng cách, chữ "Đang soạn tin" (trong nhóm có tên người soạn) và ba chấm 5px nằm chung trong bong bóng; chấm nhún 5px và chuyển sang màu chính, chu kỳ 1,2s vẽ 30 khung/giây; tắt chuyển động thì chấm đứng yên. Trong danh sách, ba chấm 4px nằm ở góc dưới phải ảnh đại diện và dòng xem trước vẫn là tin cuối; đầu khung chat hiện cùng câu chữ và ba chấm. "Đã xem" sáng dần 600ms; viền tin được nhảy tới sáng 200ms, mờ 900ms; menu chuột phải trượt xuống 6px trong 160ms, từng cảm xúc nổi lên 8px cách nhau 35ms; nút cuộn xuống hiện và ẩn trong 200ms.
-- **Nhịp khoảng cách:** khoảng cách giữa các phần tử 8×6px, đệm nút 10×6px (cấu hình trong `apply_to_ctx`).
+- **Nhịp khoảng cách:** khoảng cách giữa các phần tử 8×6px, đệm nút 10×6px.
 - **Bong bóng:** rộng tối đa 72% vùng chat, kẹp trong 140–520px. Đệm trong 12px ngang, 8.5px dọc. Sticker và ảnh không khung dùng đệm 2px và rộng cố định (sticker 116px).
 - **Ảnh đơn:** tối đa 420×340px, luôn giữ tỉ lệ và không phóng to quá cỡ gốc. Ảnh hẹp hoặc nhỏ nằm giữa khung `bg-app` rộng ít nhất 140px. Ảnh có chú thích hoặc trích dẫn tràn qua đệm tới mép bong bóng; bong bóng rộng theo ảnh (280–420px) và chữ xuống dòng theo bề rộng đó. Khung cao từ 120px thì giờ nằm trong ảnh, thấp hơn thì nằm dưới ảnh.
 - **Nhóm tin liền nhau:** cùng người gửi thì cách 2.5px; đổi người cách 9px. Avatar 30px chỉ hiện ở tin đầu của cụm.
@@ -267,9 +267,9 @@ Hệ thống **phẳng, phân tầng bằng tông nền**. Thứ tự từ sâu 
 
 ## Shapes
 
-Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `outlined_checkbox`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, hàng sidebar nguồn, góc nối trong cụm bong bóng), **8px** (nút, mặc định của widget), **10px** (hàng hội thoại), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal, khung soạn tin), **16px** (thanh hover), **18px** (bong bóng). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
+Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `components/check_box.rs`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, hàng sidebar nguồn, góc nối trong cụm bong bóng), **8px** (nút, mặc định của widget), **10px** (hàng hội thoại), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal, khung soạn tin), **16px** (thanh hover), **18px** (bong bóng). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
 
-**Viền nút và mép cuộn.** egui tính viền vào kích thước nút, nên mọi trạng thái của widget dùng cùng bề dày viền 1px; nút không viền dùng `theme::NO_BUTTON_OUTLINE` (1px trong suốt), không dùng `Stroke::NONE`, để nút không đổi cỡ khi hover. Vùng cuộn không nảy quá mép và không có dải mờ ở mép (`kinetic.rubber_band = false`, `fade.strength = 0`).
+**Viền nút và mép cuộn.** Viền tính vào kích thước nút, nên mọi trạng thái dùng cùng bề dày viền 1px; nút không viền có viền 1px trong suốt để không đổi cỡ khi hover. Vùng cuộn không nảy quá mép và không có dải mờ ở mép.
 
 ### Named Rules
 **The Radius-Ladder Rule.** Chỉ dùng các bậc bo góc ở trên. Không phát minh bậc mới (7, 9, 14…) cho một chỗ.
@@ -277,14 +277,14 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 ## Components
 
 ### Bong bóng tin nhắn
-- **Hình:** bo 18px, góc phía người gửi ở chân bong bóng thu còn 6px; bong bóng nối tiếp trong cụm thu cả góc đầu (`bubble_cluster_rounding`). Không viền.
+- **Hình:** bo 18px, góc phía người gửi ở chân bong bóng thu còn 6px; bong bóng nối tiếp trong cụm thu cả góc đầu (`ui_core::bubble::cluster_corners`). Không viền.
 - **Tin gửi đi:** căn phải, nền màu nhấn đặc `bubble-out-bg`, chữ trắng. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được. Giờ (chữ 11px) nằm ở góc dưới phải, cùng dòng cuối nếu đủ chỗ, kèm dấu trạng thái: đồng hồ là đang gửi, một dấu tích là đã gửi, hai dấu tích sáng màu là đã xem, dấu than là lỗi. Trên ảnh, giờ và dấu nằm trong một viên thuốc tối ở góc ảnh. Không có trạng thái "Đã nhận" vì máy chủ không báo việc đó.
 - **Video:** bấm vào video là tải rồi mở ngay bằng trình xem của máy; vòng tiến độ vẽ trên chính bong bóng, bấm lần nữa để dừng. Tải hỏng thì nút "Thử lại" hiện tại chỗ.
 - **Bản đồ:** mở ra phủ kín khung chat (không phủ danh sách hội thoại), có thẻ nơi chốn ở góc dưới trái và cụm phóng to, thu nhỏ, về ghim ở góc dưới phải. Esc hoặc nút X để đóng.
 - **Tin nhận:** căn trái, nền xám nhạt `bubble-in-bg`, avatar 30px ở đầu cụm. Viền 1px chỉ vẽ khi `bubble_in_border` khác nền: bản sáng mặc định có viền, bản tối không.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
 - **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.
-- **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Cảm xúc của tin chữ gắn trên mép dưới bong bóng (`ReactionStrip`); thẻ và nhãn dán giữ cảm xúc bên trong.
+- **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Cảm xúc của tin chữ gắn trên mép dưới bong bóng; thẻ và nhãn dán giữ cảm xúc bên trong.
 
 ### Pill cảm xúc
 - **Một pill duy nhất** dưới tin nhắn, giống Zalo: tối đa 3 icon (loại nhiều nhất trước, ảnh 16px) rồi tổng số (11.5px, đậm). Nền `bg-elevated`, viền 1px `border`, bo 11px, đệm 6×2.5px.
@@ -295,11 +295,11 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 ### Thanh cảm xúc nổi
 - Rộng 236px, cao 32px, bo 16px, đệm 8×4px, có bóng (xem Elevation).
 - Icon tim, Trả lời, Chia sẻ và menu `...`, đặt cạnh bong bóng nếu đủ chỗ, ngược lại ở phía trên; luôn kẹp trong vùng nhìn thấy.
-- Trỏ vào tim mở bảng chọn (`ReactionPicker`): sáu cảm xúc của Zalo (👍 ❤️ 😆 😮 😢 😠) và nút `+` mở thêm 18 cảm xúc. Hàng sáu cảm xúc luôn sát thanh, phần thêm mở ra phía xa để nút `+` không chạy khỏi con trỏ.
+- Trỏ vào tim mở bảng chọn: sáu cảm xúc của Zalo (👍 ❤️ 😆 😮 😢 😠) và nút `+` mở thêm 18 cảm xúc. Hàng sáu cảm xúc luôn sát thanh, phần thêm mở ra phía xa để nút `+` không chạy khỏi con trỏ.
 
 ### Sidebar nguồn / thanh điều hướng trái
 - **Rộng (>= 880px):** 212px, nền `bg-app`. Đầu là avatar 32px + tên + "Đang hoạt động" (mở menu tài khoản). Hàng cao 30px, bo 6px: icon 16px màu nhấn, nhãn 13px, số đếm 11.5px `text-muted` bên phải. Chọn = lớp phủ trung tính (`text-primary` 8% / 12% ở bản tối), không dùng nền màu nhấn. Đồng bộ và Cài đặt nằm dưới đường kẻ ở đáy.
-- **Hẹp (< 880px):** thanh icon 62px như cũ, avatar 40px. Popover tài khoản / đồng bộ neo theo bề rộng thật của cột (`nav_popover_x`).
+- **Hẹp (< 880px):** thanh icon 62px như cũ, avatar 40px. Popover tài khoản / đồng bộ neo theo bề rộng thật của cột.
 
 ### Sidebar hội thoại
 - Rộng 300px. Hàng danh sách bo 10px; hover `bg-hover`; đang chọn = nền `primary` đặc, mọi chữ/icon trên hàng chuyển sang `primary-fg` (palette `on_selected_row()`), huy hiệu chưa đọc đảo màu. Tên đậm hơn khi có tin chưa đọc.
@@ -321,17 +321,17 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - Tròn. Ảnh thật khi có; không có thì chữ cái đầu trên màu băm theo tên. Nhóm không có ảnh riêng dùng bố cục ghép `multi:`. Cỡ thường gặp: 40px (điều hướng), 34px (danh sách), 30px (trong chat).
 
 ### Hộp thoại và popover
-- Nền `bg-elevated`, viền 1px, bo 12px, đệm 16px (hộp xác nhận `controls::dialog`: 20px). Dùng `egui::Window` neo giữa, không đổi kích thước. Hộp thoại của Công việc và Ghi chú (Thêm vào ghi chú, Chọn tệp hội thoại, Quản lý phân loại, Thêm công việc nhanh) tự vẽ hàng tiêu đề: chữ `Title` đậm và nút icon ✕ "Đóng (Esc)"; nút bằng `primary_button` / `secondary_button` / `danger_button`, ô tìm bằng `search_field`, danh sách chọn bằng `menu_item`, phân trang bằng `pager`. `bg-popover` chỉ dành cho menu và popover, không dùng làm nền hộp thoại.
+- Nền `bg-elevated`, viền 1px, bo 12px, đệm 16px (hộp xác nhận `components/dialog.rs`: 20px). Neo giữa cửa sổ, không đổi kích thước. Hộp thoại của Công việc và Ghi chú (Thêm vào ghi chú, Chọn tệp hội thoại, Quản lý phân loại, Thêm công việc nhanh) tự vẽ hàng tiêu đề: chữ `Title` đậm và nút icon ✕ "Đóng (Esc)"; nút bằng `Button::primary` / `secondary` / `danger`, ô tìm bằng `TextField::search`, danh sách chọn bằng `MenuItem`, phân trang bằng `Pager`. `bg-popover` chỉ dành cho menu và popover, không dùng làm nền hộp thoại.
 
 ### Thành phần dùng chung cho Công việc và Ghi chú (`gui::controls`)
-Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.button` / `selectable_value` trần, để mọi màn hình cùng một giọng.
-- **Nút chính (`primary_button`):** một hành động chính mỗi vùng (Tạo, Lưu). Cao 30px, đệm ngang 12px, bo 8px, nền `primary`, chữ `primary-fg` 13.5px đậm. Hover phủ đen 10% (bản tối: trắng 9%), không thêm màu nhấn thứ hai. Tắt = nền `primary` mờ 45%.
-- **Nút phụ (`secondary_button`):** mọi hành động chữ khác (Hủy, Tải lại). Cao 30px, bo 8px, nền `bg-elevated`, viền 1px `border`, hover `bg-hover`.
-- **Nút icon (`icon_button`):** 30×30px, bo 6px, nền trong suốt, icon Lucide 16px `text-secondary`, hover `bg-hover`. Tooltip đồng thời là tên đọc (`on_hover_text_named`), nên không bao giờ thiếu.
+Các phần dùng chung ở `src/gpui_ui/components/`; trang mới dùng chúng thay cho phần tử tự vẽ, để mọi màn hình cùng một giọng.
+- **Nút chính (`Button::primary`):** một hành động chính mỗi vùng (Tạo, Lưu). Cao 30px, đệm ngang 12px, bo 8px, nền `primary`, chữ `primary-fg` 13.5px đậm. Hover phủ đen 10% (bản tối: trắng 9%), không thêm màu nhấn thứ hai. Tắt = nền `primary` mờ 45%.
+- **Nút phụ (`Button::secondary`):** mọi hành động chữ khác (Hủy, Tải lại). Cao 30px, bo 8px, nền `bg-elevated`, viền 1px `border`, hover `bg-hover`.
+- **Nút icon (`IconButton`):** 30×30px, bo 6px, nền trong suốt, icon Lucide 16px `text-secondary`, hover `bg-hover`. Tooltip đồng thời là tên đọc, nên không bao giờ thiếu.
 - **Segmented control (`segmented`):** lựa chọn loại trừ nhau (Danh sách | Lịch, Ngày | Tuần | Tháng, Một lần | Hằng ngày…). Rãnh `bg-input-track` đệm 2px bo 8px; ô đang chọn bo 6px, nền `bg-elevated` (bản tối `bg-hover`) viền 1px, chữ 12px đậm `text-primary`; ô khác chữ `text-secondary`. Cao 26px. Màu nhấn không dùng ở đây (One Voice Rule).
 - **Chip lọc (`filter_chip`):** chế độ xem nhanh và bộ lọc. Cao 26px, bo 11px, đệm ngang 10px, chữ 12px. Đang chọn: nền `bg-selected`, chữ `primary-text` đậm. Chưa chọn: trong suốt, viền 1px `border`, chữ `text-secondary`. Chấm màu nhãn 8px tùy chọn ở đầu.
-- **Hàng thuộc tính (`property_row`):** cột nhãn 136px (12px `text-muted`) rồi tới giá trị, cao tối thiểu 30px. Vùng hẹp hơn 360px thì nhãn nằm trên giá trị.
-- **Ô ngày giờ (`date_time_field`):** ô nhập `DD/MM/YYYY HH:MM` (vẫn gõ tay được) kèm nút icon lịch. Popup neo dưới nút: chip nhanh Hôm nay / Ngày mai / Thứ 2 tới, tiêu đề "Tháng 12, 2026" với nút tháng trước/sau, lưới 6 tuần bắt đầu từ T2, ô ngày 36×28px (popup rộng 252px); ngày chọn là hình tròn `primary` chữ `primary-fg`, hôm nay viền tròn `primary-text`, ngày ngoài tháng `text-muted`; ô giờ nhận "17:00", "9h30", "9h". Chọn ngày giữ giờ đang gõ (mặc định 09:00). Esc đóng popup trước khi đóng trình soạn (trả về `popup_open` để trang coi như menu đang mở). Logic lịch nằm ở `ui_core::date_pick`, kiểm tra trong `tests/shared_controls.rs`.
+- **Hàng thuộc tính:** cột nhãn 136px (12px `text-muted`) rồi tới giá trị, cao tối thiểu 30px. Vùng hẹp hơn 360px thì nhãn nằm trên giá trị.
+- **Ô ngày giờ (`DateEditor`):** ô nhập `DD/MM/YYYY HH:MM` (vẫn gõ tay được) kèm nút icon lịch. Popup neo dưới nút: chip nhanh Hôm nay / Ngày mai / Thứ 2 tới, tiêu đề "Tháng 12, 2026" với nút tháng trước/sau, lưới 6 tuần bắt đầu từ T2, ô ngày 36×28px (popup rộng 252px); ngày chọn là hình tròn `primary` chữ `primary-fg`, hôm nay viền tròn `primary-text`, ngày ngoài tháng `text-muted`; ô giờ nhận "17:00", "9h30", "9h". Chọn ngày giữ giờ đang gõ (mặc định 09:00). Esc đóng popup trước khi đóng trình soạn. Logic lịch nằm ở `ui_core::date_pick`, kiểm tra trong `tests/shared_controls.rs`.
 
 ### Trang Công việc
 - **Đầu trang:** tiêu đề 18px đậm và số mục; bên phải là segmented Danh sách | Bảng | Lịch và nút tách đôi **Tạo ▾** (Công việc / Lịch hẹn / Tải lại).
@@ -342,28 +342,28 @@ Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.butt
 - **Bàn phím:** ↑/↓ chuyển dòng (viền 1px `primary`), Enter mở, Ctrl+Enter hoàn thành, `/` vào ô tìm, Esc bỏ chọn.
 - **Bảng:** bốn cột Chưa làm / Đang làm / Chờ xử lý / Đã xong (đã hủy nằm chung cột cuối), nền `bg-input-track` bo 12px; cột đang được thả vào viền `primary`. Thẻ `bg-elevated` bo 10px, dùng lại dòng phụ của danh sách. Cột Đã xong hiện tối đa 50 thẻ.
 - **Ctrl+J:** hộp "Thêm công việc nhanh" rộng 520px neo trên giữa; chip xem trước như ô thêm nhanh; ô tích "Gắn với hội thoại …" khi mở từ màn chat.
-- **Thanh lọc:** ô tìm kiếm có icon, rồi chip mở menu Trạng thái / Ưu tiên / Nhãn / Hội thoại (`chip_menu`, hiện số giá trị đang chọn); "Bỏ lọc" chỉ hiện khi có lọc.
+- **Thanh lọc:** ô tìm kiếm có icon, rồi chip mở menu Trạng thái / Ưu tiên / Nhãn / Hội thoại (hiện số giá trị đang chọn); "Bỏ lọc" chỉ hiện khi có lọc.
 - **Danh sách:** dải tuần bằng chip ngày (chấm `primary` đánh dấu hôm nay, chip "Mọi ngày"), chip xem nhanh Tất cả / Quá hạn / Hôm nay / Sắp tới / Chưa có hạn kèm số đếm. Hàng là thẻ `bg-elevated` viền 1px bo 10px, đệm 12×10, cả hàng bấm để mở; ô tích tròn 18px ở đầu; dòng phụ gồm hạn (đỏ `danger-text` khi quá hạn), loại, trạng thái, ưu tiên Khẩn cấp/Cao (cờ), tiến độ checklist, lặp và tối đa 2 nhãn. Nhóm theo hạn với tiêu đề nhóm 12px đậm và số mục.
 - **Lịch:** lưới tháng (ô cao 104px, 3 mục) hoặc tuần (ô cao 240px, 8 mục), T2 đầu tuần; ô bo 8px, ngày chọn viền `primary`, hôm nay là hình tròn `primary`. Mỗi mục là pill bo 6px (lịch hẹn nền `primary` 13%, chữ `primary-text`). Từ 900px có cột lịch trong ngày rộng 300px bên phải; hẹp hơn thì cột này nằm dưới lưới; vùng dưới 448px thì mỗi ngày một dòng.
-- **Chi tiết:** mở dạng ngăn kéo bên phải rộng 460px (`controls::drawer`), có lớp phủ mờ; trường theo hàng thuộc tính (Loại, Trạng thái, Ưu tiên, Nhãn, Bắt đầu, Hạn, Lặp lại, Nhắc trước).
+- **Chi tiết:** mở dạng ngăn kéo bên phải rộng 460px (`components/detail_pane.rs`), có lớp phủ mờ; trường theo hàng thuộc tính (Loại, Trạng thái, Ưu tiên, Nhãn, Bắt đầu, Hạn, Lặp lại, Nhắc trước).
 
 ### Trang Ghi chú
 - **Đầu trang:** tiêu đề và số ghi chú; bên phải segmented Tất cả | Lưu trữ | Thùng rác, nút đổi lưới/danh sách, Tải lại và nút chính **Tạo ghi chú**.
-- **Thanh lọc:** ô tìm kiếm, chip "Nhãn" (menu có "Quản lý phân loại…") và chip nhãn đang lọc có ✕ để bỏ. Chip "Lọc · n" (`chip_menu`, cùng kiểu "Bộ lọc" của trang Công việc) mở danh sách ô tích (`outlined_checkbox`) Đã ghim, Có nhắc, Có tệp, Có checklist, Từ tin nhắn, và "Bỏ lọc" khi có lọc.
+- **Thanh lọc:** ô tìm kiếm, chip "Nhãn" (menu có "Quản lý phân loại…") và chip nhãn đang lọc có ✕ để bỏ. Chip "Lọc · n" (cùng kiểu "Bộ lọc" của trang Công việc) mở danh sách ô tích Đã ghim, Có nhắc, Có tệp, Có checklist, Từ tin nhắn, và "Bỏ lọc" khi có lọc.
 - **Ô ghi nhanh:** khung `bg-elevated` bo 12px, rộng tối đa 560px, căn giữa; bấm để tạo ghi chú, icon checklist để tạo danh sách việc.
 - **Bảng:** cột so le (masonry), mỗi cột rộng tối thiểu 240px, cách 12px; chế độ danh sách là một cột tối đa 720px. Thẻ bo 12px, đệm 14×12, phủ màu ghi chú 15% (bản tối 18%) với viền cùng màu; ghim hiện icon ở góc. Thẻ hiện tiêu đề 15px đậm, nội dung, tối đa 5 mục checklist, lời nhắc, số tệp và tối đa 3 nhãn. Nhóm "Đã ghim" / "Khác" chỉ hiện khi có ghi chú ghim.
 - **Soạn:** ngăn kéo bên phải 460px: hàng icon Thêm ảnh / Đính kèm / Tệp hội thoại, Nhãn, Nhắc lịch, Đóng và trạng thái lưu; tiêu đề và nội dung lên đầu, rồi checklist, tệp, Màu (ô tròn 18px, màu chọn có vòng `primary`) và Ghim / Lưu trữ.
 
 ### Toast
-- Thông báo ngắn, tiếng Việt, hiển thị qua `show_toast`; không dùng hộp thoại chặn cho thông tin không cần xác nhận.
+- Thông báo ngắn, tiếng Việt, hiển thị qua `Shell::toast`; không dùng hộp thoại chặn cho thông tin không cần xác nhận.
 - **Thời gian (`ui_core::toast::toast_lifetime_ms`):** Info/Success tự tắt sau 3,2 giây, 4,8 giây nếu dài hơn 70 ký tự, 6 giây nếu có nút hành động; rê chuột vào thì tạm dừng.
-- **Toast lỗi (`show_error_toast(msg, retry)`):** không tự tắt, nhấn màu `danger-text` với icon cấm, có nút ✕ "Đóng thông báo" và nút "Thử lại" nền `danger` khi có hành động (`RetryAction`: lưu lại cài đặt, lưu lại tập tin). Dùng cho lỗi thật ("Không thể…", "Lỗi…", "…thất bại"), không dùng cho nhắc nhập liệu.
-- **Khi app khoá và bật "ẩn nội dung thông báo":** chữ thay bằng "Thông báo mới", mọi nút hành động (mở thư mục, thử lại) bị bỏ (`toast::prepare_toast_payload`).
-- **Popup thông báo tin nhắn mới ở góc màn hình (`zalo_corner_notification_popup`):** Cửa sổ nổi không viền (`with_decorations(false)`, `with_always_on_top()`), rộng 376px, cao theo nội dung (`corner_popup::layout_card`), nền `bg-elevated`, viền 1px `border`, bo 12px. Avatar tròn 42px (ảnh thật hoặc màu băm theo tên) mang badge số chưa đọc ở góc trên và logo app ở góc dưới. Tiêu đề là tên cuộc trò chuyện (13.5px đậm) kèm giờ nhận; bên dưới là "Người gửi: nội dung" (12px), gộp các dòng và tối đa 2 dòng. Tin dài có nút `Xem thêm` để đọc nguyên văn ngay trong popup (cuộn khi cao quá 204px). Hàng cuối gồm ô trả lời và một nút: `Mở chat`, đổi thành `Gửi` khi đã gõ chữ. Tạm dừng đếm ngược khi rê chuột; khi đang gõ hoặc đang mở rộng, popup không tự tắt và không bị tin khác thay thế, tin đó chờ ở một dòng báo phía trên ô trả lời (`popup_state::deliver`).
+- **Toast lỗi (`ToastKind::Error`):** không tự tắt, nhấn màu `danger-text` với icon cấm, có nút ✕ "Đóng thông báo" và nút "Thử lại" nền `danger` khi có hành động (lưu lại cài đặt, lưu lại tập tin). Dùng cho lỗi thật ("Không thể…", "Lỗi…", "…thất bại"), không dùng cho nhắc nhập liệu.
+- **Khi app khoá và bật "ẩn nội dung thông báo":** chữ thay bằng "Thông báo mới", mọi nút hành động (mở thư mục, thử lại) bị bỏ.
+- **Popup thông báo tin nhắn mới ở góc màn hình (`views/corner_popup.rs`):** Cửa sổ nổi không viền, luôn ở trên cùng, rộng 376px, cao theo nội dung (`ui_core/corner_popup.rs`), nền `bg-elevated`, viền 1px `border`, bo 12px. Avatar tròn 42px (ảnh thật hoặc màu băm theo tên) mang badge số chưa đọc ở góc trên và logo app ở góc dưới. Tiêu đề là tên cuộc trò chuyện (13.5px đậm) kèm giờ nhận; bên dưới là "Người gửi: nội dung" (12px), gộp các dòng và tối đa 2 dòng. Tin dài có nút `Xem thêm` để đọc nguyên văn ngay trong popup (cuộn khi cao quá 204px). Hàng cuối gồm ô trả lời và một nút: `Mở chat`, đổi thành `Gửi` khi đã gõ chữ. Tạm dừng đếm ngược khi rê chuột; khi đang gõ hoặc đang mở rộng, popup không tự tắt và không bị tin khác thay thế, tin đó chờ ở một dòng báo phía trên ô trả lời (`popup_state::deliver`).
 
 ### Vòng focus bàn phím
 - Widget đang focus hiện vòng 2px màu `primary-hover`, cách mép 2px, **chỉ khi lần nhập gần nhất là bàn phím** (Tab, mũi tên, Enter, Space); nhấp chuột thì vòng biến mất (`ui_core::focus::should_show_focus_ring`).
-- Một lượt vẽ chung mỗi frame (`theme::paint_keyboard_focus_ring`) phủ mọi widget `Sense::click()` và nút egui chuẩn với cùng một kiểu. Widget muốn vòng theo đúng bo góc của mình gọi `paint_focus_ring(ui, &resp, rect, rounding, pal)` (hàng hội thoại: bo 10px). Ô nhập bỏ qua vì `styled_input_frame` đã đổi viền khi focus.
+- Mọi nút dùng chung `components/press.rs` nên có cùng một kiểu vòng, theo đúng bo góc của từng nút (hàng hội thoại: bo 10px). Ô nhập bỏ qua vì viền của nó đã đổi khi focus.
 
 ### Phím tắt
 - Bảng đầy đủ mở bằng `Ctrl+/` (`ui_core::navigation::CHEAT_SHEET`); trên macOS hiển thị `Cmd`.
@@ -373,13 +373,13 @@ Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.butt
 - Không đổi hội thoại khi bộ gõ (IME) đang soạn chữ. Phím mới không được trùng phím đang có (kiểm tra trong `tests/font_icon_and_shortcut_regressions.rs`).
 
 ### Trợ năng (trình đọc màn hình)
-- AccessKit bật cho mọi nền tảng (`eframe` feature `accesskit`): NVDA/Narrator trên Windows, VoiceOver trên macOS, Orca trên Linux.
-- Nút chỉ có icon lấy tooltip làm tên đọc (`on_hover_text_named`); widget đã tự có tên (nút chữ, nhãn) giữ tên của nó (`ResponseA11yExt::named`).
+- GPUI đưa giao diện qua AccessKit trên mọi nền tảng: NVDA/Narrator trên Windows, VoiceOver trên macOS, Orca trên Linux.
+- Nút chỉ có icon lấy tooltip làm tên đọc; phần tử đã tự có tên (nút chữ, nhãn) giữ tên của nó.
 - Hàng hội thoại đọc là "Nhóm Dự án Hạ Long, 2 tin chưa đọc, 14:15, Phạm Quốc Việt: …" (`ui_core::a11y::accessible_row_label`); bong bóng đọc là "Bạn, 14:15: …, Đã xem" (`accessible_bubble_label`).
-- Tin mới được báo qua vùng thông báo lịch sự (`announce_live`, Polite); toast lỗi báo ngay (Assertive). Khi app khoá và ẩn nội dung thông báo, chỉ đọc "Tin nhắn mới".
+- Tin mới được báo qua vùng thông báo lịch sự (`components/live.rs`, Polite); toast lỗi báo ngay (Assertive). Khi app khoá và ẩn nội dung thông báo, chỉ đọc "Tin nhắn mới".
 
 ### Vùng bấm
-- Mọi vùng bấm tối thiểu 24×24px (`responsive::MIN_HIT_TARGET`, WCAG 2.2 AA). Nút nhỏ hơn (`small_button`, nút ✕ trên pill, công tắc, ô xoá tìm kiếm) giữ kích thước vẽ, chỉ nới vùng bấm quanh tâm bằng `widen_hit(ui)`.
+- Mọi vùng bấm tối thiểu 24×24px (`control_metrics::MIN_HIT_TARGET`, WCAG 2.2 AA). Nút nhỏ hơn (nút ✕ trên pill, công tắc, ô xoá tìm kiếm) giữ kích thước vẽ, chỉ nới vùng bấm quanh tâm (`components/press.rs`).
 
 ## Do's and Don'ts
 

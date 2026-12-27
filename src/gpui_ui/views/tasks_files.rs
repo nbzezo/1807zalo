@@ -1,8 +1,8 @@
 //! Files of the open task: the grid of tiles, adding and removing them, and looking at one.
 
-use gpui::{div, App, AppContext, ClipboardEntry, Context, Div, ParentElement, RenderImage, Styled, Window};
+use gpui::{div, App, ClipboardEntry, Context, Div, ParentElement, RenderImage, Styled, Window};
 
-use super::file_chooser::{ChooserEvent, FileChooserView};
+use super::file_chooser::ChooserEvent;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::active_uin;
 use crate::app_core::attachments::{read_clipboard_file_list, PickMode};
@@ -276,9 +276,7 @@ impl Workspace {
             return;
         }
         let nonce = self.tasks.data.detail.nonce;
-        let loaded = self.data.threads.iter().map(|thread| (thread.id.clone(), thread.name.clone())).collect();
-        let (account, locked) = (self.account.uin.clone(), self.locked_threads(cx));
-        let chooser = cx.new(|cx| FileChooserView::new(true, account, nonce, (loaded, locked), window, cx));
+        let chooser = self.new_file_chooser(nonce, window, cx);
         let told = cx.subscribe_in(&chooser, window, |view, chooser, event: &ChooserEvent, _, cx| match event {
             ChooserEvent::Closed => {
                 view.tasks.chooser = None;
@@ -305,18 +303,5 @@ impl Workspace {
         });
         self.tasks.chooser = Some((chooser, told));
         cx.notify();
-    }
-
-    /// The worker read the history of files. Gives the event back when no chooser here asked for it.
-    pub fn task_history_came(&mut self, event: GuiEvent, cx: &mut Context<Self>) -> Option<GuiEvent> {
-        let GuiEvent::NoteHistory { request, result } = event else { return Some(event) };
-        let chooser = self.tasks.chooser.as_ref().map(|(chooser, _)| chooser.clone());
-        match chooser.filter(|chooser| chooser.read(cx).awaits(&request)) {
-            Some(chooser) => {
-                chooser.update(cx, |chooser, cx| chooser.came(result, cx));
-                None
-            }
-            None => Some(GuiEvent::NoteHistory { request, result }),
-        }
     }
 }

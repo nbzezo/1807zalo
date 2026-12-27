@@ -25,22 +25,9 @@ pub(super) enum Field {
     Pages,
     /// Search among the notes a message can go into.
     Targets,
-    /// Conversations that have files.
-    Threads,
-    /// Names of files.
-    Files,
 }
 
-const FIELDS: [Field; 8] = [
-    Field::Board,
-    Field::Title,
-    Field::Label,
-    Field::Reminder,
-    Field::Pages,
-    Field::Targets,
-    Field::Threads,
-    Field::Files,
-];
+const FIELDS: [Field; 6] = [Field::Board, Field::Title, Field::Label, Field::Reminder, Field::Pages, Field::Targets];
 
 impl Field {
     fn hint(self) -> &'static str {
@@ -51,8 +38,6 @@ impl Field {
             Self::Reminder => REMINDER_EXAMPLES,
             Self::Pages => "Tìm trong mọi trang…",
             Self::Targets => "Tìm tiêu đề hoặc nội dung",
-            Self::Threads => "Tìm hội thoại",
-            Self::Files => "Tìm tên tệp",
         }
     }
 }
@@ -152,7 +137,6 @@ impl Workspace {
     fn note_text(&self, field: Field) -> &str {
         let data = &self.notes.data;
         let draft = data.editor.draft(&self.account.uin);
-        let chooser = data.chooser.as_ref();
         match field {
             Field::Board => &data.board.narrow.query,
             Field::Title => draft.map_or("", |draft| draft.note.title.as_str()),
@@ -160,8 +144,6 @@ impl Workspace {
             Field::Reminder => data.editor.reminder_text().unwrap_or_default(),
             Field::Pages => data.board.search.as_ref().map_or("", |search| search.query.as_str()),
             Field::Targets => data.import.as_ref().map_or("", |import| import.query.as_str()),
-            Field::Threads => chooser.map_or("", |chooser| chooser.thread_query.as_str()),
-            Field::Files => chooser.map_or("", |chooser| chooser.file_query.as_str()),
         }
     }
 
@@ -212,13 +194,6 @@ impl Workspace {
                     import.query = text;
                 }
             }
-            Field::Threads => {
-                if let Some(chooser) = self.notes.data.chooser.as_mut() {
-                    chooser.thread_query = text;
-                    chooser.page = 0;
-                }
-            }
-            Field::Files => self.file_name_typed(text, cx),
         }
         cx.notify();
     }
@@ -230,11 +205,7 @@ impl Workspace {
                 self.apply_note_reminder(cx);
             }
             Field::Pages => self.open_found_page(None, cx),
-            Field::Files => {
-                let job = self.notes.data.chooser.as_ref().and_then(|chooser| chooser.search_files());
-                self.read_note_history(job, cx);
-            }
-            Field::Board | Field::Title | Field::Targets | Field::Threads => {}
+            Field::Board | Field::Title | Field::Targets => {}
         }
     }
 
@@ -277,11 +248,6 @@ impl Workspace {
         if let Some(import) = self.notes.data.import.as_mut().filter(|import| import.focus) {
             import.focus = false;
             self.notes.fields.focus_import();
-        }
-        if let Some(chooser) = self.notes.data.chooser.as_mut().filter(|chooser| chooser.focus) {
-            chooser.focus = false;
-            let field = if chooser.thread.is_none() { Field::Threads } else { Field::Files };
-            self.notes.fields.focus(field);
         }
         let Some(aim) = self.notes.fields.aim.take() else { return };
         let fields = &self.notes.fields;

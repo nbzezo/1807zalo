@@ -63,6 +63,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S10.2 | macOS: GPUI biên dịch được và nằm trong gói `.dmg`; ba nút tròn bên trái, menu ứng dụng, đóng cửa sổ thì thu về Dock, ghi chú ghim trên cùng, mục "Quyền thông báo macOS". Chưa mở trên máy Mac thật | Xong 27/12/2026 |
 | S10.3 | GPUI là giao diện mặc định, `--egui` mở giao diện cũ; không tạo được cửa sổ mới thì tự mở giao diện cũ. Hai giao diện cùng nằm trong tính năng build mặc định, gói và CI theo đó. Nghiệm thu từng mục ở `docs/FEATURE_CHECKLIST.md` phần 6; sửa hai chỗ thiếu về bộ nhớ và bộ đệm | Xong 27/12/2026 |
 | S11.1 | Gỡ egui: `src/gui*`, `eframe`/`egui` và 87 gói phụ thuộc, `ui_gallery`, `ui-egui`, gói emoji Twemoji, mã dùng chung chỉ egui gọi, test của egui. Đọc thông báo cho trình đọc màn hình. Hạ các ngưỡng trong `check_invariants.py` | Xong 27/12/2026 |
+| S11.2 | Tài liệu theo một giao diện; một bộ chọn tệp hội thoại; gộp các lô tin tới dồn dập (`fold_live_batch`) | Xong 27/12/2026 |
 | β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đã phát hành [v0.29.0-beta.4](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.4) ngày 27/12/2026 từ `00efe8c`, chờ người dùng dùng thử |
 | β6 | Bản beta mở giao diện mới theo mặc định, `--egui` là đường lùi. Cổng: có lần nào phải dùng `--egui` không, và đồng ý gỡ egui | v0.29.0-beta.5 và v0.29.0-beta.6 (sửa biểu tượng trên Windows), 27/12/2026; người dùng đồng ý gỡ egui |
 
@@ -167,15 +168,16 @@ Người dùng đồng ý gộp S11.1 ngày 27/12/2026, sau khi thử v0.29.0-be
 - [x] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.
 - [x] Trước β4: test cho trang Ghi chú khi thoát, khi có bản nháp của tài khoản khác và khi đang chờ lưu. Xong 27/12/2026; thao tác bấm "Thoát" ở khay thật vẫn thử tay trên Windows.
 - [ ] Trước β4: chạy thử ghi chú và công việc trên Windows, gồm gõ Telex trong trình soạn khối và cửa sổ nhắc hẹn. Lý do: máy tự kiểm chạy Linux, còn cửa sổ nhắc chỉ có trên Windows.
-- [ ] S10.3: chạy thật các bước kiểm gói Linux (`linux-check` trong `ci-release.yml`: Ubuntu 22.04, Debian 11, Fedora, AppImage trên Debian 12). Lý do: máy tự kiểm không có Docker; chỉ chạy được khi đóng gói trên GitHub.
+- [x] S10.3: chạy thật các bước kiểm gói Linux trên GitHub (27/12/2026, `publish=false`, sau S11.1). Gói cho Ubuntu 22.04, Fedora và AppImage trên Debian 12 cài được và cửa sổ mở được; Debian 11 cài được nhưng không mở được cửa sổ, xem mục dưới.
+- [ ] Trước lần phát hành gói Linux đầu tiên: cửa sổ không mở được trên Debian 11 trong lần kiểm gói. Lý do chưa sửa: cần xem nhật ký đồ họa trên chính Debian 11, máy tự kiểm không cài được; các bản beta hiện chỉ phát hành cho Windows. Chi tiết ở `docs/log_bug.md`.
 - [ ] S10.3: thử trên máy Mac thật: Cmd+S ở ghi chú, ba nút tròn, kéo cửa sổ, thu về Dock rồi mở lại, menu ứng dụng, ghim ghi chú, gõ tiếng Việt. Lý do: máy tự kiểm chạy Linux, chỉ kiểm được biên dịch.
 - [ ] S10.3: dựng gói `.dmg` có GPUI trong `ci-release.yml` (`macos=true`, `publish=false`). Lý do: chỉ chạy được trên máy macOS của GitHub.
 - [x] S11.1: bỏ công tắc "Chỉ vẽ tin nhắn đang hiển thị" cùng egui; tệp cài đặt cũ vẫn đọc được. Xong 27/12/2026.
 - [x] S11.1: mục "Khởi động cùng Windows" luôn mở giao diện mới; nay chỉ còn một giao diện. Xong 27/12/2026.
 - [x] S11.1: tin nhắn mới, thông báo ngắn và lỗi được đọc cho trình đọc màn hình như bản egui (`components/live.rs`). Xong 27/12/2026.
 - [ ] β7: nghe thử bằng NVDA trên Windows. Lý do: máy tự kiểm chạy Linux.
-- [ ] S11.2: gộp các lô tin tới dồn dập trước khi trộn vào danh sách, như bản egui từng làm (`fold_live_batch`), nếu đo thấy chậm. Lý do: GPUI đã chia việc theo ngân sách 8 ms mỗi khung nên không treo; chưa đo với nhóm rất đông.
-- [ ] S11.2: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.
+- [x] S11.2: gộp các lô tin tới dồn dập trước khi trộn vào danh sách (`fold_live_batch`, tối đa 16 lô mỗi lượt). Đo trên Linux, bản tối ưu, 200 tin tới cùng lúc: 300 hội thoại từ 0,3–1,0 giây còn 0,07–0,15 giây; 2000 hội thoại từ 3–4,1 giây còn 0,2–0,9 giây. Không gộp nhiều hơn vì mỗi tin vào một hội thoại đang mở có 2000 tin vẫn tốn khoảng 5 ms: gộp 64 lô thì một lượt giữ cửa sổ 0,43 giây, 16 lô thì 0,15 giây. Xong 27/12/2026. Test: `tests/frame_event_budget_regressions.rs`, `tests/gpui_bridge.rs`.
+- [x] S11.2: gộp hai bộ chọn tệp hội thoại vào `views/file_chooser.rs`, dùng chung cho ghi chú và công việc; chữ tô, đậm và emoji của ghi chú chỉ còn một cách vẽ (`note_block_marks::marked_text`). Xong 27/12/2026. Test: `tests/gpui_notes.rs`.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
 - [x] S10.1: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows (`win32::pull_onto_screen`). Xong 27/12/2026. Chưa thử trên Windows thật. Lý do: máy tự kiểm chạy Linux.
 

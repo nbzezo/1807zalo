@@ -789,3 +789,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: khi ô soạn đang có bản nháp, tin chưa gửi được giữ tới lần mở sau. Bản egui chỉ ghi vào dòng trạng thái ít nơi hiện, giao diện mới không báo gì. Tin không mất.
   - Vị trí: `recover`, `recovered` trong `src/gpui_ui/views/composer.rs`.
   - Trạng thái: **đã sửa** 27/12/2026: hiện thông báo ngắn.
+- [ ] **Cửa sổ không mở được trên Debian 11** (ghi 27/12/2026, tìm thấy khi đóng gói thử cho Linux)
+  - Hiện tượng: gói `legacy_glibc2.31` cài được trên Debian 11, nhưng mở lên thì báo "Không mở được cửa sổ 1807zalo". Thấy trên màn hình ảo, không có card đồ họa thật. Ubuntu 22.04, Fedora và Debian 12 mở được.
+  - Nguyên nhân: Mesa 20.3 của Debian 11 cần DRI3 mới hiện được hình bằng Vulkan, màn hình ảo không có. Vì sao OpenGL cũng không dùng được thì chưa rõ. Trước S11.1 ứng dụng tự mở giao diện cũ trong trường hợp này.
+  - Vị trí: `select_adapter_and_device` của `gpui_renderer_wgpu`; bước kiểm ở `packaging/linux/check-package.sh`.
+  - Trạng thái: **chưa sửa**. Lý do: cần nhật ký đồ họa trên chính Debian 11; chưa biết máy Debian 11 có card thật có gặp không. Không ảnh hưởng Windows. Dùng tạm `1807zalo --tui`. Phải xong trước lần phát hành gói Linux đầu tiên.

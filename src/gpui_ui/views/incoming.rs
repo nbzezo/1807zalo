@@ -118,7 +118,7 @@ impl Workspace {
             return self.early.push((event, seat));
         }
         let Some(event) = self.sync_event(event, cx) else { return };
-        let Some(event) = self.task_history_came(event, cx) else { return };
+        let Some(event) = self.history_came(event, cx) else { return };
         let Some(event) = self.note_event(event, cx).and_then(|event| self.reminder_event(event, cx)) else { return };
         let delivery = Delivery::of(&event);
         let turn = Turn::new(&self.account.uin, account_epoch(), self.switching);
@@ -147,7 +147,7 @@ impl Workspace {
         self.take_sticky_words(cx);
         self.switching = true;
         self.follow_stickies(cx);
-        self.interrupt_note_history("Đã dừng tìm tệp khi chuyển tài khoản. Hãy thử lại nếu còn ở tài khoản này.");
+        self.interrupt_history("Đã dừng tìm tệp khi chuyển tài khoản. Hãy thử lại nếu còn ở tài khoản này.", cx);
         self.stop_note_media();
         self.clear_feed(cx);
     }

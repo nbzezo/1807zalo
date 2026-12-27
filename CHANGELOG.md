@@ -11,12 +11,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Khi máy không mở được cửa sổ**: Ứng dụng báo lý do và nhắc cập nhật trình điều khiển đồ họa, thay vì mở giao diện cũ.
 - **Cài đặt**: Bỏ công tắc "Chỉ vẽ tin nhắn đang hiển thị", vì ứng dụng luôn làm như vậy.
 - **Dev Inspector**: Công cụ xem log mạng của giao diện cũ không còn. Nhật ký chẩn đoán vẫn bật bằng `--dev`.
+- **Chọn tệp hội thoại**: Ghi chú và Công việc dùng chung một cửa sổ chọn tệp từ lịch sử trò chuyện.
+- **Nhiều tin tới cùng lúc**: Danh sách và khung chat cập nhật nhanh hơn khi nhóm đông nhắn dồn dập hoặc khi vừa có mạng trở lại.
 
 ### Sửa lỗi
 
 - **Nút Đồng bộ**: Lại hiện phần trăm, chấm màu khi đang đồng bộ hoặc lần gần nhất gặp lỗi, và mở bảng đồng bộ nhanh ngay cạnh nút.
 - **Làm mới hội thoại**: Báo lại kết quả khi xong, kể cả khi có hội thoại không tải được.
 - **Tin chưa gửi được**: Báo rõ khi ứng dụng giữ tin lại vì ô soạn đang có bản nháp.
+- **Ghi chú**: Emoji trên thẻ ghi chú hiện đủ màu.
 - **Trình đọc màn hình**: Tin nhắn mới, thông báo ngắn, lỗi và trạng thái mất kết nối được đọc lên. Khi ứng dụng khoá và ẩn nội dung, chỉ đọc "Tin nhắn mới".
 
 ## [0.29.0-beta.6] - 2026-12-27

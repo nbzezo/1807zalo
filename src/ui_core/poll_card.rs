@@ -6,7 +6,7 @@ use crate::chat::ChatMessage;
 use crate::message_model::MessageKind;
 use crate::poll::{poll_ref, PollDetail};
 
-/// Per-poll UI state, keyed by poll id in `ZaloGuiApp::polls`.
+/// Per-poll UI state, kept by poll id.
 #[derive(Debug, Default, Clone)]
 pub struct PollCardState {
     pub detail: Option<PollDetail>,

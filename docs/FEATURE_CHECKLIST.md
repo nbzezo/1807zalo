@@ -3,15 +3,15 @@
 Mọi thay đổi trước khi merge phải pass các kiểm tra tự động và không làm hỏng bất kỳ mục cốt lõi nào dưới đây.
 
 ## 1. Cổng tự động bắt buộc (Automated Gates)
-- [ ] `python scripts/check_invariants.py` — 0 vi phạm (`R1`..`R8`, không nới ratchet)
+- [ ] `python scripts/check_invariants.py` — 0 vi phạm (`R1`..`R17`, không nới ratchet)
 - [ ] Không chèn module `#[cfg(test)]` hoặc mock data trong `src/` — mọi test đặt trong `tests/`
-- [ ] `cargo clippy --locked --lib --bin 1807zalo -j 1` — 0 lỗi (`[lints.clippy]` deny `dbg_macro`, `todo`, `unimplemented`)
-- [ ] Chạy toàn bộ integration & lib test suites (`cargo test --locked -j 1`) — 0 thất bại
+- [ ] `cargo clippy --locked --all-targets -- -D warnings` — 0 lỗi, thêm một lượt với `--features gpui-tests`
+- [ ] Chạy toàn bộ integration & lib test suites (`cargo test --locked`) và test cửa sổ (`--features gpui-tests`, danh sách trong `.github/workflows/ci.yml`) — 0 thất bại
 
 ## 2. Đăng nhập, Session, App Lock & Đa tài khoản
 - [ ] QR Login xử lý sạch race condition (`600` / `18012` cooldown), fallback PNG (`base64_png`) và làm mờ QR khi hết hạn (180s)
 - [ ] Khởi động lại app giữ nguyên session, mã hoá `session.json` qua `session_vault` và không bắt quét QR lại khi session còn hạn
-- [ ] Chuyển đổi / thêm tài khoản cô lập hoàn toàn SQLite v8 (`storage_meta` theo UIN), summary-only `accounts/<uin>_threads.json`, avatar, `active_uin`, `AppSettings` và guard `(account, epoch)`
+- [ ] Chuyển đổi / thêm tài khoản cô lập hoàn toàn SQLite (`storage_meta` theo UIN), summary-only `accounts/<uin>_threads.json`, avatar, `active_uin`, `AppSettings` và guard `(account, epoch)`
 - [ ] Đồng bộ tin nhắn từ điện thoại (Pure-Rust iOS V2 `#274` & Android V1 fallback) không đè mất dữ liệu acc khác
 - [ ] App Lock PIN 4 số (`Ctrl+L`, auto-lock idle/sleep): không rewind con trỏ ô PIN, ẩn thông báo và cách ly cuộc gọi khi khóa
 

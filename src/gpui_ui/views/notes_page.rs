@@ -19,8 +19,9 @@ use gpui::{
 
 use super::note_blocks::NoteBlocks;
 use super::note_stickies::StickyWindows;
-use super::notes_editor::PaneLayer;
+use super::notes_editor::{over_all, PaneLayer};
 use super::notes_fields::{Field, NoteFields};
+use super::notes_files::NoteChooser;
 use super::notes_reminder::ReminderSeat;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::account_manager::{accounts_dir, is_safe_uin, AccountStamp};
@@ -114,7 +115,9 @@ pub(super) struct NotesPage {
     pub tree_scroll: ScrollHandle,
     pub search_scroll: ScrollHandle,
     pub import_scroll: ScrollHandle,
-    pub chooser_scrolls: [ScrollHandle; 2],
+    pub chooser: Option<NoteChooser>,
+    /// "Tệp trong hội thoại…" was pressed; the chooser opens when the page is drawn next.
+    pub chooser_wanted: bool,
     /// Pictures of [`crate::app_core::model::note_editor::NoteEditor::previews`].
     pub previews: HashMap<String, Arc<RenderImage>>,
     /// The picture of a note that the viewer shows.
@@ -159,7 +162,8 @@ impl NotesPage {
             tree_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
             import_scroll: ScrollHandle::new(),
-            chooser_scrolls: [ScrollHandle::new(), ScrollHandle::new()],
+            chooser: None,
+            chooser_wanted: false,
             previews: HashMap::new(),
             viewed: None,
             label_wanted: None,
@@ -633,7 +637,7 @@ impl Workspace {
 
     /// Ctrl+Shift+N on any screen: a new note over it, without leaving it.
     pub fn quick_note(&mut self, cx: &mut Context<Self>) {
-        if self.notes.data.import.is_some() || self.notes.data.chooser.is_some() || self.switching {
+        if self.notes.data.import.is_some() || self.chooses_note_file() || self.switching {
             return;
         }
         let Ok(note) = PersonalNote::new(&self.account.uin) else { return };
@@ -653,7 +657,7 @@ impl Workspace {
             return false;
         }
         let covered = self.notes.data.editor.open && is_sheet(view_size(window).0);
-        if !covered && self.notes.data.import.is_none() && self.notes.data.chooser.is_none() {
+        if !covered && self.notes.data.import.is_none() && !self.chooses_note_file() {
             self.new_note(NewNote::Text, cx);
         }
         true
@@ -1072,7 +1076,7 @@ impl Workspace {
             self.tasks.chooser = None;
         }
         if self.notes.data.set_hidden(&self.account.uin, &hidden) {
-            self.notes.data.close_chooser();
+            self.notes.chooser = None;
             self.stop_note_media();
             if self.open_draft().is_some_and(|draft| draft.error.is_none()) {
                 self.once_note_is_stored(Box::new(Self::hide_note), cx);
@@ -1088,7 +1092,7 @@ impl Workspace {
     /// The app is being locked: store what was typed, and stop what is on its way.
     pub(super) fn lock_notes(&mut self, cx: &mut Context<Self>) {
         self.take_marked_text(cx);
-        self.interrupt_note_history("Đã dừng đọc lịch sử khi khóa ứng dụng. Hãy mở khóa rồi thử lại.");
+        self.interrupt_history("Đã dừng đọc lịch sử khi khóa ứng dụng. Hãy mở khóa rồi thử lại.", cx);
         self.stop_note_media();
         self.notes.seat.locked = true;
         self.notes.data.reminders.suspend(true);
@@ -1108,6 +1112,7 @@ impl Workspace {
     /// The window of the open note, with everything the fields need for this frame.
     pub(super) fn draw_note(&mut self, columns: Columns, window: &mut Window, cx: &mut Context<Self>) -> PaneLayer {
         self.recover_note_import(cx);
+        self.follow_note_chooser(window, cx);
         self.follow_note_fields(window, cx);
         self.follow_reminder(cx);
         self.note_pane(columns, window, cx)
@@ -1126,7 +1131,7 @@ impl Workspace {
         let over = [
             self.page_search(window, cx),
             self.note_import(window, cx),
-            self.note_chooser(window, cx),
+            self.notes.chooser.as_ref().map(|chooser| over_all(chooser.view.clone())),
             self.note_question(cx),
         ];
         layers.extend(over.into_iter().flatten().map(IntoElement::into_any_element));

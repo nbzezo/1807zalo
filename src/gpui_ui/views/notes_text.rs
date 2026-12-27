@@ -1,17 +1,15 @@
 //! Text of notes with its marks, and the first blocks of a note as its card shows them.
 
-use std::ops::Range;
-
 use gpui::{
-    div, App, Div, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText,
+    div, App, Div, Hsla, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::ActiveTheme;
 
+use super::note_block_marks::{marked_text, MarkInk};
 use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, solid, Palette};
-use crate::note_blocks::{inline_spans, BlockKind, NoteBlock};
+use crate::note_blocks::{BlockKind, NoteBlock};
 use crate::personal_notes::NoteColor;
 use crate::ui_core::lucide;
 use crate::ui_core::note_block_edit::{CardPreview, PreviewRow};
@@ -58,42 +56,6 @@ impl Ink {
     }
 }
 
-/// `text` with its bold, italic, struck and code parts drawn so, and without the marks themselves.
-/// `struck`: all of it is done with.
-fn marked(text: &str, ink: Ink, struck: bool, cx: &App) -> StyledText {
-    let mut shown = String::with_capacity(text.len());
-    let mut styles: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    let mut code = Vec::new();
-    for span in inline_spans(text).into_iter().filter(|span| !span.marker) {
-        let start = shown.len();
-        shown.push_str(&text[span.range]);
-        let range = start..shown.len();
-        // GPUI lays the color of a part over that of the whole text.
-        let color = if struck { ink.paper.blend(ink.faint) } else { ink.ink };
-        let line = StrikethroughStyle { thickness: gpui::px(1.0), color: Some(color) };
-        styles.push((
-            range.clone(),
-            HighlightStyle {
-                color: Some(color),
-                font_weight: span.marks.bold.then_some(FontWeight::SEMIBOLD),
-                font_style: span.marks.italic.then_some(FontStyle::Italic),
-                strikethrough: (span.marks.strike || struck).then_some(line),
-                background_color: span.marks.code.then_some(ink.code),
-                ..HighlightStyle::default()
-            },
-        ));
-        if span.marks.code {
-            code.push((range, cx.theme().mono_font_family.clone()));
-        }
-    }
-    let styled = StyledText::new(shown).with_highlights(styles);
-    if code.is_empty() {
-        styled
-    } else {
-        styled.with_font_family_overrides(code)
-    }
-}
-
 /// The square of a to-do, with `size` points of side.
 fn todo_box(checked: bool, size: f32, ink: Ink) -> Div {
     let square = div().flex().flex_none().items_center().justify_center().size(pt(size)).rounded(pt(4.0));
@@ -135,7 +97,7 @@ fn mark(row: &PreviewRow, ink: Ink, tick: Option<ClickHandler>) -> Option<Div> {
     })
 }
 
-fn block_row(row: &PreviewRow, ink: Ink, tick: Option<ClickHandler>, cx: &App) -> Div {
+fn block_row(row: &PreviewRow, ink: Ink, tick: Option<ClickHandler>, window: &Window, cx: &App) -> Div {
     if row.kind == BlockKind::Divider {
         let line = div().w_full().h(pt(1.0)).bg(ink.faint);
         return div().flex().flex_none().items_center().w_full().h(pt(8.0)).child(line);
@@ -144,7 +106,9 @@ fn block_row(row: &PreviewRow, ink: Ink, tick: Option<ClickHandler>, cx: &App) -
     let text = if row.kind == BlockKind::Code {
         text.font_family(cx.theme().mono_font_family.clone()).text_color(ink.ink).child(row.text.clone())
     } else {
-        text.child(marked(&row.text, ink, row.checked, cx))
+        // GPUI lays the color of a part over that of the whole text.
+        let marks = MarkInk { text: ink.ink, faint: ink.paper.blend(ink.faint), code_bg: ink.code, done: row.checked };
+        text.child(marked_text(&row.text, row.strong, marks, window, cx))
     };
     let line = div().flex().flex_none().items_start().w_full().gap(pt(6.0)).role_text(row.role).text_color(ink.ink);
     let line = if row.strong { line.strong() } else { line };
@@ -157,10 +121,11 @@ pub(super) fn preview(
     most: usize,
     ink: Ink,
     tick: impl Fn(usize) -> Option<ClickHandler>,
+    window: &Window,
     cx: &App,
 ) -> Vec<Div> {
     let card = CardPreview::of(blocks, most);
-    let mut rows: Vec<_> = card.rows.iter().map(|row| block_row(row, ink, tick(row.block), cx)).collect();
+    let mut rows: Vec<_> = card.rows.iter().map(|row| block_row(row, ink, tick(row.block), window, cx)).collect();
     if card.hidden_todos > 0 {
         let more = div().role_text(TextRole::Caption).text_color(ink.faint);
         rows.push(more.child(format!("+{} mục", card.hidden_todos)));

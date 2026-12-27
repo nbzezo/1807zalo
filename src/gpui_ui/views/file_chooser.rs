@@ -12,12 +12,15 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::FocusTrapElement;
 
+use super::workspace::Workspace;
+use crate::app_core::events::GuiEvent;
 use crate::app_core::model::note_files::{file_detail, FileChooser};
 use crate::app_core::worker::{send_command, WorkerCmd};
-use crate::gpui_ui::components::avatar::avatar;
+use crate::gpui_ui::components::avatar::person;
 use crate::gpui_ui::components::button::{Button, IconButton, TextButton};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::notice::{empty_state, Notice, Tone};
+use crate::gpui_ui::components::pager::Pager;
 use crate::gpui_ui::components::paint::{spinner, SPINNER};
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
@@ -29,7 +32,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::note_board::{page_range, PAGE_SIZE};
 use crate::ui_core::type_scale::TextRole;
 
-const SIZE: (f32, f32) = (720.0, 480.0);
+const SIZE: (f32, f32) = (720.0, 488.0);
 const PAD: f32 = 16.0;
 
 pub enum ChooserEvent {
@@ -57,7 +60,6 @@ impl EventEmitter<ChooserEvent> for FileChooserView {}
 impl FileChooserView {
     /// `nonce`: the opening of the editor the file is for. Takes the focus and starts reading.
     pub fn new(
-        task: bool,
         account: String,
         nonce: u64,
         (loaded, locked): (Vec<(String, String)>, HashSet<String>),
@@ -87,7 +89,7 @@ impl FileChooserView {
             InputEvent::Focus | InputEvent::Blur => cx.notify(),
         });
         let mut view = Self {
-            model: FileChooser::new(task, &account, nonce),
+            model: FileChooser::new(&account, nonce),
             work: HistoryWork::default(),
             loaded,
             locked,
@@ -141,6 +143,13 @@ impl FileChooserView {
         cx.notify();
     }
 
+    /// Stop a read that is running, and say why.
+    pub fn interrupt(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self.work.cancel();
+        self.model.interrupt(reason);
+        cx.notify();
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         self.work.cancel();
         cx.emit(ChooserEvent::Closed);
@@ -172,8 +181,9 @@ impl FileChooserView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let rows = div().flex().flex_col().gap(pt(8.0)).children(rows);
-        let area = div().id(id).size_full().overflow_y_scroll().track_scroll(handle).pr(pt(BAR_ROOM)).child(rows);
+        let area = div().id(id).flex().flex_col().size_full().gap(pt(8.0)).overflow_y_scroll();
+        let overflows = handle.max_offset().y > gpui::px(0.0);
+        let area = area.when(overflows, |area| area.pr(pt(BAR_ROOM))).track_scroll(handle).children(rows);
         div().relative().flex_1().min_h_0().child(area).child(scrolling::bar(handle, window, cx))
     }
 
@@ -186,23 +196,11 @@ impl FileChooserView {
         let none = (count == 0 && !loading)
             .then(|| Self::muted("Chưa có hội thoại phù hợp. Hãy đồng bộ hoặc đổi từ tìm kiếm.", cx));
         let pager = (count > PAGE_SIZE).then(|| {
-            let turn = |forward: bool| {
-                cx.listener(move |view: &mut Self, _: &ClickEvent, _, cx| {
-                    let page = &mut view.model.page;
-                    *page = if forward { page.saturating_add(1) } else { page.saturating_sub(1) };
-                    cx.notify();
-                })
-            };
-            let before = IconButton::new("chooser-before", lucide::CHEVRON_LEFT, "Trang trước");
-            let after = IconButton::new("chooser-after", lucide::CHEVRON_RIGHT, "Trang sau");
-            let place = format!("{}–{} / {count}", range.start + 1, range.end);
-            div()
-                .flex()
-                .items_center()
-                .gap(pt(8.0))
-                .child(before.enabled(range.start > 0).on_click(turn(false)))
-                .child(div().role_text(TextRole::Label).text_color(pal.text_secondary).child(place))
-                .child(after.enabled(range.end < count).on_click(turn(true)))
+            let step = cx.listener(|view: &mut Self, by: &isize, _, cx| {
+                view.model.page = view.model.page.saturating_add_signed(*by);
+                cx.notify();
+            });
+            Pager::new("chooser-pager", range.clone(), count, move |by, window, cx| step(&by, window, cx))
         });
         let shown: Vec<(String, String)> =
             self.model.matching_threads()[range].iter().map(|row| (*row).clone()).collect();
@@ -210,7 +208,7 @@ impl FileChooserView {
             let active = self.model.thread.as_deref() == Some(id.as_str());
             let pick = cx.listener(move |view, _: &ClickEvent, window, cx| view.choose_thread(&id, window, cx));
             Press::new(("chooser-thread", at), name.clone())
-                .toggle(Role::ListBoxOption, active)
+                .toggle(Role::Button, active)
                 .enabled(!loading)
                 .radius(8.0)
                 .on_click(Some(std::rc::Rc::new(pick)))
@@ -220,7 +218,7 @@ impl FileChooserView {
                 .px(pt(8.0))
                 .gap(pt(8.0))
                 .map(|el| if active { el.bg(pal.bg_selected) } else { el.hover(|el| el.bg(pal.bg_hover)) })
-                .child(avatar(&name, false, 24.0))
+                .child(person(&name, 24.0, if active { pal.bg_selected } else { pal.bg_elevated }))
                 .child(
                     div()
                         .min_w_0()
@@ -295,7 +293,7 @@ impl FileChooserView {
             let title = div().truncate().role_text(TextRole::Body).text_color(pal.text_primary);
             let text = div().flex_1().min_w_0().child(title.child(written(name.clone())));
             let row = Press::new(("chooser-file", at), name)
-                .toggle(Role::ListBoxOption, active)
+                .toggle(Role::Button, active)
                 .enabled(!loading)
                 .radius(8.0)
                 .on_click(Some(std::rc::Rc::new(pick)))
@@ -417,5 +415,41 @@ impl Render for FileChooserView {
             }))
             .child(card.on_click(|_, _, cx| cx.stop_propagation()))
             .focus_trap("file-chooser-trap", &self.focus)
+    }
+}
+
+impl Workspace {
+    /// The chooser for the opening `nonce` of an editor of the account on screen.
+    pub(super) fn new_file_chooser(
+        &self,
+        nonce: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FileChooserView> {
+        let loaded = self.data.threads.iter().map(|thread| (thread.id.clone(), thread.name.clone())).collect();
+        let (account, locked) = (self.account.uin.clone(), self.locked_threads(cx));
+        cx.new(|cx| FileChooserView::new(account, nonce, (loaded, locked), window, cx))
+    }
+
+    fn file_choosers(&self) -> impl Iterator<Item = Entity<FileChooserView>> {
+        let of_task = self.tasks.chooser.as_ref().map(|(chooser, _)| chooser.clone());
+        let of_note = self.notes.chooser.as_ref().map(|chooser| chooser.view.clone());
+        of_task.into_iter().chain(of_note)
+    }
+
+    /// The worker looked into the history of files. Gives back what is another event.
+    pub(super) fn history_came(&mut self, event: GuiEvent, cx: &mut Context<Self>) -> Option<GuiEvent> {
+        let GuiEvent::NoteHistory { request, result } = event else { return Some(event) };
+        if let Some(chooser) = self.file_choosers().find(|chooser| chooser.read(cx).awaits(&request)) {
+            chooser.update(cx, |chooser, cx| chooser.came(result, cx));
+        }
+        None
+    }
+
+    /// Stop looking into the history, and say why where the files are chosen.
+    pub(super) fn interrupt_history(&mut self, reason: &str, cx: &mut Context<Self>) {
+        for chooser in self.file_choosers() {
+            chooser.update(cx, |chooser, cx| chooser.interrupt(reason, cx));
+        }
     }
 }

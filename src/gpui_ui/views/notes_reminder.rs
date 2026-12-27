@@ -152,6 +152,7 @@ impl Workspace {
                     return;
                 }
                 self.notes.data.reminder_opened();
+                self.notes.chooser = None;
                 if self.notes.data.editor.holds(&self.account.uin, note.id) {
                     self.notes.data.editor.open = true;
                     self.show_notes_page(cx);
@@ -180,6 +181,7 @@ impl Workspace {
                     return;
                 }
                 self.notes.data.reminder_opened();
+                self.notes.chooser = None;
             }
             ReminderReply::OpenedTask(None) => {
                 self.notes.data.reminders.finish();

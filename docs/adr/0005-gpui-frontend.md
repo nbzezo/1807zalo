@@ -4,6 +4,8 @@
 - **Date:** 2026-12-25
 - **Deciders:** 1807zalo maintainers
 
+> **Outcome (2026-12-27):** done. egui was removed in S11.1 after v0.29.0-beta.6, so GPUI is the only window. The text below is the decision as it was taken; paths under `src/gui` are those of the former window.
+
 ## Context
 
 The desktop UI is built on `eframe`/`egui` 0.38.1 with the `glow` (OpenGL) backend: about 110k lines in `src/gui.rs` and `src/gui/`. No earlier ADR records why egui was chosen. Three costs of the immediate-mode model have grown with the app:
@@ -21,7 +23,7 @@ GPUI 0.3.0 (Apache-2.0, published 2026-12-09) is a retained, GPU-accelerated fra
 We move the desktop UI to GPUI 0.3.0 with `gpui-component` 1.1.0, screen by screen, while the egui UI stays buildable. The look, layout and behaviour of the UI do not change in this migration; only the rendering backend does.
 
 1. **Split the core first.** Worker, `GuiEvent`, `WorkerCmd` and `GuiTx` move to `src/app_core/`; egui-free UI logic moves to `src/ui_core/`. A `UiWaker` type replaces `egui::Context` outside the UI, and `image::RgbaImage` replaces `egui::ColorImage`.
-2. **Two frontends behind cargo features.** `ui-egui` keeps `src/gui*`. `ui-gpui` adds `src/gpui_ui/`. The two UI trees never import each other. Until 2026-12-27 egui was the default and `--gpui` opened the new window; since then both are built in, GPUI opens by default and `--egui` opens the former one. When the GPUI window cannot be created, the app starts again with `--egui`.
+2. **Two frontends behind cargo features.** `ui-egui` keeps `src/gui*`. `ui-gpui` adds `src/gpui_ui/`. The two UI trees never import each other. Until 2026-12-27 egui was the default and `--gpui` opened the new window; from then until S11.1 both were built in, GPUI opened by default and `--egui` opened the former one. Now `--gui`, `--gpui` and `--egui` all open the one window.
 3. **One copy of the logic.** For each screen, state and its `GuiEvent` handling are extracted from `ZaloGuiApp` into `app_core/model/`, and both frontends use that model.
 4. **Threading is unchanged.** The `zalo-worker` thread keeps its own Tokio runtime. The GPUI side receives events on a foreground task, applies them within the existing 8 ms budget and calls `cx.notify()`.
 5. **Windows first.** Windows 10/11 x86_64 reaches parity first; Linux and macOS follow before the default flips.
@@ -31,7 +33,7 @@ We move the desktop UI to GPUI 0.3.0 with `gpui-component` 1.1.0, screen by scre
 
 - Positive: redraw only on state change; native shaping, colour emoji and IME; smaller, testable views; behaviour tests against models instead of source text.
 - Negative: two frontends to keep building until cutover; GPUI is pre-1.0 and may break APIs between releases, so both crates are pinned exactly; rendering moves from OpenGL to DirectX 11 on Windows and `wgpu` (Vulkan/GLES) on Linux, which changes the minimum GPU requirements and the `.deb` runtime dependencies; about half of the test suite references `src/gui` paths and must move with the code; the framework adds to the binary (about 23 MB for the Windows spike, 39 MB on Linux), and while both frontends are built in, a binary carries both; GPUI tracks the latest stable Rust with no MSRV promise, so the build toolchain must stay current.
-- Follow-ups: remove `text_norm.rs` (if the TUI does not need it), `color_emoji.rs`, the cmap rewriting and the Win32 frameless-window subclassing once the GPUI UI is the only one; extend `scripts/check_invariants.py` so its GUI rules cover `src/gpui_ui/`.
+- Follow-ups, done with S11.1: `color_emoji.rs` and the Win32 frameless-window subclassing are gone, and the GUI rules of `scripts/check_invariants.py` cover `src/gpui_ui/`. `text_norm.rs` stays because shared code uses it; `system_font.rs` keeps the part of the font rewriting that gives the bundled and emoji fonts a name GPUI can ask for.
 
 ## Feasibility Evidence
 

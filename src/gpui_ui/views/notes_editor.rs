@@ -265,13 +265,14 @@ impl Workspace {
 
     /// Escape closes what lies over the page of notes, then the open note.
     pub fn escape_notes(&mut self, cx: &mut Context<Self>) -> bool {
+        let choosing = self.chooses_note_file();
         let (data, on_page) = (&mut self.notes.data, self.page == Page::Notes);
-        if on_page || data.chooser.is_some() {
+        if on_page || choosing {
             if data.board.delete_ask.take().is_some() || data.board.search.take().is_some() {
                 cx.notify();
                 return true;
             }
-            if data.chooser.is_some() {
+            if choosing {
                 self.close_note_chooser(cx);
                 return true;
             }
@@ -297,7 +298,7 @@ impl Workspace {
         if self.page() == Page::Notes {
             self.notes.data.editor.floating = false;
         }
-        let covered = self.notes.data.import.is_some() || self.notes.data.chooser.is_some() || self.switching;
+        let covered = self.notes.data.import.is_some() || self.chooses_note_file() || self.switching;
         self.notes.data.editor.full_page &= self.page() == Page::Notes;
         if !self.shows_note() || covered {
             return PaneLayer::default();

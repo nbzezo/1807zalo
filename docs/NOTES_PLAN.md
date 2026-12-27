@@ -1,5 +1,7 @@
 # Kế hoạch triển khai 1807zalo — bản chốt
 
+> Viết khi giao diện còn dùng egui: các đường dẫn `src/gui*` bên dưới là của giao diện cũ, đã gỡ ngày 27/12/2026. Mã tương ứng nay ở `src/gpui_ui/`, xem [Kiến trúc hệ thống](KIEN_TRUC_HE_THONG.md).
+
 ## Quy tắc giao diện áp dụng cho toàn bộ kế hoạch
 
 - Bắt buộc áp dụng [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/main/.claude/skills/ui-ux-pro-max/SKILL.md) khi thiết kế, triển khai và nghiệm thu mọi giao diện mới hoặc sửa đổi. Dùng [hướng dẫn cho desktop](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/main/.claude/skills/ui-ux-pro-max/references/quick-reference.md) phù hợp với Rust và egui. Giữ bố cục mockup đã duyệt, dùng bảng màu, TextRole và thành phần sẵn có của ứng dụng.

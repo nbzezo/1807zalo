@@ -26,8 +26,8 @@ fn history_and_search_baseline() {
             .unwrap();
     }
     store.conn.execute_batch("COMMIT").unwrap();
-    // The GUI search box goes through `parse_search_query` + `search_messages_advanced`
-    // (gui.rs `start_message_search`); `search_messages` is only the MCP path.
+    // The GUI search box goes through `parse_search_query` +
+    // `search_messages_advanced`; `search_messages` is only the MCP path.
     let advanced = parse_search_query("duong nguyen");
     for _ in 0..5 {
         store.messages_for("benchmark", 100).unwrap();

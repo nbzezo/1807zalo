@@ -8,14 +8,13 @@ use anyhow::Result;
 
 use super::note_board::{CardAction, CardStep, NoteBoard, Told};
 use super::note_editor::NoteEditor;
-use super::note_files::FileChooser;
 use super::note_reminders::{ReminderPopup, Reminders};
 use super::note_saving::SaveState;
 use super::note_saving::Saves;
 use super::note_stickies::Stickies;
 use super::withheld::FromConversation;
 use crate::note_draft::NoteDraft;
-use crate::note_history::{HistoryRequest, HistorySelection, HistoryWork};
+use crate::note_history::HistorySelection;
 use crate::note_jobs::NoteJobDone;
 use crate::note_message::{ImportRecovery, MessageImport};
 use crate::note_reminder_work::{ReminderPreview, ReminderRequest};
@@ -97,8 +96,6 @@ pub struct Notes {
     /// Notes of hidden conversations that could not be stored.
     aside: Vec<NoteDraft>,
     import_nonce: u64,
-    pub chooser: Option<FileChooser>,
-    pub history_work: HistoryWork,
     pub reminders: Reminders,
     pub stickies: Stickies,
     /// Drafts whose file copies could not be removed yet.
@@ -182,7 +179,6 @@ impl Notes {
     /// The session ends. Drafts and an edited message stay for their owner.
     pub fn leave_account(&mut self) {
         self.reminders.leave_account();
-        self.close_chooser();
         if let Some(pending) = self.import.take() {
             self.import_recovery.retain(pending.import, pending.initial_text);
         }
@@ -210,20 +206,9 @@ impl Notes {
         self.stickies.were_wiped(account, open)
     }
 
-    pub fn close_chooser(&mut self) {
-        self.history_work.cancel();
-        self.chooser = None;
-    }
-
-    /// Whether the file chooser is open for a task.
-    pub fn chooses_for_task(&self) -> bool {
-        self.chooser.as_ref().is_some_and(|chooser| chooser.task)
-    }
-
     /// Open `note` in the editor. The draft open before is saved already; when it is this very
     /// note and `note` was read before that save, the draft stays.
     pub fn edit(&mut self, account: &str, mut note: PersonalNote) {
-        self.close_chooser();
         let same = |draft: &NoteDraft| draft.note.account_id == account && draft.note.id == note.id;
         if let Some(at) = self.aside.iter().position(same).filter(|_| note.id.is_some()) {
             let kept = self.aside.remove(at);
@@ -243,9 +228,6 @@ impl Notes {
     /// Close the editor; a draft that is not saved stays for later.
     pub fn close_editor(&mut self, account: &str) {
         let draft = self.editor.close(account);
-        if !self.chooses_for_task() {
-            self.close_chooser();
-        }
         self.retire(draft);
     }
 
@@ -331,7 +313,6 @@ impl Notes {
         targets: Result<Vec<PersonalNote>>,
         previous_page: Page,
     ) {
-        self.close_chooser();
         let error = if targets.is_err() {
             "Chưa tải được danh sách ghi chú. Đóng và thử lại để chọn ghi chú có sẵn.".into()
         } else {
@@ -368,13 +349,6 @@ impl Notes {
             "Chọn ghi chú để lưu nội dung vừa sửa, hoặc bấm Bỏ thay đổi rồi thực hiện lại thao tác rời đi.".into();
         self.editor.open = true;
         true
-    }
-
-    /// Whether an answer about the stored files is for the chooser on screen.
-    pub fn accepts_history(&self, request: &HistoryRequest, account: &str) -> bool {
-        self.chooser.as_ref().is_some_and(|chooser| {
-            chooser.account == request.account && self.history_work.accepts(request, account, chooser.nonce)
-        })
     }
 
     /// Attach the file chosen in the history to the open note.
@@ -442,7 +416,6 @@ impl Notes {
     /// What a reminder is about is open: leave the dialogs it was opened over.
     pub fn reminder_opened(&mut self) {
         self.import = None;
-        self.close_chooser();
         self.reminders.finish();
     }
 }

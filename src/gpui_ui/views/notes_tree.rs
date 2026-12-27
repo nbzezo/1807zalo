@@ -238,7 +238,7 @@ impl Workspace {
     /// "Trên trang này", over the right side of a full page in a wide window.
     pub(super) fn note_headings(&self, columns: Columns, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let is_full = self.notes.data.editor.full_page && self.shows_note();
-        let hidden = self.notes.data.import.is_some() || self.notes.data.chooser.is_some();
+        let hidden = self.notes.data.import.is_some() || self.chooses_note_file();
         let (width, _) = view_size(window);
         if !is_full || hidden || width < HEADINGS_FROM || columns.height <= 0.0 {
             return None;

@@ -109,6 +109,32 @@ impl Delivery {
     }
 }
 
+/// Fold the live batch `next` into `into` when both are of the same account turn and every
+/// conversation in them is already listed under its exact id (`listed`), and return `None`.
+/// Otherwise `next` is handed back unchanged.
+///
+/// The id rule keeps a folded pass equal to handling the batches one by one: how the merge treats a
+/// new conversation, or a known person under another id, depends on the ids of the whole batch.
+pub fn fold_live_batch(into: &mut GuiEvent, next: GuiEvent, listed: impl Fn(&str) -> bool) -> Option<GuiEvent> {
+    let GuiEvent::LiveThreadsUpdated { account, epoch, threads } = into else { return Some(next) };
+    if !all_listed(threads, &listed) {
+        return Some(next);
+    }
+    match next {
+        GuiEvent::LiveThreadsUpdated { account: next_account, epoch: next_epoch, threads: more }
+            if next_account == *account && next_epoch == *epoch && all_listed(&more, &listed) =>
+        {
+            threads.extend(more);
+            None
+        }
+        other => Some(other),
+    }
+}
+
+fn all_listed(threads: &[Thread], listed: &impl Fn(&str) -> bool) -> bool {
+    threads.iter().all(|t| !t.id.is_empty() && t.id != "0" && listed(&t.id))
+}
+
 /// Events that merge messages into the list; their handling is timed as `merge`.
 pub fn is_thread_merge_event(event: &GuiEvent) -> bool {
     batch_owner(event).is_some()

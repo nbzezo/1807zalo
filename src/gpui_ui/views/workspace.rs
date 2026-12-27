@@ -487,6 +487,11 @@ impl Workspace {
         -f32::from(self.list_scroll.offset().y)
     }
 
+    /// Whether a conversation is listed under exactly this id.
+    pub fn lists(&self, id: &str) -> bool {
+        self.data.threads.iter().any(|thread| thread.id == id)
+    }
+
     /// Whether `origin` is the account and turn shown.
     pub fn is_shown(&self, origin: &AccountStamp) -> bool {
         self.awaits(&origin.uin) || *origin == AccountStamp::new(self.account.uin.clone(), self.turn)

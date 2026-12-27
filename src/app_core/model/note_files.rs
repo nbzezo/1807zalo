@@ -8,8 +8,6 @@ use crate::note_history::{
 use crate::vn_search::NameQuery;
 
 pub struct FileChooser {
-    /// The files are for the open task, not the open note.
-    pub task: bool,
     pub account: String,
     /// The opening of the editor the files are for.
     pub nonce: u64,
@@ -27,8 +25,6 @@ pub struct FileChooser {
     pub loading: bool,
     retry: Option<HistoryJob>,
     pub error: String,
-    /// Put the cursor in the search field.
-    pub focus: bool,
 }
 
 /// "Người gửi · 16/12 14:15" below the name of a file.
@@ -40,9 +36,8 @@ pub fn file_detail(file: &HistoryFile) -> String {
 }
 
 impl FileChooser {
-    pub fn new(task: bool, account: &str, nonce: u64) -> Self {
+    pub fn new(account: &str, nonce: u64) -> Self {
         Self {
-            task,
             account: account.to_owned(),
             nonce,
             threads: Vec::new(),
@@ -55,7 +50,6 @@ impl FileChooser {
             loading: false,
             retry: None,
             error: String::new(),
-            focus: true,
         }
     }
 
@@ -87,7 +81,6 @@ impl FileChooser {
         self.drop_files();
         self.thread = Some(id.to_owned());
         self.file_query.clear();
-        self.focus = true;
         self.find_files(None)
     }
 

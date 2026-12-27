@@ -341,7 +341,7 @@ impl Shell {
             system_answers: false,
             focus,
             idle_turns: 0,
-            _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
+            _tasks: [bridge::pump(events, Self::take_event, window, cx), clock],
             _subscriptions: [
                 appearance,
                 focus_lost,
@@ -696,7 +696,7 @@ impl Shell {
     /// came for it would be dropped after that, and the worker does not send them again.
     fn take_waiting_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let events = self.events.clone();
-        while events.drain(EVENT_BUDGET, |event| self.on_event(event, window, cx)) {}
+        while events.drain(EVENT_BUDGET, |event| self.take_event(event, window, cx)) {}
     }
 
     /// Whether the open note is stored. Otherwise does `then` once it is, unless that fails, which
@@ -1037,6 +1037,13 @@ impl Shell {
     }
 
     /// Pass an event of the worker to the screens it concerns.
+    /// Handle `event` in one go with the live messages that wait right behind it.
+    fn take_event(&mut self, event: GuiEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.workspace.as_ref().map(|view| view.read(cx));
+        let event = self.events.with_followers(event, |id| view.is_some_and(|view| view.lists(id)));
+        self.on_event(event, window, cx);
+    }
+
     pub fn on_event(&mut self, event: GuiEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(event) = accept_login_attempt_event(&ATTEMPTS, event) else {
             return;

@@ -16,6 +16,7 @@ use zalo_rust::account_reset::BEING_WIPED;
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::note_board::CardAction;
+use zalo_rust::app_core::model::note_files::FileChooser;
 use zalo_rust::app_core::model::notes::Notes;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
@@ -30,6 +31,7 @@ use zalo_rust::gpui_ui::views::note_stickies::StickyView;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::login::unix_now;
 use zalo_rust::note_blocks::{BlockKind, NoteBlock};
+use zalo_rust::note_history::{HistoryJob, HistoryRequest};
 use zalo_rust::note_message::MessageImport;
 use zalo_rust::note_reminder_work::{ReminderJob, ReminderPreview, ReminderReply, ReminderRequest, ReminderWork};
 use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
@@ -1368,4 +1370,66 @@ fn text_on_the_desktop_is_stored_when_that_deletion_failed(cx: &mut TestAppConte
     screen.event(GuiEvent::LocalDataWipeFailed("bận".into()));
     let notes = stored(uin, NoteView::All);
     assert_eq!((notes.len(), notes[0].body.as_str()), (1, "Cá Rau"));
+}
+
+/// What the page asked the worker to look for in the history of files.
+fn history_job(commands: &mut UnboundedReceiver<WorkerCmd>) -> (HistoryRequest, HistoryJob) {
+    let asked = std::iter::from_fn(|| commands.try_recv().ok()).filter_map(|command| match command {
+        WorkerCmd::NoteHistory { request, job } => Some((request, job)),
+        _ => None,
+    });
+    asked.last().expect("the history was asked")
+}
+
+#[gpui::test]
+fn a_file_of_a_conversation_is_attached_to_the_open_note(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let uin = "1000000000312";
+    let store = MessageStore::open(&db_path_for_account(uin)).unwrap();
+    let insert = "INSERT INTO messages(msg_id,thread_id,sender_id,sender_name,text,msg_type,ts,is_outgoing,raw_json)
+        VALUES('file','101','s','An','x','share.file',9,0,?1)";
+    store.conn.execute(insert, [r#"{"link_title":"Báo cáo.pdf"}"#]).unwrap();
+    put(uin, "Có tệp", "Ghi", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    let chooser = |screen: &Screen<'_>| {
+        let view = screen.workspace();
+        screen.cx.read(|cx| view.read(cx).note_file_chooser().cloned())
+    };
+    let press = |screen: &mut Screen<'_>, name: &'static str| {
+        let place = screen.cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")).center();
+        screen.cx.simulate_click(place, Modifiers::none());
+        screen.settle();
+    };
+    let open_chooser = |screen: &mut Screen<'_>| {
+        screen.click(MORE, BUTTONS);
+        press(screen, "Tệp trong hội thoại…");
+        assert!(chooser(screen).is_some());
+    };
+    let answer = |screen: &mut Screen<'_>, (request, job): (HistoryRequest, HistoryJob)| {
+        let result = job.execute(&store, &request).map_err(|error| error.to_string());
+        screen.event(GuiEvent::NoteHistory { request, result });
+    };
+
+    open_chooser(&mut screen);
+    let catalog = history_job(&mut commands);
+    screen.keys("escape");
+    assert!(chooser(&screen).is_none() && catalog.0.permit.is_cancelled());
+    assert!(screen.note().is_some(), "Escape closes only the chooser");
+    answer(&mut screen, catalog);
+
+    open_chooser(&mut screen);
+    answer(&mut screen, history_job(&mut commands));
+    let shown = chooser(&screen).unwrap();
+    let model = |screen: &Screen<'_>, what: fn(&FileChooser) -> bool| screen.cx.read(|cx| what(shown.read(cx).model()));
+    press(&mut screen, "An");
+    assert!(model(&screen, |chooser| chooser.thread.is_some()));
+    answer(&mut screen, history_job(&mut commands));
+    press(&mut screen, "Báo cáo.pdf");
+    assert!(model(&screen, |chooser| chooser.selected.is_some()));
+    press(&mut screen, "Đính kèm");
+    answer(&mut screen, history_job(&mut commands));
+    assert!(chooser(&screen).is_none());
+    let files = screen.note().unwrap().attachments;
+    assert!(matches!(&files[..], [NoteAttachment::Conversation { source }] if source.display_name == "Báo cáo.pdf"));
 }

@@ -4,6 +4,10 @@ Tải bản mới nhất tại **[GitHub Releases](https://github.com/nbzezo/180
 
 > Trong các lệnh bên dưới, thay `<version>` bằng số phiên bản trong tên file bạn đã tải.
 
+## Yêu cầu đồ họa
+
+Cửa sổ vẽ bằng card đồ họa: DirectX 11 trên Windows 10/11, Vulkan hoặc OpenGL ES trên Linux, Metal trên macOS 11 trở lên. Máy ảo Windows không có card đồ họa vẫn mở được. Trên Linux, nếu cửa sổ không hiện thì cài `mesa-vulkan-drivers`; xem thêm [Khắc phục sự cố](KHAC_PHUC_SU_CO.md).
+
 ## Kiểm tra toàn vẹn (khuyến nghị)
 
 Tải kèm `SHA256SUMS.txt`, đặt cùng thư mục với gói cài rồi chạy:

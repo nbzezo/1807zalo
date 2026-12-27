@@ -241,7 +241,7 @@ pub struct StoredThread {
 }
 /// Non-empty raw_json marker for vanish-expiry tombstones. The hydrate path
 /// treats `vanished: true` as authoritative: it never restores link/sticker
-/// metadata or original text from this row (gui.rs:1908).
+/// metadata or original text from this row.
 pub const VANISH_TOMBSTONE_JSON: &str = r#"{"vanished":true}"#;
 
 /// SQL form of [`crate::unread::merged_read_point`] for an `ON CONFLICT(thread_id) DO UPDATE` on
@@ -3653,7 +3653,7 @@ impl MessageStore {
     /// Insert a message. Returns `true` if a new row was inserted, `false` if already existed.
     /// Expiry tombstones (`[Tin nhắn đã biến mất]`, empty raw_json) MUST overwrite the
     /// original row — otherwise the sweep re-persists expiry every 2s tick and a
-    /// restart restores the original content from the stale row (gui.rs:1908).
+    /// restart restores the original content from the stale row.
     pub fn upsert_message(&mut self, msg: &StoredMessage) -> Result<bool> {
         Self::upsert_message_on_conn(&self.conn, msg)
     }
