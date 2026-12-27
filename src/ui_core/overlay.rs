@@ -32,6 +32,7 @@ pub enum Overlay {
     ImageViewer,
     MapViewer,
     DeleteThreadConfirm,
+    ClearHistoryConfirm,
     LeaveGroupConfirm,
     GroupInvite,
     InfoDrawer,

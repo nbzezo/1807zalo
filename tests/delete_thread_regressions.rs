@@ -308,15 +308,15 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
     let then = between(&store, "fn delete_thread_marked_then(", "\n    }\n");
     assert!(
         then.contains("transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;")
-            && then.contains("Self::delete_thread_rows(&tx, thread_id)?;\n        before_commit()?;\n        tx.commit()?;"),
-        "history clear / leave group: same transaction and callback order as before"
+            && then.contains("Self::delete_thread_rows(&tx, thread_id)?;\n        if with_group_work {\n            Self::delete_group_work(&tx, thread_id)?;\n        }\n        before_commit()?;\n        tx.commit()?;"),
+        "history clear / leave group: every delete goes before the callback, in one transaction"
     );
     let body = between(&store, "pub fn delete_conversation_data_marked(", "\n    }\n");
     assert!(
         body.contains("transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;")
             && body.contains("before_commit()?;\n        tx.commit()?;")
     );
-    assert!(body.contains("Self::delete_thread_rows(&tx, thread_id)?;"), "the conversation rows go in the same transaction");
+    assert!(body.contains("Self::delete_thread_rows(&tx, thread_id)?;\n        Self::delete_group_work(&tx, thread_id)?;"), "the conversation rows go in the same transaction");
     let rows = between(&store, "fn delete_thread_rows(", "\n    }\n");
     let pq = src("src/persist_queue.rs");
     let delete = between(&pq, "pub fn delete(job: &DeleteJob", "\n}\n");
@@ -329,7 +329,8 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
     assert!(model.contains("let order_before = self.order(&screen.data.threads);"), "a new delete records the order including pending ones");
     assert!(model.contains("recorder.cancel();"), "a recording for the deleted conversation is dropped");
     assert!(!body.contains("let _ =") && !rows.contains("let _ =") && !then.contains("let _ ="), "no ignored delete step");
-    for table in ["messages", "threads", "group_notes", "group_watch"] {
+    let work = between(&store, "fn delete_group_work(", "\n    }\n");
+    for (rows, table) in [(rows, "messages"), (rows, "threads"), (work, "group_notes"), (work, "group_watch")] {
         assert!(rows.contains(&format!("DELETE FROM {table} WHERE thread_id = ?1")), "scope kept: {table}");
     }
 }
@@ -338,9 +339,9 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
 #[test]
 fn gui_deletes_locally_first_and_never_by_stale_index() {
     let ws = src("src/gui/workspace.rs");
-    let confirm = between(&ws, "egui::Window::new(removal::DELETE_TITLE)", "if close_confirm");
-    assert!(confirm.contains("asked.about()"), "the confirmation counts the scheduled messages");
-    assert!(confirm.contains("if confirmed_delete {\n                self.delete_thread(&asked);\n            }"));
+    let confirm = between(&ws, "fn render_pending_delete_thread_confirm(", "\n    }\n");
+    assert!(confirm.contains("removal::DELETE_TITLE") && confirm.contains("asked.about()"), "the confirmation counts the scheduled messages");
+    assert!(confirm.contains("if agreed {\n            self.delete_thread(&asked);\n        }"));
 
     let removal = src("src/gui/removal.rs");
     let delete = between(&removal, "pub(super) fn delete_thread(", "\n    }\n");

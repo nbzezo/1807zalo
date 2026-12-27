@@ -23,6 +23,8 @@ use crate::tombstone::HeldMessages;
 
 pub const DELETE_TITLE: &str = "Xác nhận xoá hội thoại";
 pub const DELETE_BUTTON: &str = "Xoá vĩnh viễn";
+pub const CLEAR_TITLE: &str = "Xác nhận xoá lịch sử";
+pub const CLEAR_BUTTON: &str = "Xoá lịch sử";
 pub const LEAVE_TITLE: &str = "Xác nhận rời nhóm";
 pub const LEAVE_BUTTON: &str = "Rời nhóm";
 pub const LEAVE_ABOUT: &str = "Bạn sẽ không thể đọc hoặc gửi tin nhắn trong nhóm này nữa trừ khi được mời lại.";
@@ -82,6 +84,29 @@ impl DeleteQuestion {
 
     pub fn about(&self) -> String {
         thread_delete::confirm_text(self.scheduled)
+    }
+}
+
+/// Asked before the messages of a conversation are deleted from this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClearQuestion {
+    pub thread_id: String,
+    pub name: String,
+    pub is_group: bool,
+}
+
+impl ClearQuestion {
+    pub fn new(thread: &Thread) -> Self {
+        Self { thread_id: thread.id.clone(), name: thread.name.clone(), is_group: thread.is_group }
+    }
+
+    pub fn question(&self) -> String {
+        format!("Xoá lịch sử trò chuyện với \"{}\"?", truncate_chars(&self.name, NAME_LENGTH))
+    }
+
+    pub fn about(&self) -> String {
+        let kept = if self.is_group { " Ghi chú nhóm và từ khoá theo dõi được giữ lại." } else { "" };
+        format!("Tin nhắn đã lưu trên máy này sẽ bị xoá và không lấy lại được. Tin trên Zalo không bị xoá.{kept}")
     }
 }
 

@@ -56,6 +56,7 @@ pub(crate) struct OpenDialogsState {
     pub(super) pending_delete_thread: Option<DeleteQuestion>,
     /// Conversations and histories whose local delete has not reported yet.
     pub(super) removals: Removals,
+    pub(super) pending_clear_history: Option<ClearQuestion>,
     pub(super) pending_leave_group: Option<LeaveQuestion>,
     /// "Thêm thành viên" picker of a group.
     pub(super) group_invite: Option<GroupInvite>,

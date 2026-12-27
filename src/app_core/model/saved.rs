@@ -15,6 +15,8 @@ pub const NONE_YET: &str = "Chưa có tin nào. Bấm … trên tin nhắn → L
 pub const UNSAVE: &str = "Bỏ lưu";
 pub const JUMP: &str = "Nhảy tới →";
 pub const SAVE: &str = "Lưu";
+pub const DROP_DUE: &str = "Bỏ hạn";
+pub const DUE_DROPPED: &str = "Đã bỏ hạn";
 pub const NOTE_HINT: &str = "Ghi chú…";
 pub const DUE_HINT: &str = "Hạn YYYY-MM-DD HH:MM";
 pub const UNSAVED: &str = "Đã bỏ lưu tin nhắn";
@@ -115,6 +117,15 @@ impl SavedBox {
         let due_at = if due.trim().is_empty() { item.due_at } else { parse_custom_schedule_input(&due, now)? };
         let (msg_id, thread_id) = (item.msg_id.clone(), item.thread_id.clone());
         Ok(SavedNote { msg_id, thread_id, note: self.note_text(item), due_at })
+    }
+
+    /// Take the deadline off a message. What is being typed stays. Returns what to store.
+    pub fn without_due(&mut self, item: &SavedItem) -> SavedNote {
+        if let Some(known) = self.items.iter_mut().find(|known| known.msg_id == item.msg_id) {
+            known.due_at = 0;
+        }
+        let (msg_id, thread_id) = (item.msg_id.clone(), item.thread_id.clone());
+        SavedNote { msg_id, thread_id, note: item.note.clone(), due_at: 0 }
     }
 
     /// A note was handed to the store: show it, and what is stored in the fields again.

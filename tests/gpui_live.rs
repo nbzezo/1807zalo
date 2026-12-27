@@ -2592,6 +2592,35 @@ fn leaves(command: WorkerCmd) -> Option<String> {
 }
 
 #[gpui::test]
+fn a_history_is_deleted_only_after_the_answer(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _events, cx) = open_group(AppSettings::default(), cx);
+    cx.simulate_resize(gpui::size(px(1900.0), px(1800.0)));
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.open_by_id("700", cx);
+        view.show_info(true, cx);
+    });
+    cx.run_until_parked();
+    sent(&mut commands, leaves);
+    let ask = |cx: &mut VisualTestContext| {
+        let row = cx.debug_bounds("Xoá lịch sử trò chuyện").expect("in the info panel").center();
+        cx.simulate_click(row, Modifiers::none());
+        cx.run_until_parked();
+        asks_about_thread(&shell, cx).expect("asked")
+    };
+    let [question, about] = ask(cx);
+    assert_eq!(question, "Xoá lịch sử trò chuyện với \"Nhóm bảy\"?");
+    assert!(about.contains("Ghi chú nhóm"), "{about}");
+    walk(cx, "tab enter");
+    assert_eq!(asks_about_thread(&shell, cx), None);
+    assert!(sent(&mut commands, leaves).is_empty(), "\"Huỷ\" comes first");
+    ask(cx);
+    walk(cx, "tab tab enter");
+    assert_eq!(sent(&mut commands, leaves), ["clear 700 History"]);
+}
+
+#[gpui::test]
 fn a_group_is_left_silently_and_the_open_conversation_stays(cx: &mut TestAppContext) {
     let mut commands = worker();
     let (shell, events, cx) = open_group(AppSettings::default(), cx);
@@ -3408,6 +3437,13 @@ fn saved_messages_are_noted_opened_and_dropped(cx: &mut TestAppContext) {
     let (note, due) = window.update_in(cx, |window, view, cx| window.fields(&item, view, cx));
     assert_eq!(note.read_with(cx, |field, _| field.value().to_string()), "gọi gấp");
     assert_eq!(due.read_with(cx, |field, _| field.value().to_string()), "");
+
+    let at = cx.debug_bounds("Bỏ hạn").expect("only a message with a deadline has it").center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    let stored = store.list_saved_items().swap_remove(0);
+    assert_eq!((stored.note.as_str(), stored.due_at), ("gọi gấp", 0));
+    assert!(cx.debug_bounds("Bỏ hạn").is_none());
 
     let gone = items(cx)[1].clone();
     assert!(!view.update(cx, |view, cx| view.open_saved_message(&gone, cx)));

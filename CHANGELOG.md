@@ -8,6 +8,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Sửa lỗi
 
 - **Tin bạn gửi từ điện thoại bị tính là tin mới**: Khi đang cuộn lên đọc tin cũ, nút cuộn xuống không còn đếm tin của chính bạn. Tin của bạn trong lịch sử nhóm và Cloud của tôi cũng không còn bị nhận nhầm là tin đến; tin đã lưu nhầm được hiện lại đúng bên khi hội thoại tải lịch sử.
+- **"Xoá lịch sử trò chuyện"**: Ứng dụng hỏi trước, và chỉ xoá tin nhắn. Ghi chú nhóm và từ khoá theo dõi được giữ lại.
+- **Tin trong "Đã lưu"**: Có nút "Bỏ hạn" để xoá hạn đã đặt mà vẫn giữ ghi chú.
 
 ## [0.29.0-beta.4] - 2026-12-27
 

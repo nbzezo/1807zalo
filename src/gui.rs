@@ -44,7 +44,7 @@ use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, E
 use crate::app_core::model::moved_contacts::{self, Held, Moved};
 use crate::app_core::model::own_names;
 use crate::app_core::model::print_work::{self, PreviewKey, PrintAsk, PrintWork};
-use crate::app_core::model::removal::{DeleteQuestion, LeaveQuestion};
+use crate::app_core::model::removal::{ClearQuestion, DeleteQuestion, LeaveQuestion};
 use crate::app_core::model::sending::{self, Outgoing};
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::threads::{save_read_point, QuoteJump, SeenReport, ThreadDataState};
@@ -2851,6 +2851,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.share = None;
         self.acct.dialogs.reactions_dialog = None;
         self.acct.dialogs.pending_delete_thread = None;
+        self.acct.dialogs.pending_clear_history = None;
         self.acct.dialogs.pending_leave_group = None;
         self.acct.dialogs.group_invite = None;
         self.acct.composer.end_edit();

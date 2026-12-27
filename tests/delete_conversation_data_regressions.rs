@@ -513,7 +513,9 @@ fn production_paths_use_the_conversation_policy() {
     let inner = between(&bridge, "async fn run_bridge_loop_inner(", "let token = std::env::var");
     assert!(inner.contains("let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);"), "cache paths registered under the canonical data dir");
     let ws = src("src/gui/workspace.rs");
-    assert!(ws.contains("RichText::new(asked.about())"));
+    let dialog = between(&ws, "fn render_pending_delete_thread_confirm(", "\n    }\n");
+    assert!(dialog.contains("[asked.question(), asked.about()]"));
+    assert!(between(&ws, "fn removal_question(", "\n    }\n").contains("RichText::new(about)"));
     // P4d: the count is read on the store writer (`DeleteThreadConfirm`), still per conversation kind.
     let reads = src("src/store_reads.rs");
     assert!(reads.contains("crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)"));

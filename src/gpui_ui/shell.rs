@@ -1602,6 +1602,7 @@ impl Shell {
             Overlay::LogoutConfirm,
             Overlay::WipeConfirm,
             Overlay::DeleteThreadConfirm,
+            Overlay::ClearHistoryConfirm,
             Overlay::LeaveGroupConfirm,
             Overlay::GroupInvite,
         ];
@@ -1971,6 +1972,7 @@ impl Shell {
         };
         match ask {
             ThreadAsk::Delete(ask) => asks(Overlay::DeleteThreadConfirm, RemovalAsk::Delete(ask), cx),
+            ThreadAsk::Clear(ask) => asks(Overlay::ClearHistoryConfirm, RemovalAsk::Clear(ask), cx),
             ThreadAsk::Leave(ask) => asks(Overlay::LeaveGroupConfirm, RemovalAsk::Leave(ask), cx),
             ThreadAsk::Invite => {
                 let dialog = cx.new(|cx| InviteDialog::new(workspace, window, cx));
@@ -2400,6 +2402,7 @@ impl Shell {
             | Overlay::SavedMessages
             | Overlay::MentionProfile
             | Overlay::DeleteThreadConfirm
+            | Overlay::ClearHistoryConfirm
             | Overlay::LeaveGroupConfirm => self.end_about(overlay),
             Overlay::GroupInvite => {
                 if let Some(workspace) = &self.workspace {
@@ -2570,6 +2573,7 @@ impl Shell {
             | Overlay::Schedule
             | Overlay::ReminderPicker
             | Overlay::DeleteThreadConfirm
+            | Overlay::ClearHistoryConfirm
             | Overlay::LeaveGroupConfirm
             | Overlay::GroupInvite => self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element()),
             Overlay::ReminderList => self.reminders.clone().map(IntoElement::into_any_element),

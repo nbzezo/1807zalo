@@ -879,13 +879,8 @@ impl Workspace {
         let pal = palette(cx);
         let glyph = |glyph| icon(glyph, 13.5).into_any_element();
         type Run = fn(&mut Workspace, &str, &mut Context<Workspace>);
-        let mut ways: Vec<(&'static str, &'static str, AnyElement, Hsla, Run)> = vec![(
-            "info-clear",
-            "Xoá lịch sử trò chuyện",
-            glyph(lucide::TRASH_2),
-            pal.danger_text,
-            Self::clear_history,
-        )];
+        let mut ways: Vec<(&'static str, &'static str, AnyElement, Hsla, Run)> =
+            vec![("info-clear", "Xoá lịch sử trò chuyện", glyph(lucide::TRASH_2), pal.danger_text, Self::ask_to_clear)];
         if group {
             ways.push(("info-leave", "Rời nhóm", glyph(lucide::LOG_OUT), pal.danger_text, Self::ask_to_leave));
         }

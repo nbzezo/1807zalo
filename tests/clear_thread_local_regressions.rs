@@ -78,8 +78,21 @@ fn a_failing_clear_is_reported_and_rolled_back() {
     db.conn
         .execute_batch("CREATE TRIGGER fail_watch BEFORE DELETE ON group_watch BEGIN SELECT RAISE(ABORT, 'injected'); END;")
         .unwrap();
-    assert!(apply_to_store(&mut db, &clear_job("T", ClearKind::History)).is_err());
+    assert!(apply_to_store(&mut db, &clear_job("T", ClearKind::LeftGroup)).is_err());
     assert_eq!(count(&db, "T"), 1);
+}
+
+#[test]
+fn clearing_the_history_keeps_the_group_note_and_the_watched_words() {
+    let mut db = MessageStore::open(":memory:").unwrap();
+    db.upsert_message(&stored("1", "T")).unwrap();
+    db.add_group_watch("T", "khẩn").unwrap();
+    db.set_group_note("T", "họp thứ hai", 1).unwrap();
+    apply_to_store(&mut db, &clear_job("T", ClearKind::History)).unwrap();
+    assert_eq!(count(&db, "T"), 0);
+    assert_eq!((db.get_group_note("T"), db.list_group_watch("T")), ("họp thứ hai".into(), vec!["khẩn".into()]));
+    apply_to_store(&mut db, &clear_job("T", ClearKind::LeftGroup)).unwrap();
+    assert!(db.get_group_note("T").is_empty() && db.list_group_watch("T").is_empty());
 }
 
 #[test]
@@ -123,7 +136,7 @@ fn after<'a>(s: &'a str, start: &str, len: usize) -> &'a str {
 fn the_gui_no_longer_deletes_in_a_detached_thread() {
     let ws = src("src/gui/workspace.rs");
     assert!(!ws.contains("store.delete_thread("), "no direct delete_thread from the GUI");
-    assert!(ws.contains("self.clear_history(d_id);") && ws.contains("self.leave_group(&asked);"));
+    assert!(ws.contains("self.clear_history(&asked.thread_id);") && ws.contains("self.leave_group(&asked);"));
     let removal = src("src/gui/removal.rs");
     assert_eq!(removal.matches("self.send_clear_job(").count(), 2, "history clear and leave group");
     let ask = after(&removal, "pub(super) fn leave_group(", 5000);

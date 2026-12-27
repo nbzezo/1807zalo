@@ -6970,6 +6970,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
         let mut jump_to: Option<(usize, String)> = None;
         let mut unsave: Option<String> = None;
         let mut save_note: Option<crate::store::SavedItem> = None;
+        let mut drop_due: Option<crate::store::SavedItem> = None;
         let screen = ctx.content_rect();
         egui::Window::new(saved::TITLE)
             .open(&mut open)
@@ -7034,7 +7035,12 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                     ui.label(egui::RichText::new(format!("{} {note}", lucide::STICKY_NOTE)).role(TextRole::Label).color(pal.text_secondary));
                                 }
                                 if let Some((due, late)) = shown.due {
-                                    ui.label(egui::RichText::new(format!("{} {due}", lucide::CLOCK)).role(TextRole::Label).color(if late { super::theme::rgb(tokens::fixed::OVERDUE) } else { pal.primary_hover }));
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new(format!("{} {due}", lucide::CLOCK)).role(TextRole::Label).color(if late { super::theme::rgb(tokens::fixed::OVERDUE) } else { pal.primary_hover }));
+                                        if ui.small_button(saved::DROP_DUE).widen_hit(ui).clicked() {
+                                            drop_due = Some(item.clone());
+                                        }
+                                    });
                                 }
                                 ui.horizontal(|ui| {
                                     let mut note = self.acct.saved.messages.note_text(&item);
@@ -7063,6 +7069,11 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             self.persist_threads_async();
             self.refresh_saved_items();
             self.show_toast(saved::UNSAVED);
+        }
+        if let Some(item) = drop_due.filter(|_| !self.local_wipe_pending) {
+            saved::store_note(&self.user_uin, self.acct.saved.messages.without_due(&item));
+            self.refresh_saved_items();
+            self.show_toast(saved::DUE_DROPPED);
         }
         if let Some(item) = save_note.filter(|_| !self.local_wipe_pending) {
             match self.acct.saved.messages.typed(&item, chrono::Local::now().timestamp()) {

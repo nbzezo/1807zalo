@@ -4058,6 +4058,7 @@ impl MessageStore {
             false,
             false,
             &crate::tombstone::HeldMessages::default(),
+            true,
             before_commit,
         )
         .map(|_| ())
@@ -4065,8 +4066,9 @@ impl MessageStore {
 
     /// Clear a conversation's rows (as [`Self::delete_thread`]) and write its delete marks in
     /// the same transaction. `hide_empty` is true when the conversation leaves the list (left
-    /// group) and false for a history clear. Also removes the edit history of the deleted
-    /// messages. Returns the marks written.
+    /// group) and false for a history clear, which keeps the group note and the watched words: the
+    /// user wrote them. Also removes the edit history of the deleted messages. Returns the marks
+    /// written.
     ///
     /// # Errors
     /// Returns the SQLite error; nothing changes then.
@@ -4077,7 +4079,7 @@ impl MessageStore {
         hide_empty: bool,
         held: &crate::tombstone::HeldMessages,
     ) -> Result<crate::tombstone::TombstoneRecord> {
-        self.delete_thread_marked_then(thread_id, is_group, hide_empty, held, || Ok(()))
+        self.delete_thread_marked_then(thread_id, is_group, hide_empty, held, hide_empty, || Ok(()))
     }
 
     fn delete_thread_marked_then(
@@ -4086,6 +4088,7 @@ impl MessageStore {
         is_group: bool,
         hide_empty: bool,
         held: &crate::tombstone::HeldMessages,
+        with_group_work: bool,
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<crate::tombstone::TombstoneRecord> {
         if thread_id.is_empty() {
@@ -4102,6 +4105,9 @@ impl MessageStore {
             )?;
         }
         Self::delete_thread_rows(&tx, thread_id)?;
+        if with_group_work {
+            Self::delete_group_work(&tx, thread_id)?;
+        }
         before_commit()?;
         tx.commit()?;
         Ok(record)
@@ -4113,9 +4119,15 @@ impl MessageStore {
         for sql in [
             "DELETE FROM messages WHERE thread_id = ?1",
             "DELETE FROM threads WHERE thread_id = ?1",
-            "DELETE FROM group_notes WHERE thread_id = ?1",
-            "DELETE FROM group_watch WHERE thread_id = ?1",
         ] {
+            conn.execute(sql, params![thread_id])?;
+        }
+        Ok(())
+    }
+
+    /// The note and the watched words that the user wrote for a conversation.
+    fn delete_group_work(conn: &Connection, thread_id: &str) -> Result<()> {
+        for sql in ["DELETE FROM group_notes WHERE thread_id = ?1", "DELETE FROM group_watch WHERE thread_id = ?1"] {
             conn.execute(sql, params![thread_id])?;
         }
         Ok(())
@@ -4217,6 +4229,7 @@ impl MessageStore {
         }
         report.tombstone = Self::record_tombstones(&tx, thread_id, is_group, true, held, now_unix_ms())?;
         Self::delete_thread_rows(&tx, thread_id)?;
+        Self::delete_group_work(&tx, thread_id)?;
         before_commit()?;
         tx.commit()?;
         Ok(report)

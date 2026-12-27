@@ -53,6 +53,17 @@ fn an_empty_deadline_keeps_the_one_before() {
 }
 
 #[test]
+fn a_deadline_is_taken_off_without_touching_the_note() {
+    let mut saved = SavedBox::default();
+    saved.items.push(SavedItem { note: "gọi lại".into(), ..item() });
+    saved.type_note("m1", "đang gõ".into());
+    let stored = saved.without_due(&saved.items[0].clone());
+    assert_eq!((stored.note.as_str(), stored.due_at, saved.items[0].due_at), ("gọi lại", 0, 0));
+    assert!(card(&saved.items[0], NOW).due.is_none());
+    assert_eq!(saved.note_text(&saved.items[0]), "đang gõ");
+}
+
+#[test]
 fn a_deadline_that_cannot_be_read_stores_nothing_and_stays() {
     let mut saved = SavedBox::default();
     saved.items.push(item());

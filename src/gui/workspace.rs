@@ -246,6 +246,7 @@ impl ZaloGuiApp {
 
         self.render_workspace_overlays(ctx, pal);
         self.render_pending_delete_thread_confirm(ctx, pal);
+        self.render_pending_clear_history_confirm(ctx, pal);
         self.render_pending_leave_group_confirm(ctx, pal);
         self.render_group_invite(ctx, pal);
     }
@@ -792,6 +793,7 @@ impl ZaloGuiApp {
         if self.page == Page::Contacts {
             self.render_contacts_page(root, pal);
             self.render_pending_delete_thread_confirm(ctx, pal);
+            self.render_pending_clear_history_confirm(ctx, pal);
             self.render_pending_leave_group_confirm(ctx, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
@@ -4899,7 +4901,8 @@ impl ZaloGuiApp {
                                     );
                                 });
                                 if del_resp.clicked() {
-                                    self.clear_history(d_id);
+                                    self.acct.dialogs.pending_clear_history =
+                                        self.acct.thread_data.threads.iter().find(|t| t.id == *d_id).map(ClearQuestion::new);
                                 }
 
                                 if d_is_group {
@@ -8437,80 +8440,98 @@ impl ZaloGuiApp {
         self.render_hidden_pin_modal(ctx, pal);
     }
 
-    /// Confirmation dialog for the conversation waiting in `pending_delete_thread`.
-    fn render_pending_delete_thread_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        if let Some(asked) = self.acct.dialogs.pending_delete_thread.clone() {
-            let mut close_confirm = false;
-            let mut confirmed_delete = false;
-            let max_mw = (ctx.content_rect().width() - 32.0).clamp(260.0, 380.0);
-            egui::Window::new(removal::DELETE_TITLE)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .fixed_size(Vec2::new(max_mw, 0.0))
-                .frame(
-                    egui::Frame::new()
-                        .fill(pal.bg_elevated)
-                        .corner_radius(CornerRadius::same(12))
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .inner_margin(Margin::same(18))
-                        .stroke_inside(),
-                )
-                .show(ctx, |ui| {
-                    ui.label(
-                        RichText::new(asked.question())
-                        .role(TextRole::Body)
-                        .color(pal.text_primary)
-                        .strong(),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(asked.about())
-                        .role(TextRole::Label)
-                        .color(pal.text_secondary),
-                    );
-                    ui.add_space(14.0);
-                    ui.horizontal(|ui| {
+    /// Dialog that asks before a removal. Returns the answer once a button is pressed.
+    fn removal_question(
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        [title, agree]: [&str; 2],
+        [question, about]: [String; 2],
+    ) -> Option<bool> {
+        let mut answer = None;
+        let max_mw = (ctx.content_rect().width() - 32.0).clamp(260.0, 380.0);
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(max_mw, 0.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.bg_elevated)
+                    .corner_radius(CornerRadius::same(12))
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .inner_margin(Margin::same(18))
+                    .stroke_inside(),
+            )
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(question)
+                    .role(TextRole::Body)
+                    .color(pal.text_primary)
+                    .strong(),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(about)
+                    .role(TextRole::Label)
+                    .color(pal.text_secondary),
+                );
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(removal::KEEP_BUTTON).color(pal.text_primary))
+                                .fill(pal.bg_input)
+                                .stroke(Stroke::new(1.0_f32, pal.border))
+                                .corner_radius(CornerRadius::same(8))
+                                .min_size(Vec2::new(88.0, 32.0)),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        answer = Some(false);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(
-                                egui::Button::new(RichText::new(removal::KEEP_BUTTON).color(pal.text_primary))
-                                    .fill(pal.bg_input)
-                                    .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .min_size(Vec2::new(88.0, 32.0)),
+                                egui::Button::new(
+                                    RichText::new(agree)
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(pal.danger)
+                                .corner_radius(CornerRadius::same(8))
+                                .min_size(Vec2::new(118.0, 32.0)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            close_confirm = true;
+                            answer = Some(true);
                         }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(removal::DELETE_BUTTON)
-                                            .color(Color32::WHITE)
-                                            .strong(),
-                                    )
-                                    .fill(pal.danger)
-                                    .corner_radius(CornerRadius::same(8))
-                                    .min_size(Vec2::new(118.0, 32.0)),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                confirmed_delete = true;
-                                close_confirm = true;
-                            }
-                        });
                     });
                 });
-            if confirmed_delete {
-                self.delete_thread(&asked);
-            }
-            if close_confirm {
-                self.acct.dialogs.pending_delete_thread = None;
-            }
+            });
+        answer
+    }
+
+    /// Confirmation dialog for the conversation waiting in `pending_delete_thread`.
+    fn render_pending_delete_thread_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some(asked) = self.acct.dialogs.pending_delete_thread.clone() else { return };
+        let labels = [removal::DELETE_TITLE, removal::DELETE_BUTTON];
+        let Some(agreed) = Self::removal_question(ctx, pal, labels, [asked.question(), asked.about()]) else { return };
+        self.acct.dialogs.pending_delete_thread = None;
+        if agreed {
+            self.delete_thread(&asked);
+        }
+    }
+
+    /// Confirmation dialog for the history waiting in `pending_clear_history`.
+    fn render_pending_clear_history_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some(asked) = self.acct.dialogs.pending_clear_history.clone() else { return };
+        let labels = [removal::CLEAR_TITLE, removal::CLEAR_BUTTON];
+        let Some(agreed) = Self::removal_question(ctx, pal, labels, [asked.question(), asked.about()]) else { return };
+        self.acct.dialogs.pending_clear_history = None;
+        if agreed {
+            self.clear_history(&asked.thread_id);
         }
     }
 
@@ -11096,6 +11117,7 @@ impl ZaloGuiApp {
             (d.image_viewer.is_some(), Overlay::ImageViewer),
             (on_chat && self.map_viewer.is_some(), Overlay::MapViewer),
             (d.pending_delete_thread.is_some(), Overlay::DeleteThreadConfirm),
+            (d.pending_clear_history.is_some(), Overlay::ClearHistoryConfirm),
             (d.pending_leave_group.is_some(), Overlay::LeaveGroupConfirm),
             (d.group_invite.is_some(), Overlay::GroupInvite),
             (self.settings_modal_open, Overlay::Settings),
@@ -11170,6 +11192,7 @@ impl ZaloGuiApp {
             }
             Overlay::MapViewer => self.close_map(),
             Overlay::DeleteThreadConfirm => self.acct.dialogs.pending_delete_thread = None,
+            Overlay::ClearHistoryConfirm => self.acct.dialogs.pending_clear_history = None,
             Overlay::LeaveGroupConfirm => self.acct.dialogs.pending_leave_group = None,
             Overlay::GroupInvite => self.acct.dialogs.group_invite = None,
             Overlay::Settings => {

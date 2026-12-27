@@ -713,7 +713,7 @@ pub enum ClearKind {
 }
 
 /// Clear one conversation's local messages (the scope of
-/// [`crate::store::MessageStore::delete_thread`]) for the account that asked, in queue order.
+/// [`crate::store::MessageStore::delete_thread_marked`]) for the account that asked, in queue order.
 #[derive(Debug, Clone)]
 pub struct ClearJob {
     pub origin: crate::account_manager::AccountStamp,

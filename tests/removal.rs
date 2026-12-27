@@ -9,7 +9,7 @@ use zalo_rust::app_core::attachments::PreparedAttachment;
 use zalo_rust::app_core::model::composer::{self, Drafts};
 use zalo_rust::app_core::model::group_invite::{invite_answered, GroupInvite, Host, InviteTold};
 use zalo_rust::app_core::model::removal::{
-    self, group_left, ClearEnd, DeleteEnd, DeleteQuestion, LeaveQuestion, Restored, Screen,
+    self, group_left, ClearEnd, ClearQuestion, DeleteEnd, DeleteQuestion, LeaveQuestion, Restored, Screen,
 };
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::worker::WorkerCmd;
@@ -107,6 +107,11 @@ fn the_question_names_the_conversation_and_what_is_cancelled() {
     assert!(asked.about().contains('3') && asked.about() != unknown);
     let StoreReadKind::DeleteThreadConfirm { thread_id, last_msg_id, is_group, .. } = asked.count() else { panic!() };
     assert_eq!((thread_id.as_str(), last_msg_id.as_str(), is_group), ("a", "a-2", false));
+    let mut clear = ClearQuestion::new(&thread("a", &[]));
+    assert_eq!(clear.question(), "Xoá lịch sử trò chuyện với \"Tên a\"?");
+    let alone = clear.about();
+    clear.is_group = true;
+    assert!(clear.about().len() > alone.len(), "what a group keeps is told");
     let leave = LeaveQuestion { group_id: "g".into(), name: "x".repeat(50) };
     assert!(leave.question().chars().count() < 50, "a long name is cut");
 }

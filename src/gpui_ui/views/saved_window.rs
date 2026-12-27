@@ -93,6 +93,16 @@ impl Workspace {
         }
     }
 
+    fn drop_due(&mut self, item: &SavedItem, cx: &mut Context<Self>) {
+        if self.wiping {
+            return;
+        }
+        saved::store_note(&self.account.uin, self.saved.without_due(item));
+        cx.notify();
+        self.read_saved(cx);
+        cx.emit(WorkspaceEvent::Told(saved::DUE_DROPPED.to_owned()));
+    }
+
     /// Go to a saved message. Returns whether its conversation is open now.
     pub fn open_saved_message(&mut self, item: &SavedItem, cx: &mut Context<Self>) -> bool {
         if !self.data.threads.iter().any(|thread| thread.id == item.thread_id) {
@@ -116,6 +126,8 @@ pub struct SavedWindow {
     list: ListState,
     /// One for each message, so that a field that is scrolled away keeps the caret.
     rows: Vec<FocusHandle>,
+    /// Whether the scroll bar stands beside the messages. The list cannot be asked while it draws them.
+    beside_bar: bool,
     fields: HashMap<String, Fields>,
     focus: FocusHandle,
     _followed: Subscription,
@@ -135,6 +147,7 @@ impl SavedWindow {
             items: Vec::new(),
             list,
             rows: Vec::new(),
+            beside_bar: false,
             fields: HashMap::new(),
             focus,
             _followed: followed,
@@ -215,7 +228,7 @@ impl SavedWindow {
         let shown = saved::card(&item, unix_now());
         let label = type_scale::size(TextRole::Label);
         let small = |id: &'static str, text| FormButton::raised((id, at), text).small();
-        let (unsaved, wanted, noted) = (item.clone(), item.clone(), item.clone());
+        let (unsaved, wanted, noted, freed) = (item.clone(), item.clone(), item.clone(), item.clone());
         let unsave = small("saved-drop", saved::UNSAVE).on_click(cx.listener(move |view, _, _, cx| {
             view.workspace.update(cx, |page, cx| page.unsave(&unsaved, cx));
         }));
@@ -240,7 +253,13 @@ impl SavedWindow {
             .map(|sender| div().role_text(TextRole::Caption).text_color(pal.text_muted).child(written(sender)));
         let note = shown.note.map(|note| line(lucide::STICKY_NOTE, note).text_color(pal.text_secondary));
         let due = shown.due.map(|(due, late)| {
-            line(lucide::CLOCK, due).text_color(if late { solid(fixed::OVERDUE) } else { pal.primary_hover })
+            let ink = if late { solid(fixed::OVERDUE) } else { pal.primary_hover };
+            let told = div().flex().items_center().gap(pt(4.0)).min_w_0().role_text(TextRole::Label).text_color(ink);
+            let told = told.child(icon(lucide::CLOCK, label)).child(div().min_w_0().child(written(due)));
+            let free = small("saved-no-due", saved::DROP_DUE).on_click(cx.listener(move |view, _, _, cx| {
+                view.workspace.update(cx, |page, cx| page.drop_due(&freed, cx));
+            }));
+            div().flex().items_center().gap(pt(8.0)).child(told).child(free)
         });
         let (note_field, due_field) = self.fields(&item, window, cx);
         let field = |state: &Entity<InputState>, name: &'static str, width: f32| {
@@ -274,13 +293,15 @@ impl SavedWindow {
             .child(fields);
         let row = div().w_full().when_some(self.rows.get(at), |el, focus| el.track_focus(focus));
         let below = if at + 1 < self.items.len() { 10.0 } else { 4.0 };
-        row.px(pt(2.0)).pt(pt(4.0)).pb(pt(below)).child(card).into_any_element()
+        let beside = if self.beside_bar { BAR_ROOM + 2.0 } else { 2.0 };
+        row.pl(pt(2.0)).pr(pt(beside)).pt(pt(4.0)).pb(pt(below)).child(card).into_any_element()
     }
 }
 
 impl Render for SavedWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette(cx);
+        self.beside_bar = self.list.max_offset_for_scrollbar().y > px(0.0);
         let view = view_size(window);
         let size = ((view.0 - 24.0).clamp(260.0, 460.0), (view.1 - 32.0).clamp(240.0, 520.0));
         let about = div().flex_none().pb(pt(6.0)).role_text(TextRole::Label).text_color(pal.text_secondary);
@@ -289,12 +310,10 @@ impl Render for SavedWindow {
             let none = div().pt(pt(30.0)).role_text(TextRole::Body).text_color(pal.text_muted).child(saved::NONE_YET);
             content.child(none.text_center())
         } else {
-            let overflows = self.list.max_offset_for_scrollbar().y > px(0.0);
-            let bar = overflows.then(|| scrolling::bar(&self.list, window, cx));
+            let bar = self.beside_bar.then(|| scrolling::bar(&self.list, window, cx));
             let rows = list(self.list.clone(), cx.processor(Self::row));
             let rows = rows.with_sizing_behavior(ListSizingBehavior::Infer).flex_1().min_h_0();
-            let rows = div().relative().flex().flex_col().flex_1().min_h_0().child(rows);
-            content.child(rows.when(overflows, |el| el.pr(pt(BAR_ROOM))).children(bar))
+            content.child(div().relative().flex().flex_col().flex_1().min_h_0().child(rows).children(bar))
         };
         let close = cx.listener(|_, _, _, cx| cx.emit(WindowClosed));
         let card = FloatingWindow::new("saved-window", saved::TITLE, content, close);

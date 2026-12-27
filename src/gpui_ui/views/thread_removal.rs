@@ -17,7 +17,7 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::model::composer::DraftWrite;
 use crate::app_core::model::inbox::is_hidden_locked;
 use crate::app_core::model::removal::{
-    self, group_left, ClearEnd, DeleteEnd, DeleteQuestion, LeaveQuestion, Screen, NOT_READY, NOT_SENT,
+    self, group_left, ClearEnd, ClearQuestion, DeleteEnd, DeleteQuestion, LeaveQuestion, Screen, NOT_READY, NOT_SENT,
 };
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::matches_account_activation;
@@ -38,6 +38,7 @@ const LOGIN_ENDED: &str = "Phiên đăng nhập đã hết hạn. Vui lòng đă
 #[derive(Clone)]
 pub enum ThreadAsk {
     Delete(DeleteQuestion),
+    Clear(ClearQuestion),
     Leave(LeaveQuestion),
     /// Friends are picked for a group, see [`Workspace::invite_to_group`].
     Invite,
@@ -86,6 +87,13 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    pub(super) fn ask_to_clear(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(question) = self.thread(id).map(ClearQuestion::new) else { return };
+        if self.can_change_threads(cx) {
+            cx.emit(WorkspaceEvent::AskThread(ThreadAsk::Clear(question)));
+        }
     }
 
     pub(super) fn ask_to_leave(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -238,7 +246,7 @@ impl Workspace {
         match self.removals.clear_ended(op_id, result, &mut self.data) {
             None | Some(ClearEnd::GroupGone) => Changed::Nothing,
             Some(ClearEnd::HistoryGone { thread_id }) => {
-                self.group_work.model.forget_thread(&thread_id);
+                self.group_work.model.recount(&thread_id);
                 cx.emit(WorkspaceEvent::Told("🗑️ Đã xoá lịch sử trò chuyện".to_owned()));
                 Changed::Nothing
             }
@@ -290,7 +298,7 @@ impl Workspace {
     }
 }
 
-/// Asks before a conversation is deleted or a group is left.
+/// Asks before a conversation or its history is deleted, or a group is left.
 pub struct RemovalWindow {
     workspace: Entity<Workspace>,
     ask: RemovalAsk,
@@ -299,6 +307,7 @@ pub struct RemovalWindow {
 
 pub enum RemovalAsk {
     Delete(DeleteQuestion),
+    Clear(ClearQuestion),
     Leave(LeaveQuestion),
 }
 
@@ -316,6 +325,7 @@ impl RemovalWindow {
     pub fn texts(&self) -> [String; 2] {
         match &self.ask {
             RemovalAsk::Delete(asked) => [asked.question(), asked.about()],
+            RemovalAsk::Clear(asked) => [asked.question(), asked.about()],
             RemovalAsk::Leave(asked) => [asked.question(), removal::LEAVE_ABOUT.to_owned()],
         }
     }
@@ -327,6 +337,7 @@ impl RemovalWindow {
             }
             match &self.ask {
                 RemovalAsk::Delete(asked) => page.delete(asked, cx),
+                RemovalAsk::Clear(asked) => page.clear_history(&asked.thread_id, cx),
                 RemovalAsk::Leave(asked) => page.leave(asked, page.removals.silent, cx),
             }
         });
@@ -356,6 +367,7 @@ impl Render for RemovalWindow {
         let pal = palette(cx);
         let (id, title, agree, wide, widest): (_, _, _, _, f32) = match &self.ask {
             RemovalAsk::Delete(_) => ("delete-window", removal::DELETE_TITLE, removal::DELETE_BUTTON, 118.0, 380.0),
+            RemovalAsk::Clear(_) => ("clear-window", removal::CLEAR_TITLE, removal::CLEAR_BUTTON, 118.0, 380.0),
             RemovalAsk::Leave(_) => ("leave-window", removal::LEAVE_TITLE, removal::LEAVE_BUTTON, 104.0, 390.0),
         };
         let [question, about] = self.texts();

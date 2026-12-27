@@ -486,10 +486,14 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: phần đang viết mất luôn.
   - Vị trí: `src/app_core/model/thread_scripts.rs`.
   - Trạng thái: **đã sửa** 27/12/2026, ở cả egui và GPUI (người dùng chọn): chỉ khi có phần chưa lưu, phần Scripts hỏi "Bỏ phần đang viết?" với hai nút "Viết tiếp" và "Bỏ"; bấm "Sửa" một script khác cũng hỏi. Test: `tests/thread_scripts_model.rs`, `tests/gpui_live.rs`.
-- [ ] **"Xoá lịch sử trò chuyện" xoá luôn ghi chú nhóm và từ khoá theo dõi** (ghi 26/12/2026, S7.5d1)
+- [x] **"Xoá lịch sử trò chuyện" xoá luôn ghi chú nhóm và từ khoá theo dõi** (ghi 26/12/2026, S7.5d1)
   - Hiện tượng: xoá lịch sử của một nhóm thì ghi chú riêng và các từ khoá của nhóm đó cũng mất, không có câu báo. Trước đây khung thông tin còn hiện chúng tới lần mở máy sau.
   - Vị trí: `delete_thread_rows` trong `src/store.rs`.
-  - Trạng thái: **sửa một phần** 26/12/2026: khung thông tin hiện đúng là đã mất. Lý do chưa giữ lại: mã cũ cố ý xoá chung, giữ lại là đổi ý nghĩa của nút nên cần người dùng quyết định.
+  - Trạng thái: **đã sửa** 27/12/2026, ở cả hai giao diện (người dùng chọn): nút này chỉ xoá tin nhắn; "Xoá hội thoại" và "Rời nhóm" vẫn xoá hết. Test: `tests/clear_thread_local_regressions.rs`.
+- [x] **"Xoá lịch sử trò chuyện" xoá ngay khi bấm, không hỏi** (ghi 27/12/2026)
+  - Hiện tượng: bấm nhầm là mất tin đã lưu trên máy. Có từ trước, ở cả hai giao diện.
+  - Vị trí: khung thông tin hội thoại, `src/gui/workspace.rs` và `src/gpui_ui/views/info_panel.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện (người dùng chọn): hỏi trước bằng hộp giống "Xoá hội thoại".
 - [x] **Nhóm ít người bị thiếu thành viên sau khi tìm ở nhóm khác** (ghi 26/12/2026, S7.5d1)
   - Hiện tượng: chữ tìm ở nhóm đông người vẫn lọc nhóm từ 5 người trở xuống, nơi không có ô tìm để xoá.
   - Vị trí: khung thông tin trong `src/gui/workspace.rs`.
@@ -559,9 +563,11 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: chưa nhập PIN vẫn đọc được 140 ký tự đầu của tin đã lưu thuộc hội thoại ẩn. Bấm "Nhảy tới" thì vẫn hỏi PIN.
   - Vị trí: `src/app_core/model/saved.rs`, dùng ở cả hai giao diện.
   - Trạng thái: **đã sửa** 26/12/2026 (chuẩn bị β3) ở cả hai giao diện. Người dùng chọn giấu hẳn: tin và câu báo tới hạn chỉ hiện sau khi nhập PIN mở hội thoại đó.
-- [ ] **"Đã lưu" không xoá được hạn đã đặt** (ghi 26/12/2026, S7.5d3)
+- [x] **"Đã lưu" không xoá được hạn đã đặt** (ghi 26/12/2026, S7.5d3)
   - Hiện tượng: để trống ô hạn rồi bấm "Lưu" thì hạn cũ còn nguyên. Muốn bỏ hạn phải bỏ lưu rồi lưu lại tin.
-  - Trạng thái: **chưa sửa**. Lý do: ô hạn luôn trống khi mở cửa sổ, nên nếu coi trống là xoá thì sửa ghi chú sẽ làm mất hạn; cần thêm nút, tức là đổi giao diện.
+  - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện (người dùng chọn): thêm nút "Bỏ hạn" cạnh hạn đã đặt; ghi chú giữ nguyên.
+- [x] **GPUI: viền phải của thẻ trong "Đã lưu" bị cắt khi có thanh cuộn** (ghi 27/12/2026)
+  - Trạng thái: **đã sửa** 27/12/2026. Chỉ so bằng ảnh.
 - [x] **GPUI: vài biểu tượng hiện thành số hoặc ký hiệu lạ** (ghi 26/12/2026, S7.5d3)
   - Hiện tượng: nút "Tên (A-Z)" và "Tất cả" trong danh bạ hiện số "3" thay cho mũi tên.
   - Vị trí: các chỗ ghép biểu tượng vào chuỗi chữ; phông chữ thường có ký tự khác ở cùng mã.
@@ -737,3 +743,6 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện. Tên đặt trong ứng dụng được ưu tiên; bấm bút chì rồi "Dùng lại tên từ Zalo" để quay về. Có test.
 - [ ] **Tên gợi nhớ đặt trong ứng dụng không gửi lên Zalo** (ghi 27/12/2026)
   - Trạng thái: chưa làm. Lý do: chưa có bản ghi lệnh đổi tên gợi nhớ của Zalo Web. Dự kiến sau khi có bản ghi.
+- [x] **Tin gửi từ điện thoại bị đếm là tin mới, và nằm nhầm bên trong lịch sử nhóm, Cloud của tôi** (ghi 27/12/2026)
+  - Vị trí: `new_below` trong `src/ui_core/chat_rows.rs`; `merge_group_history_for_account` trong `src/chat.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện, lấy từ nhánh `claude/modest-newton-ltrmw7`. Có test.
