@@ -2762,3 +2762,144 @@ fn the_filter_of_the_contacts_keeps_the_caret_when_it_is_scrolled_away(cx: &mut 
     app.cx.run_until_parked();
     assert_eq!(listed(&app), 15, "it still takes what is typed: every name with a 5");
 }
+
+/// Where filled shapes of the size that `fits` are in the conversation list.
+fn shapes(app: &mut App, fits: impl Fn(f32, f32) -> bool) -> Vec<(f32, f32)> {
+    let quads = app.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let bounds = window.painted_quads().into_iter().map(move |quad| quad.bounds.map(|v| v.as_f32() / scale));
+        bounds.collect::<Vec<_>>()
+    });
+    let fit = quads.into_iter().filter(|quad| fits(quad.size.width, quad.size.height));
+    let mut places: Vec<_> = fit.map(|quad| (quad.origin.x, quad.origin.y)).collect();
+    places.retain(|(x, _)| (200.0..570.0).contains(x));
+    places.dedup();
+    places
+}
+
+/// Fill of the open conversation, and the line under a filter.
+const ROW: fn(f32, f32) -> bool = |width, height| width > 200.0 && (50.0..90.0).contains(&height);
+const LINE: fn(f32, f32) -> bool = |width, height| width > 15.0 && width < 120.0 && (1.0..4.0).contains(&height);
+
+/// Draw the next frame, `ms` later. Returns whether one was asked for.
+fn frame(app: &mut App, ms: u64) -> bool {
+    app.cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+    let asked = app.cx.update(|window, cx| window.simulate_next_frame(cx));
+    app.cx.run_until_parked();
+    asked > 0
+}
+
+/// Run `act` and return the shapes right after it, in the middle of the motion and at its end.
+/// The motion must end by itself.
+fn motion_of(
+    app: &mut App,
+    fits: impl Fn(f32, f32) -> bool + Copy,
+    act: impl FnOnce(&mut App),
+) -> [Vec<(f32, f32)>; 3] {
+    app.settle();
+    assert!(!frame(app, 16), "nothing moves before");
+    act(app);
+    let first = shapes(app, fits);
+    frame(app, 40);
+    let middle = shapes(app, fits);
+    app.settle();
+    assert!(!frame(app, 16), "it ended and asks for no more frames");
+    [first, middle, shapes(app, fits)]
+}
+
+#[gpui::test]
+fn the_fill_of_the_open_conversation_moves_to_the_next_row_and_stops(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.settle();
+    let old = shapes(&mut app, ROW);
+    let [first, middle, last] = motion_of(&mut app, ROW, |app| app.keys(NEXT_THREAD_KEYS));
+    assert!(old.len() == 1 && last.len() == 1 && last[0].1 > old[0].1, "{old:?} {last:?}");
+    assert!((first[0].1 - old[0].1).abs() < 1.0, "it starts at the old row: {first:?}");
+    assert!(middle[0].1 > old[0].1 && middle[0].1 < last[0].1, "{middle:?}");
+}
+
+#[gpui::test]
+fn the_line_under_the_filters_slides(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.settle();
+    let old = shapes(&mut app, LINE);
+    let [first, middle, last] = motion_of(&mut app, LINE, |app| app.press("Nhóm"));
+    let new = *last.iter().find(|place| !old.contains(place)).expect("under another filter");
+    let from = *old.iter().find(|place| !last.contains(place)).expect("no longer there");
+    assert!(first.iter().any(|place| (place.0 - from.0).abs() < 1.0), "{first:?}");
+    assert!(middle.iter().any(|place| place.0 > from.0 + 1.0 && place.0 < new.0 - 1.0), "{middle:?}");
+}
+
+#[gpui::test]
+fn nothing_slides_with_animations_off(cx: &mut TestAppContext) {
+    let mut app = open_with_list(settings(serde_json::json!({ "animations_enabled": false })), cx);
+    let [first, _, last] = motion_of(&mut app, ROW, |app| app.keys(NEXT_THREAD_KEYS));
+    assert!(first == last && last.len() == 1, "{first:?} {last:?}");
+    let [first, _, last] = motion_of(&mut app, LINE, |app| app.press("Nhóm"));
+    assert!(first == last && !last.is_empty(), "{first:?} {last:?}");
+}
+
+#[gpui::test]
+fn the_quick_switcher_grows_into_place(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let widest = |app: &mut App| {
+        app.cx.update(|window, _| {
+            let quads = window.painted_quads().into_iter().map(|quad| quad.bounds.size.width.as_f32());
+            let widths = quads.map(|width| width / window.scale_factor());
+            widths.filter(|width| (402.0..421.0).contains(width) && (width - 412.0).abs() > 0.1).fold(0.0, f32::max)
+        })
+    };
+    app.settle();
+    assert_eq!(widest(&mut app), 0.0);
+    app.keys(QUICK_SWITCH_KEYS);
+    frame(&mut app, 16);
+    let first = widest(&mut app);
+    app.settle();
+    let last = widest(&mut app);
+    assert!(first > 403.0 && first < 412.0 && (last - 420.0).abs() < 1.0, "{first} {last}");
+    assert!(!frame(&mut app, 16));
+}
+
+#[gpui::test]
+fn a_reaction_that_arrives_swells_and_stops(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    assert!(!frame(&mut app, 16));
+    app.send(GuiEvent::ReactionEventsReceived(vec![ReactionEvent {
+        message_id: "1004".into(),
+        thread_id: "101".into(),
+        sender_id: "101".into(),
+        event_id: "r1".into(),
+        r_type: 5,
+        emoji: "❤️".into(),
+        ts: unix_now() * 1000,
+        ..ReactionEvent::default()
+    }]));
+    assert!(frame(&mut app, 40), "it swells");
+    app.settle();
+    assert!(!frame(&mut app, 16), "and stops");
+}
+
+#[gpui::test]
+fn the_knob_of_a_switch_slides_and_stops(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(24.0, 680.0);
+    app.settle();
+    let knobs = |app: &mut App| {
+        app.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let bounds = window.painted_quads().into_iter().map(|quad| quad.bounds.map(|v| v.as_f32() / scale));
+            let round = bounds.filter(|quad| quad.size.width == 14.0 && quad.size.height == 14.0);
+            round.map(|quad| quad.origin.x).collect::<Vec<_>>()
+        })
+    };
+    let on = knobs(&mut app);
+    app.press(CLOSE_TO_TRAY);
+    assert_eq!(knobs(&mut app), on, "it starts where it was");
+    assert!(frame(&mut app, 40));
+    let way = |now: Vec<f32>| on.iter().zip(now).map(|(from, to)| from - to).fold(0.0, f32::max);
+    let middle = way(knobs(&mut app));
+    assert!(middle > 1.0 && middle < 16.0, "{middle}");
+    app.settle();
+    assert_eq!(way(knobs(&mut app)), 16.0);
+    assert!(!frame(&mut app, 16));
+}

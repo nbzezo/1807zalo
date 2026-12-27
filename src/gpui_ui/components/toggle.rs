@@ -10,8 +10,10 @@ use gpui::{
 
 use super::paint::check_ring;
 use super::press::Press;
+use crate::chat_motion::{ease_out_back, KNOB_SECS};
+use crate::gpui_ui::motion::travel;
 use crate::gpui_ui::text::icon;
-use crate::gpui_ui::theme::{palette, pt, white, Palette};
+use crate::gpui_ui::theme::{mix, palette, pt, white, Palette};
 use crate::ui_core::control_metrics::ROUND_CHECK;
 use crate::ui_core::lucide;
 
@@ -20,6 +22,8 @@ type ChangeHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 const SWITCH_WIDTH: f32 = 36.0;
 const SWITCH_HEIGHT: f32 = 20.0;
 const KNOB: f32 = 14.0;
+/// How far the knob goes from off to on.
+const KNOB_WAY: f32 = SWITCH_WIDTH - SWITCH_HEIGHT;
 /// Smallest area that takes a click.
 const MIN_HIT: f32 = 24.0;
 const GROUP: &str = "toggle";
@@ -90,6 +94,7 @@ impl RenderOnce for Toggle {
             Kind::RoundCheck => (ROUND_CHECK, ROUND_CHECK),
         };
         let (margin_x, margin_y) = ((MIN_HIT - width).max(0.0) * 0.5, (MIN_HIT - height).max(0.0) * 0.5);
+        let knob_id = (id.clone(), "knob");
         let base = Press::new(id, name)
             .toggle(role, on)
             .enabled(enabled)
@@ -100,8 +105,9 @@ impl RenderOnce for Toggle {
         let base = base.group(GROUP).justify_center().size(pt(MIN_HIT)).mx(pt(-margin_x)).my(pt(-margin_y));
         match kind {
             Kind::Switch => {
-                let (fill, hover) =
-                    if on { (pal.primary, pal.primary_hover) } else { (pal.border, pal.text_muted.opacity(0.65)) };
+                let (at, _) = travel(knob_id, if on { 1.0 } else { 0.0 }, KNOB_SECS, ease_out_back, window, cx);
+                let fill = mix(pal.border, pal.primary, at);
+                let hover = mix(pal.text_muted.opacity(0.65), pal.primary_hover, at);
                 let track = div()
                     .flex()
                     .items_center()
@@ -110,9 +116,8 @@ impl RenderOnce for Toggle {
                     .px(pt((SWITCH_HEIGHT - KNOB) * 0.5))
                     .rounded(pt(radius))
                     .bg(fill)
-                    .when(on, |el| el.justify_end())
                     .when(enabled, |el| el.group_hover(GROUP, |style| style.bg(hover)))
-                    .child(div().size(pt(KNOB)).rounded(pt(KNOB * 0.5)).bg(white()));
+                    .child(div().ml(pt(at * KNOB_WAY)).flex_none().size(pt(KNOB)).rounded(pt(KNOB * 0.5)).bg(white()));
                 base.w(pt(SWITCH_WIDTH)).child(track)
             }
             Kind::RoundCheck => base.child(round_mark(on, enabled, &pal)),

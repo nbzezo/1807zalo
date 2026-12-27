@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use zalo_rust::chat::{ChatMessage, TypingEvent};
 use zalo_rust::chat_motion::{
-    dot_lift, dot_offset, highlight_strength, is_new, menu_moving, menu_slide, reaction_motion, Appear, AppearTracker, Follow,
-    Motion, TypingPeer, TypingTail, FOLLOW_SECS, MAX_LIVE_BATCH, MENU_SLIDE, REACTION_RISE, SENT_RISE, SENT_SECS,
-    TYPING_ROW_H,
+    covered, dot_lift, dot_offset, ease_out_back, ease_out_quart, highlight_strength, is_new, menu_moving, menu_slide,
+    pop_size, reaction_motion, Appear, AppearTracker, Follow, Motion, ReactionPops, RowFill, Travel, TypingPeer,
+    TypingTail, FOLLOW_SECS, KNOB_SECS, MAX_LIVE_BATCH, MENU_SLIDE, POP_SECS, POP_SIZE, REACTION_RISE, ROW_FILL_SECS,
+    SENT_RISE, SENT_SECS, TYPING_ROW_H,
 };
 use zalo_rust::typing_state::{TypingState, TYPING_TTL};
 
@@ -264,4 +265,75 @@ fn the_typing_bubble_names_who_types_only_in_a_group() {
     use zalo_rust::chat_motion::typing_words;
     assert_eq!(typing_words("Lê Thị Mai", false), "Đang soạn tin");
     assert_eq!(typing_words("Lê Hùng", true), "Lê Hùng đang soạn tin");
+}
+
+#[test]
+fn a_travel_starts_from_where_it_is_and_then_rests() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let mut knob = Travel::resting(0.0);
+    assert_eq!(knob.toward(0.0, at(0), KNOB_SECS, ease_out_back), (0.0, false), "drawn first, it does not move");
+    assert_eq!(knob.toward(1.0, at(0), KNOB_SECS, ease_out_back), (0.0, true));
+    let (mut last, mut most) = (0.0_f32, 0.0_f32);
+    for ms in (10..220).step_by(10) {
+        let (place, moving) = knob.toward(1.0, at(ms), KNOB_SECS, ease_out_back);
+        assert!(moving);
+        most = most.max(place);
+        last = place;
+    }
+    assert!((1.05..1.15).contains(&most), "a light bounce, not {most}");
+    assert!((last - 1.0).abs() < 0.02);
+    assert_eq!(knob.toward(1.0, at(220), KNOB_SECS, ease_out_back), (1.0, false));
+
+    knob.toward(0.0, at(300), KNOB_SECS, ease_out_quart);
+    let (half, _) = knob.toward(0.0, at(330), KNOB_SECS, ease_out_quart);
+    assert!(half > 0.0 && half < 1.0);
+    assert_eq!(knob.toward(1.0, at(330), KNOB_SECS, ease_out_quart), (half, true), "turned back on the way");
+    assert_eq!(knob.toward(0.0, at(340), OFF().secs(KNOB_SECS), ease_out_quart), (0.0, false), "off: at once");
+}
+
+#[test]
+fn a_sliding_mark_colors_what_it_covers() {
+    assert_eq!((covered(0, 0.0), covered(1, 0.0)), (1.0, 0.0));
+    assert_eq!((covered(1, 1.25), covered(2, 1.25), covered(3, 1.25)), (0.75, 0.25, 0.0));
+}
+
+#[test]
+fn a_reaction_swells_once() {
+    assert!((pop_size(0.0) - 1.0).abs() < 1e-4 && (pop_size(1.0) - 1.0).abs() < 1e-4);
+    let most = (0..=100).map(|p| pop_size(p as f32 / 100.0)).fold(0.0, f32::max);
+    assert!((most - POP_SIZE).abs() < 0.001);
+
+    let mut pops = ReactionPops::default();
+    pops.start("m1", "❤️", 5.0);
+    pops.start("m1", "❤️", 5.1);
+    assert!(pops.moving(5.2, ON()));
+    let now = pops.of("m1", 5.2, ON());
+    assert!(now.len() == 1 && now[0].0 == "❤️" && now[0].1 > 1.1, "{now:?}");
+    assert!(pops.of("m2", 5.2, ON()).is_empty());
+    assert!(!pops.moving(5.1 + f64::from(POP_SECS), ON()), "over");
+    pops.start("m1", "❤️", 6.0);
+    assert!(!pops.moving(6.0, OFF()), "off: never starts");
+}
+
+#[test]
+fn the_fill_moves_only_between_rows_in_sight() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let top = |id: &str| match id {
+        "a" => Some(0.0),
+        "b" => Some(100.0),
+        _ => None,
+    };
+    let mut fill = RowFill::default();
+    assert_eq!(fill.follow(Some("a"), top, at(0), ROW_FILL_SECS), None, "the first one is just there");
+    assert_eq!(fill.follow(Some("b"), top, at(10), ROW_FILL_SECS), Some(0.0));
+    let place = fill.follow(Some("b"), top, at(60), ROW_FILL_SECS).expect("moving");
+    assert!(place > 50.0 && place < 100.0);
+    assert_eq!(fill.follow(Some("a"), top, at(60), ROW_FILL_SECS), Some(place), "back from where it is");
+    assert_eq!(fill.follow(Some("a"), top, at(260), ROW_FILL_SECS), None, "arrived");
+    assert_eq!(fill.follow(Some("far"), top, at(300), ROW_FILL_SECS), None, "to a row out of sight");
+    assert_eq!(fill.follow(Some("b"), top, at(310), ROW_FILL_SECS), None, "and from there");
+    assert_eq!(fill.follow(Some("a"), top, at(400), OFF().secs(ROW_FILL_SECS)), None, "off: at once");
+    assert_eq!(fill.follow(Some("a"), top, at(410), ROW_FILL_SECS), None, "and it stays there");
 }

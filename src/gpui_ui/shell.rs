@@ -21,6 +21,7 @@ use super::components::press::ClickHandler;
 use super::files::FileAsk;
 use super::files::Files;
 use super::main_window::Closing;
+use super::motion;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
     CopySelection, DuplicateTask, FindOnPage, Lock, NewOnPage, NextThread, NextUnread, OpenPage, PasteFiles,
@@ -95,6 +96,7 @@ use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::background_accounts::BackgroundActivity;
 use crate::chat::PhoneLookupResult;
+use crate::chat_motion::Motion;
 use crate::event_budget::EVENT_BUDGET;
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
@@ -234,7 +236,7 @@ pub struct Shell {
     /// Turns of the clock since the window was last used.
     idle_turns: u32,
     _tasks: [Task<()>; 2],
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 11],
 }
 
 impl Shell {
@@ -245,6 +247,7 @@ impl Shell {
         });
         let system = declared(window.appearance());
         apply_theme(&settings, system, cx);
+        motion::apply(motion_of(&settings), cx);
         let slide = toast_slide(&settings);
         let font = settings.font_family.clone();
         let focus = cx.focus_handle();
@@ -256,6 +259,7 @@ impl Shell {
             _ => shell.focus.focus(window, cx),
         });
         let settings = cx.new(|_| settings);
+        let sped = cx.observe(&settings, |_, settings, cx| motion::apply(motion_of(settings.read(cx)), cx));
         let calls = cx.new(|_| Calls::new(settings.clone(), lock.locked));
         let called = cx.subscribe(&calls, |shell, _, event, cx| match event {
             CallsEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
@@ -343,6 +347,7 @@ impl Shell {
             idle_turns: 0,
             _tasks: [bridge::pump(events, Self::take_event, window, cx), clock],
             _subscriptions: [
+                sped,
                 appearance,
                 focus_lost,
                 unlocked,
@@ -2804,6 +2809,10 @@ impl Shell {
 /// `None` when animations are off.
 fn animation_speed(settings: &AppSettings) -> Option<f32> {
     settings.animations_enabled.then(|| settings.normalized_animation_speed())
+}
+
+fn motion_of(settings: &AppSettings) -> Motion {
+    Motion::new(settings.animations_enabled, settings.normalized_animation_speed())
 }
 
 /// How long a new toast takes to appear; `None` without animations.

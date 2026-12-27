@@ -9,6 +9,7 @@ pub mod files;
 pub mod fonts;
 pub mod launch;
 mod main_window;
+mod motion;
 mod pictures;
 mod scrolling;
 pub mod shell;

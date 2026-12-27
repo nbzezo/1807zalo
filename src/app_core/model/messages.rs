@@ -14,6 +14,7 @@ use crate::chat::{
 };
 use crate::reactions::{banner_seq, BannerMark, ReactionEvent};
 use crate::tombstone::MessageKey;
+use crate::ui_core::chat_rows::message_key;
 use crate::unread::{active_mute_until, is_thread_muted};
 
 const RECALLED: &str = "[Tin nhắn đã thu hồi]";
@@ -35,6 +36,8 @@ pub struct Reacted {
     /// Conversations to write again.
     pub changed: HashSet<String>,
     pub notices: Vec<ReactionNotice>,
+    /// Row keys of messages in the open conversation that just got a reaction, with the emoji.
+    pub fresh: Vec<(String, String)>,
     /// Progress to store, so that a replay announces nothing twice.
     pub mark: Option<BannerMark>,
 }
@@ -114,6 +117,13 @@ impl ThreadDataState {
         let now = crate::login::unix_now();
         let muted_threads = &settings.muted_threads;
         let open = self.selected().map(|t| t.id.clone()).unwrap_or_default();
+        let messages = self.selected().map_or(&[][..], |t| &t.messages);
+        let live = accepted.iter().filter(|event| event.r_type >= 0 && !event.historical);
+        let fresh = live.filter_map(|event| {
+            let target = reaction_target(messages, event)?;
+            Some((message_key(target).to_owned(), event.emoji.clone()))
+        });
+        let fresh = fresh.collect();
         for event in accepted.iter().filter(|event| !done.is_done(event)) {
             let from_peer =
                 event.r_type >= 0 && !event.historical && !event.sender_id.is_empty() && event.sender_id != uin;
@@ -152,7 +162,7 @@ impl ThreadDataState {
             self.reaction_banner_mark.1 = next.clone();
             next
         });
-        Reacted { changed, notices, mark }
+        Reacted { changed, notices, fresh, mark }
     }
 
     /// Take back the reaction of the user to a message. Returns whether counts changed.

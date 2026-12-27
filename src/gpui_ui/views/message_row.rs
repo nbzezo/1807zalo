@@ -41,7 +41,8 @@ use crate::ui_core::bubble::{
     TIME_GAP,
 };
 use crate::ui_core::chat_rows::{
-    format_time_divider_label, is_system_notice_message, same_message_cluster, sender_fallback, sender_is_name,
+    format_time_divider_label, is_system_notice_message, message_key, same_message_cluster, sender_fallback,
+    sender_is_name,
 };
 use crate::ui_core::location_card::{inline_map_size, location_width, text_beside_location};
 use crate::ui_core::lucide;
@@ -208,7 +209,8 @@ impl Workspace {
         let (ink, meta) =
             if out { (pal.bubble_out_text, pal.bubble_out_meta) } else { (pal.bubble_in_text, pal.bubble_in_meta) };
         let quote_width = quote.as_ref().map_or(0.0, |quote| quote.width(widest, window));
-        let reactions = Reactions::of(msg);
+        let time = self.chat.time(cx.background_executor().now());
+        let reactions = Reactions::of(msg, self.chat.pops.of(message_key(msg), time, self.motion(cx)));
         let on_edge = !card && !is_sticker;
 
         let time = shows_time(msg, shape.continued, card);

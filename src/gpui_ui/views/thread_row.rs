@@ -26,8 +26,8 @@ use crate::ui_core::type_scale::{self, TextRole};
 use crate::unread::is_thread_muted;
 
 /// Room around a row: left, and right without a scroll bar.
-const ROW_LEFT: f32 = 3.0;
-const ROW_RIGHT: f32 = 10.0;
+pub(super) const ROW_LEFT: f32 = 3.0;
+pub(super) const ROW_RIGHT: f32 = 10.0;
 /// Height of a message found by the search.
 pub(super) const HIT_HEIGHT: f32 = 52.0;
 /// Label dots shown before the rest is a number.
@@ -41,7 +41,16 @@ pub(super) struct RowShape {
     pub rail: bool,
     /// Room the scroll bar takes.
     pub bar: f32,
+    /// What the fill of the open conversation is over, while it moves to another row.
+    pub fill: Option<FillOver>,
 }
+
+/// The conversation under the moving fill, if there is one.
+#[derive(Clone, Copy)]
+pub(super) struct FillOver(pub Option<usize>);
+
+/// Rounding of a conversation row.
+pub(super) const ROW_RADIUS: f32 = 10.0;
 
 fn caption_width(text: &str, window: &Window) -> f32 {
     text_width(text.to_owned(), type_scale::size(TextRole::Caption), window)
@@ -112,7 +121,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let thread = self.data.threads.get(index)?;
-        let selected = index == self.data.selected_thread_index;
+        let is_open = index == self.data.selected_thread_index;
+        let selected = shape.fill.map_or(is_open, |FillOver(under)| under == Some(index));
         let pal = palette(cx);
         let row_pal = if selected { pal.on_selected_row() } else { pal };
         let density = self.settings.read(cx).conversation_density;
@@ -168,9 +178,9 @@ impl Workspace {
         let id = format!("thread-{}", thread.id);
         let height = density.sidebar_row_height(shape.rail);
         let open = Self::on_click(cx, move |view, _, cx| view.open_thread(index, cx));
-        let base = row(id, name, hint, 10.0, open, window, cx).h(pt(height)).map(|el| {
-            if selected {
-                el.aria_selected(true).bg(row_pal.bg_selected)
+        let base = row(id, name, hint, ROW_RADIUS, open, window, cx).h(pt(height)).map(|el| {
+            if is_open {
+                el.aria_selected(true).when(shape.fill.is_none(), |el| el.bg(row_pal.bg_selected))
             } else {
                 el.hover(|style| style.bg(pal.bg_hover))
             }

@@ -330,6 +330,7 @@ fn a_reaction_to_an_own_message_counts_once_and_notifies() {
     assert_eq!((got.notices[0].thread_id.as_str(), got.notices[0].title.as_str()), ("2", "Bình"));
     assert!(got.notices[0].body.contains("của tôi"));
     assert_eq!(f.data.reaction_unread_counts, HashMap::from([("2".to_string(), 1)]));
+    assert_eq!(got.fresh, [("100".to_string(), "❤️".to_string())], "only the open conversation shows it live");
     let mark = got.mark.unwrap();
     assert_eq!(
         (mark.mark, mark.pending.into_iter().collect::<Vec<_>>()),
@@ -338,7 +339,7 @@ fn a_reaction_to_an_own_message_counts_once_and_notifies() {
     );
 
     let again = f.data.take_reactions(&events, UIN, &f.settings, true);
-    assert!(again.changed.is_empty() && again.notices.is_empty() && again.mark.is_none());
+    assert!(again.changed.is_empty() && again.notices.is_empty() && again.fresh.is_empty() && again.mark.is_none());
     assert_eq!(f.data.reaction_unread_counts["2"], 1);
 }
 

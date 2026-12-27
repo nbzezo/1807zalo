@@ -5,16 +5,20 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div, quad, App, BorderStyle, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window,
 };
 
 use super::press::Press;
+use crate::chat_motion::{covered, ease_out_quart, TAB_SECS};
+use crate::gpui_ui::motion::{over_mark, travel};
 use crate::gpui_ui::text::{icon, line_width, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, white};
+use crate::gpui_ui::theme::{mix, palette, pt, pt_px, white};
 use crate::ui_core::tab_bar::{tab_label_mode, TabLabelMode, TAB_GAP, TAB_HEIGHT, TAB_ICON_W, TAB_PAD_X, TAB_TEXT};
 
 /// Space between the icon and the label.
 const LABEL_GAP: f32 = 7.0;
+const RADIUS: f32 = 8.0;
 
 type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -50,7 +54,10 @@ impl RenderOnce for TabBar {
             .map(|(_, label)| line_width(label, TAB_TEXT, weight, window) + TAB_TEXT + LABEL_GAP + 2.0 * TAB_PAD_X)
             .collect();
         let mode = tab_label_mode(self.room, &widths, self.active);
-        let mut bar = div().flex().gap(pt(TAB_GAP));
+        let key = (self.id.clone(), "mark");
+        let (place, moving) = travel(key, self.active as f32, TAB_SECS, ease_out_quart, window, cx);
+        let bar = div().flex().gap(pt(TAB_GAP));
+        let mut tabs = Vec::new();
         for (index, ((glyph, label), width)) in self.tabs.into_iter().zip(widths).enumerate() {
             let active = index == self.active;
             let labeled = mode == TabLabelMode::Full || (mode == TabLabelMode::ActiveOnly && active);
@@ -58,7 +65,7 @@ impl RenderOnce for TabBar {
             let tab = Press::new((self.id.clone(), index.to_string()), label)
                 .toggle(Role::Button, active)
                 .tooltip((!labeled).then(|| SharedString::from(label)))
-                .radius(8.0)
+                .radius(RADIUS)
                 .on_click(Some(Rc::new(move |_, window, cx| on_pick(index, window, cx))))
                 .render(window, cx)
                 .justify_center()
@@ -68,7 +75,9 @@ impl RenderOnce for TabBar {
                 .whitespace_nowrap()
                 .sized_text(TAB_TEXT)
                 .map(|el| {
-                    if active {
+                    if moving {
+                        el.text_color(mix(pal.text_secondary, white(), covered(index, place)))
+                    } else if active {
                         el.bg(pal.primary).text_color(white())
                     } else {
                         let el = el.bg(pal.bg_elevated).text_color(pal.text_secondary);
@@ -76,8 +85,17 @@ impl RenderOnce for TabBar {
                     }
                 })
                 .child(icon(glyph, TAB_TEXT));
-            bar = bar.child(tab.when(labeled, |el| el.child(label)));
+            tabs.push(tab.when(labeled, |el| el.child(label)));
         }
-        bar
+        if !moving {
+            return bar.children(tabs);
+        }
+        let (radius, edge) = (pt_px(RADIUS, window), pt_px(1.0, window));
+        over_mark(bar, tabs, place, move |mark, spots, window| {
+            for spot in spots {
+                window.paint_quad(quad(*spot, radius, pal.bg_elevated, edge, pal.border, BorderStyle::Solid));
+            }
+            window.paint_quad(quad(mark, radius, pal.primary, 0.0, pal.primary, BorderStyle::Solid));
+        })
     }
 }

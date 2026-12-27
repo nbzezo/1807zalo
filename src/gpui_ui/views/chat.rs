@@ -24,8 +24,8 @@ use crate::app_core::textures::thumb_cache_key;
 use crate::app_core::worker::{send_command, WorkerCmd, WORKER_TX};
 use crate::chat::{ChatMessage, OaRichCard, Thread};
 use crate::chat_motion::{
-    is_new, progress, Appear, AppearTracker, Follow, Motion, RowMotion, TypingTail, FOLLOW_SECS, JUMP_BUTTON_SECS,
-    READ_SECS,
+    is_new, progress, Appear, AppearTracker, Follow, Motion, ReactionPops, RowMotion, TypingTail, FOLLOW_SECS,
+    JUMP_BUTTON_SECS, READ_SECS,
 };
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::poll_card::{PollCard, PollViewer};
@@ -150,6 +150,7 @@ pub(super) struct Chat {
     drawn: Pixels,
     /// Messages on their way in.
     appear: AppearTracker,
+    pub pops: ReactionPops,
     pub(super) typing: TypingTail,
     /// Height the typing bubble was last drawn with.
     typing_height: f32,
@@ -220,6 +221,7 @@ impl Chat {
             glide: None,
             drawn: px(0.0),
             appear: AppearTracker::default(),
+            pops: ReactionPops::default(),
             typing: TypingTail::default(),
             typing_height: 0.0,
             receipt: Receipt::default(),
@@ -442,7 +444,8 @@ impl Chat {
             self.drawn = self.above();
             self.glide = Some(Glide::Waiting(1, motion.secs(FOLLOW_SECS)));
         }
-        if self.appear.active() {
+        let pops = self.pops.moving(time, motion);
+        if pops || self.appear.active() {
             window.request_animation_frame();
         }
         self.replaced = started.received;

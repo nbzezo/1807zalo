@@ -418,6 +418,8 @@ pub(super) struct Reactions {
     starred: bool,
     items: Vec<(String, u64)>,
     total: u64,
+    /// Emoji just given, with how much bigger they are now.
+    popping: Vec<(String, f32)>,
 }
 
 impl Reactions {
@@ -429,9 +431,9 @@ impl Reactions {
     /// How far they hang below a bubble.
     pub const OVERHANG: f32 = 11.0;
 
-    pub fn of(msg: &ChatMessage) -> Option<Self> {
+    pub fn of(msg: &ChatMessage, popping: Vec<(String, f32)>) -> Option<Self> {
         let (items, total) = reaction_counts(msg);
-        (total > 0 || msg.is_starred).then_some(Self { starred: msg.is_starred, items, total })
+        (total > 0 || msg.is_starred).then_some(Self { starred: msg.is_starred, items, total, popping })
     }
 
     pub fn width(&self, window: &Window) -> f32 {
@@ -467,7 +469,14 @@ impl Reactions {
             }
         };
         let counts = (self.total > 0).then(|| {
-            let shown = self.items.iter().take(3).map(|(text, _)| emoji(text, Self::EMOJI, cx));
+            let popping = &self.popping;
+            let size = |text: &str| popping.iter().find(|(popped, _)| popped == text).map_or(1.0, |(_, size)| *size);
+            let shown = self.items.iter().take(3).map(|(text, _)| {
+                let size = size(text);
+                let around = pt(0.5 * Self::EMOJI * (1.0 - size));
+                let place = div().relative().flex_none().size(pt(Self::EMOJI));
+                place.child(emoji(text, Self::EMOJI * size, cx).absolute().left(around).top(around))
+            });
             let shown: Vec<_> = shown.collect();
             let items = self.items.clone();
             let ask = who.clone();

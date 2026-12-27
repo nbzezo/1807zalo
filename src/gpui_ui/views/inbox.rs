@@ -5,18 +5,20 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, size, AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    ScrollStrategy, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Window,
+    canvas, div, fill, point, px, size, AnyElement, App, Bounds, ContentMask, Context, Div,
+    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, ScrollStrategy, SharedString, Size, Stateful,
+    StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::{v_virtual_list, Selectable};
 
 use super::label_filter::{label_filter, LabelPick};
-use super::thread_row::{RowShape, HIT_HEIGHT};
+use super::thread_row::{FillOver, RowShape, HIT_HEIGHT, ROW_LEFT, ROW_RADIUS, ROW_RIGHT};
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::model::inbox::{
     is_phone_query, matches_hidden_pin, stranger_box_place, ListQuery, MsgHits, ThreadFilter,
 };
 use crate::chat::StrangerBoxSummary;
+use crate::chat_motion::{covered, ease_out_quart, ROW_FILL_SECS, TAB_SECS};
 use crate::gpui_ui::components::avatar::{dot_at, pill};
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::menu::MenuItem;
@@ -24,9 +26,10 @@ use crate::gpui_ui::components::popup::popover;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::search_box::SearchBox;
 use crate::gpui_ui::fonts;
+use crate::gpui_ui::motion::{motion, over_mark, travel};
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, sign, text_width, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, soft_stroke, soft_tint, through, white};
+use crate::gpui_ui::theme::{mix, palette, pt, pt_px, soft_stroke, soft_tint, through, white};
 use crate::message_search::SearchState;
 use crate::store::{parse_search_query, SearchHas};
 use crate::ui_core::count_pill::{badge_count_label, badge_pill_width};
@@ -294,9 +297,12 @@ impl Workspace {
         let widths: Vec<f32> = self.list.tabs.iter().map(|tab| tab_width(tab, window)).collect();
         let active = self.list.tabs.iter().position(|(filter, ..)| *filter == self.filter).unwrap_or(0);
         let fit = filter_tabs_fit(filter_tabs_room(width, self.list.pinned > 0), &widths, gap, active);
+        let place = fit.visible.iter().position(|index| *index == active).unwrap_or(0);
+        let (place, moving) = travel("tabs-mark", place as f32, TAB_SECS, ease_out_quart, window, cx);
         let mut used = 0.0;
+        let mut tabs = Vec::new();
         let mut row = div().flex().flex_none().items_start().h(pt(26.0)).mt(pt(16.0)).gap(pt(gap));
-        for index in fit.visible {
+        for (position, index) in fit.visible.into_iter().enumerate() {
             let (Some((filter, label, unread)), Some(width)) = (self.list.tabs.get(index).copied(), widths.get(index))
             else {
                 continue;
@@ -316,7 +322,9 @@ impl Workspace {
                 .w(pt(*width))
                 .h(pt(26.0))
                 .map(|el| {
-                    if selected {
+                    if moving {
+                        el.text_color(mix(pal.text_secondary, pal.primary_hover, covered(position, place)))
+                    } else if selected {
                         el.text_color(pal.primary_hover).child(line)
                     } else {
                         el.text_color(pal.text_secondary).hover(|style| style.text_color(pal.text_primary))
@@ -327,8 +335,17 @@ impl Workspace {
                     let badge = pill(badge_count_label(unread, 99), pal.danger, white());
                     el.child(div().absolute().right(pt(2.0)).top(pt(-1.0)).child(badge))
                 });
-            row = row.child(tab);
+            tabs.push(tab);
         }
+        row = if moving {
+            let (up, thick) = (pt_px(2.1, window), pt_px(2.2, window));
+            over_mark(row, tabs, place, move |tab, _, window| {
+                let line = Bounds::new(point(tab.left(), tab.bottom() - up), size(tab.size.width, thick));
+                window.paint_quad(fill(line, pal.primary));
+            })
+        } else {
+            row.children(tabs)
+        };
         if !fit.overflowed.is_empty() {
             let hidden: Vec<_> =
                 fit.overflowed.iter().filter_map(|index| self.list.tabs.get(*index).copied()).collect();
@@ -511,14 +528,67 @@ impl Workspace {
         let viewport = self.list_scroll.bounds().size.height;
         let overflows = viewport > px(0.0) && total > viewport;
         let sizes: Vec<Size<Pixels>> = heights.iter().map(|height| size(px(0.0), pt_px(*height, window))).collect();
-        let shape = RowShape { rail, bar: if overflows { BAR_ROOM } else { 0.0 } };
+        let bar_room = if overflows { BAR_ROOM } else { 0.0 };
+        let moved = self.follow_fill(&sizes, viewport, window, cx);
+        let shape = RowShape { rail, bar: bar_room, fill: moved.map(|(_, under)| under) };
+        let mark = moved.map(|(top, _)| self.moving_fill(top, rail, bar_room, window, cx));
         let list = v_virtual_list(cx.entity(), "threads", Rc::new(sizes), move |view, range, window, cx| {
             let shown: Vec<Item> = view.list.items.get(range).unwrap_or_default().to_vec();
             shown.into_iter().map(|item| view.item(item, shape, window, cx)).collect::<Vec<AnyElement>>()
         });
         let bar = overflows.then(|| scrolling::bar(&self.list_scroll, window, cx));
         let area = div().relative().flex_1().min_h_0().mt(pt(6.0));
-        area.child(list.track_scroll(&self.list_scroll)).children(bar)
+        area.children(mark).child(list.track_scroll(&self.list_scroll)).children(bar)
+    }
+
+    /// Where the fill of the open conversation is among rows of `sizes` while it moves to another
+    /// row, and what it is over.
+    fn follow_fill(
+        &mut self,
+        sizes: &[Size<Pixels>],
+        viewport: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(f32, FillOver)> {
+        let from = -self.list_scroll.offset().y;
+        let top = |id: &str| {
+            let index = self.data.threads.iter().position(|thread| thread.id == id)?;
+            let place = self.list.items.iter().position(|item| matches!(item, Item::Thread(at) if *at == index))?;
+            let top = sizes.iter().take(place).fold(px(0.0), |sum, size| sum + size.height);
+            let height = sizes.get(place)?.height;
+            (top + height > from && top < from + viewport).then_some(f32::from(top))
+        };
+        let open = self.data.selected().map(|open| open.id.as_str());
+        let (now, secs) = (cx.background_executor().now(), motion(cx).secs(ROW_FILL_SECS));
+        let place = self.row_fill.follow(open, top, now, secs);
+        place.map(|place| {
+            window.request_animation_frame();
+            let mut bottom = 0.0;
+            let mut items = self.list.items.iter().zip(sizes);
+            let under = items.find(|(_, size)| {
+                bottom += f32::from(size.height);
+                bottom > place + 0.5 * f32::from(size.height)
+            });
+            let under = under.and_then(|(item, _)| if let Item::Thread(index) = item { Some(*index) } else { None });
+            (place, FillOver(under))
+        })
+    }
+
+    /// The fill of the open conversation `top` pixels down the list, under the rows.
+    fn moving_fill(&self, top: f32, rail: bool, bar: f32, window: &Window, cx: &App) -> impl IntoElement {
+        let density = self.settings.read(cx).conversation_density;
+        let height = pt_px(density.sidebar_row_height(rail), window);
+        let (left, right) = (pt_px(ROW_LEFT, window), pt_px(ROW_RIGHT + bar, window));
+        let (radius, color) = (pt_px(ROW_RADIUS, window), palette(cx).on_selected_row().bg_selected);
+        let scroll = self.list_scroll.clone();
+        let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            let origin = bounds.origin + point(left, px(top) + scroll.offset().y);
+            let row = Bounds::new(origin, size(bounds.size.width - left - right, height));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                window.paint_quad(fill(row, color).corner_radii(radius));
+            });
+        };
+        div().absolute().inset_0().child(canvas(|_, _, _| (), draw).size_full())
     }
 
     fn item(&self, item: Item, shape: RowShape, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

@@ -42,6 +42,18 @@ pub const MENU_SLIDE: f32 = 6.0;
 pub const REACTION_SECS: f32 = 0.14;
 pub const REACTION_DELAY_SECS: f32 = 0.035;
 pub const REACTION_RISE: f32 = 8.0;
+/// The knob of a switch crosses its track over this time.
+pub const KNOB_SECS: f32 = 0.22;
+/// The mark of the chosen tab or segment slides to the next one over this time.
+pub const TAB_SECS: f32 = 0.32;
+/// The fill of the open conversation moves to another row over this time.
+pub const ROW_FILL_SECS: f32 = 0.2;
+/// A reaction just given swells to this many times its size and back over this time.
+pub const POP_SECS: f32 = 0.3;
+pub const POP_SIZE: f32 = 1.25;
+/// The quick switcher appears over this time, from this share of its size.
+pub const SWITCHER_SECS: f32 = 0.2;
+pub const SWITCHER_FROM: f32 = 0.96;
 /// More messages than this announced at once are a catch-up, not a conversation.
 pub const MAX_LIVE_BATCH: usize = 4;
 /// An announcement not drawn within this time is dropped (hidden window, other page).
@@ -53,6 +65,13 @@ pub fn ease_out_cubic(p: f32) -> f32 {
 
 pub fn ease_out_quart(p: f32) -> f32 {
     1.0 - (1.0 - p.clamp(0.0, 1.0)).powi(4)
+}
+
+/// Goes about a tenth past the end before it settles there.
+pub fn ease_out_back(p: f32) -> f32 {
+    const PULL: f32 = 1.7;
+    let left = p.clamp(0.0, 1.0) - 1.0;
+    1.0 + left * left * ((PULL + 1.0) * left + PULL)
 }
 
 /// Progress `0.0..=1.0` of a motion of `secs` seconds; `1.0` when it has no duration.
@@ -116,6 +135,129 @@ impl Motion {
         } else {
             0.0
         }
+    }
+}
+
+/// A number on its way to another one, such as the place of a knob.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Travel {
+    from: f32,
+    to: f32,
+    since: Option<Instant>,
+}
+
+impl Travel {
+    pub fn resting(at: f32) -> Self {
+        Self { from: at, to: at, since: None }
+    }
+
+    /// The number at `now` on its way to `to`, and whether it still moves. A new `to` starts from
+    /// where the number is. `secs` is the time of the whole way; zero arrives at once.
+    pub fn toward(&mut self, to: f32, now: Instant, secs: f32, ease: fn(f32) -> f32) -> (f32, bool) {
+        let at = self.at(now, secs, ease);
+        if to != self.to {
+            *self = Self { from: at, to, since: Some(now) };
+        }
+        let at = self.at(now, secs, ease);
+        if self.done(now, secs) {
+            *self = Self::resting(to);
+        }
+        (at, self.since.is_some())
+    }
+
+    fn at(&self, now: Instant, secs: f32, ease: fn(f32) -> f32) -> f32 {
+        match self.since {
+            Some(since) if !self.done(now, secs) => {
+                let p = now.saturating_duration_since(since).as_secs_f32() / secs;
+                self.from + (self.to - self.from) * ease(p)
+            }
+            _ => self.to,
+        }
+    }
+
+    fn done(&self, now: Instant, secs: f32) -> bool {
+        self.since.is_none_or(|since| now.saturating_duration_since(since).as_secs_f32() >= secs)
+    }
+}
+
+/// How much of place `index` a mark at `place` covers when it slides from one place to another.
+pub fn covered(index: usize, place: f32) -> f32 {
+    (1.0 - (place - index as f32).abs()).clamp(0.0, 1.0)
+}
+
+/// The fill of the open conversation, which moves to the row of the next one.
+#[derive(Debug, Default)]
+pub struct RowFill {
+    open: Option<String>,
+    from: f32,
+    since: Option<Instant>,
+}
+
+impl RowFill {
+    /// Where the fill is, or `None` while it rests on the row of `open`. `top` tells where the row
+    /// of a conversation starts, `None` out of sight: the fill moves only between two rows in
+    /// sight.
+    pub fn follow(
+        &mut self,
+        open: Option<&str>,
+        top: impl Fn(&str) -> Option<f32>,
+        now: Instant,
+        secs: f32,
+    ) -> Option<f32> {
+        if self.open.as_deref() == open && self.since.is_none() {
+            return None;
+        }
+        let to = open.and_then(&top);
+        if self.open.as_deref() != open {
+            let left = self.open.as_deref().and_then(&top);
+            let from = self.place(left, now, secs).or(left);
+            self.since = to.and(from).map(|_| now);
+            self.from = from.unwrap_or_default();
+            self.open = open.map(str::to_owned);
+        }
+        let place = self.place(to, now, secs);
+        if place.is_none() {
+            self.since = None;
+        }
+        place
+    }
+
+    fn place(&self, to: Option<f32>, now: Instant, secs: f32) -> Option<f32> {
+        let age = now.saturating_duration_since(self.since?).as_secs_f64();
+        let part = progress(0.0, age, secs);
+        to.filter(|_| part < 1.0).map(|to| self.from + (to - self.from) * ease_out_quart(part))
+    }
+}
+
+/// Size of a reaction `p` of the way through its pop.
+pub fn pop_size(p: f32) -> f32 {
+    let swell = (std::f32::consts::PI * ease_out_cubic(p)).sin().max(0.0);
+    1.0 + (POP_SIZE - 1.0) * swell
+}
+
+/// Reactions just given to messages of the open conversation.
+#[derive(Debug, Default)]
+pub struct ReactionPops {
+    /// Row key of the message, the emoji and when it started.
+    started: Vec<(String, String, f64)>,
+}
+
+impl ReactionPops {
+    pub fn start(&mut self, key: &str, emoji: &str, time: f64) {
+        self.started.retain(|(row, shown, _)| row != key || shown != emoji);
+        self.started.push((key.to_owned(), emoji.to_owned(), time));
+    }
+
+    /// Forget the finished ones. Returns whether any still moves.
+    pub fn moving(&mut self, time: f64, motion: Motion) -> bool {
+        self.started.retain(|(.., since)| progress(*since, time, motion.secs(POP_SECS)) < 1.0);
+        !self.started.is_empty()
+    }
+
+    /// Emoji on the message `key` that swell now, with their sizes.
+    pub fn of(&self, key: &str, time: f64, motion: Motion) -> Vec<(String, f32)> {
+        let here = self.started.iter().filter(|(row, ..)| row == key);
+        here.map(|(_, emoji, since)| (emoji.clone(), pop_size(progress(*since, time, motion.secs(POP_SECS))))).collect()
     }
 }
 

@@ -183,16 +183,19 @@ màu 64 điểm (nhẹ nhất nhưng thấy bậc), tự cắt phần bóng bị
 
 Bước này đổi cả giao diện Tiêu chuẩn nên cần lượt duyệt riêng.
 
-| Hiệu ứng | Thời lượng | Chỗ sửa dự kiến |
+| Hiệu ứng | Thời lượng | Chỗ sửa |
 |---|---|---|
 | Núm công tắc trượt, nảy nhẹ | 220 ms | `components/toggle.rs` |
-| Ô lọc (Ưu tiên / Khác…) trượt | 320 ms | `components/segmented.rs`, `components/tab_bar.rs` |
+| Ô lọc (Ưu tiên / Khác…) trượt | 320 ms | `components/segmented.rs`, `components/tab_bar.rs`, `views/inbox.rs` |
 | Nền hội thoại đang chọn chuyển sang hàng mới | 200 ms | `views/thread_row.rs`, `views/inbox.rs` |
-| Thả tim: phóng 125% rồi về | 300 ms | `views/message_row.rs` |
-| Tìm nhanh hiện từ 96% | 200 ms | `views/quick_switch.rs` |
+| Thả tim: phóng 125% rồi về | 300 ms | `views/message_cards.rs`, `views/incoming.rs` |
+| Tìm nhanh hiện từ 96% bề ngang, rõ dần | 200 ms | `views/quick_switch.rs` |
 
 - Thời lượng và đường cong là hằng và hàm thuần trong `src/chat_motion.rs` (thêm đường cong nảy),
   có test trong `tests/chat_motion_regressions.rs`.
+- Phần dùng chung để vẽ nằm ở `gpui_ui/motion.rs`: vài khối màu do GPU vẽ, vị trí đo ngay trong khung
+  hình; khi đứng yên không thêm gì vào cảnh vẽ.
+- GPUI không phóng to được cả khối, nên cửa sổ Tìm nhanh nở theo bề ngang; chữ giữ nguyên cỡ.
 - Mọi hiệu ứng đi qua `chat_motion::Motion`: theo nút Bật/Tắt và thanh tốc độ; tắt thì đổi tức thì.
 - **Hiệu ứng phải tự dừng khi xong.** Không được giữ vòng vẽ lại: CPU khi rảnh vẫn gần 0.
 - Danh sách hội thoại là danh sách ảo: nền đang chọn chỉ chuyển khi cả hai hàng đang hiện, còn lại

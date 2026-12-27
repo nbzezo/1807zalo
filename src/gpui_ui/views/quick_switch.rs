@@ -1,5 +1,7 @@
 //! Ctrl+K: type a conversation's name to open it.
 
+use std::time::Instant;
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
@@ -9,8 +11,10 @@ use gpui_component::input::{InputEvent, InputState, MoveDown, MoveUp};
 
 use super::workspace::Workspace;
 use crate::app_core::model::inbox::is_hidden;
+use crate::chat_motion::{ease_out_quart, progress, SWITCHER_FROM, SWITCHER_SECS};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::press::Press;
+use crate::gpui_ui::motion::motion;
 use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, view_size, window_shadow};
 use crate::text_norm::truncate_chars;
@@ -35,6 +39,7 @@ pub struct QuickSwitch {
     typed: String,
     hits: Vec<Hit>,
     selected: usize,
+    opened: Instant,
     _subscriptions: [Subscription; 3],
 }
 
@@ -66,6 +71,7 @@ impl QuickSwitch {
             typed: String::new(),
             hits: Vec::new(),
             selected: 0,
+            opened: cx.background_executor().now(),
             _subscriptions: [typed, entered, changed],
         }
     }
@@ -105,6 +111,13 @@ impl QuickSwitch {
 impl Render for QuickSwitch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette(cx);
+        let age = cx.background_executor().now().saturating_duration_since(self.opened).as_secs_f64();
+        let part = progress(0.0, age, motion(cx).secs(SWITCHER_SECS));
+        if part < 1.0 {
+            window.request_animation_frame();
+        }
+        let shown = ease_out_quart(part);
+        let grown = SWITCHER_FROM + (1.0 - SWITCHER_FROM) * shown;
         let width = (view_size(window).0 - 32.0).clamp(200.0, 420.0);
         let title = div().role_text(TextRole::Title).child(QUICK_SWITCH_TITLE);
         let field = TextField::new(&self.field, QUICK_SWITCH_TITLE).height(27.0).tight();
@@ -143,7 +156,8 @@ impl Render for QuickSwitch {
             .flex()
             .flex_col()
             .flex_none()
-            .w(pt(width))
+            .w(pt(width * grown))
+            .when(shown < 1.0, |el| el.opacity(shown))
             .px(pt(12.0))
             .py(pt(11.0))
             .gap(pt(GAP))
@@ -159,6 +173,6 @@ impl Render for QuickSwitch {
             .children(nothing)
             .children(rows)
             .child(keys.pt(pt(4.0)).child("↑/↓ để chọn · Enter để mở · Esc để đóng"));
-        div().absolute().inset_0().flex().justify_center().items_start().pt(pt(TOP)).child(card)
+        div().absolute().inset_0().flex().justify_center().items_start().pt(pt(TOP * grown)).child(card)
     }
 }

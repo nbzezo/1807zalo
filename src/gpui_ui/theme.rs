@@ -40,6 +40,14 @@ pub fn pt_px(points: f32, window: &Window) -> Pixels {
     window.rem_size() * (points / REM)
 }
 
+/// The color `share` of the way from `from` to `to`.
+pub(super) fn mix(from: Hsla, to: Hsla, share: f32) -> Hsla {
+    let (from, to, share) = (from.to_rgb(), to.to_rgb(), share.clamp(0.0, 1.0));
+    let part = |from: f32, to: f32| from + (to - from) * share;
+    let (r, g) = (part(from.r, to.r), part(from.g, to.g));
+    gpui::Rgba { r, g, b: part(from.b, to.b), a: part(from.a, to.a) }.into()
+}
+
 /// The palette in use.
 pub fn palette(cx: &App) -> Palette {
     match cx.try_global::<ActivePalette>() {

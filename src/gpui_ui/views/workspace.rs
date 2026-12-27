@@ -39,6 +39,7 @@ use crate::app_core::model::updates::Updates;
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::PhoneLookupResult;
+use crate::chat_motion::RowFill;
 use crate::chat::{
     cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState, SidebarMember,
     SplitPriorityOptimisticState, Thread, VanishSetting,
@@ -302,6 +303,8 @@ pub struct Workspace {
     /// What the list shows.
     pub(super) list: ListContent,
     pub(super) list_scroll: VirtualListScrollHandle,
+    /// Moves when another conversation opens.
+    pub(super) row_fill: RowFill,
     list_collapsed: bool,
     /// Width of the whole list when last drawn, which it keeps while the window has room for it.
     list_width: Option<f32>,
@@ -429,6 +432,7 @@ impl Workspace {
             search_task: None,
             list: ListContent::default(),
             list_scroll: VirtualListScrollHandle::new(),
+            row_fill: RowFill::default(),
             list_collapsed: false,
             list_width: None,
             nav_slide: Slide::default(),

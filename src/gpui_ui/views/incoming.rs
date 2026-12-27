@@ -560,6 +560,10 @@ impl Workspace {
         if let Some(mark) = reacted.mark {
             save_banner_mark_later(&self.account.uin, mark);
         }
+        let time = self.chat.time(cx.background_executor().now());
+        for (key, emoji) in &reacted.fresh {
+            self.chat.pops.start(key, emoji, time);
+        }
         let count = reacted.notices.len();
         if count > 0 {
             let unlocked = &self.unlocked;
