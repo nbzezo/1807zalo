@@ -933,3 +933,73 @@ fn a_hidden_task_does_not_stay_over_another_page(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// The session of the account on screen ends, and `uin` signs in.
+fn sign_in_as(app: &mut App, uin: &str) {
+    assert!(app.events.send(GuiEvent::LoggedOut).is_ok());
+    app.work();
+    set_active_uin(uin);
+    let account = Account { uin: uin.into(), name: "Người khác".into(), ..Account::default() };
+    let login = GuiEvent::LoginSuccess { name: account.name.clone(), uin: uin.into(), avatar: None };
+    assert!(app.events.send(login).is_ok());
+    let labels = Some(Default::default());
+    let list = StoredList { account, epoch: account_epoch(), threads: vec![an()], labels, ..Default::default() };
+    assert!(app.events.send(GuiEvent::StoredListLoaded(Box::new(list))).is_ok());
+    app.work();
+    assert_eq!(app.read(|view| view.account().uin.clone()), uin);
+}
+
+#[gpui::test]
+fn an_unsaved_task_over_a_conversation_waits_for_its_account(cx: &mut TestAppContext) {
+    const NEXT: &str = "1000000000002";
+    let mut stored = Stored::new();
+    let id = stored.task("Báo giá", |_| {});
+    // A task that was never stored, and a stored one that was changed.
+    for (is_new, title) in [(true, "Nháp"), (false, "Báo giá gấp")] {
+        let mut app = open(stored, cx);
+        if is_new {
+            app.keys(NEW_KEYS);
+            app.type_text(title);
+        } else {
+            app.open_from_list(id);
+            app.keys("end");
+            app.type_text(" gấp");
+        }
+        app.keys(PAGE_KEYS[0]);
+        assert!(app.has_pane());
+
+        sign_in_as(&mut app, NEXT);
+        for page in [PAGE_KEYS[0], PAGE_KEYS[2], PAGE_KEYS[5]] {
+            app.keys(page);
+            app.wait(3);
+            assert!(!app.has_pane() && app.cx.debug_bounds("Đóng (Esc)").is_none(), "{page} of another account");
+        }
+        assert!(app.tasks(|tasks| tasks.tasks.is_empty()));
+        assert_eq!(app.stored.titles(), ["Báo giá"], "nothing was stored for either");
+
+        sign_in_as(&mut app, UIN);
+        let kept = app.tasks(|tasks| tasks.detail.editor.as_ref().map(|editor| editor.task.content.title.clone()));
+        assert_eq!(kept.as_deref(), Some(title), "what was typed is back");
+        app.keys(SAVE_KEYS);
+        assert!(app.stored.titles().contains(&title.to_owned()));
+        stored = Stored::new();
+        assert_eq!(stored.task("Báo giá", |_| {}), id);
+    }
+}
+
+#[gpui::test]
+fn leaving_the_account_asks_about_an_unsaved_task_over_a_conversation(cx: &mut TestAppContext) {
+    let mut app = open(Stored::new(), cx);
+    app.keys(NEW_KEYS);
+    app.type_text("Nháp");
+    app.keys(PAGE_KEYS[0]);
+    // What the shell asks before it signs out or opens another account.
+    let view = app.workspace();
+    let may_leave = app.cx.update(|_, cx| view.update(cx, |view, cx| view.may_leave_task(false, cx)));
+    app.work();
+    assert!(!may_leave && app.has_pane());
+    assert_eq!(app.read(Workspace::page), Page::Tasks);
+    assert!(app.cx.debug_bounds("Bỏ thay đổi").is_some(), "the user is asked");
+    app.keys("escape");
+    assert!(app.has_pane() && !app.tasks(|tasks| tasks.detail.confirm_discard));
+}
