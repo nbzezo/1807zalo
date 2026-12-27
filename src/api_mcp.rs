@@ -1024,7 +1024,7 @@ async fn execute_tool_call(
                 .and_then(Value::as_bool)
                 .or_else(|| latest.as_ref().map(|(_, group)| *group))
                 .unwrap_or(false);
-            let seen_blocked = crate::session::privacy_blocker_state().2;
+            let seen_blocked = crate::session::privacy_blocker_state().1;
             let target = target.filter(|_| !seen_blocked);
             if let Some(target) = &target {
                 let receipt = chat::send_seen_v2(&s, tid, is_group, std::slice::from_ref(target))

@@ -23,31 +23,27 @@ pub const CONFIG_DOMAIN: &str = "zaloapp.com";
 /// ---------------------------------------------------------------------------
 static PRIVACY_BLOCK_TYPING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-static PRIVACY_BLOCK_DELIVERED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 static PRIVACY_BLOCK_SEEN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Update the active client-side privacy blocker switches (`block_typing`, `block_delivered`, `block_seen`).
-pub fn set_privacy_blocker(block_typing: bool, block_delivered: bool, block_seen: bool) {
+/// Update the active client-side privacy blocker switches.
+pub fn set_privacy_blocker(block_typing: bool, block_seen: bool) {
     use std::sync::atomic::Ordering;
     PRIVACY_BLOCK_TYPING.store(block_typing, Ordering::Relaxed);
-    PRIVACY_BLOCK_DELIVERED.store(block_delivered, Ordering::Relaxed);
     PRIVACY_BLOCK_SEEN.store(block_seen, Ordering::Relaxed);
 }
 
-/// Return `(block_typing, block_delivered, block_seen)`.
-pub fn privacy_blocker_state() -> (bool, bool, bool) {
+/// Return `(block_typing, block_seen)`.
+pub fn privacy_blocker_state() -> (bool, bool) {
     use std::sync::atomic::Ordering;
     (
         PRIVACY_BLOCK_TYPING.load(Ordering::Relaxed),
-        PRIVACY_BLOCK_DELIVERED.load(Ordering::Relaxed),
         PRIVACY_BLOCK_SEEN.load(Ordering::Relaxed),
     )
 }
 
 /// Check whether `url` matches an outbound typing / delivered / seen telemetry endpoint
-/// that the user has actively blocked in Privacy Guard.
+/// that the user has blocked in Privacy Guard. The app never tells that a message was delivered.
 pub fn is_url_blocked_by_privacy(url: &str) -> bool {
     use std::sync::atomic::Ordering;
     if PRIVACY_BLOCK_TYPING.load(Ordering::Relaxed)
@@ -55,10 +51,9 @@ pub fn is_url_blocked_by_privacy(url: &str) -> bool {
     {
         return true;
     }
-    if PRIVACY_BLOCK_DELIVERED.load(Ordering::Relaxed)
-        && (url.contains("/api/message/delivered")
-            || url.contains("/api/group/delivered")
-            || url.contains("/api/e2ee/pc/t/message/delivered"))
+    if url.contains("/api/message/delivered")
+        || url.contains("/api/group/delivered")
+        || url.contains("/api/e2ee/pc/t/message/delivered")
     {
         return true;
     }

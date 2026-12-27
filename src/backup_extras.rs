@@ -32,7 +32,6 @@ pub const SHARED_KEYS: &[&str] = &[
     "show_seen_status",
     "allow_message_from",
     "block_typing",
-    "block_delivered",
     "block_seen",
     "allow_call_from",
     "allow_search_by_phone",

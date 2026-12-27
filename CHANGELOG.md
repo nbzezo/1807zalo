@@ -20,6 +20,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Thay đổi
 
+- **Cài đặt riêng tư**: Bỏ công tắc "Không gửi trạng thái Đã nhận", vì ứng dụng không bao giờ gửi trạng thái này.
 - **Danh bạ**: Tạm bỏ hai mục lời mời kết bạn và lời mời vào nhóm, vì ứng dụng chưa tải được lời mời nên hai mục này luôn trống.
 
 ### Sửa lỗi

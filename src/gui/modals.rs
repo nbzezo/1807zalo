@@ -3600,7 +3600,6 @@ impl ZaloGuiApp {
             ui.set_max_width(card_w);
             self.switch_row(ui, card_w, Switch::HideTyping, pal);
             settings_row_divider(ui, card_w, pal);
-            self.switch_row(ui, card_w, Switch::HideDelivered, pal);
             settings_row_divider(ui, card_w, pal);
             self.switch_row(ui, card_w, Switch::HideSeen, pal);
             settings_row_divider(ui, card_w, pal);

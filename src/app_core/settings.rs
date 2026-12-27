@@ -133,7 +133,6 @@ pub struct AppSettings {
     pub(crate) show_seen_status: bool,
     pub(crate) allow_message_from: String,
     pub(crate) block_typing: bool,
-    pub(crate) block_delivered: bool,
     pub(crate) block_seen: bool,
     pub(crate) allow_call_from: String,
     pub(crate) allow_search_by_phone: bool,
@@ -286,7 +285,6 @@ impl Default for AppSettings {
             show_online_status: true,
             show_seen_status: true,
             block_typing: false,
-            block_delivered: false,
             block_seen: false,
             allow_message_from: "Tất cả mọi người".into(),
             allow_call_from: "Bạn bè và người lạ từng liên hệ".into(),
@@ -476,7 +474,7 @@ impl AppSettings {
     /// Hand the settings that work outside the window to the parts of the app that obey them: what
     /// is not told to others, the devices of calls and the channel of updates. Each frontend does this when it starts.
     pub fn apply_to_process(&self) {
-        crate::session::set_privacy_blocker(self.block_typing, self.block_delivered, self.block_seen);
+        crate::session::set_privacy_blocker(self.block_typing, self.block_seen);
         crate::media::set_selected_mic_device(&self.selected_mic_device);
         crate::media::set_selected_camera_device(&self.selected_camera_device);
         crate::media::set_mic_gain_percent(self.mic_gain_percent);

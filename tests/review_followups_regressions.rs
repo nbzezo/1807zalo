@@ -129,12 +129,12 @@ async fn mark_read_with_receipts_blocked_saves_the_read_point_offline() {
     });
     let session = Arc::new(Mutex::new(session));
 
-    zalo_rust::session::set_privacy_blocker(false, false, true);
+    zalo_rust::session::set_privacy_blocker(false, true);
     let marked =
         handle_mcp_request(&session, &tool_call("zalo_mark_read", json!({ "thread_id": "thread-a" })), db)
             .await
             .unwrap();
-    zalo_rust::session::set_privacy_blocker(false, false, false);
+    zalo_rust::session::set_privacy_blocker(false, false);
     assert_eq!(marked["result"]["isError"], false, "{marked}");
     let marked = tool_payload(&marked);
     assert_eq!(marked["msg_id"], "11");

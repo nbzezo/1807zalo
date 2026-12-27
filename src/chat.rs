@@ -12872,7 +12872,7 @@ pub async fn send_seen_v2(
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    if crate::session::privacy_blocker_state().2 {
+    if crate::session::privacy_blocker_state().1 {
         return Ok(json!({"error_code": 0, "data": {}}));
     }
     let clean = thread_id

@@ -15,7 +15,6 @@ pub enum Switch {
     RecordCalls,
     OnlineStatus,
     HideTyping,
-    HideDelivered,
     HideSeen,
     OutsidePreviews,
     SeenStatus,
@@ -40,14 +39,13 @@ pub enum Switch {
 }
 
 impl Switch {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 27] = [
         Self::CloseToTray,
         Self::RememberLogin,
         Self::EchoCancellation,
         Self::RecordCalls,
         Self::OnlineStatus,
         Self::HideTyping,
-        Self::HideDelivered,
         Self::HideSeen,
         Self::OutsidePreviews,
         Self::SeenStatus,
@@ -79,7 +77,6 @@ impl Switch {
             Self::RecordCalls => "Tự động ghi âm cuộc gọi",
             Self::OnlineStatus => "Hiển thị trạng thái truy cập",
             Self::HideTyping => "Không gửi trạng thái \"Đang soạn tin\"",
-            Self::HideDelivered => "Không gửi trạng thái \"Đã nhận\"",
             Self::HideSeen => "Không gửi trạng thái \"Đã xem\"",
             Self::OutsidePreviews => "Tự tải ảnh xem trước từ trang ngoài",
             Self::SeenStatus => "Hiện trạng thái \"Đã xem\"",
@@ -116,7 +113,6 @@ impl Switch {
             Self::EchoCancellation => ECHO,
             Self::RecordCalls => RECORDING,
             Self::HideTyping => "Người khác sẽ không thấy khi bạn đang gõ phím (bạn vẫn thấy khi người khác soạn tin)",
-            Self::HideDelivered => "Không gửi xác nhận đã nhận tin nhắn về máy chủ",
             Self::HideSeen => "Xem tin nhắn mà không gửi thông báo đã xem cho người gửi",
             Self::OutsidePreviews => {
                 "Tắt để trang web ngoài Zalo không biết địa chỉ IP của bạn; liên kết có thể không hiện ảnh"
@@ -139,7 +135,6 @@ impl Switch {
             Self::RecordCalls => settings.auto_record_calls,
             Self::OnlineStatus => settings.show_online_status,
             Self::HideTyping => settings.block_typing,
-            Self::HideDelivered => settings.block_delivered,
             Self::HideSeen => settings.block_seen,
             Self::OutsidePreviews => settings.auto_load_external_previews,
             Self::SeenStatus => settings.show_seen_status,
@@ -173,7 +168,6 @@ impl Switch {
             Self::RecordCalls => &mut settings.auto_record_calls,
             Self::OnlineStatus => &mut settings.show_online_status,
             Self::HideTyping => &mut settings.block_typing,
-            Self::HideDelivered => &mut settings.block_delivered,
             Self::HideSeen => &mut settings.block_seen,
             Self::OutsidePreviews => &mut settings.auto_load_external_previews,
             Self::SeenStatus => &mut settings.show_seen_status,
@@ -201,9 +195,9 @@ impl Switch {
             Self::EchoCancellation => echo_cancel::set_enabled(on),
             Self::RecordCalls => call_recording::set_auto_record(on),
             Self::OutsidePreviews => external_media::set_auto_load_external(on),
-            Self::HideTyping | Self::HideDelivered | Self::HideSeen => {
+            Self::HideTyping | Self::HideSeen => {
                 settings.show_seen_status = !settings.block_seen;
-                session::set_privacy_blocker(settings.block_typing, settings.block_delivered, settings.block_seen);
+                session::set_privacy_blocker(settings.block_typing, settings.block_seen);
             }
             _ => {}
         }

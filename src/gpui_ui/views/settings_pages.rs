@@ -220,7 +220,7 @@ impl SettingsWindow {
         let title = "Khoá bảo mật ứng dụng";
         let lock = self.app_lock(window, cx);
         let own = rows([self.dropdown(Choice::Birthday, 180.0, cx), self.switch(Switch::OnlineStatus, cx)], cx);
-        let hidden = [Switch::HideTyping, Switch::HideDelivered, Switch::HideSeen, Switch::OutsidePreviews];
+        let hidden = [Switch::HideTyping, Switch::HideSeen, Switch::OutsidePreviews];
         let hidden = div()
             .flex()
             .flex_col()
