@@ -20,12 +20,14 @@ use super::message_ops::MessageAsk;
 use super::rich_text::opens;
 use super::workspace::{Columns, Slide, Workspace, WorkspaceEvent};
 use crate::app_core::model::inbox::{is_hidden_locked, is_pinned, locked_threads};
+use crate::app_core::model::own_names;
 use crate::app_core::model::thread_info::{
     self as info, FileBadge, Section, Shared, SharedFile, SharedLink, ThreadInfo,
 };
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::{SidebarMember, Thread, VANISH_DURATIONS};
 use crate::gpui_ui::components::avatar::photo;
+use crate::gpui_ui::components::button::TextButton;
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::paint::{pencil_icon, spinner, SPINNER};
@@ -394,7 +396,14 @@ impl Workspace {
             let save = save.on_click(cx.listener(|view, _, _, cx| view.rename_open(cx)));
             let field = TextField::new(&self.info.new_name, "Tên gợi nhớ").tight();
             let field = div().flex_none().w(pt(width - 84.0)).child(field);
-            div().flex().items_center().mt(pt(6.0)).pl(pt(SIDE)).w_full().gap(pt(8.0)).child(field).child(save)
+            let row =
+                div().flex().items_center().mt(pt(6.0)).pl(pt(SIDE)).w_full().gap(pt(8.0)).child(field).child(save);
+            let own = own_names::zalo_name(self.settings.read(cx), &self.account.uin, &id);
+            let back = own.is_some().then(|| {
+                let back = TextButton::new("info-name-back", None, info::NAME_FROM_ZALO);
+                back.on_click(cx.listener(|view, _, _, cx| view.take_name_back(cx)))
+            });
+            div().flex().flex_col().items_center().w_full().gap(pt(4.0)).child(row).children(back)
         });
 
         let columns = (content / 4.0).floor().max(52.0);
@@ -941,7 +950,25 @@ impl Workspace {
         let Some(id) = self.data.selected().map(|thread| thread.id.clone()) else { return };
         let Some(text) = self.info.model.new_name(&id) else { return };
         *text = self.info.new_name.read(cx).value().to_string();
-        if let Some(told) = self.info.model.rename(&id, &mut self.data.threads) {
+        let uin = self.account.uin.clone();
+        let mut info = std::mem::take(&mut self.info.model);
+        let told = self.change_settings(cx, |settings, threads| info.rename(&id, threads, settings, &uin));
+        self.info.model = info;
+        self.named(id, told, cx);
+    }
+
+    /// Show the name from Zalo for the open conversation again.
+    pub fn take_name_back(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.data.selected().map(|thread| thread.id.clone()) else { return };
+        let uin = self.account.uin.clone();
+        let mut info = std::mem::take(&mut self.info.model);
+        let told = self.change_settings(cx, |settings, threads| info.take_name_back(&id, threads, settings, &uin));
+        self.info.model = info;
+        self.named(id, told, cx);
+    }
+
+    fn named(&mut self, id: String, told: Option<String>, cx: &mut Context<Self>) {
+        if let Some(told) = told {
             self.save(Changed::One(id));
             self.refresh(cx);
             cx.emit(WorkspaceEvent::Told(told));

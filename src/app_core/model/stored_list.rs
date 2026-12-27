@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use super::own_names;
 use crate::app_core::settings::AppSettings;
 use crate::chat::{apply_pinned_threads, deduplicate_threads, Thread};
 use crate::labels::LabelSet;
@@ -51,11 +52,13 @@ pub fn friend_ids(threads: &[Thread]) -> HashSet<String> {
     friends.map(|t| t.id.clone()).collect()
 }
 
-/// Give `threads` the pins and muted marks of `settings` and drop doubled ones.
-pub fn apply_settings(threads: &mut Vec<Thread>, settings: &AppSettings, now: i64) {
+/// Give `threads` of account `uin` the pins, muted marks and own names of `settings` and drop
+/// doubled ones.
+pub fn apply_settings(threads: &mut Vec<Thread>, settings: &AppSettings, uin: &str, now: i64) {
     apply_pinned_threads(threads, &settings.pinned_threads);
     for thread in threads.iter_mut() {
         apply_muted_settings_to_thread(&settings.muted_threads, thread, now);
     }
     deduplicate_threads(threads, None);
+    own_names::show(settings, uin, threads);
 }

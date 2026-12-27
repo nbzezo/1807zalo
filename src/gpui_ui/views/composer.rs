@@ -56,7 +56,7 @@ pub enum PastedBy {
 pub(super) struct ComposeBox {
     pub model: Composer<Arc<RenderImage>>,
     pub drafts: Drafts,
-    changes: DraftChangeLog,
+    pub changes: DraftChangeLog,
     recovery: RecoveryBook,
     pub field: Entity<TextareaState>,
     /// Text of the model that the field has. `None` puts it there again, without the undo steps of

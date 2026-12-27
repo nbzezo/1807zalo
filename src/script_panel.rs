@@ -81,6 +81,13 @@ impl ScriptPanels {
         self.kept.get(thread_id)
     }
 
+    /// The panel kept for `from` belongs to `to` now, unless that has one.
+    pub fn follow(&mut self, from: &str, to: &str) {
+        if let Some(panel) = self.kept.remove(from) {
+            self.kept.entry(to.to_owned()).or_insert(panel);
+        }
+    }
+
     /// Forget a conversation's panel (it was deleted).
     pub fn forget(&mut self, thread_id: &str) {
         self.kept.remove(thread_id);

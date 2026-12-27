@@ -94,6 +94,7 @@ pub const ACCOUNT_KEYS: &[(&str, &str)] = &[
     ("split_priority_inbox_by_uin", "split_priority_inbox"),
     ("feed_enabled_by_uin", ""),
     ("task_column_widths_by_uin", ""),
+    ("own_names_by_uin", ""),
 ];
 const HIDDEN_BY_UIN: &str = "hidden_threads_by_uin";
 

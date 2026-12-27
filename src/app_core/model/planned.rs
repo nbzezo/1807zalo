@@ -87,6 +87,14 @@ impl Planned {
         self.reminder_due_pending.retain(|item| !(item.thread_id == thread_id && item.msg_id == msg_id));
     }
 
+    /// The person `from` is listed as `to` now.
+    pub fn follow(&mut self, from: &str, to: &str) {
+        let reminders = self.reminder_items.iter_mut().chain(&mut self.reminder_due_pending);
+        let scheduled = self.scheduled_items.iter_mut().map(|item| &mut item.thread_id);
+        let ids = reminders.map(|item| &mut item.thread_id).chain(scheduled);
+        ids.filter(|id| *id == from).for_each(|id| to.clone_into(id));
+    }
+
     /// A conversation was deleted.
     pub fn forget_thread(&mut self, thread_id: &str) {
         self.reminder_due_pending.retain(|item| item.thread_id != thread_id);

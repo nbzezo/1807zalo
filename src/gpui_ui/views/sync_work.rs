@@ -167,6 +167,7 @@ impl Workspace {
         self.library.data.outdated();
         if outcome.refreshed {
             self.data.merge_imported(outcome.threads);
+            self.show_own_names(cx);
             self.save(super::incoming::Changed::All);
             self.refresh(cx);
         }
@@ -230,6 +231,7 @@ impl Workspace {
                     let status = match result {
                         Ok((summary, threads, refreshed)) => {
                             self.data.merge_imported(threads);
+                            self.show_own_names(cx);
                             backup_finished(&summary, refreshed)
                         }
                         Err(error) => format!("Không thể nhập bản sao lưu: {error}"),

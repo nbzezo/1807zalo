@@ -4,9 +4,12 @@ use zalo_rust::app_core::model::thread_info::{
     self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, Section, Shared, ThreadInfo,
 };
 use zalo_rust::app_core::model::threads::ThreadDataState;
+use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::chat::{ChatMessage, FriendshipStatus, SidebarMember, Thread, VanishSetting};
 use zalo_rust::ui_core::chat_header::{HeaderTone, Peer};
+
+const UIN: &str = "1000000000001";
 
 fn message(id: &str, text: &str) -> ChatMessage {
     ChatMessage { id: id.into(), text: text.into(), sender: "An".into(), time: "09:00".into(), ..Default::default() }
@@ -57,16 +60,17 @@ fn each_conversation_keeps_what_is_folded() {
 #[test]
 fn an_empty_name_changes_nothing() {
     let mut panel = ThreadInfo::new(true);
+    let mut settings = AppSettings::default();
     let mut threads = vec![Thread { id: "1".into(), name: "An".into(), ..Default::default() }];
     assert!(panel.toggle_renaming(&threads[0]));
     assert!(panel.new_name("2").is_none(), "another conversation is not being renamed");
-    assert_eq!(panel.rename("2", &mut threads), None);
+    assert_eq!(panel.rename("2", &mut threads, &mut settings, UIN), None);
     *panel.new_name("1").unwrap() = "  ".into();
-    assert_eq!(panel.rename("1", &mut threads), None);
+    assert_eq!(panel.rename("1", &mut threads, &mut settings, UIN), None);
     assert_eq!((threads[0].name.as_str(), panel.new_name("1")), ("An", None));
     assert!(panel.toggle_renaming(&threads[0]));
     *panel.new_name("1").unwrap() = " Anh An ".into();
-    assert_eq!(panel.rename("1", &mut threads).as_deref(), Some("Đã cập nhật tên hội thoại: Anh An"));
+    assert_eq!(panel.rename("1", &mut threads, &mut settings, UIN).as_deref(), Some("Đã cập nhật tên hội thoại: Anh An"));
     assert_eq!(threads[0].name, "Anh An");
     assert!(threads[0].presentation.contact_name, "the server does not change it back");
     assert!(panel.toggle_renaming(&threads[0]) && !panel.toggle_renaming(&threads[0]));

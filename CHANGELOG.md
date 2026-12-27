@@ -13,11 +13,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Sao lưu, Google Drive và cập nhật trên giao diện mới**: Tự sao lưu và khôi phục; lưu ảnh, video, tệp lên Drive và xem dung lượng; tìm và cài bản mới. Khi công việc đang soạn chưa lưu, ứng dụng hỏi trước khi khởi động lại.
 - **Ghi chú trên giao diện mới**: Bảng thẻ và cây trang, soạn theo khối, tìm kiếm, nhắc hẹn, đính kèm tệp, đưa tin nhắn vào ghi chú, thùng rác.
 - **Công việc trên giao diện mới**: Danh sách, bảng và lịch; thêm nhanh, việc lặp lại, nhãn, tệp, nhắc hẹn, và tạo công việc từ tin nhắn.
+- **Dùng lại tên từ Zalo**: Bấm bút chì cạnh tên trong khung thông tin hội thoại để bỏ tên bạn đã đặt.
 - **Dán ghi chú lên màn hình trên giao diện mới**: Sửa ngay trên ghi chú, ghim trên cùng, nhớ vị trí và ẩn khi khoá ứng dụng.
 - **In ảnh trên giao diện mới**: Chọn máy in, khổ giấy, hướng, số bản, xoay, lật, màu, hoặc lưu trang in thành PNG.
 
 ### Sửa lỗi
 
+- **Tên bạn đặt cho hội thoại**: Không còn bị tên từ Zalo ghi đè khi tải lại danh bạ.
+- **Người liên hệ được Zalo đổi mã**: Khi hội thoại chuyển sang mã mới, bản nháp, tệp chờ gửi, nhãn, ghim và các thiết lập đi theo.
 - **Bấm Enter trên nút của cuộc gọi đến**: Chỉ chạy nút đang chọn, không nghe máy cùng lúc.
 - **Gọi nhóm trên cửa sổ rất rộng**: Không còn bỏ sót người.
 - **Màn hình khoá khi có cuộc gọi**: Khung báo cuộc gọi không còn đẩy nút "Quên mã khoá? Đăng xuất" khỏi màn hình.

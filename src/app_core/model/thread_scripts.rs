@@ -305,6 +305,19 @@ impl ThreadScripts {
         }
     }
 
+    /// The person `from` is listed as `to` now: an editor open there stays with them, unless one
+    /// was used under the new id.
+    pub fn follow(&mut self, from: &str, to: &str) {
+        self.lists.remove(from);
+        self.lists.remove(to);
+        if self.shown == from {
+            to.clone_into(&mut self.shown);
+            self.kept.forget(to);
+        } else {
+            self.kept.follow(from, to);
+        }
+    }
+
     /// The conversation was deleted: nothing of it stays, and its script can never be stored or run
     /// elsewhere.
     pub fn forget_thread(&mut self, id: &str) {

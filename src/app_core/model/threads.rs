@@ -55,6 +55,8 @@ pub struct ThreadDataState {
     pub switch_held: crate::switch_hold::SwitchHold<GuiEvent>,
     pub threads: Vec<Thread>,
     pub selected_thread_index: usize,
+    /// Ids of people who were listed under another one in this session, with that newer id.
+    pub moved_ids: HashMap<String, String>,
     pub unread_counts: HashMap<String, usize>,
     pub reaction_unread_counts: HashMap<String, usize>,
     /// Newest message id per thread already reported as seen in this session.
@@ -119,6 +121,13 @@ pub struct JumpTarget {
 }
 
 impl ThreadDataState {
+    /// The id under which the conversation `id` is listed now. Answers to what was asked before
+    /// its person got a new id still name the old one.
+    pub fn id_now(&self, id: &str) -> String {
+        let listed = self.threads.iter().any(|thread| thread.id == id);
+        self.moved_ids.get(id).filter(|_| !listed).map_or(id, String::as_str).to_owned()
+    }
+
     /// Put a new conversation at the top. The open one stays open.
     pub fn add_first(&mut self, thread: Thread) {
         if !self.threads.is_empty() {

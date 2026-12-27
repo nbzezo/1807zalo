@@ -20,6 +20,7 @@ pub mod call_recording;
 pub mod chat;
 pub mod chat_motion;
 pub mod clock;
+pub mod contact_move;
 pub mod crypto;
 pub mod doc_preview;
 pub mod drive_backup;

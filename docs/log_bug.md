@@ -579,10 +579,14 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: phát hiện khi đọc mã, chưa tái hiện. Chỉ xảy ra khi danh sách mới có một trong hai nhóm; tin vẫn còn trên máy, mở lại ứng dụng thì thấy.
   - Vị trí: `drop_stale` trong `src/app_core/model/rehoming.rs`, `merge_alias` trong `src/app_core/model/delivery.rs`.
   - Trạng thái: **chưa sửa**. Lý do: rất hiếm, và sửa phải đổi cách nhận hai nhóm là một, dễ làm lỗi hai nhóm lẫn tin quay lại.
-- [ ] **Người liên hệ đổi mã định danh thì bản nháp và tệp chờ gửi không đi theo** (ghi 26/12/2026, chuẩn bị β3)
-  - Hiện tượng: phát hiện khi đọc mã, chưa tái hiện. Zalo đôi khi gửi cùng một người dưới mã khác; nếu lúc đó hội thoại không mở thì chữ đang soạn, tệp và đoạn ghi âm giữ ở đó không hiện nữa.
-  - Vị trí: `merge_alias` trong `src/app_core/model/delivery.rs`, `Drafts` và `Composer::waiting` trong `src/app_core/model/composer.rs`.
-  - Trạng thái: **chưa sửa**. Lý do: phải đổi cả bản nháp đã lưu trên máy và nhãn, ghi chú gắn theo mã cũ, nên làm thành việc riêng, dự kiến trước β4.
+- [x] **Người liên hệ đổi mã định danh thì bản nháp và tệp chờ gửi không đi theo** (ghi 26/12/2026, chuẩn bị β3)
+  - Hiện tượng: phát hiện khi đọc mã. Zalo đôi khi gửi cùng một người dưới mã khác; lúc đó chữ đang soạn, tệp và đoạn ghi âm giữ ở mã cũ không hiện nữa.
+  - Vị trí: `merge_alias` trong `src/app_core/model/delivery.rs`; nay chuyển ở `src/app_core/model/moved_contacts.rs` và `src/contact_move.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện: bản nháp, tệp chờ, nhãn, số chưa đọc, ghim, tắt thông báo, ẩn, thư mục, tin hẹn giờ, nhắc hẹn, tin đã lưu và script đi theo. Có test. Chỉ áp dụng cho người, không cho nhóm.
+- [ ] **Người liên hệ đổi mã định danh thì tin cũ trên máy, ghi chú, công việc và quy tắc trả lời tự động vẫn gắn mã cũ** (ghi 27/12/2026, sửa nợ trước β4)
+  - Hiện tượng: phát hiện khi đọc mã. Khi danh sách còn cả mã cũ và mã mới, ví dụ sau khi tải lại danh bạ, người đó hiện thành hai hội thoại. Bản nháp, nhãn và thiết lập ẩn ở lại hội thoại cũ, nên hội thoại mới của người đang ẩn không tự ẩn.
+  - Hiện tượng khác: nếu danh sách lưu trên máy có cả hai mã và được gộp lúc mở ứng dụng, bản nháp và thiết lập ở mã cũ chưa đi theo.
+  - Trạng thái: chưa sửa. Lý do: gộp hẳn hai mã sẽ phải chuyển cả lịch sử tin, nhận nhầm người thì không tách lại được. Cần một trường hợp thật để đối chiếu trước. Dự kiến S10.1.
 - [x] **Ghi chú: tin trích dẫn và trang vừa chuyển chỗ không được lưu** (ghi 26/12/2026, S8.1)
   - Hiện tượng: trích tin vào ghi chú đang mở, hoặc chuyển trang khi trang đang mở, rồi mở lại thì mất.
   - Trạng thái: **đã sửa** 26/12/2026.
@@ -723,3 +727,9 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026 ở cả hai giao diện. Chữ đang gõ không mất vì vẫn được lưu. Bản egui chưa có test riêng.
 - [x] **Ghi chú phiên bản bị cắt trong cửa sổ "Đã có phiên bản mới" và "Có gì mới" khi đang tải** (ghi 26/12/2026, S9.4)
   - Trạng thái: **đã sửa** 26/12/2026 ở egui (`src/gui/release_updates.rs`). Chưa có test riêng, chỉ so bằng ảnh.
+- [x] **Tên đặt trong ứng dụng bị tên từ Zalo ghi đè khi tải lại danh bạ** (ghi 27/12/2026)
+  - Hiện tượng: đổi tên gợi nhớ của bạn bè hoặc nhóm, rồi khởi động lại hoặc bấm Đồng bộ thì tên cũ trở lại.
+  - Vị trí: `ThreadInfo::rename` trong `src/app_core/model/thread_info.rs`; nay giữ ở `src/app_core/model/own_names.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện. Tên đặt trong ứng dụng được ưu tiên; bấm bút chì rồi "Dùng lại tên từ Zalo" để quay về. Có test.
+- [ ] **Tên gợi nhớ đặt trong ứng dụng không gửi lên Zalo** (ghi 27/12/2026)
+  - Trạng thái: chưa làm. Lý do: chưa có bản ghi lệnh đổi tên gợi nhớ của Zalo Web. Dự kiến sau khi có bản ghi.

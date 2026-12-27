@@ -5,6 +5,8 @@ use std::collections::HashSet;
 
 use super::corner_popup::counting_popup;
 use super::inbox::{is_hidden_locked, startup_selected_thread_index};
+use super::moved_contacts::Moved;
+use super::own_names;
 use super::threads::ThreadDataState;
 use crate::app_core::settings::{AppSettings, TrayBubbleMode};
 use crate::chat::{threads_represent_same_contact, ChatMessage, Thread};
@@ -93,6 +95,10 @@ pub struct Merged {
     /// New messages by conversation, for the scripts that react to them.
     pub script_messages: Vec<(String, Vec<ChatMessage>)>,
     pub touched: HashSet<String>,
+    /// Names Zalo has now for conversations the user named otherwise, by id, to keep.
+    pub zalo_names: Vec<own_names::ZaloName>,
+    /// People listed under another id now.
+    pub moved: Vec<Moved>,
     /// Conversations may have been joined or renamed, so all of them have to be written.
     pub rewrite_all: bool,
 }
@@ -196,6 +202,18 @@ type Incoming = (String, String, String);
 
 fn incoming(message: &ChatMessage) -> Incoming {
     (message.id.clone(), message.sender.clone(), message.text.clone())
+}
+
+/// Whether an update under another id is about the person of `listed`, whom the user may have
+/// given another name.
+fn is_same_person(listed: &Thread, update: &Thread, reader: &Reader) -> bool {
+    let own = || own_names::of(reader.settings, reader.uin, &listed.id).filter(|_| !listed.is_group);
+    threads_represent_same_contact(listed, update)
+        || own().is_some_and(|own| {
+            let (id, avatar) = (listed.id.clone(), listed.avatar.clone());
+            let known = Thread { id, name: own.from_zalo.clone(), avatar, ..Thread::default() };
+            threads_represent_same_contact(&known, update)
+        })
 }
 
 fn is_listed_id(id: &str) -> bool {
@@ -355,9 +373,45 @@ impl Pass<'_> {
         if self.how.history && data.vanish_user_disabled.contains(&known.id) {
             update.vanish = None;
         }
+        let from = known.id.clone();
         crate::chat::merge_thread_into(known, update, true);
+        if let Some(own) = own_names::of(self.reader.settings, self.reader.uin, &from) {
+            own.name.clone_into(&mut known.name);
+        }
         self.merged.touched.insert(known.id.clone());
         mute.settle(known, self.now);
+        let (is_group, to) = (known.is_group, known.id.clone());
+        if !is_group && from != to {
+            self.moved(data, from, to);
+        }
+    }
+
+    /// Let what the list keeps by id go along with a person.
+    fn moved(&mut self, data: &mut ThreadDataState, from: String, to: String) {
+        let was_open = self.open == from;
+        if was_open {
+            self.open.clone_from(&to);
+        }
+        if self.shown.0 == from {
+            self.shown.0.clone_from(&to);
+        }
+        for counts in [&mut data.unread_counts, &mut data.reaction_unread_counts] {
+            if let Some(count) = counts.remove(&from) {
+                *counts.entry(to.clone()).or_insert(0) += count;
+            }
+        }
+        if let Some(status) = data.friend_status_map.remove(&from) {
+            data.friend_status_map.entry(to.clone()).or_insert(status);
+        }
+        if data.vanish_user_disabled.remove(&from) {
+            data.vanish_user_disabled.insert(to.clone());
+        }
+        let popups = data.incoming_popup.iter_mut().chain(&mut data.kept_reply);
+        popups.filter(|popup| popup.thread_id == from).for_each(|popup| popup.thread_id.clone_from(&to));
+        data.moved_ids.values_mut().filter(|id| **id == from).for_each(|id| id.clone_from(&to));
+        data.moved_ids.remove(&to);
+        data.moved_ids.insert(from.clone(), to.clone());
+        self.merged.moved.push(Moved { from, to, was_open });
     }
 
     /// Add a conversation the list does not have.
@@ -425,19 +479,27 @@ impl ThreadDataState {
                 server_sent: update.unread.settings_fresh,
             };
             apply_muted_settings_to_thread(muted_threads, &mut update, now);
-            let same_person = |t: &Thread| !update_ids.contains(&t.id) && threads_represent_same_contact(t, &update);
-            if let Some(index) = self.threads.iter().position(|t| t.id == update.id) {
+            let same_person = |t: &Thread| !update_ids.contains(&t.id) && is_same_person(t, &update, reader);
+            let same_id = self.threads.iter().position(|t| t.id == update.id);
+            let alias = same_id.is_none().then(|| self.threads.iter().position(same_person)).flatten();
+            if alias.is_none() {
+                let news = own_names::show_on_news(reader.settings, reader.uin, &mut update);
+                pass.merged.zalo_names.extend(news);
+            }
+            if let Some(index) = same_id {
                 pass.merge_same(self, index, update, &mute);
-            } else if let Some(index) = self.threads.iter().position(same_person) {
+            } else if let Some(index) = alias {
                 pass.merge_alias(self, index, update, &mute);
             } else if is_listed_id(&update.id) {
                 pass.add(self, update);
             }
         }
+        let open = pass.open.clone();
+        pass.merged.unread_changed |= self.count_brought(brought, |id| id == open && reader.reading);
+        pass.merged.rewrite_all =
+            crate::chat::deduplicate_touched(&mut self.threads, &pass.merged.touched, Some(&live_ids));
         let Pass { open, mut merged, .. } = pass;
-        merged.unread_changed |= self.count_brought(brought, |id| id == open && reader.reading);
-        merged.rewrite_all = crate::chat::deduplicate_touched(&mut self.threads, &merged.touched, Some(&live_ids));
-        self.keep_open(was_open);
+        self.keep_open(was_open.map(|t| Thread { id: open.clone(), ..t }));
         if how.startup && open.is_empty() {
             self.selected_thread_index =
                 startup_selected_thread_index(&self.threads, &reader.settings.hidden_threads).unwrap_or(0);

@@ -435,7 +435,7 @@ impl Workspace {
         let now = unix_now();
         self.settings.update(cx, |settings, _| {
             reconcile_muted_threads_with_threads(&mut settings.muted_threads, &threads, now);
-            apply_settings(&mut threads, settings, now);
+            apply_settings(&mut threads, settings, &account.uin, now);
         });
         let hidden = &self.settings.read(cx).hidden_threads;
         self.data.selected_thread_index = startup_selected_thread_index(&threads, hidden).unwrap_or(0);
@@ -774,6 +774,7 @@ impl Workspace {
                     let opened = create(vanish);
                     watch_new_conversation(&origin, &opened);
                     view.data.add_first(opened);
+                    view.show_own_names(cx);
                     view.save(Changed::One(id.clone()));
                     view.refresh(cx);
                 }

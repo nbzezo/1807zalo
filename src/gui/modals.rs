@@ -2201,6 +2201,7 @@ impl ZaloGuiApp {
                 arrivals::watch_new_conversation(&self.stamp(), &opened);
                 let opened_id = opened.id.clone();
                 self.acct.thread_data.threads.insert(0, opened);
+                self.show_own_names();
                 self.switch_to_thread_id(&old_tid, &opened_id);
                 self.persist_threads_async();
             }
@@ -2315,6 +2316,7 @@ impl ZaloGuiApp {
         let told = imports::finished(&outcome, current);
         if current && outcome.refreshed {
             self.acct.thread_data.merge_imported(outcome.threads);
+            self.show_own_names();
             self.persist_threads_async();
         }
         self.show_toast(told);
@@ -10427,6 +10429,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             let opened = new_chat(person, vanish);
             arrivals::watch_new_conversation(&self.stamp(), &opened);
             self.acct.thread_data.threads.insert(0, opened);
+            self.show_own_names();
             self.switch_to_thread_id(&old_tid, &person.id);
             self.persist_threads_async();
         } else {

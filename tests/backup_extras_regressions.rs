@@ -75,6 +75,7 @@ fn old_machine() -> Machine {
         "hidden_chat_pin_enabled": true, "hidden_chat_pin_salt": "salt", "hidden_chat_pin_hash": "hash",
         "pinned_threads_by_uin": {UIN: ["t1"], OTHER: ["secret-other"]},
         "hidden_threads_by_uin": {UIN: ["h1"]},
+        "own_names_by_uin": {UIN: {"t1": {"name": "Anh An", "from_zalo": "An"}}},
         "download_dir": "C:/old-machine", "proxy_url": "http://old-proxy", "llm_api_key": "old-key",
     }));
     old.put("theme.json", &json!({"primary": "#112233"}));
@@ -100,6 +101,7 @@ fn a_new_machine_gets_settings_contacts_stickers_and_theme() {
     assert_eq!(settings["quick_reply_items"], json!(["Dạ vâng"]));
     assert_eq!(settings["pinned_threads_by_uin"], json!({UIN: ["t1"]}), "other accounts stay home");
     assert_eq!(settings["hidden_threads_by_uin"][UIN], json!(["h1"]));
+    assert_eq!(settings["own_names_by_uin"][UIN]["t1"]["name"], "Anh An");
     assert_eq!(settings["hidden_chat_pin_hash"], "hash", "hidden conversations come with their PIN");
     for key in LOCAL_KEYS {
         assert!(settings.get(*key).is_none(), "{key} left its machine");

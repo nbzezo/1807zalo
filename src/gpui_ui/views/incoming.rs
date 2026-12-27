@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 use super::chat::is_shown;
 use super::chat::send;
@@ -21,6 +21,8 @@ use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::inbox::ThreadFilter;
 use crate::app_core::model::message_actions::shared_with;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, ReactionNotice};
+use crate::app_core::model::moved_contacts::{self, Held, Moved};
+use crate::app_core::model::own_names;
 use crate::app_core::model::phone_sync::{phone_sync_completion_message, PhoneSync};
 use crate::app_core::model::sending::{sent_sticker, Unsent};
 use crate::app_core::model::threads::save_read_point;
@@ -203,7 +205,7 @@ impl Workspace {
                 mentions,
             } if ours(&origin) => {
                 let edited = EditedMessage { id: new_msg_id.clone(), ts: new_ts, text: new_text, mentions: &mentions };
-                let changed = self.data.edit_message(&thread_id, &old_msg_id, edited);
+                let changed = self.data.edit_message(&self.data.id_now(&thread_id), &old_msg_id, edited);
                 let (db, thread) = (crate::store::db_path_for_account(&uin), thread_id.clone());
                 crate::store_jobs::shared().submit(db, "gpui::save_message_edit", move |store| {
                     store.replace_edited_message(&old_msg_id, &new_msg_id, &thread, &old_text, new_ts)?;
@@ -247,7 +249,7 @@ impl Workspace {
                 if ours(&origin) =>
             {
                 let failed = FailedEdit {
-                    thread_id: &thread_id,
+                    thread_id: &self.data.id_now(&thread_id),
                     old_id: &old_msg_id,
                     text: &new_text,
                     mentions: &mentions,
@@ -294,6 +296,7 @@ impl Workspace {
                 self.removals.hold(&mut threads);
                 let changed = if threads.is_empty() { Changed::Nothing } else { Changed::All };
                 self.data.merge_synced(threads, &self.settings.read(cx).pinned_threads);
+                self.show_own_names(cx);
                 let report = PhoneSyncReport {
                     protocol,
                     added,
@@ -502,6 +505,11 @@ impl Workspace {
         main_window::put_parked(parked, cx);
         let popup = self.data.incoming_popup.take();
         self.corner.update(cx, |corner, cx| corner.show(popup, cx));
+        self.follow_moved(&merged.moved, cx);
+        if !merged.zalo_names.is_empty() {
+            let uin = self.account.uin.clone();
+            self.change_settings(cx, |settings, _| own_names::learn(settings, &uin, merged.zalo_names));
+        }
         if let Some((thread_id, message_id)) = merged.read_point {
             save_read_point(&self.account.uin, &thread_id, message_id);
         }
@@ -569,6 +577,44 @@ impl Workspace {
             }));
         }
         Changed::These(reacted.changed)
+    }
+
+    /// People are listed under other ids now: what the user made for them goes along.
+    fn follow_moved(&mut self, moved: &[Moved], cx: &mut Context<Self>) {
+        if moved.is_empty() {
+            return;
+        }
+        self.take_marked(cx);
+        let settings = self.settings.clone();
+        settings.update(cx, |settings, cx| {
+            for one in moved {
+                let held = Held {
+                    data: &self.data,
+                    settings,
+                    unlocked: &mut self.unlocked,
+                    composer: &mut self.compose.model,
+                    drafts: &mut self.compose.drafts,
+                    changes: &mut self.compose.changes,
+                    labels: self.labels.as_mut().map(|labels| &mut labels.threads),
+                    planned: &mut self.planned.model,
+                    saved: &mut self.saved,
+                    scripts: &mut self.script_work.model,
+                    info: &mut self.info.model,
+                };
+                moved_contacts::follow(one, &self.account.uin, held);
+            }
+            settings.save();
+            cx.notify();
+        });
+        moved_contacts::store(&self.account.uin, moved);
+        self.read_planned(cx);
+        self.read_saved(cx);
+        cx.notify();
+    }
+
+    /// Put the names the user gave on conversations that were just listed.
+    pub(super) fn show_own_names(&mut self, cx: &App) {
+        own_names::show(self.settings.read(cx), &self.account.uin, &mut self.data.threads);
     }
 
     /// Take over settings from the server or another device.

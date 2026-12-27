@@ -1,6 +1,7 @@
 use super::mention_draft::step_mention_selection;
 use crate::app_core::model::friendship;
 use crate::app_core::model::group_workspace;
+use crate::app_core::model::own_names;
 use crate::app_core::model::planned;
 use crate::app_core::model::profile_sheet::{Met, People};
 use crate::ui_core::schedule;
@@ -3007,9 +3008,26 @@ impl ZaloGuiApp {
                                                 ui.add(save).clicked() || field.lost_focus() && enter
                                             })
                                             .inner;
-                                        let told = done
-                                            .then(|| self.thread_info.rename(d_id, &mut self.acct.thread_data.threads));
-                                        if let Some(told) = told.flatten() {
+                                        let own = own_names::zalo_name(&self.settings, &self.user_uin, d_id);
+                                        let back = own.is_some_and(|_| {
+                                            ui.add_space(4.0);
+                                            let text = RichText::new(thread_info::NAME_FROM_ZALO);
+                                            let text = text.role(TextRole::Label).color(pal.primary_text);
+                                            ui.add(egui::Button::new(text).frame(false))
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .clicked()
+                                        });
+                                        let threads = &mut self.acct.thread_data.threads;
+                                        let (settings, uin) = (&mut self.settings, self.user_uin.as_str());
+                                        let told = if back {
+                                            self.thread_info.take_name_back(d_id, threads, settings, uin)
+                                        } else if done {
+                                            self.thread_info.rename(d_id, threads, settings, uin)
+                                        } else {
+                                            None
+                                        };
+                                        if let Some(told) = told {
+                                            self.settings.save();
                                             self.persist_threads_async();
                                             self.show_toast(told);
                                         }

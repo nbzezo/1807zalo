@@ -230,6 +230,9 @@ pub struct AppSettings {
     pub(crate) chat_folders_by_uin: HashMap<String, Vec<ChatFolder>>,
     #[serde(default)]
     pub(crate) active_chat_folder_by_uin: HashMap<String, String>,
+    /// Names the user gave to conversations, by account.
+    #[serde(default)]
+    pub own_names_by_uin: HashMap<String, super::model::own_names::OwnNames>,
     pub(crate) auto_check_updates: bool,
     #[serde(default)]
     pub(crate) receive_beta_updates: bool,
@@ -347,6 +350,7 @@ impl Default for AppSettings {
             thread_labels_by_uin: HashMap::new(),
             chat_folders_by_uin: HashMap::new(),
             active_chat_folder_by_uin: HashMap::new(),
+            own_names_by_uin: HashMap::new(),
             auto_check_updates: true,
             receive_beta_updates: false,
             skipped_update_version: String::new(),

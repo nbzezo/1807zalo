@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::app_core::attachments::{merge_into_queue, PreparedAttachment, MAX_PENDING_ATTACHMENTS};
+use crate::app_core::model::moved_contacts::Moved;
 use crate::app_core::model::threads::ThreadDataState;
 use crate::audio::VoiceRecorder;
 use crate::chat::{ChatMessage, SidebarMember};
@@ -629,6 +630,39 @@ impl<T> Composer<T> {
             }
         };
         PersistDraft { thread_id: thread_id.to_owned(), text, reply_ref: self.reply_id() }
+    }
+
+    /// A person is listed under another id now. What the box shows stays; what was kept for their
+    /// other id is added to it, or to what waits for them.
+    pub(super) fn follow(&mut self, data: &ThreadDataState, drafts: &mut Drafts, moved: &Moved) {
+        let Moved { from, to, was_open } = moved;
+        let editing = self.editing_message.as_mut().map(|editing| &mut editing.thread_id);
+        let awaited = self.awaited_reply.as_mut().map(|awaited| &mut awaited.thread_id);
+        editing.into_iter().chain(awaited).filter(|id| *id == from).for_each(|id| to.clone_into(id));
+        let unseen = if *was_open { to } else { from };
+        let ((text, reply), waiting) = (drafts.of(unseen), self.take_waiting(unseen));
+        drafts.forget(from);
+        if *was_open || is_open(data, to) {
+            drafts.forget(to);
+        }
+        if !text.trim().is_empty() {
+            self.show_recovered(data, drafts, to, &text);
+        }
+        if is_open(data, to) {
+            if !self.has_reply() && reply.is_some() {
+                self.show_reply(data, to, reply);
+            }
+            self.voice_recorder = self.voice_recorder.take().or(waiting.voice);
+        } else {
+            let (text, kept) = drafts.of(to);
+            if let Some(reply) = reply.filter(|_| kept.is_none()) {
+                drafts.keep(to, &text, &reply);
+            }
+            let mut there = self.take_waiting(to);
+            there.voice = there.voice.or(waiting.voice);
+            self.keep_waiting(to, there);
+        }
+        self.give_back(data, to, waiting.files);
     }
 
     /// Give the text of a failed edit back without losing anything already typed. Returns the

@@ -41,6 +41,8 @@ use crate::app_core::model::message_actions;
 #[cfg(target_os = "windows")]
 use crate::app_core::model::messages::ReactionNotice;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, Reacted};
+use crate::app_core::model::moved_contacts::{self, Held, Moved};
+use crate::app_core::model::own_names;
 use crate::app_core::model::print_work::{self, PreviewKey, PrintAsk, PrintWork};
 use crate::app_core::model::removal::{DeleteQuestion, LeaveQuestion};
 use crate::app_core::model::sending::{self, Outgoing};
@@ -1404,7 +1406,12 @@ impl ZaloGuiApp {
             &threads,
             now_ts,
         );
-        crate::app_core::model::stored_list::apply_settings(&mut threads, &loaded_settings, now_ts);
+        crate::app_core::model::stored_list::apply_settings(
+            &mut threads,
+            &loaded_settings,
+            &user_uin,
+            now_ts,
+        );
         if let Ok(mut watch) = VANISH_THREADS.lock() {
             *watch = (
                 user_uin.clone(),
@@ -3733,6 +3740,7 @@ impl ZaloGuiApp {
                 self.backup_status = match result {
                     Ok((report, updates, refreshed)) => {
                         self.acct.thread_data.merge_imported(updates);
+                        self.show_own_names();
                         crate::app_core::model::imports::backup_finished(&report, refreshed)
                     }
                     Err(error) => format!("Không thể nhập bản sao lưu: {error}"),
@@ -4040,6 +4048,7 @@ impl ZaloGuiApp {
                         switch_now,
                     );
                 }
+                own_names::show(&self.settings, &self.user_uin, &mut threads);
                 self.settings.save();
                 self.acct.thread_data.thread_list_cache = None;
                 self.background_unread.opened(&self.user_uin);
@@ -4171,7 +4180,7 @@ impl ZaloGuiApp {
                 crate::logger::log_error("gui::edit", &format!("edit stopped at {stage:?}: {reason}"));
                 if origin.matches(&self.user_uin, self.active_account_epoch) {
                     self.recover_failed_edit(FailedEdit {
-                        thread_id: &thread_id,
+                        thread_id: &self.acct.thread_data.id_now(&thread_id),
                         old_id: &old_msg_id,
                         text: &new_text,
                         mentions: &mentions,
@@ -4202,8 +4211,9 @@ impl ZaloGuiApp {
                     text: new_text,
                     mentions: &mentions,
                 };
-                if self.acct.thread_data.edit_message(&thread_id, &old_msg_id, edited) {
-                    self.persist_thread(thread_id.clone());
+                let listed = self.acct.thread_data.id_now(&thread_id);
+                if self.acct.thread_data.edit_message(&listed, &old_msg_id, edited) {
+                    self.persist_thread(listed);
                 }
                 // Lưu bản cũ vào bảng message_edits (không block UI khi lỗi).
                 let db = crate::store::db_path_for_account(&self.user_uin);
@@ -5049,6 +5059,7 @@ impl ZaloGuiApp {
                 self.admit_batch(&mut threads);
                 if !threads.is_empty() {
                     self.acct.thread_data.merge_synced(threads, &self.settings.pinned_threads);
+                    self.show_own_names();
                     self.settings.save();
                     self.persist_threads_async();
                 }
@@ -5407,6 +5418,41 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Put the names the user gave on conversations that were just listed.
+    fn show_own_names(&mut self) {
+        own_names::show(&self.settings, &self.user_uin, &mut self.acct.thread_data.threads);
+    }
+
+    /// People are listed under other ids now: what the user made for them goes along.
+    fn follow_moved(&mut self, moved: &[Moved]) {
+        if moved.is_empty() {
+            return;
+        }
+        for one in moved {
+            let acct = &mut self.acct;
+            let held = Held {
+                data: &acct.thread_data,
+                settings: &mut self.settings,
+                unlocked: &mut acct.dialogs.unlocked_hidden_threads,
+                composer: &mut acct.composer,
+                drafts: &mut acct.drafts,
+                changes: &mut self.draft_change_log,
+                labels: Some(&mut acct.profile.shared_labels.threads),
+                planned: &mut acct.saved.planned,
+                saved: &mut acct.saved.messages,
+                scripts: &mut acct.workspace.scripts,
+                info: &mut self.thread_info,
+            };
+            moved_contacts::follow(one, &self.user_uin, held);
+        }
+        moved_contacts::store(&self.user_uin, moved);
+        self.refresh_draft_reminder_cache();
+        self.refresh_scheduled_items();
+        self.refresh_saved_items();
+        self.settings.save();
+        self.acct.thread_data.thread_list_cache = None;
+    }
+
     /// Merge a live, history or full thread batch into the conversation list.
     fn merge_thread_batch(&mut self, ctx: &egui::Context, updates: Vec<Thread>, delivery: Delivery) {
         let parked = self.is_parked_in_windows_tray();
@@ -5450,6 +5496,10 @@ impl ZaloGuiApp {
             let mut record_parked = |_: &Thread, _: &str| false;
             let shown = &mut self.chat_render_window;
             let merged = self.acct.thread_data.merge_batch(updates, delivery, &reader, shown, &mut record_parked);
+            self.follow_moved(&merged.moved);
+            if own_names::learn(&mut self.settings, &self.user_uin, merged.zalo_names) {
+                self.settings.save();
+            }
             if let Some((thread_id, message_id)) = merged.read_point {
                 save_read_point(&self.user_uin, &thread_id, message_id);
             }

@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 
+use super::own_names;
 use super::threads::ThreadDataState;
+use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::thumb_cache_key;
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::{
@@ -24,6 +26,8 @@ use crate::vn_search::NameQuery;
 pub const SYNCING: &str = "Đang đồng bộ lịch sử hội thoại…";
 /// The same, from the round button of a person.
 pub const SYNCING_ALL: &str = "Đang đồng bộ dữ liệu hội thoại…";
+/// The button that drops the name the user gave.
+pub const NAME_FROM_ZALO: &str = "Dùng lại tên từ Zalo";
 pub const NOT_LOADED: &str = "Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.";
 pub const ID_COPIED: &str = "Đã sao chép ID hội thoại vào bộ nhớ tạm";
 
@@ -186,14 +190,48 @@ impl ThreadInfo {
         !stops
     }
 
-    /// Give `thread_id` the typed name. Returns the words for the user; an empty name changes nothing.
-    pub fn rename(&mut self, thread_id: &str, threads: &mut [Thread]) -> Option<String> {
+    /// Give `thread_id` of account `uin` the typed name. Returns the words for the user; an empty
+    /// name changes nothing.
+    pub fn rename(
+        &mut self,
+        thread_id: &str,
+        threads: &mut [Thread],
+        settings: &mut AppSettings,
+        uin: &str,
+    ) -> Option<String> {
         let renaming = self.renaming.take_if(|renaming| renaming.thread_id == thread_id)?;
         let name = renaming.text.trim();
         let thread = threads.iter_mut().find(|thread| thread.id == thread_id).filter(|_| !name.is_empty())?;
-        thread.name = name.to_owned();
-        thread.presentation.contact_name = true;
+        own_names::give(settings, uin, thread, name);
         Some(format!("Đã cập nhật tên hội thoại: {name}"))
+    }
+
+    /// Show the name from Zalo again. Returns the words for the user.
+    pub fn take_name_back(
+        &mut self,
+        thread_id: &str,
+        threads: &mut [Thread],
+        settings: &mut AppSettings,
+        uin: &str,
+    ) -> Option<String> {
+        let thread = threads.iter_mut().find(|thread| thread.id == thread_id)?;
+        let told = own_names::take_back(settings, uin, thread)?;
+        self.renaming = None;
+        Some(told)
+    }
+
+    /// A person is listed under another id now.
+    pub(super) fn follow(&mut self, from: &str, to: &str) {
+        for sections in [&mut self.folded, &mut self.whole] {
+            let kept: Vec<_> = sections.extract_if(|(id, _)| id == from).collect();
+            sections.extend(kept.into_iter().map(|(_, section)| (to.to_owned(), section)));
+        }
+        if self.notes.remove(from) {
+            self.notes.insert(to.to_owned());
+        }
+        if let Some(renaming) = self.renaming.as_mut().filter(|renaming| renaming.thread_id == from) {
+            to.clone_into(&mut renaming.thread_id);
+        }
     }
 
     /// `thread_id` was deleted.

@@ -2545,6 +2545,33 @@ fn a_conversation_is_renamed_in_its_details(cx: &mut TestAppContext) {
     app.keys("enter");
     assert_eq!(app.selected(), "Anh An");
     assert_eq!(app.toasts(), ["Đã cập nhật tên hội thoại: Anh An"]);
+
+    let refreshed = |id: &str, name: &str| {
+        let mut an = thread(id, name, 400);
+        an.presentation.contact_name = true;
+        an.avatar = Some("https://s120-ava-talk.zadn.vn/an-0123456789ab.jpg".into());
+        GuiEvent::ThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads: vec![an] }
+    };
+    app.send(refreshed("101", "An Zalo"));
+    app.settle();
+    assert_eq!(app.selected(), "Anh An", "the contact list does not take the name away");
+    app.cx.update(|window, cx| workspace.update(cx, |view, cx| view.toggle_renaming(window, cx)));
+    app.cx.run_until_parked();
+    app.press("Dùng lại tên từ Zalo");
+    assert_eq!(app.selected(), "An Zalo");
+    assert!(app.toasts().contains(&"Đã dùng lại tên từ Zalo: An Zalo".to_owned()));
+    app.cx.update(|window, cx| workspace.update(cx, |view, cx| view.toggle_renaming(window, cx)));
+    app.cx.run_until_parked();
+    assert!(app.cx.debug_bounds("Dùng lại tên từ Zalo").is_none(), "there is no other name to go back from");
+
+    let text_box = app.read(|view, _| view.compose_field().clone());
+    app.cx.update(|window, cx| text_box.update(cx, |field, cx| field.focus(window, cx)));
+    app.cx.simulate_input("đang gõ");
+    let listed = app.listed().len();
+    app.send(refreshed("1010", "An Zalo"));
+    app.settle();
+    assert_eq!((app.listed().len(), app.selected()), (listed, "An Zalo".to_owned()), "An has a new id at Zalo");
+    assert_eq!(app.read(|view, _| view.compose_text().to_owned()), "đang gõ");
 }
 
 #[gpui::test]

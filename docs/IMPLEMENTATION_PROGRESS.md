@@ -102,7 +102,11 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] Ở β5: thử bộ cài bản mới trên Windows khi đang gọi. Lý do: chỉ mở ở đường dự phòng, máy tự kiểm chạy Linux.
 - [ ] S10.1: chỉnh thanh trượt GPUI bằng phím mũi tên. Lý do: thiếu ở thành phần dùng chung, không riêng cửa sổ in.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
-- [ ] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Lý do hoãn: đụng dữ liệu đã lưu; xem `docs/log_bug.md`.
+- [x] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Xong 27/12/2026 ở cả hai giao diện.
+- [ ] S10.1: tin cũ trên máy, ghi chú, công việc và quy tắc trả lời tự động còn gắn mã cũ của người đổi mã; người đó có thể hiện thành hai hội thoại, và hội thoại mới không tự ẩn theo. Lý do: gộp nhầm người thì không tách lại được; cần một trường hợp thật, xem `docs/log_bug.md`.
+- [x] Trước β4: tên đặt trong ứng dụng được ưu tiên hơn tên từ Zalo, có nút "Dùng lại tên từ Zalo", ở cả hai giao diện. Xong 27/12/2026.
+- [ ] Sau khi có bản ghi lệnh: gửi tên gợi nhớ lên Zalo. Lý do: chưa có bản ghi của Zalo Web, và AGENTS.md không cho đoán giao thức.
+- [ ] Sau S11: liên kết liên hệ Google theo cách chọn tay, nếu người dùng vẫn cần. Lý do: cần thêm quyền nhạy cảm của Google và không khớp tự động đúng người được.
 - [x] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó.
 - [x] S9.1: bật lại cuộc gọi đến trong worker đó.
 - [x] S9.4: bật lại tự sao lưu, tìm bản cập nhật và tải tệp lên Drive trong worker đó.

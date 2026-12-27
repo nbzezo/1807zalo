@@ -383,7 +383,7 @@ fn a_stored_list_takes_the_pins_and_mutes_of_the_settings_once() {
     };
     let mut threads = vec![thread("1", Some(true)), thread("2", None), thread("2", None), thread("3", Some(false))];
     let settings = serde_json::json!({ "pinned_threads": ["3"], "muted_threads": { "2": -1 } });
-    apply_settings(&mut threads, &serde_json::from_value(settings).unwrap(), 1000);
+    apply_settings(&mut threads, &serde_json::from_value(settings).unwrap(), "u", 1000);
     let pinned: Vec<_> = threads.iter().filter(|t| t.presentation.pinned).map(|t| t.id.as_str()).collect();
     let muted: Vec<_> = threads.iter().filter(|t| t.unread.muted).map(|t| t.id.as_str()).collect();
     assert_eq!((threads.len(), pinned, muted), (3, vec!["3"], vec!["2"]));
