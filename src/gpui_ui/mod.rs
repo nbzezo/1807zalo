@@ -1,6 +1,8 @@
 //! GPUI frontend, built next to the egui one until it replaces it (docs/adr/0005-gpui-frontend.md).
 //! It must look and behave like `src/gui`: sizes, colors and wording come from `ui_core`.
 
+#[cfg(target_os = "macos")]
+mod appkit;
 pub mod bridge;
 pub mod components;
 pub mod files;
@@ -43,6 +45,11 @@ fn platform() -> anyhow::Result<Rc<dyn Platform>> {
 #[cfg(windows)]
 fn platform() -> anyhow::Result<Rc<dyn Platform>> {
     Ok(Rc::new(gpui_platform_windows::WindowsPlatform::new(false)?))
+}
+
+#[cfg(target_os = "macos")]
+fn platform() -> anyhow::Result<Rc<dyn Platform>> {
+    Ok(Rc::new(gpui_platform_macos::MacPlatform::new(false)))
 }
 
 /// End the event loop. Safe while the application is still starting, when Linux ignores a plain quit.

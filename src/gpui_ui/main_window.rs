@@ -6,7 +6,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Global, Pixels, Size, WeakEntity, Window};
+#[cfg(any(windows, target_os = "linux"))]
+use gpui::AppContext;
+use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, Global, Pixels, Size, WeakEntity, Window};
+#[cfg(any(windows, target_os = "linux"))]
 use raw_window_handle::RawWindowHandle;
 use tokio::sync::Notify;
 
@@ -38,6 +41,8 @@ struct Desktop {
     wake: Wake,
     again: Again,
     quitting: bool,
+    /// A window other than the main one, or the menu of macOS, asked to quit; [`serve`] does it.
+    quit_asked: bool,
     /// Unread messages the icon of the window tells about.
     #[cfg(any(windows, target_os = "linux"))]
     on_icon: Option<usize>,
@@ -51,7 +56,7 @@ struct Desktop {
     #[cfg(windows)]
     parked: Option<ParkedAlerts>,
     /// The window is hidden until another launch or the tray shows it.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     hidden: bool,
     #[cfg(target_os = "linux")]
     tray: Option<tray::TrayHandle>,
@@ -91,6 +96,7 @@ pub(super) fn init(wake: Wake, again: Again, cx: &mut App) {
         wake,
         again,
         quitting: false,
+        quit_asked: false,
         #[cfg(any(windows, target_os = "linux"))]
         on_icon: None,
         #[cfg(windows)]
@@ -99,20 +105,26 @@ pub(super) fn init(wake: Wake, again: Again, cx: &mut App) {
         news: None,
         #[cfg(windows)]
         parked: None,
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         hidden: false,
         #[cfg(target_os = "linux")]
         tray,
     });
-    // The main window asks about unsaved work before; this is for when it is not there.
-    cx.on_action(|_: &Quit, cx| quit(cx));
+    cx.on_action(|_: &Quit, cx| {
+        let desktop = cx.global_mut::<Desktop>();
+        desktop.quit_asked = true;
+        desktop.wake.notify_one();
+    });
 }
 
 /// Let the main window close, hide and come back as its settings say.
 pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
     let wake = cx.global::<Desktop>().wake.clone();
     let handle = Window::window_handle(window);
+    #[cfg(any(windows, target_os = "linux"))]
     let id = native_id(window);
+    #[cfg(target_os = "macos")]
+    let id = super::appkit::window_of(window);
     show_unread(0, window, cx);
     let closing = shell.clone();
     window.on_window_should_close(cx, move |window, cx| {
@@ -235,11 +247,14 @@ pub(super) fn grow(size: Size<Pixels>, window: &mut Window, cx: &mut App) {
     let _ = cx;
 }
 
-/// Whether the window is on the taskbar only. Windows moves it far off the screen for that.
+/// Whether the window is on the taskbar or in the Dock only. Windows moves it far off the screen for
+/// that.
 pub(super) fn is_minimized(window: &Window) -> bool {
     #[cfg(windows)]
     return native_id(window).is_some_and(super::win32::is_minimized);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return super::appkit::is_minimized(window);
+    #[cfg(target_os = "linux")]
     {
         let _ = window;
         false
@@ -248,6 +263,8 @@ pub(super) fn is_minimized(window: &Window) -> bool {
 
 /// Keep a window above those of other apps, or no longer.
 pub(super) fn set_on_top(on_top: bool, window: &Window, cx: &App) {
+    #[cfg(target_os = "macos")]
+    super::appkit::set_on_top(on_top, window, cx);
     #[cfg(any(windows, target_os = "linux"))]
     if let Some(id) = native_id(window) {
         cx.spawn(async move |_| {
@@ -280,9 +297,15 @@ pub(super) fn is_out_of_sight(window: &Window, cx: &App) -> bool {
 }
 
 /// Whether the window is hidden, so that nobody sees what it draws.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub(super) fn is_out_of_sight(_: &Window, cx: &App) -> bool {
     cx.try_global::<Desktop>().is_some_and(|desktop| desktop.hidden)
+}
+
+/// Whether the window is in the Dock, so that nobody sees what it draws.
+#[cfg(target_os = "macos")]
+pub(super) fn is_out_of_sight(window: &Window, _: &App) -> bool {
+    is_minimized(window)
 }
 
 /// Play the sound and tell the desktop, unless there is none.
@@ -372,7 +395,8 @@ pub(super) fn toggle_maximized(window: &mut Window, cx: &mut App) {
 pub(super) struct Closing {
     /// The setting that keeps the app running.
     pub to_tray: bool,
-    /// During a call the window is not hidden, but on Windows minimized.
+    /// During a call Windows minimizes the window instead of hiding it.
+    #[cfg(windows)]
     pub in_call: bool,
 }
 
@@ -421,10 +445,9 @@ fn close_requested(how: Closing, window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// Answer to the close button. Returns whether the window may close, which ends the app.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn close_requested(how: Closing, window: &mut Window, cx: &mut App) -> bool {
-    let to_tray = how.to_tray && (cfg!(target_os = "linux") || !how.in_call);
-    if !is_quitting(cx) && hides_to_tray(to_tray, cx) && set_visible(native_id(window), false) {
+    if !is_quitting(cx) && hides_to_tray(how.to_tray, cx) && set_visible(native_id(window), false) {
         cx.global_mut::<Desktop>().hidden = true;
         return false;
     }
@@ -432,7 +455,20 @@ fn close_requested(how: Closing, window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
+/// Answer to the close button, which puts the window into the Dock while the app keeps running.
+/// Returns whether the window may close, which ends the app.
+#[cfg(target_os = "macos")]
+fn close_requested(how: Closing, window: &mut Window, cx: &mut App) -> bool {
+    if !is_quitting(cx) && how.to_tray {
+        window.minimize_window();
+        return false;
+    }
+    cx.global_mut::<Desktop>().quitting = true;
+    true
+}
+
 /// The window's id in the window system.
+#[cfg(any(windows, target_os = "linux"))]
 fn native_id(window: &Window) -> Option<usize> {
     match raw_window_handle::HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => usize::try_from(handle.hwnd.get()).ok(),
@@ -442,9 +478,8 @@ fn native_id(window: &Window) -> Option<usize> {
 }
 
 /// Returns whether it worked.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn set_visible(window: Option<usize>, visible: bool) -> bool {
-    #[cfg(target_os = "linux")]
     if let Some(window) = window.and_then(|id| u32::try_from(id).ok()) {
         return match super::x11::set_visible(window, visible) {
             Ok(()) => true,
@@ -454,8 +489,18 @@ fn set_visible(window: Option<usize>, visible: bool) -> bool {
             }
         };
     }
-    let _ = (window, visible);
     false
+}
+
+/// The app is quit from its main window. Only the menu of macOS belongs to every window.
+pub(super) fn quit_elsewhere(_: &Quit, _: &mut Window, cx: &mut App) {
+    if cfg!(target_os = "macos") {
+        cx.propagate();
+    }
+}
+
+fn take_quit_asked(cx: &mut AsyncApp) -> bool {
+    cx.update(|cx| std::mem::take(&mut cx.global_mut::<Desktop>().quit_asked))
 }
 
 /// Whether the app can end at once. Otherwise it does when the notes are stored, or its window
@@ -471,12 +516,12 @@ async fn quits_from_tray(window: AnyWindowHandle, shell: &WeakEntity<Shell>, cx:
 }
 
 /// Follow the tray and other launches until the app quits.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: WeakEntity<Shell>, cx: &mut AsyncApp) {
     loop {
         wake.notified().await;
-        #[cfg(target_os = "linux")]
-        if tray::take_quit_request() && quits_from_tray(window, &shell, cx).await {
+        let quit_asked = tray::take_quit_request() | take_quit_asked(cx);
+        if quit_asked && quits_from_tray(window, &shell, cx).await {
             return cx.update(quit);
         }
         if single_instance::take_show_request() {
@@ -485,6 +530,33 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
             let _ = shell.update(cx, |shell, cx| shell.came_back(cx));
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
+    }
+}
+
+/// Follow other launches until the app quits. AppKit is called outside GPUI updates, for it tells GPUI
+/// about its windows.
+#[cfg(target_os = "macos")]
+async fn serve(
+    wake: Wake,
+    window: AnyWindowHandle,
+    native: Option<super::appkit::NativeWindow>,
+    shell: WeakEntity<Shell>,
+    cx: &mut AsyncApp,
+) {
+    loop {
+        wake.notified().await;
+        if take_quit_asked(cx) && quits_from_tray(window, &shell, cx).await {
+            return cx.update(quit);
+        }
+        if !single_instance::take_show_request() {
+            continue;
+        }
+        if let Some(native) = &native {
+            native.deminiaturize(None);
+        }
+        let _ = shell.update(cx, |shell, cx| shell.came_back(cx));
+        cx.update(|cx| cx.activate(true));
+        let _ = window.update(cx, |_, window, _| window.activate_window());
     }
 }
 
@@ -500,7 +572,8 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
     loop {
         wake.notified().await;
         let action = tray.as_ref().and_then(Tray::take_action);
-        if action == Some(Action::Quit) && quits_from_tray(window, &shell, cx).await {
+        let quit_asked = take_quit_asked(cx) || action == Some(Action::Quit);
+        if quit_asked && quits_from_tray(window, &shell, cx).await {
             drop(tray);
             return cx.update(quit);
         }

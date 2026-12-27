@@ -77,6 +77,13 @@ gpui_platform_linux = { version = "=0.3.0", optional = true }
 # Hides the main window while it is in the tray, which GPUI cannot do.
 x11rb = { version = "0.13", optional = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Its shaders are compiled when the app starts, which spares the build Apple's Metal tools.
+gpui_platform_macos = { version = "=0.3.0", optional = true, default-features = false, features = ["font-kit", "runtime_shaders"] }
+# What GPUI does not offer about windows: out of the Dock again, above others.
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "NSWindow"] }
+
 [target.'cfg(unix)'.dependencies]
 # `flock` for the single-instance GUI lock (already in the tree via other crates).
 libc = "0.2"
@@ -167,7 +174,7 @@ default = ["ui-egui"]
 # The egui desktop window. Without a UI feature the app has only the terminal and headless modes.
 ui-egui = ["dep:eframe", "dep:egui"]
 # The GPUI desktop window that replaces egui (docs/adr/0005-gpui-frontend.md), opened with `--gpui`.
-ui-gpui = ["dep:gpui", "dep:gpui-component", "dep:gpui_platform_linux", "dep:gpui_platform_windows", "dep:raw-window-handle", "dep:x11rb"]
+ui-gpui = ["dep:gpui", "dep:gpui-component", "dep:gpui_platform_linux", "dep:gpui_platform_macos", "dep:gpui_platform_windows", "dep:objc2", "dep:objc2-app-kit", "dep:raw-window-handle", "dep:x11rb"]
 # Window tests of the GPUI frontend, without a display: `cargo test --features gpui-tests`.
 gpui-tests = ["ui-gpui", "gpui/test-support"]
 wasm-zproto = ["dep:wasmtime"]

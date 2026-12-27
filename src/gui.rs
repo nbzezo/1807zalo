@@ -989,37 +989,16 @@ fn reaction_os_notify_payloads(
     }
 }
 
-/// Right-side top-edge width reserved for title-bar control buttons in frameless resize hit-testing.
-/// Window buttons sit on the left as macOS traffic lights on macOS (or when
-/// `CTDOZLITE_WINDOW_CONTROLS=mac`), and on the right Windows-style elsewhere
-/// (`CTDOZLITE_WINDOW_CONTROLS=win` forces that on macOS).
-pub(crate) fn window_controls_on_left() -> bool {
-    window_controls_on_left_for(
-        cfg!(target_os = "macos"),
-        std::env::var("CTDOZLITE_WINDOW_CONTROLS").ok().as_deref(),
-    )
-}
-
-pub fn window_controls_on_left_for(is_macos: bool, override_val: Option<&str>) -> bool {
-    match override_val.map(|v| v.trim().to_ascii_lowercase()) {
-        Some(v) if v == "mac" => true,
-        Some(v) if v == "win" => false,
-        _ => is_macos,
-    }
-}
-
 /// Close / minimize / zoom circles (12px, 20px apart); glyphs appear while the pointer is
 /// over the group, as on macOS. Returns the group rect and which button was clicked.
 fn paint_traffic_lights(ui: &mut egui::Ui, close_hides: bool) -> (Rect, [bool; 3]) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(56.0, 32.0), Sense::hover());
     let group_hover = ui.rect_contains_pointer(rect);
+    let [close, minimize, zoom] = title_bar::light_hints(close_hides);
     let specs: [(Color32, &str); 3] = [
-        (
-            rgb(fixed::WINDOW_CLOSE_MAC),
-            if close_hides { "Ẩn cửa sổ" } else { "Đóng ứng dụng" },
-        ),
-        (rgb(fixed::WINDOW_MINIMIZE_MAC), "Thu nhỏ"),
-        (rgb(fixed::WINDOW_ZOOM_MAC), "Phóng to / Khôi phục"),
+        (rgb(fixed::WINDOW_CLOSE_MAC), close),
+        (rgb(fixed::WINDOW_MINIMIZE_MAC), minimize),
+        (rgb(fixed::WINDOW_ZOOM_MAC), zoom),
     ];
     let glyph = Color32::from_black_alpha(150);
     let mut clicked = [false; 3];
@@ -1052,6 +1031,7 @@ fn paint_traffic_lights(ui: &mut egui::Ui, close_hides: bool) -> (Rect, [bool; 3
     (rect, clicked)
 }
 
+/// Right-side top-edge width reserved for title-bar control buttons in frameless resize hit-testing.
 fn title_bar_controls_reserve_width(shows_lock_btn: bool) -> f32 {
     if shows_lock_btn {
         216.0
@@ -6416,7 +6396,7 @@ impl ZaloGuiApp {
             .show(root, |ui| {
                 let bar_rect = ui.max_rect();
                 let mut buttons_left_x = bar_rect.right();
-                let mac_controls = window_controls_on_left();
+                let mac_controls = title_bar::window_controls_on_left();
                 let mut drag_left_x = bar_rect.left();
 
                 ui.horizontal_centered(|ui| {

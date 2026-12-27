@@ -27,6 +27,26 @@ pub fn maximize_hint(maximized: bool) -> &'static str {
     }
 }
 
+/// Hints of the round buttons in the style of macOS: close, minimize, zoom.
+pub fn light_hints(to_tray: bool) -> [&'static str; 3] {
+    [if to_tray { "Ẩn cửa sổ" } else { "Đóng ứng dụng" }, MINIMIZE_HINT, "Phóng to / Khôi phục"]
+}
+
+/// Whether the window buttons sit on the left as the three lights of macOS, and not on the right as
+/// on Windows. `CTDOZLITE_WINDOW_CONTROLS=mac` or `=win` chooses one on any system.
+pub fn window_controls_on_left() -> bool {
+    let chosen = std::env::var("CTDOZLITE_WINDOW_CONTROLS").ok();
+    window_controls_on_left_for(cfg!(target_os = "macos"), chosen.as_deref())
+}
+
+pub fn window_controls_on_left_for(is_macos: bool, override_val: Option<&str>) -> bool {
+    match override_val.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if v == "mac" => true,
+        Some(v) if v == "win" => false,
+        _ => is_macos,
+    }
+}
+
 pub const LOCK_NEEDS_LOGIN: &str = "Đăng nhập để thiết lập Khoá ứng dụng";
 
 /// `ready` when a passcode is set up, so that the button locks.

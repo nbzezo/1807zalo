@@ -25,7 +25,6 @@ use crate::gpui_ui::main_window;
 use crate::gpui_ui::pictures::drawable;
 use crate::gpui_ui::scrolling::{self, Scrolling};
 use crate::gpui_ui::shell::watch_pointer;
-use crate::gpui_ui::shortcuts::Quit;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, transparent, view_size, zoom};
 use crate::image_print::apply_image_transforms;
@@ -332,7 +331,7 @@ impl Render for PrintView {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|view, _, _, cx| view.lock.update(cx, |lock, cx| lock.note_activity(cx))))
             .on_key_down(cx.listener(Self::on_key))
-            .on_action(quit_elsewhere)
+            .on_action(main_window::quit_elsewhere)
             .flex()
             .size_full()
             .bg(pal.bg_chat_canvas)
@@ -342,9 +341,6 @@ impl Render for PrintView {
             .child(watch_pointer(self.lock.clone()))
     }
 }
-
-/// The app is quit from its main window, which asks about unsaved work.
-fn quit_elsewhere(_: &Quit, _: &mut Window, _: &mut App) {}
 
 fn open_window(view: Entity<PrintView>, cx: &mut App) {
     let scaled = |(width, height): (f32, f32)| size(px(width * zoom(cx)), px(height * zoom(cx)));

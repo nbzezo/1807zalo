@@ -72,7 +72,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        # macOS only in runs started by hand, which check the branch that both frontends live on.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-22.04", "windows-latest", "macos-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +89,19 @@ jobs:
             libasound2-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libssl-dev libgtk-3-dev
+      - name: Build libopus into the app
+        if: runner.os == 'macOS'
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          command -v nasm >/dev/null 2>&1 || brew install nasm
+          {
+            echo "CMAKE_TOOLCHAIN_FILE=$PWD/packaging/macos/toolchain-arm64.cmake"
+            echo "MACOSX_DEPLOYMENT_TARGET=11.0"
+            echo "LIBOPUS_STATIC=1"
+            echo "LIBOPUS_NO_PKG=1"
+            echo "OPUS_STATIC=1"
+            echo "OPUS_NO_PKG=1"
+          } >> "$GITHUB_ENV"
       - name: Clippy (new warnings fail the job)
         run: cargo clippy --locked --all-targets --features gpui-tests -- -D warnings
       - name: Build the app

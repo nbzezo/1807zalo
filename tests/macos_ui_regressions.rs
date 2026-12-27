@@ -1,7 +1,8 @@
 //! Regression suite for the macOS-style UI refresh: palette contrast, bubble cluster
 //! corners, navigation breakpoints and window-control placement. Pure functions only.
 
-use zalo_rust::gui::{bubble_cluster_rounding, window_controls_on_left_for};
+use zalo_rust::gui::bubble_cluster_rounding;
+use zalo_rust::ui_core::title_bar::window_controls_on_left_for;
 use zalo_rust::ui_core::navigation::{animated_left_nav_width, left_nav_width};
 
 #[test]

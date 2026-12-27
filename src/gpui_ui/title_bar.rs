@@ -16,17 +16,20 @@ use super::components::paint::line;
 use super::components::press::{ClickHandler, Press};
 use super::main_window;
 use super::text::{icon, TextRoleExt};
-use super::theme::{palette, pt, pt_px, soft_stroke, soft_tint, view_size, white, Palette};
+use super::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, view_size, white, Palette};
 use crate::app_core::app_icon::APP_ICON_SMALL_PNG;
 use crate::text_norm::truncate_chars;
+use crate::ui_core::lucide;
 use crate::ui_core::title_bar::{
-    close_hint, lock_hint, maximize_hint, CAPTION_WIDTH, COMPACT_BELOW, HEIGHT, MINIMIZE_HINT, THEME_HINT, TOOL_WIDTH,
+    close_hint, light_hints, lock_hint, maximize_hint, window_controls_on_left, CAPTION_WIDTH, COMPACT_BELOW, HEIGHT,
+    MINIMIZE_HINT, THEME_HINT, TOOL_WIDTH,
 };
 use crate::ui_core::tokens::fixed;
 use crate::ui_core::type_scale::{self, TextRole};
-use crate::ui_core::{lucide, palette::PaletteColor};
 
 const HISTORY: &str = "Xem lịch sử đã lưu";
+/// Name of the group of round window buttons.
+const LIGHTS: &str = "title-lights";
 /// How far the pointer moves with the button down before a click becomes a drag.
 const DRAG_START: f32 = 6.0;
 
@@ -104,6 +107,9 @@ impl RenderOnce for TitleBar {
                 .child(icon(if busy { lucide::REFRESH } else { lucide::SPARKLES }, size))
                 .child(text)
         });
+        let on_left = draws_buttons(window) && window_controls_on_left();
+        let on_right = draws_buttons(window) && !on_left;
+        let lights = on_left.then(|| lights(self.to_tray, self.on_close.clone(), window, cx));
         div()
             .relative()
             .flex()
@@ -113,14 +119,13 @@ impl RenderOnce for TitleBar {
             .h(pt(HEIGHT))
             .bg(pal.bg_app)
             .child(edge)
-            .child(drag_area(self.account.as_deref(), &pal, window, cx))
+            .children(lights)
+            .child(drag_area(self.account.as_deref(), on_left, &pal, window, cx))
             .children(history)
             .children(update)
             .children(lock)
             .child(theme)
-            .when(draws_buttons(window), |bar| {
-                bar.children(window_buttons(self.to_tray, self.on_close, &pal, window, cx))
-            })
+            .when(on_right, |bar| bar.children(window_buttons(self.to_tray, self.on_close, &pal, window, cx)))
     }
 }
 
@@ -141,14 +146,21 @@ fn tool(
         .w(pt(TOOL_WIDTH))
 }
 
-/// A window manager that draws its own title bar also draws the window buttons.
+/// A window manager that draws its own title bar also draws the window buttons. Those of macOS are
+/// hidden.
 fn draws_buttons(window: &Window) -> bool {
-    cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. })
+    cfg!(any(windows, target_os = "macos")) || matches!(window.window_decorations(), Decorations::Client { .. })
 }
 
 /// Logo and name; dragging here moves the window and a double click maximizes it. Windows does both
 /// itself in an area marked as a caption.
-fn drag_area(account: Option<&str>, pal: &Palette, window: &mut Window, cx: &mut App) -> impl IntoElement {
+fn drag_area(
+    account: Option<&str>,
+    after_lights: bool,
+    pal: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let compact = view_size(window).0 < COMPACT_BELOW;
     let area = div()
         .id("title-drag")
@@ -157,7 +169,7 @@ fn drag_area(account: Option<&str>, pal: &Palette, window: &mut Window, cx: &mut
         .items_center()
         .min_w_0()
         .h_full()
-        .pl(pt(12.0))
+        .pl(pt(if after_lights { 17.0 } else { 12.0 }))
         .child(img(LOGO.clone()).flex_none().size(pt(20.0)))
         .child(div().pl(pt(14.0)).flex_none().role_text(TextRole::Body).text_color(pal.text_primary).child("1807zalo"))
         .when(!compact, |area| {
@@ -241,9 +253,59 @@ fn window_buttons(
     ]
 }
 
+/// The three round buttons of macOS. Their marks appear while the pointer is over any of them.
+fn lights(to_tray: bool, on_close: ClickHandler, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let [close, minimize, zoom] = light_hints(to_tray);
+    let on_minimize: ClickHandler = Rc::new(|_, window, _| window.minimize_window());
+    let on_zoom: ClickHandler = Rc::new(|_, window, cx| main_window::toggle_maximized(window, cx));
+    let buttons = [
+        ("title-close", close, fixed::WINDOW_CLOSE_MAC, WindowControlArea::Close, on_close),
+        ("title-minimize", minimize, fixed::WINDOW_MINIMIZE_MAC, WindowControlArea::Min, on_minimize),
+        ("title-maximize", zoom, fixed::WINDOW_ZOOM_MAC, WindowControlArea::Max, on_zoom),
+    ];
+    let buttons = buttons.map(|(id, hint, fill, kind, on_click)| {
+        let mark = div().absolute().inset_0().invisible().group_hover(LIGHTS, |style| style.visible());
+        let light = div()
+            .relative()
+            .size(pt(12.0))
+            .rounded_full()
+            .bg(solid(fill))
+            .border(pt(0.6))
+            .border_color(shade(40))
+            .child(mark.child(light_mark(kind)));
+        Press::new(id, hint)
+            .tooltip(Some(hint.into()))
+            .radius(9.0)
+            .on_click(Some(on_click))
+            .render(window, cx)
+            .cursor_default()
+            .justify_center()
+            .size(pt(18.0))
+            .child(light)
+    });
+    div().group(LIGHTS).flex().flex_none().items_center().h_full().ml(pt(11.0)).gap(pt(2.0)).children(buttons)
+}
+
+fn light_mark(kind: WindowControlArea) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let unit = pt_px(1.0, window);
+        let at = |x: f32, y: f32| bounds.center() + point(unit * x, unit * y);
+        let mut stroke = |from, to| line(&[from, to], unit * 1.2, shade(150), window);
+        if matches!(kind, WindowControlArea::Close) {
+            stroke(at(-2.6, -2.6), at(2.6, 2.6));
+            stroke(at(2.6, -2.6), at(-2.6, 2.6));
+            return;
+        }
+        stroke(at(-3.2, 0.0), at(3.2, 0.0));
+        if matches!(kind, WindowControlArea::Max) {
+            stroke(at(0.0, -3.2), at(0.0, 3.2));
+        }
+    };
+    canvas(|_, _, _| (), paint).size_full()
+}
+
 fn close_fill() -> Hsla {
-    let [r, g, b] = fixed::WINDOW_CLOSE_HOVER_WIN;
-    Hsla::from_rgba([r, g, b, 255])
+    solid(fixed::WINDOW_CLOSE_HOVER_WIN)
 }
 
 struct Caption {

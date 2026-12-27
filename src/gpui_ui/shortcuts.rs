@@ -93,6 +93,9 @@ pub const PAGE_KEYS: [&str; 6] = if cfg!(target_os = "macos") {
 };
 
 pub(super) fn bind(cx: &mut App) {
+    // The menu shows the first key of an action.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.bind_keys([
         KeyBinding::new(QUIT_KEYS, Quit, None),
         KeyBinding::new(LOCK_KEYS, Lock, None),

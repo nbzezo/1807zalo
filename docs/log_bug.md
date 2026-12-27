@@ -753,3 +753,6 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [x] **Tin gửi từ điện thoại bị đếm là tin mới, và nằm nhầm bên trong lịch sử nhóm, Cloud của tôi** (ghi 27/12/2026)
   - Vị trí: `new_below` trong `src/ui_core/chat_rows.rs`; `merge_group_history_for_account` trong `src/chat.rs`.
   - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện, lấy từ nhánh `claude/modest-newton-ltrmw7`. Có test.
+- [x] **Ctrl+Q trong cửa sổ cuộc gọi thoát ngay, không hỏi về phần chưa lưu** (ghi 27/12/2026, giao diện mới)
+  - Vị trí: `src/gpui_ui/main_window.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026. Lệnh thoát nay hỏi như ở cửa sổ chính.

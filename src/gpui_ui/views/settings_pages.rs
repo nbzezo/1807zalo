@@ -13,6 +13,7 @@ use super::settings_rows::{
 use crate::api_mcp::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
 use crate::app_core::model::hidden_pin::PinTask;
 use crate::app_core::model::settings_page::{reset_quick_replies, Choice, Slider, Switch, MAX_QUICK_REPLIES};
+use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::select::Select;
@@ -20,6 +21,7 @@ use crate::gpui_ui::components::toggle::Toggle;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint};
 use crate::media::{self, list_media_devices_nonblocking};
+use crate::native_notifications::NotificationError;
 use crate::storage_manager::{ensure_user_download_dir, try_open_in_file_manager};
 use crate::ui_core::lucide;
 use crate::ui_core::settings_search::SettingsTab;
@@ -246,6 +248,42 @@ impl SettingsWindow {
         sections.map(IntoElement::into_any_element).into()
     }
 
+    /// What macOS says about notifications of the app, and buttons to ask it.
+    fn notification_access(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let access = self.workspace.read(cx).notification_access.read(cx);
+        let ready = access.pending.is_none();
+        let state = match &access.result {
+            _ if !ready => "Đang kiểm tra quyền…".to_owned(),
+            Some(Ok(status)) => status.label().to_owned(),
+            Some(Err(error)) => error.to_string(),
+            None => "Chưa kiểm tra quyền thông báo".to_owned(),
+        };
+        let read = button("read-notification-access", "Đọc lại quyền")
+            .enabled(ready)
+            .on_click(cx.listener(|view, _, _, cx| view.ask_notification_access(false, cx)));
+        let request = main_button("request-notification-access", "Yêu cầu quyền macOS")
+            .enabled(ready)
+            .on_click(cx.listener(|view, _, _, cx| view.ask_notification_access(true, cx)));
+        let buttons = div().flex().flex_wrap().gap(pt(8.0)).child(read).child(request);
+        card(cx).gap(pt(8.0)).child(label(state).strong()).child(buttons)
+    }
+
+    fn ask_notification_access(&self, request: bool, cx: &mut Context<Self>) {
+        let access = self.workspace.read(cx).notification_access.clone();
+        access.update(cx, |access, cx| {
+            let Some(request_id) = access.begin() else { return };
+            let command = if request {
+                WorkerCmd::RequestNotificationAuthorization { request_id }
+            } else {
+                WorkerCmd::ReadNotificationAuthorization { request_id }
+            };
+            if !WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+                access.finish(request_id, Err(NotificationError::Io));
+            }
+            cx.notify();
+        });
+    }
+
     pub(super) fn notifications(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let width = ((self.card - 28.0) * 0.5).clamp(152.0, 168.0);
         let on = self.settings.read(cx).enable_notifications;
@@ -299,12 +337,16 @@ impl SettingsWindow {
         let tray = rows(self.options(Choice::TrayBubble, window, cx), cx);
         let about = "Hiển thị thông báo nổi trên màn hình khi có tin nhắn mới";
         let about_tray = "Chọn cách hiển thị thông báo nổi khi có tin nhắn mới ở khay hệ thống";
+        let access = cfg!(target_os = "macos").then(|| {
+            let about = "Cho phép gửi thông báo trực tiếp qua hệ thống macOS";
+            self.section("Quyền thông báo macOS", Some(about), self.notification_access(cx), cx)
+        });
         let sections = [
             self.section("Thông báo tin nhắn mới", Some(about), samples, cx),
             self.section("Âm thanh thông báo", None, sound, cx),
             self.section("Bong bóng chat ở khay hệ thống", Some(about_tray), tray, cx),
         ];
-        sections.map(IntoElement::into_any_element).into()
+        access.into_iter().chain(sections).map(IntoElement::into_any_element).collect()
     }
 
     pub(super) fn messages(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {

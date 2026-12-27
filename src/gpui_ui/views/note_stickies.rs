@@ -27,7 +27,6 @@ use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::main_window;
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::shell::watch_pointer;
-use crate::gpui_ui::shortcuts::Quit;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, zoom};
 use crate::personal_notes::{ChecklistItem, PersonalNote, PersonalNotes, StickyPlacement};
@@ -726,9 +725,6 @@ impl StickyView {
     }
 }
 
-/// The app is quit from its main window, which asks about unsaved work.
-fn quit_elsewhere(_: &Quit, _: &mut Window, _: &mut App) {}
-
 impl Render for StickyView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.settle(window, cx);
@@ -761,7 +757,7 @@ impl Render for StickyView {
         let lock = self.page.upgrade().map(|page| page.read(cx).corner.read(cx).lock().clone());
         let keys = lock.clone();
         div()
-            .on_action(quit_elsewhere)
+            .on_action(main_window::quit_elsewhere)
             .capture_key_down(move |_, _, cx| {
                 if let Some(lock) = &keys {
                     lock.update(cx, |lock, cx| lock.note_activity(cx));

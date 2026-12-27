@@ -153,7 +153,7 @@ Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5�
 - Phân tầng bằng độ sáng nền (app → sidebar → canvas → elevated → hover → selected), không phân tầng bằng bóng đổ.
 - Một màu nhấn (`primary`), dùng thưa.
 - Mọi chuỗi hiển thị cho người dùng bằng tiếng Việt, font phải hiển thị đủ dấu.
-- Cửa sổ không viền hệ điều hành (`with_decorations(false)`), nên app tự chịu trách nhiệm cho thanh tiêu đề và nút điều khiển. Trên macOS là ba nút đèn giao thông bên trái (đỏ `#FF5F57`, vàng `#FEBC2E`, xanh `#28C840`, màu hệ thống được phép viết cứng); Windows/Linux giữ nút bên phải. Ghi đè bằng biến môi trường `CTDOZLITE_WINDOW_CONTROLS=mac|win`.
+- Cửa sổ không viền hệ điều hành (`with_decorations(false)`), nên app tự chịu trách nhiệm cho thanh tiêu đề và nút điều khiển. Trên macOS là ba nút đèn giao thông bên trái (đỏ `#FF5F57`, vàng `#FEBC2E`, xanh `#28C840`, màu hệ thống được phép viết cứng); Windows/Linux giữ nút bên phải. Ghi đè bằng biến môi trường `CTDOZLITE_WINDOW_CONTROLS=mac|win`. Hai giao diện dùng chung quy tắc và lời gợi ý ở `src/ui_core/title_bar.rs`.
 
 ## Colors
 

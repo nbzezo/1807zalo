@@ -478,7 +478,7 @@ fn default_cli_storage_and_version_does_not_prepare_storage() {
     command
         .args(["--print-data-dir", "--logout"])
         .current_dir(&fixture.0);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     command
         .env("HOME", &fake_home.0)
         .env("XDG_DATA_HOME", fake_home.0.join("xdg"));
@@ -492,12 +492,7 @@ fn default_cli_storage_and_version_does_not_prepare_storage() {
     );
     let stdout_path = std::path::PathBuf::from(String::from_utf8_lossy(&result.stdout).trim());
     #[cfg(target_os = "macos")]
-    let expected = {
-        let home = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .expect("HOME environment variable required on macOS");
-        home.join("Library/Application Support/1807zalo")
-    };
+    let expected = fake_home.0.join("Library/Application Support/1807zalo");
     #[cfg(target_os = "linux")]
     let expected = fake_home.0.join("xdg/1807zalo");
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]

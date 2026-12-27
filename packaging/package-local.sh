@@ -30,7 +30,7 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   MACOSX_DEPLOYMENT_TARGET="11.0" \
   LIBOPUS_STATIC="1" LIBOPUS_NO_PKG="1" OPUS_STATIC="1" OPUS_NO_PKG="1" \
   CMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
-    cargo build --release --locked --target "$TARGET" --bin 1807zalo
+    cargo build --release --locked --target "$TARGET" --features ui-gpui --bin 1807zalo
 
   STAGE_DIR="$(mktemp -d)"
   trap 'rm -rf "$STAGE_DIR"' EXIT

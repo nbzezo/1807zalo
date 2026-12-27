@@ -60,6 +60,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S9.4 | Trang Sao lưu, Cập nhật, tệp trên Drive và lời mời khôi phục trên GPUI; bật lại tự sao lưu, tìm bản mới và tải tệp lên Drive trong worker. Trạng thái dùng chung ở `app_core/model/{backup_page,drive_files,drive_storage,updates}.rs`. Chưa thử với Google Drive và bản cập nhật thật | Xong 26/12/2026 |
 | S9.5 | Ghi chú dán lên màn hình trên GPUI: sửa tại chỗ, ghim trên cùng, nhớ vị trí, ẩn khi khoá. Đọc ghi SQLite ngoài luồng giao diện (`Stickies::lend`, `adopt`). Chưa chạy trên Windows thật | Xong 26/12/2026 |
 | S10.1 | Linux: emoji màu, chế độ "Hệ thống", kích thước cửa sổ, gói deb/rpm/AppImage kèm GPUI và bước kiểm gói. Cả GPUI: thanh trượt bằng phím, hai cửa sổ đổi cỡ được. Windows: cửa sổ in ẩn theo khay, mở rộng không tràn màn hình. Còn chờ người dùng quyết định: đổi mã liên hệ, danh bạ sau khi xoá hội thoại, số đếm nhãn, công việc nhiều nguồn | 27/12/2026 |
+| S10.2 | macOS: GPUI biên dịch được và nằm trong gói `.dmg`; ba nút tròn bên trái, menu ứng dụng, đóng cửa sổ thì thu về Dock, ghi chú ghim trên cùng, mục "Quyền thông báo macOS". Chưa mở trên máy Mac thật | Xong 27/12/2026 |
 | β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đã phát hành [v0.29.0-beta.4](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.4) ngày 27/12/2026 từ `00efe8c`, chờ người dùng dùng thử |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
@@ -161,7 +162,8 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] Trước β4: test cho trang Ghi chú khi thoát, khi có bản nháp của tài khoản khác và khi đang chờ lưu. Xong 27/12/2026; thao tác bấm "Thoát" ở khay thật vẫn thử tay trên Windows.
 - [ ] Trước β4: chạy thử ghi chú và công việc trên Windows, gồm gõ Telex trong trình soạn khối và cửa sổ nhắc hẹn. Lý do: máy tự kiểm chạy Linux, còn cửa sổ nhắc chỉ có trên Windows.
 - [ ] S10.3: chạy thật các bước kiểm gói Linux (`linux-check` trong `ci-release.yml`: Ubuntu 22.04, Debian 11, Fedora, AppImage trên Debian 12). Lý do: máy tự kiểm không có Docker; chỉ chạy được khi đóng gói trên GitHub.
-- [ ] S10: thử Cmd+S ở ghi chú trên macOS. Lý do: chưa có máy macOS để biên dịch thử.
+- [ ] S10.3: thử trên máy Mac thật: Cmd+S ở ghi chú, ba nút tròn, kéo cửa sổ, thu về Dock rồi mở lại, menu ứng dụng, ghim ghi chú, gõ tiếng Việt. Lý do: máy tự kiểm chạy Linux, chỉ kiểm được biên dịch.
+- [ ] S10.3: dựng gói `.dmg` có GPUI trong `ci-release.yml` (`macos=true`, `publish=false`). Lý do: chỉ chạy được trên máy macOS của GitHub.
 - [ ] S11: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
 - [x] S10.1: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows (`win32::pull_onto_screen`). Xong 27/12/2026. Chưa thử trên Windows thật. Lý do: máy tự kiểm chạy Linux.
@@ -212,7 +214,9 @@ Ghi nhớ cho phiên sau:
 - Lỗi có sẵn của bản egui: sửa được thì sửa ngay trong phiên, và ghi vào [log_bug.md](log_bug.md) kèm trạng thái đã sửa hay chưa. GPUI không lặp lại các lỗi đó.
 - S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước. Đã làm, chưa thử trên Windows vì máy dựng chỉ có Linux.
 - S10.1: GPUI trên Linux thêm bóng đổ quanh cửa sổ; khi màn hình không có bộ ghép hình thì dùng thanh tiêu đề của hệ thống.
-- S10.2: nút cửa sổ kiểu macOS (và biến `CTDOZLITE_WINDOW_CONTROLS`).
+- S10.2: GPUI trên macOS tự vẽ ba nút như egui và giấu nút của hệ thống (`title_bar.rs`, `ui_core/title_bar.rs`); phần gọi AppKit và menu ở `gpui_ui/appkit.rs`. Đóng cửa sổ thì thu về Dock, cả khi đang gọi, như egui. `CTDOZLITE_WINDOW_CONTROLS=mac|win` chạy trên mọi hệ.
+- S10.2: lệnh thoát từ cửa sổ phụ hoặc từ menu macOS đi qua `serve` (`main_window.rs`), nên cũng hỏi về phần chưa lưu. Khi còn ghi chú dán trên màn hình, bấm biểu tượng Dock không mở lại cửa sổ chính đang thu nhỏ; phải bấm ô của nó trong Dock. Lý do: macOS chỉ tự mở lại khi không còn cửa sổ nào hiện.
+- S10.2: shader Metal được biên dịch khi mở ứng dụng (`runtime_shaders`), nên máy dựng không cần bộ công cụ Metal. Trên macOS tiến trình kết thúc ngay khi thoát, nên việc chờ ghi xong và mở lại ứng dụng chạy trong `finish_on_quit` (`launch.rs`). CI chạy tay (`workflow_dispatch`) có thêm máy macOS.
 
 Nợ tạm:
 

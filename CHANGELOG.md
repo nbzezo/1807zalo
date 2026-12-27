@@ -14,6 +14,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Ô thêm nhanh công việc (Ctrl+J)**: Dòng đang gõ không còn mất khi khoá ứng dụng hoặc khi hội thoại bị ẩn lại.
 - **Giao diện mới trên Linux**: Biểu tượng cảm xúc hiện đủ màu, chế độ "Hệ thống" chọn đúng sáng hoặc tối, và cửa sổ mở đúng kích thước.
 - **Giao diện mới**: Thanh trượt chỉnh được bằng phím mũi tên; đổi được kích thước cửa sổ "Danh sách nhắc hẹn" và cửa sổ xem trước tài liệu. Trên Windows, cửa sổ in ẩn và hiện cùng cửa sổ chính khi thu xuống khay.
+- **Giao diện mới trên macOS**: Bộ cài kèm giao diện mới (`--gpui`), với ba nút tròn bên trái, menu ứng dụng, thu về Dock khi đóng cửa sổ, ghim ghi chú trên cùng và mục "Quyền thông báo macOS" trong Cài đặt.
 
 ## [0.29.0-beta.4] - 2026-12-27
 

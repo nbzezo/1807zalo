@@ -35,6 +35,11 @@ const SHADOWS: f32 = if cfg!(target_os = "linux") { 40.0 } else { 0.0 };
 pub fn run(session: Session, instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
     let again = main_window::Again::default();
     let result = run_window(session, instance, again.clone());
+    finish(&again, result)
+}
+
+/// Last steps once the windows are gone.
+fn finish(again: &main_window::Again, result: anyhow::Result<()>) -> anyhow::Result<()> {
     #[cfg(windows)]
     crate::app_core::worker::settle_app_settings();
     exit::settle_writes();
@@ -52,12 +57,28 @@ fn run_window(session: Session, instance: Option<&mut InstanceGuard>, again: mai
     let failure = Rc::new(Cell::new(None));
     let failed = failure.clone();
     super::application()?.run(move |cx| {
+        #[cfg(target_os = "macos")]
+        finish_on_quit(again.clone(), failed.clone(), cx);
         if let Err(e) = start(session, wake, again, failed.clone(), cx) {
             failed.set(Some(e));
             super::quit_soon(cx);
         }
     });
     failure.take().map_or(Ok(()), Err)
+}
+
+/// macOS ends the process when the app quits, so that nothing after [`run_window`] is reached.
+#[cfg(target_os = "macos")]
+fn finish_on_quit(again: main_window::Again, failed: Rc<Cell<Option<anyhow::Error>>>, cx: &App) {
+    cx.on_app_quit(move |_| {
+        let (again, failed) = (again.clone(), failed.clone());
+        async move {
+            if let Err(e) = finish(&again, failed.take().map_or(Ok(()), Err)) {
+                eprintln!("{e:#}");
+            }
+        }
+    })
+    .detach();
 }
 
 fn start(
@@ -73,6 +94,8 @@ fn start(
     theme::set_zoom(settings.normalized_font_scale(), cx);
 
     main_window::init(wake, again, cx);
+    #[cfg(target_os = "macos")]
+    super::appkit::set_menu(cx);
     crate::updater::remove_previous();
 
     let with_shadow = size(px(SIZE.0 + SHADOWS), px(SIZE.1 + SHADOWS));
@@ -86,6 +109,7 @@ fn start(
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, with_shadow, cx))),
         window_min_size: Some(size(px(LEAST_SIZE.0 + SHADOWS), px(LEAST_SIZE.1 + SHADOWS))),
         app_id: Some(APP_NAME.into()),
+        app_owns_titlebar_drag: true,
         ..WindowOptions::default()
     };
     settings.share_proxy_with(&mut session);
@@ -108,6 +132,8 @@ fn start(
         send_request_qr();
     }
     let opened = cx.open_window(options, move |window, cx| {
+        #[cfg(target_os = "macos")]
+        window.set_native_titlebar_visibility(false);
         if SHADOWS > 0.0 && matches!(window.window_decorations(), Decorations::Server) {
             window.resize(size(px(SIZE.0), px(SIZE.1)));
         }

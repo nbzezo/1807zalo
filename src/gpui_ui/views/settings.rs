@@ -260,6 +260,8 @@ impl SettingsWindow {
         }));
         let updates = workspace.read(cx).updates().clone();
         subscriptions.push(cx.observe(&updates, |_, _, cx| cx.notify()));
+        let access = workspace.read(cx).notification_access.clone();
+        subscriptions.push(cx.observe(&access, |_, _, cx| cx.notify()));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut view = Self {

@@ -55,6 +55,7 @@ use crate::history_jump::JumpState;
 use crate::labels::LabelSet;
 use crate::login::unix_now;
 use crate::message_search::{search_store, DEBOUNCE_SECS};
+use crate::native_notifications::AuthorizationState;
 use crate::persist_queue::PersistLedger;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::document_viewer::{Document, DocumentView};
@@ -229,6 +230,8 @@ pub struct Workspace {
     pub(super) drive: DriveWork,
     /// Newer releases, which every account shares.
     pub(super) updates: Entity<Updates>,
+    /// Whether macOS lets the app show notifications, once asked.
+    pub(in crate::gpui_ui) notification_access: Entity<AuthorizationState>,
     /// Where work in the background tells its results.
     pub(super) events: GuiTx,
     pub(super) delete_marks: DeleteMarks,
@@ -312,15 +315,18 @@ pub struct Workspace {
     _subscriptions: [Subscription; 8],
 }
 
+/// What the main screens of all accounts share.
+pub(in crate::gpui_ui) type Shared = (Entity<CornerPopup>, Entity<Updates>, Entity<AuthorizationState>, GuiTx);
+
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 
 impl Workspace {
     /// Empty until [`Self::load`].
-    pub fn new(
+    pub(in crate::gpui_ui) fn new(
         account: Account,
         settings: Entity<AppSettings>,
         files: Entity<Files>,
-        (corner, updates, events): (Entity<CornerPopup>, Entity<Updates>, GuiTx),
+        (corner, updates, notification_access, events): Shared,
         stored_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -373,6 +379,7 @@ impl Workspace {
             backup: BackupWork::default(),
             drive: DriveWork::default(),
             updates,
+            notification_access,
             events,
             switching: false,
             delete_marks: DeleteMarks::default(),

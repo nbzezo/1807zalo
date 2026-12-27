@@ -96,6 +96,7 @@ use crate::chat::PhoneLookupResult;
 use crate::event_budget::EVENT_BUDGET;
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
+use crate::native_notifications::AuthorizationState;
 use crate::task_editor::TaskRecovery;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::corner_popup::{CardAction, REPLY_SENT};
@@ -189,6 +190,8 @@ pub struct Shell {
     label_window: Option<Entity<LabelWindow>>,
     folder_window: Option<Entity<FolderManager>>,
     updates: Entity<Updates>,
+    /// Whether macOS lets the app show notifications, once asked.
+    notification_access: Entity<AuthorizationState>,
     /// What an update put in place, until the app starts again.
     installed: Option<PathBuf>,
     /// The account that signed in here for the first time and was not asked about a backup yet.
@@ -306,6 +309,7 @@ impl Shell {
             label_window: None,
             folder_window: None,
             updates,
+            notification_access: cx.new(|_| AuthorizationState::default()),
             installed: None,
             offers: None,
             welcome: None,
@@ -395,7 +399,8 @@ impl Shell {
         let settings = self.settings.clone();
         let stored_only = self.expired.as_ref() == Some(&account.uin);
         let files = self.files.clone();
-        let news = (self.corner.clone(), self.updates.clone(), self.events.sender().clone());
+        let access = self.notification_access.clone();
+        let news = (self.corner.clone(), self.updates.clone(), access, self.events.sender().clone());
         let workspace = cx.new(|cx| Workspace::new(account, settings, files, news, stored_only, window, cx));
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
@@ -1254,6 +1259,12 @@ impl Shell {
                     view.update(cx, |view, cx| view.history_finished(&account_uin, thread_id, completed, cx));
                 }
             }
+            GuiEvent::NotificationAuthorization { request_id, result } => {
+                self.notification_access.update(cx, |access, cx| {
+                    access.finish(request_id, result);
+                    cx.notify();
+                });
+            }
             #[cfg(windows)]
             GuiEvent::SettingsSaveFailed => self.show_error("Không thể lưu cài đặt.", cx),
             event => {
@@ -1513,7 +1524,11 @@ impl Shell {
                 }
             }
         }
-        Closing { to_tray: close_to_tray, in_call }
+        Closing {
+            to_tray: close_to_tray,
+            #[cfg(windows)]
+            in_call,
+        }
     }
 
     /// The close button of the window.
@@ -2770,7 +2785,7 @@ impl Render for Shell {
             (self.lock.read(cx).model().config.enabled, click)
         });
         let hides = main_window::hides_to_tray(self.settings.read(cx).close_to_tray, cx);
-        let in_call = !cfg!(target_os = "linux") && self.calls.read(cx).active().is_some();
+        let in_call = cfg!(windows) && self.calls.read(cx).active().is_some();
         let account = self.workspace.as_ref().filter(|_| !locked).map(|w| w.read(cx).account().name.clone());
         let bar = TitleBar {
             account,
