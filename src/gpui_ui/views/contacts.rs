@@ -171,7 +171,7 @@ impl Workspace {
     }
 
     fn list_phone_book(&mut self, cx: &mut Context<Self>) {
-        let rows = self.phone_book_rows(&self.contacts.typed);
+        let rows = self.phone_book_rows(&self.contacts.typed, cx);
         let mut pieces = vec![Piece::Heading, Piece::Filter];
         pieces.extend(self.phone_book.note(rows.len()).map(Piece::Note));
         for group in BookGroup::ALL {

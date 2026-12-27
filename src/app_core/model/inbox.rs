@@ -268,6 +268,14 @@ impl Inbox<'_> {
         is_hidden_locked(self.settings, self.unlocked, &thread.id, thread.presentation.hidden)
     }
 
+    /// How well the address book matches. It tells nothing about a conversation that is locked.
+    fn book_rank(&self, thread: &Thread, query: &ListQuery) -> Option<u8> {
+        if self.hidden_locked(thread) {
+            return None;
+        }
+        self.book.search_rank(&thread.id, &query.name, &query.text)
+    }
+
     fn passes_active_folder(&self, thread: &Thread) -> bool {
         let name = self.settings.active_chat_folder.trim();
         name.is_empty()
@@ -367,7 +375,7 @@ impl Inbox<'_> {
             && (!searching
                 || query.name.matches(&thread.name)
                 || thread.id.contains(&query.text)
-                || self.book.search_rank(&thread.id, &query.name, &query.text).is_some())
+                || self.book_rank(thread, query).is_some())
     }
 
     /// Places in `threads` of the rows, in order: best match of the name, pinned, newest.
@@ -379,7 +387,7 @@ impl Inbox<'_> {
             .filter(|(index, thread)| self.shows(*index, thread, query, pin_entered))
             .map(|(index, thread)| {
                 let own = query.name.rank(&thread.name);
-                let book = self.book.search_rank(&thread.id, &query.name, &query.text);
+                let book = self.book_rank(thread, query);
                 let rank = own.into_iter().chain(book).min().unwrap_or(u8::MAX);
                 (index, rank, is_pinned(thread, &self.settings.pinned_threads), newest_message_ts(thread))
             })

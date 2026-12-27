@@ -15,6 +15,7 @@ use zalo_rust::account_manager::{account_epoch, AccountStamp};
 use zalo_rust::app_core::events::GuiEvent;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
+use zalo_rust::app_lock::create_hidden_pin_digest;
 use zalo_rust::contact_book::{self, BookGroup, BookSource, Imported, Outcome, PhoneBookEvent};
 use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::store::{db_path_for_account, MessageStore};
@@ -53,9 +54,13 @@ fn store_book() {
 }
 
 fn start(cx: &mut TestAppContext) -> App<'_> {
+    start_with(AppSettings::default(), cx)
+}
+
+fn start_with(settings: AppSettings, cx: &mut TestAppContext) -> App<'_> {
     let commands = worker();
     store_book();
-    let mut app = open(commands, AppSettings::default(), vec![incoming("1001")], cx);
+    let mut app = open(commands, settings, vec![incoming("1001")], cx);
     stored(&mut app);
     app
 }
@@ -191,4 +196,56 @@ fn the_setting_puts_the_name_of_the_book_first(cx: &mut TestAppContext) {
     let an = rows.iter().find(|(group, ..)| *group == BookGroup::Friend).unwrap();
     assert_eq!(an.1, "Anh An thợ điện");
     assert!(an.2.contains("Zalo: An"), "{an:?}");
+}
+
+/// The conversation with "An" and the one with "Hoa Lê", who has none yet, are hidden with a PIN.
+fn with_hidden_people() -> AppSettings {
+    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+    let settings = serde_json::json!({
+        "hidden_threads": ["101", "555"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    });
+    serde_json::from_value(settings).unwrap()
+}
+
+fn listed_names(app: &App) -> Vec<String> {
+    listed(app).into_iter().map(|(_, name, _)| name).collect()
+}
+
+#[gpui::test]
+fn people_of_hidden_conversations_are_listed_only_after_the_pin(cx: &mut TestAppContext) {
+    let mut app = start_with(with_hidden_people(), cx);
+    open_book(&mut app);
+    assert_eq!(listed_names(&app), ["Cô Tư", "Bác Ba"]);
+    assert!(!app.shows("Nhắn tin") && !app.shows("Kết bạn"), "nothing drawn leads to them");
+
+    let view = workspace(&app);
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
+    app.settle();
+    open_book(&mut app);
+    assert_eq!(listed_names(&app), ["An", "Cô Tư", "Bác Ba"], "each conversation has its own PIN prompt");
+    assert!(app.shows("Nhắn tin"));
+
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.lock_hidden(cx)));
+    app.settle();
+    assert_eq!(listed_names(&app), ["Cô Tư", "Bác Ba"]);
+    assert!(!app.shows("Nhắn tin"), "the page that is open is drawn without them");
+}
+
+#[gpui::test]
+fn the_book_does_not_lead_the_search_to_a_locked_conversation(cx: &mut TestAppContext) {
+    let mut app = start_with(with_hidden_people(), cx);
+    let view = workspace(&app);
+    let found = |app: &mut App, typed: &str| {
+        app.cx.simulate_click(point(px(330.0), px(60.0)), Modifiers::none());
+        app.type_text(typed);
+        let count = app.cx.read(|cx| view.read(cx).listed().count());
+        app.key("escape");
+        count
+    };
+    assert_eq!(found(&mut app, "tho dien"), 0);
+    assert_eq!(found(&mut app, "0900000001"), 0);
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
+    app.settle();
+    assert_eq!(found(&mut app, "tho dien"), 1);
 }

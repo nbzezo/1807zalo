@@ -5,6 +5,7 @@ use gpui::{div, AnyElement, App, Context, Div, InteractiveElement, IntoElement, 
 use super::chat::send;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::model::contacts::ContactsTab;
+use crate::app_core::model::inbox::{is_hidden, is_hidden_locked};
 use crate::app_core::model::phone_book::{self, Load, Told};
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::{FriendshipStatus, PhoneLookupResult, Thread};
@@ -20,9 +21,15 @@ use crate::ui_core::type_scale::TextRole;
 const BUTTON: f32 = 30.0;
 
 impl Workspace {
-    /// Main and secondary name of a conversation (see [`contact_book::display_names`]).
+    /// Main and secondary name of a conversation (see [`contact_book::display_names`]). The address
+    /// book tells nothing about a hidden one until its PIN is entered.
     pub(super) fn shown_names(&self, thread: &Thread, cx: &App) -> (String, Option<String>) {
-        self.phone_book.names(thread, self.settings.read(cx).prefer_phone_book_names)
+        let settings = self.settings.read(cx);
+        let marked = thread.presentation.hidden;
+        if !self.list.pin_entered && is_hidden_locked(settings, &self.unlocked, &thread.id, marked) {
+            return (thread.name.clone(), None);
+        }
+        self.phone_book.names(thread, settings.prefer_phone_book_names)
     }
 
     pub(super) fn read_phone_book(&mut self, cx: &mut Context<Self>) {
@@ -92,9 +99,21 @@ impl Workspace {
         self.data.friend_status_map.get(user_id).copied().unwrap_or_default()
     }
 
+    /// Whether the person belongs to a hidden conversation that was not opened with the PIN. Such a
+    /// one is left out like on the other tabs of the page.
+    fn withholds_person(&self, user_id: &str, cx: &App) -> bool {
+        let marked = self.thread(user_id).is_some_and(|thread| thread.presentation.hidden);
+        !user_id.is_empty() && is_hidden(self.settings.read(cx), user_id, marked) && !self.unlocked.contains(user_id)
+    }
+
     /// Rows of the page that match its search, by group and name.
-    pub(super) fn phone_book_rows(&self, query: &str) -> Vec<(BookGroup, usize)> {
-        self.phone_book.book.rows(query, |id| self.friendship_with(id) == FriendshipStatus::Friend)
+    pub(super) fn phone_book_rows(&self, query: &str, cx: &App) -> Vec<(BookGroup, usize)> {
+        let book = &self.phone_book.book;
+        let mut rows = book.rows(query, |id| self.friendship_with(id) == FriendshipStatus::Friend);
+        rows.retain(|(_, index)| {
+            book.entries().get(*index).is_some_and(|entry| !self.withholds_person(&entry.user_id, cx))
+        });
+        rows
     }
 
     fn found_entry(&self, index: usize) -> Option<PhoneLookupResult> {
@@ -249,7 +268,7 @@ impl Workspace {
     /// Names and details of the listed rows of the address book, with their group.
     pub fn listed_phone_book(&self, cx: &App) -> Vec<(BookGroup, String, String)> {
         let prefer = self.settings.read(cx).prefer_phone_book_names;
-        let rows = self.phone_book_rows(self.contacts_query());
+        let rows = self.phone_book_rows(self.contacts_query(), cx);
         let entries = self.phone_book.book.entries();
         let rows = rows.into_iter().filter_map(|(group, index)| {
             let entry = entries.get(index)?;
