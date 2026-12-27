@@ -18,6 +18,12 @@ pub const SHEET_MARGIN: f32 = 12.0;
 /// Smallest floating window: width and height.
 pub const MIN_FLOATING: (f32, f32) = (380.0, 320.0);
 const TALLEST: f32 = 860.0;
+/// Largest size a window opens with beside a conversation, and the room it leaves above it for the
+/// buttons there.
+const BESIDE: (f32, f32) = (420.0, 560.0);
+const BESIDE_TOP: f32 = 68.0;
+/// Least of a conversation that such a window leaves in view, or else it opens over the list.
+const CHAT_IN_VIEW: f32 = 320.0;
 
 /// What the user chose for one kind of detail window, kept while the app runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -62,6 +68,27 @@ impl PaneState {
         *self = Self { maximized: true, normal: self.normal, ..Self::default() };
     }
 
+    /// Go along to another page of a window this wide, where it must leave that page to work in.
+    pub fn carry(&mut self, screen_width: f32) {
+        self.maximized = false;
+        self.minimized |= is_sheet(screen_width);
+    }
+
+    /// The same choices, opening at the right of `page` instead of in its middle while the user has
+    /// not moved the window. Beside a narrow conversation it opens over the list, which is `list`
+    /// wide, at the left. `step` keeps it off another one there.
+    pub fn beside(mut self, page: Area, list: f32, size: PaneSize, step: f32) -> Self {
+        self.normal = self.normal.or_else(|| {
+            let (width, height) = (size.width.min(BESIDE.0), (page.height() * 0.65).min(BESIDE.1));
+            let top = page.top + BESIDE_TOP + step;
+            if list > 0.0 && page.width() - list - width - PAD < CHAT_IN_VIEW {
+                return Some(Area::sized(page.left + PAD + step, top, MIN_FLOATING.0, height));
+            }
+            Some(Area::sized(page.right - PAD - step - width, top, width, height))
+        });
+        self
+    }
+
     pub fn fills_page(&self) -> bool {
         self.maximized && !self.minimized && !self.pinned
     }
@@ -74,6 +101,9 @@ impl PaneState {
     /// Where the window goes on `page`, the part of a `screen` of this size beside the navigation.
     pub fn place(&self, screen: (f32, f32), page: Area, size: PaneSize) -> PanePlace {
         if is_sheet(screen.0) {
+            if self.minimized {
+                return PanePlace::Bar;
+            }
             let fit = |length: f32| (length - 2.0 * SHEET_MARGIN).max(200.0);
             return PanePlace::Sheet(Area::sized(SHEET_MARGIN, SHEET_MARGIN, fit(screen.0), fit(screen.1)));
         }

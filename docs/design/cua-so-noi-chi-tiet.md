@@ -12,11 +12,13 @@ Thay cho ngăn chi tiết bên phải của bản 0.9.0–0.9.1.
 | Ghim thành cột phải | Bấm nút ghim trên thanh tiêu đề, cửa sổ ≥ 1100px | Cột phải như bản cũ; nút ghim sáng; bấm lại thì trở về cửa sổ nổi. |
 | Thu nhỏ | Bấm "–" | Thanh nhỏ ở góc dưới phải (tránh thanh điều hướng bên trái): biểu tượng, tên, ⌃ mở lại, ✕ đóng. Mở mục khác thì tự mở lại cửa sổ. |
 | Phóng to | Bấm nút phóng to | Phủ kín cửa sổ ứng dụng (lề 16px); bấm lại về cỡ cũ. |
-| Màn hẹp | Cửa sổ < 800px | Gần phủ kín (lề 12px) trên nền mờ; bấm nền mờ để đóng; không có ghim/thu nhỏ/phóng to. |
+| Màn hẹp | Cửa sổ < 800px | Gần phủ kín (lề 12px) trên nền mờ; bấm nền mờ để đóng; thu nhỏ được, không có ghim/phóng to. |
+| Trên trang khác | Chuyển trang khi mục đang mở | Cửa sổ đi theo và nổi trên trang mới: mặc định ở bên phải, rộng 420px, chừa ô soạn tin; đoạn chat hẹp thì nằm trên danh sách hội thoại. Màn hẹp thì thu thành thanh nhỏ. Ở Tin nhắn ghim được thành cột. Ghi chú và công việc mở cùng lúc được, cửa sổ vừa bấm nằm trên. |
 
 Thanh tiêu đề (cao 40px): biểu tượng loại, tên mục (hoặc "Công việc mới" / "Ghi chú không tiêu đề"),
 rồi Ghim · Thu nhỏ · Phóng to · Đóng. Esc đóng như nút Đóng (ghi chú tự lưu; công việc còn thay
-đổi thì hỏi). Khi đang thu nhỏ, Esc không đóng mục.
+đổi thì hỏi). Khi đang thu nhỏ, Esc không đóng mục. Trên trang khác, Esc và Ctrl+S chỉ dành cho cửa sổ khi con trỏ
+đang ở trong nó.
 
 Lựa chọn ghim/thu nhỏ/phóng to nhớ riêng cho Công việc và Ghi chú trong phiên chạy.
 

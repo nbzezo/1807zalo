@@ -2526,6 +2526,56 @@ fn the_details_beside_the_chat_are_remembered(cx: &mut TestAppContext) {
     assert_eq!(details(&app), (true, false));
 }
 
+/// Right-click the first thing called `name` in the panel, and take the way to its message.
+fn go_to_message_of(app: &mut App, name: &'static str) {
+    let place = app.cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not listed")).center();
+    app.right_click(place.x.into(), place.y.into());
+    app.press("Đi đến tin nhắn");
+    app.settle();
+}
+
+#[gpui::test]
+fn what_was_shared_leads_to_its_message(cx: &mut TestAppContext) {
+    let shared = |number: i64, kind: &str, title: &str, url: &str| ChatMessage {
+        link_src: (!kind.is_empty()).then(|| kind.to_owned()),
+        link_title: Some(title.into()),
+        link_url: Some(url.into()),
+        text: if kind == "Hình ảnh Zalo" { "[Hình ảnh]".into() } else { format!("[Tập tin] {title}") },
+        ..message(number)
+    };
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    let mut messages: Vec<_> = (0..80).map(message).collect();
+    messages[3] = shared(3, "Hình ảnh Zalo", "Ảnh lớp", "https://f1.zdn.vn/a.jpg");
+    messages[5] = shared(5, "Tập tin Zalo", "Bảng.xlsx", "https://f1.zdn.vn/file");
+    messages[7].text = "xem https://example.com/a nhé".into();
+    stored.threads[0].messages = messages;
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.cx.simulate_resize(gpui::size(px(1400.0), px(1500.0)));
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.show_info(true, cx)));
+    app.settle();
+    for name in ["Xem ảnh phóng to", "Tải tập tin: Bảng.xlsx", "https://example.com/a"] {
+        assert_eq!(app.reading().0, 0.0, "at the newest message");
+        go_to_message_of(&mut app, name);
+        assert!(app.reading().0 > 1000.0, "{name} is far above: {:?}", app.reading());
+        assert_eq!(app.top(), None, "{name} itself is not opened");
+        app.keys(NEXT_THREAD_KEYS);
+        app.keys(PREVIOUS_THREAD_KEYS);
+        app.settle();
+    }
+
+    // Over a narrow conversation the panel makes way for the message.
+    resize(&mut app, 1000.0);
+    app.click(INFO.0, INFO.1);
+    app.settle();
+    assert_eq!(details(&app), (true, true));
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.show_shared_message("1003", cx)));
+    app.settle();
+    assert_eq!(details(&app), (false, false));
+    assert!(app.reading().0 > 1000.0);
+}
+
 #[gpui::test]
 fn a_conversation_is_renamed_in_its_details(cx: &mut TestAppContext) {
     let mut app = open_with_messages(0, 10, cx);

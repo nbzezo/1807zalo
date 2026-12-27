@@ -364,8 +364,7 @@ fn unsaved_changes_are_asked_about_and_can_be_dropped(cx: &mut TestAppContext) {
     assert!(app.tasks(|tasks| tasks.detail.confirm_discard));
     app.keys("escape");
     assert!(app.has_pane() && !app.tasks(|tasks| tasks.detail.confirm_discard), "Escape goes on editing");
-    app.keys(PAGE_KEYS[2]);
-    assert_eq!(app.read(Workspace::page), Page::Tasks, "another page would lose the draft");
+    app.keys("escape");
     assert!(app.tasks(|tasks| tasks.detail.confirm_discard));
     // The buttons are "Bỏ thay đổi", "Tiếp tục sửa" and "Lưu".
     app.keys("tab enter");
@@ -373,6 +372,51 @@ fn unsaved_changes_are_asked_about_and_can_be_dropped(cx: &mut TestAppContext) {
     assert!(app.stored.all().is_empty());
     app.keys(PAGE_KEYS[2]);
     assert_eq!(app.read(Workspace::page), Page::Contacts);
+}
+
+#[gpui::test]
+fn an_open_task_goes_along_to_the_other_pages(cx: &mut TestAppContext) {
+    let mut app = open(Stored::new(), cx);
+    app.keys(NEW_KEYS);
+    app.type_text("Gửi báo giá");
+    app.keys(PAGE_KEYS[0]);
+    assert_eq!(app.read(Workspace::page), Page::Messages);
+    assert!(app.has_pane() && !app.tasks(|tasks| tasks.detail.confirm_discard), "nothing is lost, nothing is asked");
+    assert!(app.cx.debug_bounds("Tạo công việc").is_some(), "its window is over the conversation");
+    app.type_text(" cho An");
+    app.keys(SAVE_KEYS);
+    assert_eq!(app.stored.titles(), ["Gửi báo giá cho An"]);
+}
+
+#[gpui::test]
+fn an_open_task_saves_itself_over_a_conversation(cx: &mut TestAppContext) {
+    let mut stored = Stored::new();
+    let id = stored.task("Báo giá", |_| {});
+    let mut app = open(stored, cx);
+    app.open_from_list(id);
+    app.keys("end");
+    app.type_text(" gấp");
+    app.keys(PAGE_KEYS[0]);
+    app.click(700.0, 785.0);
+    app.keys("escape");
+    assert!(app.has_pane(), "the key was for the conversation");
+    app.wait(5);
+    assert_eq!(app.stored.titles(), ["Báo giá gấp"]);
+    app.keys(PAGE_KEYS[2]);
+    assert!(app.has_pane());
+}
+
+#[gpui::test]
+fn a_new_task_over_a_conversation_is_asked_about_there(cx: &mut TestAppContext) {
+    let mut app = open(Stored::new(), cx);
+    app.keys(NEW_KEYS);
+    app.type_text("Nháp");
+    app.keys(PAGE_KEYS[0]);
+    app.keys("escape");
+    assert_eq!(app.read(Workspace::page), Page::Messages);
+    assert!(app.tasks(|tasks| tasks.detail.confirm_discard));
+    app.keys("tab enter");
+    assert!(!app.has_pane() && app.stored.all().is_empty());
 }
 
 #[gpui::test]
@@ -650,7 +694,7 @@ fn a_message_becomes_a_task(cx: &mut TestAppContext) {
     let message = an().messages.remove(0);
     app.workspace().update(app.cx, |view, cx| view.make_task_of(&message, TaskKind::Work, cx));
     app.work();
-    assert_eq!(app.read(Workspace::page), Page::Tasks);
+    assert_eq!(app.read(Workspace::page), Page::Messages, "the task floats over the conversation");
     assert!(app.has_pane());
     app.keys(SAVE_KEYS);
     let task = app.stored.all().remove(0);

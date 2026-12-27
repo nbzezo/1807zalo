@@ -49,6 +49,20 @@ impl NoteColor {
         NoteColor::Gray,
     ];
 
+    /// The paper of a new note: the color that the notes `used` have least. `seed` chooses among equals.
+    pub fn for_new_note(used: impl IntoIterator<Item = NoteColor>, seed: u64) -> NoteColor {
+        let colors = &Self::PICKER[1..];
+        let mut counts = vec![0_usize; colors.len()];
+        for color in used {
+            if let Some(at) = colors.iter().position(|other| *other == color) {
+                counts[at] += 1;
+            }
+        }
+        let least = counts.iter().min().copied().unwrap_or_default();
+        let free: Vec<_> = colors.iter().zip(&counts).filter(|(_, count)| **count == least).map(|(color, _)| *color).collect();
+        free[(seed % free.len() as u64) as usize]
+    }
+
     /// Vietnamese name for tooltips and screen readers.
     pub fn name(self) -> &'static str {
         match self {
@@ -189,6 +203,51 @@ impl PersonalNote {
         })
     }
 
+    /// The title the text of the note gives it: its first line, without marks and cut at a word. An
+    /// emoji in front is left out, as it would read as the icon of the page. Empty while nothing is written.
+    pub fn text_title(&self) -> String {
+        let blocks = self.content_blocks();
+        let line = blocks.iter().find_map(|block| {
+            let text = note_blocks::plain(&block.text);
+            let mut line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+            while page_icon(line).is_some() {
+                line = title_without_icon(line);
+            }
+            (block.has_words() && !line.is_empty()).then(|| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        });
+        line.map_or_else(String::new, |line| cut_at_word(&line, TITLE_CHARS))
+    }
+
+    /// Whether the title is the one its text gives it.
+    pub fn is_titled_by_text(&self) -> bool {
+        let title = title_without_icon(&self.title).trim();
+        !title.is_empty() && title == self.text_title()
+    }
+
+    /// The blocks to show below the title, at the same places, without a first line that repeats it.
+    pub fn blocks_below_title(&self) -> Vec<NoteBlock> {
+        let mut blocks = self.content_blocks();
+        let title = title_without_icon(&self.title).trim();
+        let first = blocks.iter_mut().find(|block| !block.is_empty());
+        let plain_text = |block: &&mut NoteBlock| {
+            use crate::note_blocks::BlockKind::{Heading1, Heading2, Heading3, Text};
+            matches!(block.kind, Text | Heading1 | Heading2 | Heading3)
+        };
+        if let Some(block) = first.filter(plain_text) {
+            let (line, rest) = block.text.trim_start().split_once('\n').unwrap_or((&block.text, ""));
+            if !title.is_empty() && note_blocks::plain(line).trim() == title {
+                block.text = rest.to_owned();
+            }
+        }
+        blocks
+    }
+
+    /// Give the note the title of its text, behind its icon.
+    pub fn title_by_text(&mut self) {
+        let icon = page_icon(&self.title).map(str::to_owned);
+        self.title = with_page_icon(&self.text_title(), icon.as_deref());
+    }
+
     /// Replace the content with `blocks`, deriving `body` and `checklist` from them.
     pub fn set_blocks(&mut self, blocks: Vec<NoteBlock>) {
         self.body = note_blocks::to_body(&blocks);
@@ -201,6 +260,17 @@ impl PersonalNote {
     pub fn content_blocks(&self) -> Vec<NoteBlock> {
         note_blocks::reconcile(&self.blocks, &self.body, &self.checklist)
     }
+}
+
+/// Longest title a note gets from its text, in characters.
+const TITLE_CHARS: usize = 60;
+
+/// `text` up to the last word that ends within `limit` characters.
+fn cut_at_word(text: &str, limit: usize) -> String {
+    let Some((end, _)) = text.char_indices().nth(limit) else { return text.to_owned() };
+    let head = &text[..end];
+    let whole = if text[end..].starts_with(' ') { head } else { head.rsplit_once(' ').map_or(head, |(words, _)| words) };
+    format!("{}…", whole.trim_end())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

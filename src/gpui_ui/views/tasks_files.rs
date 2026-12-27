@@ -15,7 +15,6 @@ use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::pt;
 use crate::personal_notes::NoteAttachment;
 use crate::ui_core::file_kind::file_kind;
-use crate::ui_core::navigation::Page;
 use crate::ui_core::photo_viewer::GalleryPhoto;
 
 const GAP: f32 = 8.0;
@@ -175,7 +174,7 @@ impl Workspace {
     /// Ctrl+V while a task is open: take files or a picture. Text is left to the field with the
     /// cursor. Returns whether there was anything but text.
     pub fn paste_into_task(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.page() != Page::Tasks || !self.may_add_task_files() || !self.tasks.pane_shown {
+        if !self.may_add_task_files() || !self.tasks.pane_shown {
             return false;
         }
         if cx.read_from_clipboard().is_none() || copied_text(cx).is_some() {
@@ -231,7 +230,7 @@ impl Workspace {
             let tile = match file {
                 NoteAttachment::Conversation { source } => {
                     let (name, target) = (source.display_name.clone(), source.clone());
-                    let open = cx.listener(move |view, _, _, cx| view.leave_pane_for(target.clone(), cx));
+                    let open = cx.listener(move |view, _, _, cx| view.show_pane_source(&target, cx));
                     FileTile::new(("task-file", at), file_kind(&name, false), name, "Tệp trong hội thoại", open)
                 }
                 NoteAttachment::LocalCopy { relative_path, display_name, is_image } => {

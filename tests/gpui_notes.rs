@@ -857,8 +857,99 @@ fn a_task_takes_the_place_of_a_floating_note(cx: &mut TestAppContext) {
     screen.cx.update(|window, cx| title.update(cx, |title, cx| title.focus(window, cx)));
     screen.typed("ghi nhanh");
     open_new_task(&mut screen);
-    assert!(screen.note().is_none(), "the note is put away");
+    assert!(screen.note().is_some() && note_is_small(&screen), "only its title is left");
     assert_eq!(titles(&stored(uin, NoteView::All)), ["ghi nhanh"]);
+}
+
+fn note_is_small(screen: &Screen<'_>) -> bool {
+    let view = screen.workspace();
+    screen.cx.read(|cx| view.read(cx).note_pane_state(cx).minimized)
+}
+
+/// The message box is below the note that floats over the conversation.
+fn click_message_box(screen: &mut Screen<'_>) {
+    screen.click(700.0, 625.0);
+}
+
+#[gpui::test]
+fn an_open_note_goes_along_to_the_other_pages(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000150";
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-n");
+    screen.typed("gọi cho An");
+    let menu = screen.cx.debug_bounds("Tin nhắn").expect("the navigation").center();
+    screen.click(menu.x.into(), menu.y.into());
+    assert_eq!(screen.page(), Page::Messages, "the navigation works while a note is open");
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["gọi cho An"]);
+    assert!(screen.note().is_some() && !note_is_small(&screen));
+    // The note still takes what is typed, then the conversation does.
+    screen.typed(" lúc 3 giờ");
+    assert_eq!(screen.note().unwrap().body, "gọi cho An lúc 3 giờ");
+    click_message_box(&mut screen);
+    screen.typed("chào An");
+    assert_eq!(screen.note().unwrap().body, "gọi cho An lúc 3 giờ");
+    for page in ["ctrl-3", "ctrl-6", "ctrl-1"] {
+        screen.keys(page);
+        assert!(screen.cx.debug_bounds("Đóng (Esc)").is_some(), "its window is drawn after {page}");
+    }
+    screen.wait(Duration::from_secs(3));
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["gọi cho An lúc 3 giờ"], "it is stored on any page");
+}
+
+#[gpui::test]
+fn escape_over_a_conversation_closes_the_note_only_from_inside(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let mut screen = open("1000000000151", cx);
+    screen.keys("ctrl-1 ctrl-shift-n");
+    screen.typed("một ý");
+    click_message_box(&mut screen);
+    screen.keys("escape");
+    assert!(screen.note().is_some(), "the key was for the conversation");
+    let title = screen.workspace().read_with(screen.cx, |view, _| view.title_field().clone());
+    screen.cx.update(|window, cx| title.update(cx, |title, cx| title.focus(window, cx)));
+    screen.keys("escape");
+    assert!(screen.note().is_none());
+}
+
+#[gpui::test]
+fn in_a_narrow_window_the_note_makes_room_for_the_page(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let mut screen = open("1000000000152", cx);
+    screen.cx.simulate_resize(gpui::size(px(760.0), px(700.0)));
+    screen.keys("ctrl-n");
+    screen.typed("hẹp");
+    assert!(!note_is_small(&screen));
+    screen.keys("ctrl-1");
+    assert!(screen.note().is_some() && note_is_small(&screen));
+}
+
+#[gpui::test]
+fn a_new_note_has_a_color_and_the_title_of_its_text(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000153";
+    let mut screen = open(uin, cx);
+    let mut colors = Vec::new();
+    for text in ["Mua sữa", "Gọi An", "Nộp báo cáo"] {
+        screen.keys("ctrl-n");
+        screen.typed(text);
+        assert_eq!(screen.note().unwrap().title, text);
+        screen.keys("escape");
+        let color = stored(uin, NoteView::All).into_iter().find(|note| note.title == text).unwrap().color;
+        assert!(color != NoteColor::Default && !colors.contains(&color), "{color:?}");
+        colors.push(color);
+    }
+    // A title of the user's own stays, whatever the text becomes.
+    screen.keys("ctrl-n");
+    let title = screen.workspace().read_with(screen.cx, |view, _| view.title_field().clone());
+    screen.cx.update(|window, cx| title.update(cx, |title, cx| title.focus(window, cx)));
+    screen.typed("Của tôi");
+    let blocks = screen.workspace().read_with(screen.cx, |view, _| view.note_blocks().unwrap().clone());
+    let line = blocks.read_with(screen.cx, |blocks, _| blocks.field(0).cloned()).expect("a line");
+    screen.cx.update(|window, cx| line.update(cx, |line, cx| line.focus(window, cx)));
+    screen.typed("nội dung");
+    let note = screen.note().unwrap();
+    assert_eq!((note.title.as_str(), note.body.as_str()), ("Của tôi", "nội dung"));
 }
 
 /// Pin the note `id` as when the app was used before.

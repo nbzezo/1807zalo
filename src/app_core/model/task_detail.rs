@@ -3,7 +3,7 @@
 use crate::chat::{ChatMessage, Thread};
 use crate::note_blocks::{from_legacy, to_markdown, BlockKind, NoteBlock};
 use crate::note_message::{is_attachment, MessageImport};
-use crate::personal_notes::{ChecklistItem, MessageSource, NoteAttachment};
+use crate::personal_notes::{ChecklistItem, NoteAttachment};
 use crate::personal_tasks::{PersonalTask, RelatedKind, RelatedParty, TaskKind};
 use crate::task_editor::{message_quote, TaskEditor, TaskRecovery};
 use crate::task_lists::{TaskEvent, TaskEventKind};
@@ -70,9 +70,8 @@ pub struct TaskDetail {
     pub nonce: u64,
     /// Put the cursor in the title.
     pub focus_title: bool,
-    /// "Bỏ thay đổi chưa lưu?" is asked, and the message to go to after a yes.
+    /// "Bỏ thay đổi chưa lưu?" is asked.
     pub confirm_discard: bool,
-    pub pending_source: Option<MessageSource>,
     /// "Lần lưu trước chưa có kết quả" was closed for the current attempt.
     pub pending_dismissed: bool,
     /// Checklist line to focus.
@@ -103,7 +102,6 @@ impl TaskDetail {
         self.nonce = self.nonce.wrapping_add(1);
         self.focus_title = true;
         self.confirm_discard = false;
-        self.pending_source = None;
         self.pending_dismissed = false;
         self.focus_check = None;
         self.related_query.clear();
@@ -127,7 +125,6 @@ impl TaskDetail {
             self.recovery.retain(editor);
         }
         self.confirm_discard = false;
-        self.pending_source = None;
     }
 
     /// The account changes: put an unsaved editor aside for its owner.

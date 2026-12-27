@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::input::Paste;
 
 use super::note_blocks::{NoteBlocks, NoteBlocksEvent};
+use super::notes_editor::PaneLayer;
 use super::source_card::source_card;
 use super::tasks_fields::TaskField;
 use super::tasks_files::copied_text;
@@ -15,7 +16,7 @@ use super::tasks_nav::one_line;
 use super::tasks_page::{busy_line, caption, card_line, label_text, now_ms, scrolled, SIGNED_OUT};
 use super::tasks_row::{copy_task_text, round_check, title_ink, tone_ink};
 use super::tasks_toolbar::{checked, chip_with_card};
-use super::workspace::{Workspace, WorkspaceEvent};
+use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::model::task_detail::{after_choices, store_blocks, task_from_message, EventsTab};
 use crate::app_core::model::task_quick::{QuickLine, TaskPlace};
 use crate::app_core::model::task_rows::{completion_job, subtask_progress};
@@ -41,6 +42,7 @@ use crate::task_work::{task_as_text, TaskJob};
 use crate::ui_core::detail_pane::{PanePlace, PaneSize};
 use crate::ui_core::hover_bar::Area;
 use crate::ui_core::lucide;
+use crate::ui_core::navigation::Page;
 use crate::ui_core::note_board::preview;
 use crate::ui_core::task_board::deadline_group;
 use crate::ui_core::task_props::{self, kind_name, Prop};
@@ -51,6 +53,10 @@ const SIZE: PaneSize = PaneSize { width: 760.0, max_content: 1100.0 };
 /// Width from which what can be added has a column of its own.
 const WIDE: f32 = 680.0;
 const SIDE_WIDTH: f32 = 200.0;
+/// How far the task stands off an open note over another page.
+const AWAY_STEP: f32 = 36.0;
+/// The small bar of a task stands this much above the one of a note.
+const BAR_STEP: f32 = 40.0;
 const MORE_KEY: &str = "task-more";
 
 /// The date editor of the open popover: which field it changes, and what tells of a change.
@@ -77,8 +83,9 @@ impl Workspace {
     /// The detail pane and how it is drawn; `None` while no task is open.
     pub(super) fn render_task_pane(
         &mut self,
-        screen: (f32, f32),
-        page: Area,
+        columns: Columns,
+        (screen, page): ((f32, f32), Area),
+        note: &PaneLayer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(PanePlace, AnyElement)> {
@@ -89,15 +96,24 @@ impl Workspace {
         };
         let title = task_props::pane_title(editor);
         self.tasks.fields.show_pane(self.tasks.data.detail.nonce);
-        let place = self.tasks.pane.read(cx).state.place(screen, page, SIZE);
+        let on_page = self.page() == Page::Tasks;
+        let memory = if on_page { self.tasks.pane.clone() } else { self.tasks.away.clone() };
+        let mut state = memory.read(cx).state;
+        if !on_page {
+            state.pinned &= self.in_chat() && note.taken() == 0.0;
+            state = state.beside(page, self.list_beside(columns), SIZE, if note.floats() { AWAY_STEP } else { 0.0 });
+        }
+        let place = state.place(screen, page, SIZE);
         self.tasks.pane_shown = place != PanePlace::Bar;
         let contents =
             if self.tasks.pane_shown { self.pane_contents(content_width(place, SIZE), window, cx) } else { div() };
+        let contents = contents.when(!on_page, |contents| contents.track_focus(&self.tasks.away_focus));
+        let grown = memory.clone();
         let action = (place == PanePlace::Column).then(|| PaneAction {
             glyph: lucide::MAXIMIZE_2,
             name: "Mở rộng",
-            run: Self::on_click(cx, |view, _, cx| {
-                view.tasks.pane.update(cx, |pane, cx| {
+            run: Self::on_click(cx, move |_, _, cx| {
+                grown.update(cx, |pane, cx| {
                     pane.state.expand();
                     cx.notify();
                 });
@@ -105,7 +121,10 @@ impl Workspace {
         });
         let close =
             cx.listener(|view, _, _, cx| view.use_task_pane(PaneInput { close: true, ..PaneInput::default() }, cx));
-        let pane = DetailPane::new("task-pane", &self.tasks.pane, (glyph, title), (place, page, SIZE), contents, close);
+        let rise = self.bar_rise() + if note.is_bar() { BAR_STEP } else { 0.0 };
+        let pane = DetailPane::new("task-pane", &memory, (glyph, title), (place, page, SIZE), contents, close)
+            .bar_off(note.taken(), rise)
+            .on_press(Self::brings_forward(true, cx));
         Some((place, pane.action(action).into_any_element()))
     }
 
@@ -186,7 +205,7 @@ impl Workspace {
         });
         let open = source.map(|source| {
             IconButton::new("task-open-source", lucide::EXTERNAL_LINK, "Mở tin gốc")
-                .on_click(cx.listener(move |view, _, _, cx| view.leave_pane_for(source.clone(), cx)))
+                .on_click(cx.listener(move |view, _, _, cx| view.show_pane_source(&source, cx)))
         });
         let more = IconButton::new(MORE_KEY, lucide::ELLIPSIS, "Thêm thao tác").active(self.tasks.card.is(MORE_KEY));
         let more = more.on_click({
@@ -215,13 +234,15 @@ impl Workspace {
             return;
         }
         match task_from_message(&self.account.uin, &thread, message, kind, &self.data.threads) {
-            Ok(task) => self.install_task_editor(TaskEditor::new_import(task), cx),
+            Ok(task) => self.show_task_editor(TaskEditor::new_import(task), cx),
             Err(error) => cx.emit(WorkspaceEvent::Told(error.to_string())),
         }
     }
 
-    pub(super) fn leave_pane_for(&mut self, source: crate::personal_notes::MessageSource, cx: &mut Context<Self>) {
-        self.use_task_pane(PaneInput { source: Some(source), ..PaneInput::default() }, cx);
+    /// Go to the message the open task is about. The task stays open over the conversation.
+    pub(super) fn show_pane_source(&mut self, source: &crate::personal_notes::MessageSource, cx: &mut Context<Self>) {
+        self.take_marked_tasks(cx);
+        self.open_task_source(source, cx);
     }
 
     /// Rows of "⋯".
@@ -234,7 +255,7 @@ impl Workspace {
         let mut rows = Vec::new();
         if let Some(source) = content.source.clone() {
             let open = MenuItem::new("more-source", "Mở tin gốc").icon(lucide::EXTERNAL_LINK);
-            rows.push(Self::card_row(open, cx, move |view, cx| view.leave_pane_for(source.clone(), cx)));
+            rows.push(Self::card_row(open, cx, move |view, cx| view.show_pane_source(&source, cx)));
             let unlink = MenuItem::new("more-unlink", "Gỡ liên kết tin gốc").icon(lucide::UNLINK).enabled(editable);
             rows.push(Self::card_row(unlink, cx, |view, cx| {
                 view.edit_task(
@@ -525,7 +546,7 @@ impl Workspace {
                             blocks.update(cx, |blocks, cx| blocks.insert_text(&text, window, cx));
                         }
                     }
-                    NoteBlocksEvent::OpenSource(source) => view.leave_pane_for(source.clone(), cx),
+                    NoteBlocksEvent::OpenSource(source) => view.show_pane_source(source, cx),
                     NoteBlocksEvent::OpenImage(_) => {}
                 });
                 self.tasks.description = Some((nonce, blocks.clone(), told));
@@ -653,7 +674,7 @@ impl Workspace {
         let content = &self.open_editor()?.task.content;
         let source = content.source.clone()?;
         let asked = source.clone();
-        let open = cx.listener(move |view, _: &ClickEvent, _, cx| view.leave_pane_for(asked.clone(), cx));
+        let open = cx.listener(move |view, _: &ClickEvent, _, cx| view.show_pane_source(&asked, cx));
         let card = source_card(&self.data.threads, &source, content.source_quote.as_deref(), open, cx);
         let title = section_header("Tin gốc", None, false, cx);
         Some(div().flex().flex_col().gap(pt(8.0)).child(title).child(card))
@@ -666,6 +687,7 @@ impl Workspace {
         match self.tasks.data.leave_for_other(&uin) {
             Ok(()) => {
                 self.drop_task_pictures();
+                self.tasks.opens_away = self.page() != Page::Tasks;
                 self.send_task_job(TaskJob::Open { id }, cx);
             }
             Err(reason) => cx.emit(WorkspaceEvent::Told(reason.to_owned())),
@@ -821,7 +843,6 @@ impl Workspace {
                 let discard = *choice == DialogChoice::Confirm;
                 if !discard {
                     view.tasks.data.detail.confirm_discard = false;
-                    view.tasks.data.detail.pending_source = None;
                 }
                 let save = *choice == DialogChoice::Alternate;
                 view.use_task_pane(PaneInput { save, discard, ..PaneInput::default() }, cx);

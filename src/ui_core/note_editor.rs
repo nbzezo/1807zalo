@@ -54,9 +54,11 @@ pub fn discard_question(note: &PersonalNote) -> String {
     }
 }
 
+/// Words the user wrote: a title taken from the text does not count again.
 fn word_count(note: &PersonalNote) -> usize {
     let words = |text: &str| text.split_whitespace().count();
-    words(&note.title) + words(&plain(&note.body)) + note.checklist.iter().map(|item| words(&item.text)).sum::<usize>()
+    let title = if note.is_titled_by_text() { 0 } else { words(&note.title) };
+    title + words(&plain(&note.body)) + note.checklist.iter().map(|item| words(&item.text)).sum::<usize>()
 }
 
 /// "Sửa lần cuối 14:20 · 35 từ" at the bottom, and the longer text of its tooltip.

@@ -15,6 +15,7 @@ use gpui::{
 
 use super::file_chooser::FileChooserView;
 use super::note_blocks::NoteBlocks;
+use super::notes_editor::PaneLayer;
 use super::tasks_detail::DateSlot;
 use super::tasks_fields::{TaskField, TaskFields};
 use super::tasks_list::RowMenu;
@@ -70,6 +71,12 @@ pub(super) struct TasksPage {
     pub menu_for: Option<RowMenu>,
     /// How the user wants the detail pane.
     pub pane: Entity<PaneMemory>,
+    /// The same over the other pages, where it floats until the user pins it.
+    pub away: Entity<PaneMemory>,
+    /// Has the focus over another page while no field of the pane does.
+    pub away_focus: FocusHandle,
+    /// The task on its way was asked for over another page, and opens there.
+    pub opens_away: bool,
     /// Editor of the description, and the opening of the pane it belongs to.
     pub description: Option<(u64, Entity<NoteBlocks>, Subscription)>,
     /// Pictures of [`crate::app_core::model::task_files::TaskFiles::previews`].
@@ -108,7 +115,7 @@ pub(super) struct TasksPage {
     /// Looks again when the open task may save itself.
     wake: Option<Task<()>>,
     _clock: Task<()>,
-    _redraw: [Subscription; 2],
+    _redraw: [Subscription; 3],
 }
 
 impl TasksPage {
@@ -118,6 +125,8 @@ impl TasksPage {
         let pinned = PaneState { pinned: true, ..PaneState::default() };
         let pane = cx.new(|_| PaneMemory::new(pinned));
         let moved = cx.observe(&pane, |_, _, cx| cx.notify());
+        let away = cx.new(|_| PaneMemory::default());
+        let away_moved = cx.observe(&away, |_, _, cx| cx.notify());
         let clock = cx.spawn(async move |view, cx| loop {
             cx.background_executor().timer(CLOCK).await;
             if view.update(cx, |_, cx| cx.notify()).is_err() {
@@ -131,6 +140,9 @@ impl TasksPage {
             menu,
             menu_for: None,
             pane,
+            away,
+            away_focus: cx.focus_handle(),
+            opens_away: false,
             description: None,
             previews: HashMap::new(),
             images: ImageWork::default(),
@@ -155,7 +167,7 @@ impl TasksPage {
             since: cx.background_executor().now(),
             wake: None,
             _clock: clock,
-            _redraw: [redraw, moved],
+            _redraw: [redraw, moved, away_moved],
         }
     }
 }
@@ -338,7 +350,7 @@ impl Workspace {
         match event {
             GuiEvent::PersonalTask { request, result } if self.task_request_current(&request) => {
                 let labels = self.labels.as_ref().map(|labels| labels.catalog.as_slice());
-                let on_page = self.page() == Page::Tasks;
+                let on_page = std::mem::take(&mut self.tasks.opens_away) || self.page() == Page::Tasks;
                 let effects = self.tasks.data.came(&request.account, result, on_page, labels);
                 for effect in effects {
                     match effect {
@@ -346,7 +358,7 @@ impl Workspace {
                         Effect::Created { text, account, id, revision } => {
                             cx.emit(WorkspaceEvent::TaskMade { text, account, id, revision });
                         }
-                        Effect::Open(editor) => self.install_task_editor(*editor, cx),
+                        Effect::Open(editor) => self.show_task_editor(*editor, cx),
                         Effect::ClosePane => self.drop_task_pictures(),
                         Effect::Send(job) => self.send_task_job(job, cx),
                     }
@@ -374,22 +386,31 @@ impl Workspace {
         self.send_task_job(TaskJob::Delete { id, revision }, cx);
     }
 
-    /// Show `editor` in the detail pane.
+    /// Show `editor` in the detail pane, on the page of tasks.
     pub(super) fn install_task_editor(&mut self, editor: TaskEditor, cx: &mut Context<Self>) {
+        self.show_tasks_page(cx);
+        self.show_task_editor(editor, cx);
+    }
+
+    /// Show `editor` in the detail pane, over whatever page is on screen.
+    pub(super) fn show_task_editor(&mut self, editor: TaskEditor, cx: &mut Context<Self>) {
         self.tasks.data.files.clear_images();
         self.drop_task_pictures();
         self.tasks.data.files.error.clear();
         self.tasks.data.open_editor(editor);
         self.tasks.card.forget();
         self.tasks.date = None;
-        self.tasks.pane.update(cx, |pane, _| pane.state.minimized = false);
+        for pane in [&self.tasks.pane, &self.tasks.away] {
+            pane.update(cx, |pane, _| pane.state.minimized = false);
+        }
+        self.task_in_front = true;
         self.tasks.pane_shown = true;
         self.tasks.minutes_of = None;
         self.tasks.pane_scroll = ScrollHandle::new();
-        self.show_tasks_page(cx);
-        if self.shows_note() {
-            self.once_note_is_stored(Box::new(Self::hide_note), cx);
+        if self.shows_note() && self.page() == Page::Tasks {
+            self.once_note_is_stored(Box::new(Self::shrink_note), cx);
         }
+        cx.notify();
     }
 
     pub(super) fn is_choosing_task_file(&self) -> bool {
@@ -417,7 +438,7 @@ impl Workspace {
         match PersonalTask::new(&self.account.uin, kind) {
             Ok(mut task) => {
                 task.content.list_id = self.tasks.data.view.scope;
-                self.install_task_editor(TaskEditor::new(task), cx);
+                self.show_task_editor(TaskEditor::new(task), cx);
             }
             Err(error) => self.tasks.data.error = error.to_string(),
         }
@@ -436,7 +457,7 @@ impl Workspace {
 
     /// Open an unsaved copy.
     pub(super) fn open_task_copy(&mut self, copy: PersonalTask, cx: &mut Context<Self>) {
-        self.install_task_editor(TaskEditor::new(copy), cx);
+        self.show_task_editor(TaskEditor::new(copy), cx);
         cx.emit(WorkspaceEvent::Told("Đã tạo bản sao. Bấm Lưu để giữ.".to_owned()));
     }
 
@@ -516,9 +537,6 @@ impl Workspace {
         });
         if step.closed {
             self.drop_task_pictures();
-            if let Some(source) = step.source {
-                self.open_task_source(&source, cx);
-            }
         }
         if let Some(job) = step.job {
             if self.tasks_ready() {
@@ -541,16 +559,22 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Whether a dialog of the page is open above it.
+    /// Whether a dialog about tasks is open above the page.
     pub fn asks_about_tasks(&self) -> bool {
         let data = &self.tasks.data;
-        self.page() == Page::Tasks
-            && (data.detail.confirm_discard
-                || data.follow_ask.is_some()
-                || data.confirm_delete.is_some()
-                || data.view.delete_list.is_some()
-                || data.view.send.is_some()
-                || self.tasks.chooser.is_some())
+        data.detail.confirm_discard
+            || data.follow_ask.is_some()
+            || data.confirm_delete.is_some()
+            || data.view.delete_list.is_some()
+            || data.view.send.is_some()
+            || self.tasks.chooser.is_some()
+    }
+
+    /// Whether the open task has the keys of its pane: always on its page, and over another one while
+    /// the cursor is in it.
+    pub fn task_has_keys(&self, window: &Window, cx: &App) -> bool {
+        let inside = || self.tasks.away_focus.contains_focused(window, cx);
+        self.tasks.data.detail.editor.is_some() && (self.page() == Page::Tasks || inside())
     }
 
     /// Whether a popover of the page is open.
@@ -578,8 +602,8 @@ impl Workspace {
     }
 
     /// Ctrl+S.
-    pub fn save_task_key(&mut self, cx: &mut Context<Self>) -> bool {
-        let takes = self.page() == Page::Tasks && self.tasks.data.detail.editor.is_some();
+    pub fn save_task_key(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let takes = self.task_has_keys(window, cx);
         if takes {
             self.use_task_pane(PaneInput { save: true, ..PaneInput::default() }, cx);
         }
@@ -621,7 +645,8 @@ impl Workspace {
 
     /// Esc: closes what is nearest to the user. Returns whether something was.
     pub fn escape_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.page() != Page::Tasks {
+        let on_page = self.page() == Page::Tasks;
+        if !on_page && !self.asks_about_tasks() && !self.has_task_card() && !self.task_has_keys(window, cx) {
             return false;
         }
         cx.notify();
@@ -645,7 +670,7 @@ impl Workspace {
             self.end_send(cx);
         } else if self.tasks.data.detail.editor.is_some() && self.tasks.pane_shown {
             self.use_task_pane(PaneInput { close: true, ..PaneInput::default() }, cx);
-        } else if !self.tasks.data.view.picked.is_empty() {
+        } else if on_page && !self.tasks.data.view.picked.is_empty() {
             self.tasks.data.view.picked.clear();
         } else {
             return false;
@@ -732,7 +757,13 @@ impl Workspace {
 }
 
 impl Workspace {
-    pub(super) fn render_tasks(&mut self, columns: Columns, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tasks(
+        &mut self,
+        columns: Columns,
+        note: &PaneLayer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let pal = palette(cx);
         let screen = view_size(window);
         let now = now_ms();
@@ -740,7 +771,7 @@ impl Workspace {
         self.tasks.data.view.use_widths(&self.account.uin, widths.as_ref());
         self.tasks.data.count_quick(now);
         let page = Area { left: columns.nav_width, top: 0.0, right: screen.0, bottom: columns.height };
-        let pane = self.render_task_pane(screen, page, window, cx);
+        let pane = self.render_task_pane(columns, (screen, page), note, window, cx);
         let docked = matches!(pane, Some((PanePlace::Column, _)));
         let room = page.width() - if docked { DOCK_WIDTH } else { 0.0 };
         let nav = self.tasks.data.view.nav_open && room >= NAV_MIN_PAGE;
@@ -770,8 +801,6 @@ impl Workspace {
         let picks = self.tasks.data.view.page_view != PageView::Calendar && !self.tasks.data.picked().is_empty();
         let bulk = picks.then(|| self.task_bulk_bar(window, cx));
         let menu = self.render_task_menu(window, cx);
-        let question = self.task_question(window, cx);
-        let send = self.render_send_picker(window, cx);
         let (docked, over) = match pane {
             Some((PanePlace::Column, pane)) => (Some(pane), None),
             Some((_, pane)) => (None, Some(pane)),
@@ -781,13 +810,7 @@ impl Workspace {
         let whole = |top: f32, height: f32| {
             div().absolute().left(pt(-columns.nav_width)).top(pt(top)).w(pt(screen.0)).h(pt(height))
         };
-        self.follow_file_chooser(window, cx);
-        let chooser = self.tasks.chooser.as_ref().map(|(chooser, _)| chooser.clone().into_any_element());
-        let covering = question.or(chooser).or(send);
-        self.focus_task_fields(window, cx);
-        if self.tasks.card.close_unless_drawn(window, cx) {
-            self.tasks.date = None;
-        }
+        let covering = self.task_cover(window, cx);
         div()
             .relative()
             .flex()
@@ -811,14 +834,28 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The dialog about tasks that waits for an answer, once everything else of them is drawn.
+    pub(super) fn task_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let question = self.task_question(window, cx);
+        let send = self.render_send_picker(window, cx);
+        self.follow_file_chooser(window, cx);
+        let chooser = self.tasks.chooser.as_ref().map(|(chooser, _)| chooser.clone().into_any_element());
+        self.focus_task_fields(window, cx);
+        if self.tasks.card.close_unless_drawn(window, cx) {
+            self.tasks.date = None;
+        }
+        question.or(chooser).or(send)
+    }
+
     /// Put the cursor where the model wants it.
     fn focus_task_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on_page = self.page() == Page::Tasks;
         let data = &mut self.tasks.data;
         let mut wanted = None;
-        if std::mem::take(&mut data.view.focus_search) {
+        if std::mem::take(&mut data.view.focus_search) && on_page {
             wanted = Some(TaskField::Search);
         }
-        if !data.loading && data.quick.slot.is_some() && std::mem::take(&mut data.quick.refocus) {
+        if on_page && !data.loading && data.quick.slot.is_some() && std::mem::take(&mut data.quick.refocus) {
             wanted = Some(TaskField::Quick);
         }
         if data.detail.editor.is_some() && self.tasks.pane_shown {

@@ -28,10 +28,12 @@ use crate::app_core::worker::WorkerCmd;
 use crate::chat::{SidebarMember, Thread, VANISH_DURATIONS};
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::button::TextButton;
+use crate::gpui_ui::components::context_menu::{context_menu, MenuRow};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::form_button::FormButton;
+use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::paint::{pencil_icon, spinner, SPINNER};
-use crate::gpui_ui::components::popup::MENU_PRIORITY;
+use crate::gpui_ui::components::popup::{Close, MENU_PRIORITY};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::toggle::Toggle;
 use crate::gpui_ui::files::FileAsk;
@@ -59,6 +61,7 @@ const SECTION_PAD: f32 = 18.0;
 /// Height of a row that takes a click.
 const ROW: f32 = 26.0;
 const LIST_HEIGHT: f32 = 200.0;
+const MENU_WIDTH: f32 = 180.0;
 
 /// State of the panel that only this frontend has.
 pub(super) struct InfoPanel {
@@ -741,6 +744,36 @@ impl Workspace {
         }
     }
 
+    /// `cell` of the message `msg_id` with a right-click menu that leads to it.
+    fn with_way_to_message(
+        cell: impl IntoElement,
+        (section, place): (Section, usize),
+        msg_id: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (view, of) = (cx.entity().downgrade(), msg_id.to_owned());
+        let rows = move |close: &Close, _: &mut Window, _: &mut App| {
+            let (view, of, close) = (view.clone(), of.clone(), close.clone());
+            let go = MenuItem::context("info-to-message", info::TO_MESSAGE).icon(lucide::MESSAGE_SQUARE);
+            let go = go.on_click(move |_, window: &mut Window, cx: &mut App| {
+                close(window, cx);
+                let _ = view.update(cx, |view, cx| view.show_shared_message(&of, cx));
+            });
+            vec![MenuRow::from(go)]
+        };
+        let key = SharedString::from(format!("info-menu-{}-{place}", section as usize));
+        context_menu(key, MENU_WIDTH, cell, rows).into_any_element()
+    }
+
+    /// Scroll the conversation to the message of something the panel lists. A panel that lies over
+    /// the conversation makes way.
+    pub fn show_shared_message(&mut self, msg_id: &str, cx: &mut Context<Self>) {
+        if self.info_covers_chat(cx) {
+            self.show_info(false, cx);
+        }
+        self.open_message(msg_id, None, cx);
+    }
+
     fn info_photos(&self, id: &str, shared: &Shared, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         const GAP: f32 = 6.0;
         const GROUP: &str = "info-photo";
@@ -770,7 +803,7 @@ impl Workspace {
                 Shown::Ready(image) => cell.child(img(image).size_full().rounded(pt(8.0)).object_fit(ObjectFit::Cover)),
                 _ => cell.child(icon(lucide::IMAGE, 18.0).text_color(pal.text_muted)),
             };
-            cell.child(edge)
+            Self::with_way_to_message(cell.child(edge), (Section::Media, place), &photo.msg_id, cx)
         });
         let cells: Vec<_> = cells.collect();
         let rows = (!shared.photos.is_empty())
@@ -815,12 +848,15 @@ impl Workspace {
             let about = plain(TextRole::Caption, pal.text_muted, about.clone());
             let about = div().flex().items_center().gap(pt(8.0)).child(about).child(clock);
             let Some((state, upload)) = self.shared_file_state(msg_id, name, window, cx) else {
-                return Self::info_entry(row, square, name, about, time, &pal);
+                let row = Self::info_entry(row, square, name, about, time, &pal);
+                return Self::with_way_to_message(row, (Section::Files, place), msg_id, cx);
             };
             let row = Self::info_entry(row, square, name, state, "", &pal);
-            row.relative()
+            let row = row
+                .relative()
                 .pr(pt(if upload.is_some() { 40.0 } else { 0.0 }))
-                .children(upload.map(|upload| upload.absolute().right_0().top(pt(2.0))))
+                .children(upload.map(|upload| upload.absolute().right_0().top(pt(2.0))));
+            Self::with_way_to_message(row, (Section::Files, place), msg_id, cx)
         });
         let rows: Vec<_> = rows.collect();
         let rows = (!shared.files.is_empty()).then(|| div().pb(pt(2.0)).children(rows).into_any_element());
@@ -832,14 +868,15 @@ impl Workspace {
         let open = self.info.model.is_open(id, Section::Links);
         let limit = if open { self.info.model.limit(id, Section::Links) } else { 0 };
         let rows = shared.links.iter().take(limit).enumerate().map(|(place, link)| {
-            let SharedLink { title, url, domain, time } = link;
+            let SharedLink { msg_id, title, url, domain, time } = link;
             let square = square(pal.bg_elevated).border(pt(1.0)).border_color(pal.border);
             let square = square.role_text(TextRole::Body).child(written("🔗"));
             let hint = SharedString::from(url.clone());
             let row = Press::new(("info-link", place), hint.clone()).tooltip(Some(hint));
             let row = self.info_press(row, opens(url), window, cx);
             let about = plain(TextRole::Label, pal.primary_hover, short(domain, 20));
-            Self::info_entry(row, square, title, about, time, &pal)
+            let row = Self::info_entry(row, square, title, about, time, &pal);
+            Self::with_way_to_message(row, (Section::Links, place), msg_id, cx)
         });
         let rows: Vec<_> = rows.collect();
         let rows = (!shared.links.is_empty()).then(|| div().pb(pt(2.0)).children(rows).into_any_element());

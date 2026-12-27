@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, point, AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, Empty, Entity, Hsla,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderOnce, SharedString,
@@ -85,8 +86,14 @@ pub struct DetailPane {
     tint: Option<Hsla>,
     action: Option<PaneAction>,
     body: AnyElement,
+    /// How far the small bar stands off the right and lower edges of the page.
+    bar_off: (f32, f32),
+    on_press: Option<PressHandler>,
     on_close: ClickHandler,
 }
+
+/// What a press anywhere in the window does, before what is under the pointer takes it.
+type PressHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Width that contents get in a window at `place`.
 pub fn content_width(place: PanePlace, size: PaneSize) -> f32 {
@@ -119,6 +126,8 @@ impl DetailPane {
             tint: None,
             action: None,
             body: body.into_any_element(),
+            bar_off: (0.0, 0.0),
+            on_press: None,
             on_close: Rc::new(on_close),
         }
     }
@@ -131,6 +140,17 @@ impl DetailPane {
 
     pub fn action(mut self, action: Option<PaneAction>) -> Self {
         self.action = action;
+        self
+    }
+
+    /// Keep the small bar this much further from the right and lower edges.
+    pub fn bar_off(mut self, right: f32, bottom: f32) -> Self {
+        self.bar_off = (right, bottom);
+        self
+    }
+
+    pub fn on_press(mut self, press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(press));
         self
     }
 
@@ -152,7 +172,7 @@ impl DetailPane {
         move |_, _, cx| memory.update(cx, |memory, cx| memory.change(&change, cx))
     }
 
-    /// Title, then Toàn trang · Ghim · Thu nhỏ · Phóng to · Đóng; a sheet has no window buttons.
+    /// Title, then Toàn trang · Ghim · Thu nhỏ · Phóng to · Đóng; a sheet can only be made small.
     fn title_bar(&mut self, window: &Window, cx: &App) -> Div {
         let state = self.memory.read(cx).state;
         let hint = PinHint::of(&state, view_size(window).0);
@@ -163,15 +183,15 @@ impl DetailPane {
         let close = IconButton::new(self.part("close"), lucide::X, "Đóng (Esc)")
             .on_click(move |event, window, cx| close(event, window, cx));
         let buttons = div().flex().flex_none().items_center().gap(pt(2.0)).pr(pt(5.0));
+        let shrink = IconButton::new(self.part("minimize"), lucide::MINUS, "Thu nhỏ")
+            .on_click(self.on_state(|state| state.minimized = true));
         let buttons = if matches!(self.place, PanePlace::Sheet(_)) {
-            buttons.children(action).child(close)
+            buttons.children(action).child(shrink).child(close)
         } else {
             let pin = IconButton::new(self.part("pin"), lucide::PIN, hint.text())
                 .active(state.pinned)
                 .enabled(hint != PinHint::TooNarrow)
                 .on_click(self.on_state(PaneState::toggle_pin));
-            let shrink = IconButton::new(self.part("minimize"), lucide::MINUS, "Thu nhỏ")
-                .on_click(self.on_state(|state| state.minimized = true));
             let (glyph, name) =
                 if state.maximized { (lucide::MINIMIZE_2, "Thu về cỡ cũ") } else { (lucide::MAXIMIZE_2, "Phóng to") };
             let grow = IconButton::new(self.part("maximize"), glyph, name)
@@ -274,7 +294,7 @@ impl DetailPane {
         let [mark, title] = self.heading(cx);
         let bar = self.card(window, cx).flex_row().items_center().gap(pt(4.0)).px(pt(9.0)).py(pt(1.0));
         let bar = bar.child(mark).child(title.max_w(pt(BAR_TITLE))).child(restore).child(close);
-        bar.absolute().right(pt(PAD)).bottom(pt(PAD)).occlude()
+        bar.absolute().right(pt(PAD + self.bar_off.0)).bottom(pt(PAD + self.bar_off.1)).occlude()
     }
 }
 
@@ -286,7 +306,11 @@ impl RenderOnce for DetailPane {
             let card = card.absolute().left(pt(area.left)).top(pt(area.top));
             card.w(pt(area.width())).h(pt(area.height())).occlude()
         };
-        let named = |card: Div, id: SharedString, title: SharedString| card.id(id).role(Role::Dialog).aria_label(title);
+        let press = self.on_press.take();
+        let named = |card: Div, id: SharedString, title: SharedString| {
+            let card = card.id(id).role(Role::Dialog).aria_label(title);
+            card.when_some(press, |card, press| card.capture_any_mouse_down(move |_, window, cx| press(window, cx)))
+        };
         let (window_id, title) = (self.part("window"), self.title.clone());
         match self.place {
             PanePlace::Column => {

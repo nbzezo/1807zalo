@@ -9,7 +9,7 @@ use super::task_view::TasksView;
 use super::withheld::{FromConversation, Withheld};
 use crate::chat::Thread;
 use crate::labels::Label;
-use crate::personal_notes::{MessageSource, NoteAttachment};
+use crate::personal_notes::NoteAttachment;
 use crate::personal_tasks::{PersonalTask, RelatedParty, TaskRepeat, TaskState};
 use crate::task_editor::TaskEditor;
 use crate::task_lists::{TaskList, TaskSection, TaskView, LIST_COLORS};
@@ -156,8 +156,6 @@ pub struct PaneInput {
     pub discard: bool,
     /// A menu of the pane is open.
     pub menu_open: bool,
-    /// Go to this message.
-    pub source: Option<MessageSource>,
 }
 
 /// What follows from it.
@@ -165,7 +163,6 @@ pub struct PaneInput {
 pub struct PaneStep {
     pub job: Option<TaskJob>,
     pub closed: bool,
-    pub source: Option<MessageSource>,
     /// Look again after this many seconds, to save on its own.
     pub wait: Option<f64>,
 }
@@ -505,7 +502,7 @@ impl Tasks {
     /// Decide what the detail pane does after the user worked in `editor`, which was taken out
     /// of [`TaskDetail::editor`] to draw it and goes back in unless the pane closes.
     pub fn settle_pane(&mut self, account: &str, mut editor: TaskEditor, input: PaneInput, now: f64) -> PaneStep {
-        let PaneInput { mut save, close, mut discard, menu_open, source } = input;
+        let PaneInput { mut save, close, mut discard, menu_open } = input;
         let mut step = PaneStep::default();
         let busy = self.loading || self.is_picking(account);
         let stored = editor.task.id.is_some();
@@ -529,11 +526,9 @@ impl Tasks {
             self.detail.autosaving = false;
         }
         let handled = lands || (close_save && step.job.is_some()) || (close && self.follow_ask.is_some());
-        let mut source = source;
-        if !handled && (close || source.is_some()) {
+        if !handled && close {
             if editor.dirty() {
                 self.detail.confirm_discard = true;
-                self.detail.pending_source = source.take();
             } else if !busy {
                 discard = true;
             }
@@ -542,7 +537,6 @@ impl Tasks {
             self.work.cancel();
             self.retry = None;
             self.detail.confirm_discard = false;
-            step.source = source.or_else(|| self.detail.pending_source.take());
             step.closed = true;
             self.detail.editor = Some(editor);
             self.close_pane();

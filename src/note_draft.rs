@@ -1,6 +1,6 @@
 //! Account-owned autosave state; failed commits never replace the user's draft.
 use crate::note_files::NoteFiles;
-use crate::personal_notes::{NoteAttachment, PersonalNote, PersonalNotes};
+use crate::personal_notes::{title_without_icon, NoteAttachment, PersonalNote, PersonalNotes};
 use anyhow::{bail, Result};
 
 pub const AUTOSAVE_DELAY_MS: u64 = 650;
@@ -13,6 +13,9 @@ pub struct NoteDraft {
     edited_at_ms: u64,
     file_candidates: Vec<NoteAttachment>,
     pub cleanup_warning: Option<String>,
+    /// The title as it was last taken from the text, without the icon. `None` once the user gave the
+    /// note one of their own.
+    text_title: Option<String>,
 }
 
 impl NoteDraft {
@@ -20,6 +23,8 @@ impl NoteDraft {
         Self {
             file_candidates: note.attachments.clone(),
             cleanup_warning: None,
+            text_title: Some(title_without_icon(&note.title).to_owned())
+                .filter(|title| title.is_empty() || note.is_titled_by_text()),
             note,
             dirty: false,
             error: None,
@@ -107,7 +112,21 @@ impl NoteDraft {
         }
     }
 
+    /// Let the title follow the text until the user types one. Clearing that one hands the title back
+    /// to the text, from the next change on: the user may be about to type another.
+    fn follow_text(&mut self) {
+        let title = title_without_icon(&self.note.title);
+        match self.text_title.as_deref() {
+            Some(given) if given == title => {
+                self.note.title_by_text();
+                self.text_title = Some(title_without_icon(&self.note.title).to_owned());
+            }
+            _ => self.text_title = title.is_empty().then(String::new),
+        }
+    }
+
     pub fn changed(&mut self, now_ms: u64) {
+        self.follow_text();
         self.dirty = true;
         self.error = None;
         self.edited_at_ms = now_ms;

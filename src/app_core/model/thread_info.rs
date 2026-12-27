@@ -29,6 +29,8 @@ pub const SYNCING_ALL: &str = "Đang đồng bộ dữ liệu hội thoại…";
 /// The button that drops the name the user gave.
 pub const NAME_FROM_ZALO: &str = "Dùng lại tên từ Zalo";
 pub const NOT_LOADED: &str = "Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.";
+/// Row of the right-click menu of a photo, file or link.
+pub const TO_MESSAGE: &str = "Đi đến tin nhắn";
 pub const ID_COPIED: &str = "Đã sao chép ID hội thoại vào bộ nhớ tạm";
 
 /// Pinned messages the board lists.
@@ -254,6 +256,7 @@ fn flip<K: std::hash::Hash + Eq>(set: &mut HashSet<K>, key: K) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedPhoto {
+    pub msg_id: String,
     pub key: String,
     pub thumb: String,
     pub full: String,
@@ -272,6 +275,7 @@ pub struct SharedFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedLink {
+    pub msg_id: String,
     pub title: String,
     pub url: String,
     pub domain: String,
@@ -406,6 +410,7 @@ fn photo(msg: &ChatMessage) -> Option<SharedPhoto> {
     let thumb = photo_primary_url(msg).or(msg.link_thumb.as_deref()).or(msg.link_url.as_deref());
     let thumb = thumb.filter(|url| !url.is_empty())?;
     Some(SharedPhoto {
+        msg_id: msg.id.clone(),
         key: thumb_cache_key(thumb),
         thumb: thumb.to_owned(),
         full: photo_open_target(msg, thumb),
@@ -448,6 +453,7 @@ fn link(msg: &ChatMessage) -> Option<SharedLink> {
     }
     let host = url.split_once("://").map_or(url, |(_, rest)| rest).split('/').next().unwrap_or("link");
     Some(SharedLink {
+        msg_id: msg.id.clone(),
         title: some_text(&msg.link_title).unwrap_or(url).to_owned(),
         url: url.to_owned(),
         domain: host.trim_start_matches("www.").to_owned(),

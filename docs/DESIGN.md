@@ -348,6 +348,7 @@ Các phần dùng chung ở `src/gpui_ui/components/`; trang mới dùng chúng 
 - **Chi tiết:** mở dạng ngăn kéo bên phải rộng 460px (`components/detail_pane.rs`), có lớp phủ mờ; trường theo hàng thuộc tính (Loại, Trạng thái, Ưu tiên, Nhãn, Bắt đầu, Hạn, Lặp lại, Nhắc trước).
 
 ### Trang Ghi chú
+- **Màu và tiêu đề tự động:** ghi chú mới nhận màu giấy ít dùng nhất trên bảng (`NoteColor::for_new_note`); trang con theo màu trang mẹ. Tiêu đề là dòng đầu của nội dung, tối đa 60 ký tự, cho tới khi người dùng sửa; xóa trống tiêu đề thì ghi chú lại lấy theo nội dung. Thẻ không lặp lại dòng trùng tiêu đề.
 - **Đầu trang:** tiêu đề và số ghi chú; bên phải segmented Tất cả | Lưu trữ | Thùng rác, nút đổi lưới/danh sách, Tải lại và nút chính **Tạo ghi chú**.
 - **Thanh lọc:** ô tìm kiếm, chip "Nhãn" (menu có "Quản lý phân loại…") và chip nhãn đang lọc có ✕ để bỏ. Chip "Lọc · n" (cùng kiểu "Bộ lọc" của trang Công việc) mở danh sách ô tích Đã ghim, Có nhắc, Có tệp, Có checklist, Từ tin nhắn, và "Bỏ lọc" khi có lọc.
 - **Ô ghi nhanh:** khung `bg-elevated` bo 12px, rộng tối đa 560px, căn giữa; bấm để tạo ghi chú, icon checklist để tạo danh sách việc.

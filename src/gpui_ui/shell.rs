@@ -2651,7 +2651,7 @@ impl Shell {
             self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
-                if workspace.escape_notes(cx)
+                if workspace.escape_notes(window, cx)
                     || workspace.escape_tasks(window, cx)
                     || workspace.escape_info(cx)
                     || workspace.close_map(window, cx)
@@ -2762,8 +2762,8 @@ impl Shell {
         theme::apply(palette, cx);
     }
 
-    fn step(&self, direction: Direction, unread_only: bool, cx: &mut Context<Self>) {
-        let note = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).note_has_keys());
+    fn step(&self, direction: Direction, unread_only: bool, window: &Window, cx: &mut Context<Self>) {
+        let note = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).note_has_keys(window, cx));
         if self.quick_switch.is_none() && !self.is_asking(cx) && self.settings_window.is_none() && !note {
             self.on_workspace(cx, |workspace, cx| workspace.step(direction, unread_only, cx));
         }
@@ -2891,15 +2891,16 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_lock))
             .on_action(cx.listener(Self::toggle_task_capture))
             .on_action(cx.listener(|shell, _: &DuplicateTask, _, cx| shell.task_action(cx, Workspace::copy_task_key)))
-            .on_action(cx.listener(|shell, _: &PreviousThread, _, cx| shell.step(Direction::Prev, false, cx)))
-            .on_action(cx.listener(|shell, _: &NextThread, _, cx| shell.step(Direction::Next, false, cx)))
-            .on_action(cx.listener(|shell, _: &PreviousUnread, _, cx| shell.step(Direction::Prev, true, cx)))
-            .on_action(cx.listener(|shell, _: &NextUnread, _, cx| shell.step(Direction::Next, true, cx)))
+            .on_action(cx.listener(|shell, _: &PreviousThread, window, cx| shell.step(Direction::Prev, false, window, cx)))
+            .on_action(cx.listener(|shell, _: &NextThread, window, cx| shell.step(Direction::Next, false, window, cx)))
+            .on_action(cx.listener(|shell, _: &PreviousUnread, window, cx| shell.step(Direction::Prev, true, window, cx)))
+            .on_action(cx.listener(|shell, _: &NextUnread, window, cx| shell.step(Direction::Next, true, window, cx)))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::search_chat))
-            .on_action(cx.listener(|shell, _: &PasteFiles, _, cx| {
+            .on_action(cx.listener(|shell, _: &PasteFiles, window, cx| {
                 shell.on_page(cx, |page, cx| {
-                    if !page.paste_into_note(cx) && !page.paste_into_task(cx) {
+                    let into_note = page.note_has_keys(window, cx) && page.paste_into_note(cx);
+                    if !into_note && !(page.task_has_keys(window, cx) && page.paste_into_task(cx)) {
                         page.paste_files(PastedBy::Page, cx);
                     }
                 })
@@ -2912,7 +2913,7 @@ impl Render for Shell {
                 shell.on_page_keys(window, cx, |page, _, cx| page.find_on_page(cx));
             }))
             .on_action(cx.listener(|shell, _: &SaveOnPage, window, cx| {
-                shell.on_page_keys(window, cx, |page, _, cx| page.save_on_page(cx) || page.save_task_key(cx));
+                shell.on_page_keys(window, cx, |page, window, cx| page.save_on_page(window, cx) || page.save_task_key(window, cx));
             }))
             .on_action(cx.listener(|shell, _: &QuickNote, _, cx| shell.on_page(cx, Workspace::quick_note)))
             .on_action(cx.listener(Self::on_quit))

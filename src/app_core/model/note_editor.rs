@@ -111,8 +111,6 @@ pub struct NoteEditor {
     pub ask: Option<EditorAsk>,
     /// The note fills the page next to the page tree ("Toàn trang").
     pub full_page: bool,
-    /// Started away from the board: the editor floats over whatever screen is showing.
-    pub floating: bool,
     pub blocks: BlockEdit,
     pub image_work: ImageWork,
     /// The file dialog or copy that is running: its account and nonce.

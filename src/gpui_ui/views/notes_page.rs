@@ -51,7 +51,7 @@ use crate::gpui_ui::toasts::ToastAction;
 use crate::note_draft::AUTOSAVE_DELAY_MS;
 use crate::note_filter::NoteFlag;
 use crate::note_jobs::{self, LostJob, NoteJob, NoteJobDone};
-use crate::personal_notes::{ChecklistItem, NoteView, PersonalNote, PersonalNotes};
+use crate::personal_notes::{ChecklistItem, NoteColor, NoteView, PersonalNote, PersonalNotes};
 use crate::store::{db_path_for_account, MessageStore};
 use crate::ui_core::detail_pane::is_sheet;
 use crate::ui_core::lucide;
@@ -612,6 +612,7 @@ impl Workspace {
         }
         self.notes.label_wanted = None;
         self.notes.editor_scroll.set_offset(Default::default());
+        self.task_in_front = false;
         self.notes.pane.update(cx, |pane, cx| {
             pane.state.minimized = false;
             cx.notify();
@@ -619,9 +620,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// An empty note on a paper that few of the notes on the board have.
+    pub(super) fn fresh_note(&self, cx: &App) -> Option<PersonalNote> {
+        let mut note = PersonalNote::new(&self.account.uin).ok()?;
+        let used = self.notes.data.board.notes.iter().map(|note| note.color);
+        note.color = NoteColor::for_new_note(used, now_ms().unsigned_abs() ^ self.notes.clock(cx));
+        Some(note)
+    }
+
     /// Start a note in the editor.
     pub(super) fn new_note(&mut self, kind: NewNote, cx: &mut Context<Self>) {
-        let Ok(mut note) = PersonalNote::new(&self.account.uin) else { return };
+        let Some(mut note) = self.fresh_note(cx) else { return };
         if kind == NewNote::Checklist {
             note.checklist.push(ChecklistItem::default());
         }
@@ -640,11 +649,9 @@ impl Workspace {
         if self.notes.data.import.is_some() || self.chooses_note_file() || self.switching {
             return;
         }
-        let Ok(note) = PersonalNote::new(&self.account.uin) else { return };
-        let start = |view: &mut Self, _: &mut Context<Self>| {
-            view.notes.data.editor.floating = view.page() != Page::Notes;
-            view.notes.data.editor.focus = Some(EditorFocus::Body);
-        };
+        let Some(note) = self.fresh_note(cx) else { return };
+        let start =
+            |view: &mut Self, _: &mut Context<Self>| view.notes.data.editor.focus = Some(EditorFocus::Body);
         self.edit_note(note, Some(Box::new(start)), cx);
         if self.notes.data.save_state(&self.account.uin) == SaveState::Failed {
             cx.emit(WorkspaceEvent::Told(FINISH_FIRST.to_owned()));
@@ -677,8 +684,8 @@ impl Workspace {
     }
 
     /// Ctrl+S, the same for the open note, which may lie over any page.
-    pub fn save_on_page(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self.note_has_keys();
+    pub fn save_on_page(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let open = self.note_has_keys(window, cx);
         if open {
             self.save_note_now(false, cx);
         }
@@ -1122,11 +1129,12 @@ impl Workspace {
     pub(super) fn note_layers(
         &mut self,
         mut note: PaneLayer,
+        task: PaneLayer,
         columns: Columns,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut layers: Vec<AnyElement> = note.take_layer().into_iter().collect();
+        let mut layers = self.floating_panes(note.take_layer(), task, window, cx);
         layers.extend(self.note_headings(columns, window, cx).map(IntoElement::into_any_element));
         let over = [
             self.page_search(window, cx),
@@ -1140,9 +1148,6 @@ impl Workspace {
 
     /// Show the page of the notes over whatever is on screen.
     pub(super) fn show_notes_page(&mut self, cx: &mut Context<Self>) {
-        if !self.may_leave_task(false, cx) {
-            return;
-        }
         self.leave_tasks(cx);
         self.go_to_page(Page::Notes, cx);
         self.reload_notes(cx);

@@ -1,6 +1,7 @@
 //! Screens of the main window, one module each.
 
 pub mod account_menu;
+mod away_panes;
 pub mod backup_welcome;
 mod backup_work;
 mod call_controls;

@@ -18,10 +18,39 @@ fn floating(state: &PaneState) -> Area {
 }
 
 #[test]
-fn a_narrow_window_shows_a_sheet_whatever_was_chosen() {
-    let state = PaneState { pinned: true, minimized: true, maximized: true, normal: None };
-    let place = state.place((700.0, 600.0), page((700.0, 600.0)), SIZE);
-    assert_eq!(place, PanePlace::Sheet(Area::sized(12.0, 12.0, 676.0, 576.0)));
+fn a_narrow_window_shows_a_sheet_or_only_its_bar() {
+    let mut state = PaneState { pinned: true, minimized: false, maximized: true, normal: None };
+    let place = |state: &PaneState| state.place((700.0, 600.0), page((700.0, 600.0)), SIZE);
+    assert_eq!(place(&state), PanePlace::Sheet(Area::sized(12.0, 12.0, 676.0, 576.0)));
+    state.minimized = true;
+    assert_eq!(place(&state), PanePlace::Bar);
+}
+
+#[test]
+fn on_another_page_the_window_leaves_room_to_work() {
+    let mut full = PaneState { maximized: true, ..PaneState::default() };
+    full.carry(WIDE.0);
+    assert_eq!(full, PaneState::default(), "it no longer fills the page");
+    full.carry(700.0);
+    assert!(full.minimized, "a sheet would cover the page that was asked for");
+}
+
+#[test]
+fn beside_a_conversation_it_opens_at_the_right_until_it_is_moved() {
+    let area = floating(&PaneState::default().beside(page(WIDE), 0.0, SIZE, 0.0));
+    assert_eq!((area.right, area.width()), (WIDE.0 - PAD, 420.0));
+    assert!(area.top >= 60.0 && area.bottom <= WIDE.1 - 120.0, "header and message box stay free: {area:?}");
+    let next = floating(&PaneState::default().beside(page(WIDE), 0.0, SIZE, 36.0));
+    assert_eq!((next.left, next.top), (area.left - 36.0, area.top + 36.0));
+    let kept = Area::sized(300.0, 100.0, 640.0, 500.0);
+    let moved = PaneState { normal: Some(kept), ..PaneState::default() };
+    assert_eq!(floating(&moved.beside(page(WIDE), 0.0, SIZE, 36.0)), kept);
+
+    let (screen, list) = ((1020.0, 668.0), 300.0);
+    let state = PaneState::default().beside(page(screen), list, SIZE, 0.0);
+    let PanePlace::Floating(area) = state.place(screen, page(screen), SIZE) else { panic!("it floats") };
+    assert_eq!((area.left, area.width()), (212.0 + PAD, 380.0), "over the list");
+    assert!(screen.0 - area.right > 400.0, "most of the narrow conversation is in view");
 }
 
 #[test]

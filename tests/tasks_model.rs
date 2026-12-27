@@ -16,7 +16,7 @@ use zalo_rust::chat::{ChatMessage, Thread};
 use zalo_rust::labels::Label;
 use zalo_rust::note_blocks::{BlockKind, NoteBlock};
 use zalo_rust::note_image::MAX_PREVIEWS;
-use zalo_rust::personal_notes::{MessageSource, NoteAttachment};
+use zalo_rust::personal_notes::NoteAttachment;
 use zalo_rust::personal_tasks::{
     PersonalTask, PersonalTasks, RelatedKind, RelatedParty, TaskKind, TaskPriority, TaskRepeat, TaskState,
 };
@@ -207,12 +207,10 @@ fn closing_saves_a_stored_task_and_asks_about_a_new_one() {
     let step = settle(&mut tasks, close(), 0.0);
     assert!(step.job.is_some() && !step.closed);
     tasks.open_editor(TaskEditor::new_import(PersonalTask { id: None, ..named(0, "Mới") }));
-    let source =
-        MessageSource { thread_id: "t".into(), message_id: "m".into(), file_id: None, display_name: String::new() };
-    let step = settle(&mut tasks, PaneInput { source: Some(source.clone()), ..PaneInput::default() }, 0.0);
+    let step = settle(&mut tasks, close(), 0.0);
     assert!(!step.closed && tasks.detail.confirm_discard);
     let step = settle(&mut tasks, PaneInput { discard: true, ..PaneInput::default() }, 0.0);
-    assert!(step.closed && step.source == Some(source), "the way to the message goes on");
+    assert!(step.closed);
 }
 
 #[test]

@@ -154,6 +154,11 @@ impl NoteBlock {
         Self { kind, text: text.into(), checked: false, source: None, image: None, color: Default::default() }
     }
 
+    /// Whether its text is what the note says, not code or what a picture shows.
+    pub fn has_words(&self) -> bool {
+        !matches!(self.kind, BlockKind::Divider | BlockKind::Image | BlockKind::Code)
+    }
+
     /// Whether the block shows nothing.
     pub fn is_empty(&self) -> bool {
         !matches!(self.kind, BlockKind::Divider | BlockKind::Image) && self.text.trim().is_empty()

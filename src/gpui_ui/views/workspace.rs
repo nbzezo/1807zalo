@@ -276,6 +276,10 @@ pub struct Workspace {
     pub(super) library: LibraryPage,
     pub(super) tasks: TasksPage,
     pub(super) notes: NotesPage,
+    /// The page last drawn, which an open note or task was on.
+    pub(super) drawn_page: Page,
+    /// The open task lies over the open note.
+    pub(super) task_in_front: bool,
     /// Width of the navigation when last drawn.
     nav_width: f32,
     /// The stored messages are being deleted: nothing may be written meanwhile.
@@ -408,6 +412,8 @@ impl Workspace {
             library: LibraryPage::new(window, cx),
             tasks: TasksPage::new(window, cx),
             notes: NotesPage::new(window, cx),
+            drawn_page: Page::Messages,
+            task_in_front: false,
             nav_width: 0.0,
             wiping: false,
             unsaved: false,
@@ -664,9 +670,6 @@ impl Workspace {
     /// asks for its PIN first.
     pub fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if let Some(index) = self.data.threads.iter().position(|thread| thread.id == id) {
-            if !self.may_leave_task(false, cx) {
-                return false;
-            }
             self.leave_tasks(cx);
             self.page = Page::Messages;
             self.open_thread(index, cx);
@@ -938,10 +941,8 @@ impl Workspace {
     }
 
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if page != Page::Tasks && !self.may_leave_task(false, cx) {
-            return;
-        }
         self.take_marked_text(cx);
+        self.take_marked_tasks(cx);
         if self.note_waits() {
             return self.after_saving_note(Box::new(move |view, cx| view.open_page(page, cx)), cx);
         }
@@ -1107,18 +1108,20 @@ impl Render for Workspace {
         });
         let columns = self.columns(window, cx);
         self.nav_width = columns.nav_width;
+        self.carry_panes(window, cx);
         let mut note = self.draw_note(columns, window, cx);
+        let mut task = self.away_task(columns, &note, window, cx);
         let with_list = matches!(self.page, Page::Messages | Page::Cloud);
         let info = with_list.then(|| self.place_info(columns, window, cx)).flatten();
         let page = match self.page {
             Page::Messages | Page::Cloud => {
-                let taken = info.map_or(0.0, Placed::taken) + note.taken();
+                let taken = info.map_or(0.0, Placed::taken) + note.taken() + task.taken();
                 let width = view_size(window).0 - columns.nav_width - columns.list_width - taken;
                 self.render_chat(width, window, cx).into_any_element()
             }
             Page::Contacts => self.render_contacts(columns, window, cx),
             Page::Feed => self.render_feed(columns, window, cx),
-            Page::Tasks => self.render_tasks(columns, window, cx),
+            Page::Tasks => self.render_tasks(columns, &note, window, cx),
             Page::Notes => self.render_notes(columns, &mut note, window, cx),
         };
         let size = (view_size(window).0, columns.height);
@@ -1132,9 +1135,10 @@ impl Render for Workspace {
             .child(page)
             .children(info.map(|placed| self.render_info(placed, window, cx)).unwrap_or_default())
             .children(note.take_column())
+            .children(task.take_column())
             .when(with_list && !columns.breakpoints.sidebar_is_rail, |el| el.child(self.list_edge(columns, cx)))
             .children(drop_places)
-            .children(self.note_layers(note, columns, window, cx))
+            .children(self.note_layers(note, task, columns, window, cx))
             .children(self.due_notice(cx))
             .children(self.store_question(window, cx))
     }

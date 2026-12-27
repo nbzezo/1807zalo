@@ -44,7 +44,7 @@ use crate::personal_notes::{
     page_icon, with_page_icon, MessageSource, NoteColor, NoteRepeat, PersonalNote, PAGE_ICONS,
 };
 use crate::task_editor::TaskEditor;
-use crate::ui_core::detail_pane::{PanePlace, PaneSize, DOCK_WIDTH};
+use crate::ui_core::detail_pane::{PanePlace, PaneSize, PaneState, DOCK_WIDTH};
 use crate::ui_core::hover_bar::Area;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::note_board::{self, reminder_time, repeat_name, title_or_untitled};
@@ -59,6 +59,8 @@ const TINT: f32 = 235.0 / 255.0;
 /// Emoji in a row of the page icons.
 const ICON_COLUMNS: f32 = 8.0;
 const SMALL_SPINNER: f32 = 14.0;
+/// From this width the footer has room for when the note was edited.
+const EDITED_FROM: f32 = 440.0;
 /// Width of what is in the menu of the reminder.
 const REMINDER_WIDTH: f32 = 231.0;
 
@@ -70,14 +72,30 @@ pub(super) fn spaced(rows: impl IntoIterator<Item = AnyElement>) -> Vec<AnyEleme
 /// The window of the open note in the frame being drawn: in the row of the page, or over it.
 #[derive(Default)]
 pub(super) struct PaneLayer {
-    in_row: bool,
+    place: Option<PanePlace>,
     view: Option<AnyElement>,
 }
 
 impl PaneLayer {
+    pub fn new((place, view): (PanePlace, AnyElement)) -> Self {
+        Self { place: Some(place), view: Some(view) }
+    }
+
+    fn in_row(&self) -> bool {
+        self.place == Some(PanePlace::Column)
+    }
+
+    pub fn floats(&self) -> bool {
+        matches!(self.place, Some(PanePlace::Floating(_)))
+    }
+
+    pub fn is_bar(&self) -> bool {
+        self.place == Some(PanePlace::Bar)
+    }
+
     /// Width it takes from the page.
     pub fn taken(&self) -> f32 {
-        if self.in_row {
+        if self.in_row() {
             DOCK_WIDTH
         } else {
             0.0
@@ -85,7 +103,7 @@ impl PaneLayer {
     }
 
     pub fn take_column(&mut self) -> Option<AnyElement> {
-        self.view.take_if(|_| self.in_row)
+        self.view.take_if(|_| self.place == Some(PanePlace::Column))
     }
 
     pub fn take_layer(&mut self) -> Option<AnyElement> {
@@ -148,13 +166,14 @@ pub(super) fn over_all(content: impl IntoElement) -> Div {
 impl Workspace {
     /// Whether the open note is on screen, on its page or over another one.
     pub(super) fn shows_note(&self) -> bool {
-        let editor = &self.notes.data.editor;
-        editor.shows_note_of(&self.account.uin) && (self.page() == Page::Notes || editor.floating)
+        self.notes.data.editor.shows_note_of(&self.account.uin)
     }
 
-    /// Whether the open note has the keys that change the page elsewhere.
-    pub fn note_has_keys(&self) -> bool {
-        self.shows_note()
+    /// Whether the open note has the keys that change the page elsewhere: always on its page, and
+    /// over another one while the cursor is in it.
+    pub fn note_has_keys(&self, window: &Window, cx: &App) -> bool {
+        let inside = || self.notes.editor_focus.contains_focused(window, cx);
+        self.shows_note() && (self.page() == Page::Notes || inside())
     }
 
     pub(super) fn open_draft(&self) -> Option<&NoteDraft> {
@@ -166,7 +185,12 @@ impl Workspace {
         self.forget_note_pictures(cx);
         let account = self.account.uin.clone();
         self.notes.data.close_editor(&account);
-        self.notes.data.editor.floating = false;
+        cx.notify();
+    }
+
+    /// Leave only the title of the open note on screen.
+    pub(super) fn shrink_note(&mut self, cx: &mut Context<Self>) {
+        self.notes.pane.update(cx, |pane, _| pane.state.minimized = true);
         cx.notify();
     }
 
@@ -174,10 +198,9 @@ impl Workspace {
         self.after_saving_note(Box::new(Self::hide_note), cx);
     }
 
-    /// Go to the message that `source` points at.
+    /// Go to the message that `source` points at. The note stays open over the conversation.
     pub(super) fn open_note_source(&mut self, source: MessageSource, cx: &mut Context<Self>) {
         let open = move |view: &mut Self, cx: &mut Context<Self>| {
-            view.hide_note(cx);
             if view.page() == Page::Notes {
                 view.go_to_page(Page::Messages, cx);
             }
@@ -264,7 +287,7 @@ impl Workspace {
     }
 
     /// Escape closes what lies over the page of notes, then the open note.
-    pub fn escape_notes(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn escape_notes(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let choosing = self.chooses_note_file();
         let (data, on_page) = (&mut self.notes.data, self.page == Page::Notes);
         if on_page || choosing {
@@ -284,6 +307,9 @@ impl Workspace {
         if !self.shows_note() || self.notes.pane.read(cx).state.minimized {
             return false;
         }
+        if self.notes.data.editor.ask.is_none() && !self.note_has_keys(window, cx) {
+            return false;
+        }
         if self.notes.data.editor.ask.take().is_some() {
             cx.notify();
         } else {
@@ -295,9 +321,6 @@ impl Workspace {
     /// The window of the open note, drawn before the page that may have to make room for it.
     pub(super) fn note_pane(&mut self, columns: Columns, window: &mut Window, cx: &mut Context<Self>) -> PaneLayer {
         self.attach_wanted_label(cx);
-        if self.page() == Page::Notes {
-            self.notes.data.editor.floating = false;
-        }
         let covered = self.notes.data.import.is_some() || self.chooses_note_file() || self.switching;
         self.notes.data.editor.full_page &= self.page() == Page::Notes;
         if !self.shows_note() || covered {
@@ -311,9 +334,14 @@ impl Workspace {
         let full_page = self.notes.data.editor.full_page;
         let screen = screen(window);
         let tree = if full_page { super::notes_tree::WIDTH } else { 0.0 };
-        let page = Area { left: columns.nav_width + tree, top: 0.0, right: screen.0, bottom: columns.height };
+        let taken = if self.task_docks(screen, cx) { DOCK_WIDTH } else { 0.0 };
+        let right = screen.0 - taken;
+        let page = Area { left: columns.nav_width + tree, top: 0.0, right, bottom: columns.height };
         let mut state = self.notes.pane.read(cx).state;
-        state.pinned &= on_page || matches!(self.page(), Page::Messages | Page::Cloud);
+        state.pinned &= taken == 0.0 && (on_page || self.in_chat());
+        if !on_page {
+            state = state.beside(page, self.list_beside(columns), SIZE, 0.0);
+        }
         let place = state.place(screen, page, SIZE);
         let title = title_or_untitled(&draft.note);
         let tint = note_paper(&palette(cx), draft.note.color).map(|(paper, _)| paper.opacity(TINT));
@@ -339,8 +367,10 @@ impl Workspace {
             close,
         )
         .tint(tint)
-        .action(action);
-        PaneLayer { in_row: place == PanePlace::Column, view: Some(pane.into_any_element()) }
+        .action(action)
+        .bar_off(taken, self.bar_rise())
+        .on_press(Self::brings_forward(false, cx));
+        PaneLayer::new((place, pane.into_any_element()))
     }
 
     fn note_body(&mut self, draft: &NoteDraft, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -397,7 +427,7 @@ impl Workspace {
             .children(self.note_notices(draft, cx))
             .child(scroll)
             .child(div().flex_none().h(pt(1.0)).mb(pt(3.0)).w_full().bg(pal.border))
-            .child(self.note_footer(draft, live, cx))
+            .child(self.note_footer(draft, live, width, cx))
     }
 
     /// What is under way or went wrong with the open note.
@@ -573,6 +603,11 @@ impl Workspace {
         self.notes.fields.state(Field::Title)
     }
 
+    /// What the user chose for the window of the open note, for tests.
+    pub fn note_pane_state(&self, cx: &App) -> PaneState {
+        self.notes.pane.read(cx).state
+    }
+
     /// The block editor of the open note, for tests.
     pub fn note_blocks(&self) -> Option<&Entity<NoteBlocks>> {
         self.notes.content.as_ref().map(|(_, content, _)| content)
@@ -682,7 +717,7 @@ impl Workspace {
         })
     }
 
-    fn note_footer(&self, draft: &NoteDraft, live: bool, cx: &mut Context<Self>) -> Div {
+    fn note_footer(&self, draft: &NoteDraft, live: bool, width: f32, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
         let note = &draft.note;
         let can_pick = live && self.notes.data.editor.picking.is_none();
@@ -727,7 +762,7 @@ impl Workspace {
             .child(archive)
             .child(self.more_menu(draft, live, can_pick, cx))
             .child(div().flex_1())
-            .child(edited)
+            .children((width >= EDITED_FROM).then_some(edited))
             .child(close)
     }
 
@@ -943,13 +978,18 @@ impl Workspace {
             if !view.may_leave_task(false, cx) {
                 return;
             }
-            let account = view.account.uin.clone();
+            let (account, away) = (view.account.uin.clone(), view.page() != Page::Notes);
             let Some(task) = view.notes.data.editor.draft(&account).map(|draft| task_from(&draft.note)) else { return };
             let told = match task {
                 Ok(task) => {
                     view.notes.data.drop_draft(&account);
                     view.hide_note(cx);
-                    view.install_task_editor(TaskEditor::new_import(task), cx);
+                    let editor = TaskEditor::new_import(task);
+                    if away {
+                        view.show_task_editor(editor, cx);
+                    } else {
+                        view.install_task_editor(editor, cx);
+                    }
                     "Đã mở công việc mới từ ghi chú. Bấm Tạo công việc để lưu; tệp đính kèm không được chép sang."
                         .to_owned()
                 }

@@ -132,8 +132,11 @@ impl Sticky {
     /// Write what was typed here. A failure keeps it for the next try, unless the note is gone.
     fn save(&mut self, notes: &PersonalNotes<'_>, now: f64, now_ms: i64) {
         for _ in 0..2 {
-            let edited =
+            let mut edited =
                 PersonalNote { body: self.body.clone(), checklist: self.checklist.clone(), ..self.note.clone() };
+            if self.note.is_titled_by_text() {
+                edited.title_by_text();
+            }
             let error = match notes.save(&edited, now_ms) {
                 Ok(saved) => {
                     self.show(saved);

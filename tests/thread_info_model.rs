@@ -109,6 +109,12 @@ fn what_was_shared_is_listed_newest_first() {
             ("https://www.example.com/a", "https://www.example.com/a", "example.com"),
         ]
     );
+    let ids = [
+        shared.photos.iter().map(|photo| photo.msg_id.as_str()).collect::<Vec<_>>(),
+        shared.files.iter().map(|file| file.msg_id.as_str()).collect(),
+        shared.links.iter().map(|link| link.msg_id.as_str()).collect(),
+    ];
+    assert_eq!(ids, [vec!["p"], vec!["f2", "f1"], vec!["l2", "l1"]], "each leads back to its message");
     assert_eq!(shared.pinned[0].text, "Họp lúc 9 giờ");
     assert_eq!(shared.notes_row(), "Ghi chú, ghim (1), bình chọn");
     assert_eq!(Shared::default().notes_row(), "Ghi chú, ghim, bình chọn");

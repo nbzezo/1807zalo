@@ -158,7 +158,7 @@ impl Workspace {
         let is_empty = title.is_none() && note.body.trim().is_empty() && note.checklist.is_empty();
         let empty = is_empty.then(|| div().role_text(TextRole::Body).text_color(ink.faint).child("Ghi chú trống"));
         let tick = |block| (view == NoteView::All).then(|| Self::on_card(note, CardAction::Check(block), cx));
-        let blocks = preview(&note.content_blocks(), PREVIEW_BLOCKS, ink, tick, window, cx);
+        let blocks = preview(&note.blocks_below_title(), PREVIEW_BLOCKS, ink, tick, window, cx);
         let source = note.source.as_ref().map(|source| {
             let thread = self.data.threads.iter().find(|thread| thread.id == source.thread_id);
             let from = thread.map_or("hội thoại", |thread| thread.name.as_str());

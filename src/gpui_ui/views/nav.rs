@@ -88,8 +88,7 @@ impl Workspace {
             .when(!wide, |el| el.items_center())
             .when(scrolls, |el| el.overflow_y_scroll())
             .children(rows);
-        let shut = (self.page() == Page::Tasks && self.tasks.data.detail.editor.is_some())
-            || (self.page() == Page::Notes && (self.shows_note() || self.notes.data.import.is_some()));
+        let shut = self.page() == Page::Notes && self.notes.data.import.is_some();
         div()
             .relative()
             .flex_none()

@@ -53,7 +53,9 @@ impl Workspace {
     }
 
     fn new_page(&mut self, parent: Option<i64>, cx: &mut Context<Self>) {
-        if let Ok(mut note) = PersonalNote::new(&self.account.uin) {
+        if let Some(mut note) = self.fresh_note(cx) {
+            let around = self.notes.data.board.notes.iter().find(|note| parent.is_some() && note.id == parent);
+            note.color = around.map_or(note.color, |parent| parent.color);
             note.parent_id = parent;
             self.edit_note(note, None, cx);
         }

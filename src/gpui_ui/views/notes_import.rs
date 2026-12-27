@@ -215,13 +215,9 @@ impl Workspace {
                     .child(Button::danger("import-drop", "Bỏ thay đổi").on_click(leave(Leave::Discard))),
             );
         } else {
-            let new = cx.listener(|view, _: &ClickEvent, _, cx| match PersonalNote::new(&view.account.uin) {
-                Ok(note) => view.import_into(note, cx),
-                Err(error) => {
-                    if let Some(import) = view.notes.data.import.as_mut() {
-                        import.error = error.to_string();
-                    }
-                    cx.notify();
+            let new = cx.listener(|view, _: &ClickEvent, _, cx| {
+                if let Some(note) = view.fresh_note(cx) {
+                    view.import_into(note, cx);
                 }
             });
             choices.push(
