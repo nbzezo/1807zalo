@@ -195,12 +195,13 @@ impl Workspace {
 
     fn new_subpage(&mut self, cx: &mut Context<Self>) {
         let live = self.open_draft().filter(|draft| draft.note.deleted_at_ms.is_none());
-        let Some((parent, color)) = live.and_then(|draft| Some((draft.note.id?, draft.note.color))) else {
+        let Some((parent, note)) = live.and_then(|draft| Some((draft.note.id?, &draft.note))) else {
             return;
         };
+        let (color, inherited) = (note.color, note.sources().cloned().collect());
         if let Ok(mut child) = PersonalNote::new(&self.account.uin) {
             child.parent_id = Some(parent);
-            child.color = color;
+            (child.color, child.inherited) = (color, inherited);
             self.edit_note(child, None, cx);
         }
     }

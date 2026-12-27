@@ -30,6 +30,7 @@ use crate::app_core::model::note_board::{read_board, CardAction, CardStep, PageS
 use crate::app_core::model::note_editor::{EditorFocus, Viewer};
 use crate::app_core::model::note_saving::SaveState;
 use crate::app_core::model::notes::Notes;
+use crate::app_core::model::withheld::HIDDEN_NOT_SAVED;
 use crate::gpui_ui::components::button::{Button, IconButton};
 use crate::gpui_ui::components::check_box::check_box;
 use crate::gpui_ui::components::chip::Chip;
@@ -71,13 +72,13 @@ const CAPTURE_OUT: f32 = 4.0;
 const TITLE_RISE: f32 = 4.0;
 
 const NOT_SAVED: &str = "Chưa lưu được ghi chú. Nội dung vẫn giữ trong ngăn soạn.";
-/// Said when another note is asked for while the open one cannot be put away.
 /// Why the app does not end.
 pub(in crate::gpui_ui) const MESSAGE_FIRST: &str =
-    "Còn nội dung thêm vào ghi chú chưa lưu. Hãy đăng nhập lại đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.";
+    "Còn nội dung thêm vào ghi chú chưa lưu. Hãy đăng nhập lại đúng tài khoản, hoặc mở hội thoại đang ẩn bằng mã PIN, rồi vào trang Ghi chú và đóng ghi chú đang mở để lưu hoặc bỏ thay đổi trước khi thoát.";
 pub(in crate::gpui_ui) const FILES_FIRST: &str = "Hãy hoàn tất hoặc hủy hộp chọn tệp trước khi thoát.";
 pub(in crate::gpui_ui) const OTHERS_UNSAVED: &str =
     "Chưa thể thoát vì còn ghi chú chưa lưu. Đăng nhập đúng tài khoản và thử lưu lại.";
+/// Said when another note is asked for while the open one cannot be put away.
 pub(super) const FINISH_FIRST: &str = "Hãy lưu hoặc hoàn tất ghi chú đang mở trước khi ghi nhanh ghi chú mới.";
 
 /// What happens once the open note is stored.
@@ -401,6 +402,10 @@ impl Workspace {
             }
             SaveState::Failed => {
                 self.forget_waiting();
+                if self.notes.data.draft_is_hidden(&self.account.uin) {
+                    self.withhold_hidden_items(cx);
+                    return cx.emit(WorkspaceEvent::Failed(HIDDEN_NOT_SAVED.to_owned()));
+                }
                 if !self.shows_note() && self.tasks.data.detail.editor.is_none() {
                     self.show_notes_page(cx);
                 }
@@ -445,7 +450,7 @@ impl Workspace {
     pub fn notes_hold_app(&self) -> bool {
         self.note_waits()
             || !self.notes.data.unsaved_accounts().is_empty()
-            || self.notes.data.import_recovery.has_pending()
+            || self.notes.data.holds_unseen()
             || self.notes.data.editor.picking.is_some()
             || self.stickies_wait()
     }
@@ -456,7 +461,7 @@ impl Workspace {
         self.take_marked_text(cx);
         let then: Then = Box::new(move |view, cx| view.quit_after_stickies(then, cx));
         let stay = |text: &str, cx: &mut Context<Self>| cx.emit(WorkspaceEvent::Told(text.to_owned()));
-        if self.notes.data.import_recovery.has_pending() {
+        if self.notes.data.holds_unseen() {
             return stay(MESSAGE_FIRST, cx);
         }
         if self.notes.data.editor.picking.is_some() {
@@ -1034,7 +1039,8 @@ impl Workspace {
                 let notes: Vec<_> = notes.map(|note| self.note_card(note, sortable, window, cx)).collect();
                 stacks.push(stack.children(notes));
             }
-            let stacks = div().flex().items_start().w(pt(area)).gap(pt(CARD_GAP)).mb(pt(8.0)).children(stacks);
+            let stacks =
+                div().flex().items_start().w_full().max_w(pt(area)).gap(pt(CARD_GAP)).mb(pt(8.0)).children(stacks);
             rows.push(stacks.into_any_element());
         }
         let list = div()
@@ -1049,6 +1055,34 @@ impl Workspace {
             .children(rows);
         let bar = overflows.then(|| scrolling::bar(&self.notes.board_scroll, window, cx));
         div().relative().flex_1().min_h_0().child(list).children(bar)
+    }
+
+    /// Notes and tasks of hidden conversations leave the screen until the PIN is entered. An open
+    /// note is stored first; what cannot be stored stays in memory.
+    pub(super) fn withhold_hidden_items(&mut self, cx: &mut Context<Self>) {
+        let hidden = self.locked_threads(cx);
+        let changed = *self.notes.data.hidden_threads() != hidden;
+        if changed {
+            self.take_marked_text(cx);
+            self.take_marked_tasks(cx);
+        }
+        if self.tasks.data.set_hidden(&hidden) {
+            self.drop_task_pictures();
+            self.close_task_menus(cx);
+            self.tasks.chooser = None;
+        }
+        if self.notes.data.set_hidden(&self.account.uin, &hidden) {
+            self.notes.data.close_chooser();
+            self.stop_note_media();
+            if self.open_draft().is_some_and(|draft| draft.error.is_none()) {
+                self.once_note_is_stored(Box::new(Self::hide_note), cx);
+            }
+            self.notes.data.editor.open = false;
+        }
+        if changed {
+            self.follow_stickies(cx);
+            cx.notify();
+        }
     }
 
     /// The app is being locked: store what was typed, and stop what is on its way.

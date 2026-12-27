@@ -121,13 +121,18 @@ impl TaskDetail {
         same
     }
 
-    /// The account changes: put an unsaved editor aside for its owner.
-    pub(super) fn leave_account(&mut self) {
+    /// Close the pane; an unsaved editor waits in [`Self::recovery`].
+    pub(super) fn put_aside(&mut self) {
         if let Some(editor) = self.editor.take() {
             self.recovery.retain(editor);
         }
         self.confirm_discard = false;
         self.pending_source = None;
+    }
+
+    /// The account changes: put an unsaved editor aside for its owner.
+    pub(super) fn leave_account(&mut self) {
+        self.put_aside();
         self.after_query.clear();
         self.events = None;
         self.comment_text.clear();

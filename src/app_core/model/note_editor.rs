@@ -163,7 +163,8 @@ pub fn label_named(catalog: &[Label], name: &str) -> Option<i64> {
     catalog.iter().find(|label| label.name.trim().to_lowercase() == key).map(|label| label.id)
 }
 
-/// "Tạo công việc từ ghi chú": a new task with the title, text, checklist, labels and source.
+/// "Tạo công việc từ ghi chú": a new task with the title, text, checklist, labels and source. Without a
+/// source of its own, the note passes on that of a file, a quote or the note around it.
 ///
 /// # Errors
 /// The account cannot own tasks.
@@ -173,7 +174,7 @@ pub fn task_from(note: &PersonalNote) -> Result<PersonalTask> {
     task.content.title = if title.is_empty() { preview(note.body.trim(), 100) } else { title.to_owned() };
     task.content.description.clone_from(&note.body);
     task.content.checklist.clone_from(&note.checklist);
-    task.content.source.clone_from(&note.source);
+    task.content.source = note.sources().next().cloned();
     task.label_ids.clone_from(&note.label_ids);
     Ok(task)
 }

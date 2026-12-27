@@ -470,9 +470,7 @@ impl Workspace {
         let (own, after) = (editor.task.id, editor.task.content.after.clone());
         for id in &after {
             let id = *id;
-            let task = self.tasks.data.tasks.iter().find(|task| task.id == Some(id));
-            let name = task.map_or_else(|| "Công việc đã xóa".to_owned(), |task| preview(&task.content.title, 30));
-            let done = task.is_some_and(|task| task.content.state.terminal());
+            let (name, done) = self.tasks.data.waited_for(id);
             let label = if done { format!("{name} ✓") } else { name };
             let chip = Chip::new(("task-after", id as u64), label, true).trailing(lucide::X);
             row = row.child(chip.on_click(cx.listener(move |view, _, _, cx| {

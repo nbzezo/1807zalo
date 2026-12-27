@@ -20,7 +20,7 @@ use zalo_rust::app_core::model::notes::Notes;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
-use zalo_rust::app_lock::AppLockConfig;
+use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig};
 use zalo_rust::chat::{ChatMessage, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
@@ -30,6 +30,7 @@ use zalo_rust::gpui_ui::views::note_stickies::StickyView;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::login::unix_now;
 use zalo_rust::note_blocks::{BlockKind, NoteBlock};
+use zalo_rust::note_message::MessageImport;
 use zalo_rust::note_reminder_work::{ReminderJob, ReminderPreview, ReminderReply, ReminderRequest, ReminderWork};
 use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
 use zalo_rust::personal_notes::{NoteAttachment, NoteColor, NoteView, PersonalNote, PersonalNotes, StickyPlacement};
@@ -86,11 +87,15 @@ struct Screen<'a> {
 
 /// The app on its page of notes, signed in as `uin`.
 fn open<'a>(uin: &'static str, cx: &'a mut TestAppContext) -> Screen<'a> {
+    open_with(uin, AppSettings::default(), cx)
+}
+
+fn open_with<'a>(uin: &'static str, settings: AppSettings, cx: &'a mut TestAppContext) -> Screen<'a> {
     cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
     let (events, source) = event_channel();
     let account = Account { uin: uin.into(), name: "Người dùng thử".into(), ..Account::default() };
     let start = Start {
-        settings: AppSettings::default(),
+        settings,
         account: Some(account.clone()),
         expired: None,
         lock: LockModel::new(AppLockConfig::default(), false, false, unix_now()),
@@ -520,8 +525,13 @@ fn a_due_reminder_has_a_window_of_its_own_until_the_app_is_locked(cx: &mut TestA
     };
     let work = ReminderWork::default();
     let request = |account| work.request(account, account_epoch());
-    let preview =
-        ReminderPreview { claim, title: "Uống thuốc".into(), body: "Sau bữa trưa".into(), due_at_ms: Some(NOW) };
+    let preview = ReminderPreview {
+        claim,
+        title: "Uống thuốc".into(),
+        body: "Sau bữa trưa".into(),
+        due_at_ms: Some(NOW),
+        conversations: Vec::new(),
+    };
     let due = |request: ReminderRequest| GuiEvent::NoteReminder {
         request,
         job: ReminderJob::Poll,
@@ -707,7 +717,13 @@ fn a_reminder_opens_its_task(cx: &mut TestAppContext) {
         delivery_id: 1,
         claimed_at_ms: NOW,
     };
-    let preview = ReminderPreview { claim, title: "Họp".into(), body: String::new(), due_at_ms: Some(NOW) };
+    let preview = ReminderPreview {
+        claim,
+        title: "Họp".into(),
+        body: String::new(),
+        due_at_ms: Some(NOW),
+        conversations: Vec::new(),
+    };
     let work = ReminderWork::default();
     let request = work.request(uin, account_epoch());
     let result = Ok(ReminderReply::Pending(vec![preview]));
@@ -1221,4 +1237,99 @@ fn what_waits_for_a_note_happens_in_order_once_it_is_stored(cx: &mut TestAppCont
     ask(&mut screen, ["ba", "bốn"]);
     assert_eq!(*done.borrow(), ["ba", "bốn"], "what was given up does not come back");
     assert_eq!(titles(&stored(uin, NoteView::All)), ["chờ"]);
+}
+
+/// The conversation "101" waits for its PIN.
+fn hiding() -> AppSettings {
+    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+    serde_json::from_value(serde_json::json!({
+        "hidden_threads": ["101"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    }))
+    .unwrap()
+}
+
+/// Store a note made from a message of "101".
+fn put_secret(uin: &str) -> i64 {
+    let message = ChatMessage { id: "7".into(), text: "Bí mật".into(), ..ChatMessage::default() };
+    let source = MessageImport::new(uin, "101", &message, false).unwrap().source;
+    put(uin, "Kín", "Bí mật", |note| note.source = Some(source))
+}
+
+#[gpui::test]
+fn notes_of_a_hidden_conversation_come_with_its_pin_and_go_with_the_lock(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000296";
+    let id = put_secret(uin);
+    pin(uin, id);
+    put(uin, "Thường", "", |_| {});
+    let mut screen = open_with(uin, hiding(), cx);
+    assert_eq!(screen.cards(), ["Thường"]);
+    assert!(screen.desktop().is_empty());
+
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
+    screen.settle();
+    screen.keys("ctrl-5");
+    assert_eq!(screen.cards().len(), 2);
+    assert_eq!(screen.desktop().len(), 1);
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.card_asked(Some(id), CardAction::Open, cx)));
+    screen.settle();
+    assert_eq!(screen.note().unwrap().id, Some(id));
+    screen.typed(" lắm");
+
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.lock_hidden(cx)));
+    screen.settle();
+    assert!(screen.note().is_none() && screen.desktop().is_empty());
+    assert_eq!(screen.cards(), ["Thường"]);
+    assert!(titles(&stored(uin, NoteView::All)).contains(&"Kín lắm".to_owned()), "what was typed is stored");
+    assert!(screen.notes(|notes| notes.editor.draft(uin).is_none()));
+}
+
+#[gpui::test]
+fn a_reminder_of_a_hidden_conversation_asks_for_the_pin(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let uin = "1000000000297";
+    zalo_rust::account_manager::set_active_uin(uin);
+    let id = put_secret(uin);
+    let mut screen = open_with(uin, hiding(), cx);
+    let claim = NoteReminderClaim {
+        target: ReminderTarget::Note,
+        account_id: uin.into(),
+        item_id: id,
+        delivery_id: 1,
+        claimed_at_ms: NOW,
+    };
+    let preview = ReminderPreview {
+        claim,
+        title: "Kín".into(),
+        body: "Bí mật".into(),
+        due_at_ms: Some(NOW),
+        conversations: vec!["101".into()],
+    };
+    let work = ReminderWork::default();
+    let request = work.request(uin, account_epoch());
+    let result = Ok(ReminderReply::Pending(vec![preview]));
+    screen.event(GuiEvent::NoteReminder { request, job: ReminderJob::Poll, result });
+    let view = screen.workspace();
+    let card = screen.cx.read(|cx| view.read(cx).reminder_window()).expect("a reminder is due");
+    screen.cx.update(|_, cx| card.update(cx, |_, window, cx| window.simulate_next_frame(cx)).unwrap());
+    screen.settle();
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.open_reminded(cx)));
+    screen.settle();
+    let request = loop {
+        match commands.try_recv().expect("the note is asked for") {
+            WorkerCmd::NoteReminder { request, job: ReminderJob::Open(asked) } if asked == id => break request,
+            _ => {}
+        }
+    };
+    let note = stored(uin, NoteView::All).remove(0);
+    let open = |request| GuiEvent::NoteReminder {
+        request,
+        job: ReminderJob::Open(id),
+        result: Ok(ReminderReply::Opened(Some(note.clone()))),
+    };
+    screen.event(open(request));
+    assert!(screen.note().is_none());
+    assert!(screen.notes(|notes| notes.reminders.error.contains("mã PIN") && notes.reminders.popup.is_some()));
 }

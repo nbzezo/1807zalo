@@ -303,7 +303,8 @@ impl ZaloGuiApp {
             self.show_toast("Đã sao chép nội dung công việc.");
         }
         if requests.delete {
-            self.tasks_ui.data.confirm_delete = DeleteAsk::new(&[&editor.task], &self.tasks_ui.data.tasks);
+            let ask = DeleteAsk::new(&[&editor.task], &self.tasks_ui.data.tasks);
+            self.tasks_ui.data.ask_to_delete(ask);
         }
         if let Some(mode) = requests.pick {
             self.pick_task_files(mode, None, false);
@@ -473,18 +474,17 @@ impl ZaloGuiApp {
     fn task_after(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor) {
         let own = editor.task.id;
         let after = &mut editor.task.content.after;
+        let waited: Vec<_> = after.iter().map(|id| (*id, self.tasks_ui.data.waited_for(*id))).collect();
         let tasks = &self.tasks_ui.data.tasks;
         let query = &mut self.tasks_ui.data.detail.after_query;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             ui.label(RichText::new("Sau việc").role(TextRole::Label).color(pal.text_secondary));
             let mut remove = None;
-            for id in after.iter() {
-                let name = tasks.iter().find(|task| task.id == Some(*id)).map_or_else(|| "Công việc đã xóa".to_owned(), |task| note_board::preview(&task.content.title, 30));
-                let done = tasks.iter().any(|task| task.id == Some(*id) && task.content.state.terminal());
+            for (id, (name, done)) in waited {
                 let label = if done { format!("{name} ✓") } else { name };
                 if controls::removable_chip(ui, pal, &label, None).on_hover_text("Bỏ điều kiện chờ").clicked() {
-                    remove = Some(*id);
+                    remove = Some(id);
                 }
             }
             if let Some(id) = remove {

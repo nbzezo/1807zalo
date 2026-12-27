@@ -93,7 +93,9 @@ impl Workspace {
         if self.switching || self.notes.data.import.is_some() || !self.loaded {
             return;
         }
-        if let Some((import, initial_text)) = self.notes.data.import_recovery.take(&self.account.uin) {
+        if let Some((import, initial_text)) =
+            self.notes.data.recovered_import(&self.account.uin, self.page() == Page::Notes)
+        {
             self.open_note_import(import, initial_text, cx);
         }
     }

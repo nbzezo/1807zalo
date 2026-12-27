@@ -181,9 +181,12 @@ impl Workspace {
                 view.follow_stickies(cx);
             });
         }
-        let shown: Vec<_> = match self.notes.seat.locked || self.switching {
+        let shown: Vec<_> = match self.notes.seat.locked || self.switching || !self.loaded {
             true => Vec::new(),
-            false => self.notes.data.stickies.list.iter().map(|sticky| sticky.placement).collect(),
+            false => {
+                let notes = &self.notes.data;
+                notes.stickies.shown(notes.hidden_threads()).map(|sticky| sticky.placement).collect()
+            }
         };
         let seats = &mut self.notes.windows.seats;
         for seat in seats.extract_if(.., |seat| !shown.iter().any(|place| place.note_id == seat.note_id)) {

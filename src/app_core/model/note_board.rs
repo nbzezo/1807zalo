@@ -5,11 +5,13 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 
+use super::withheld::Withheld;
+
 use crate::labels::{matches_any, Label};
 use crate::note_filter::{keyboard_target, moved, KeyStep, NoteFilter};
 use crate::note_jobs::{CardSaveToast, NoteJob, NoteJobDone};
 use crate::note_reminders::ReminderStatus;
-use crate::personal_notes::{search_pages, NoteColor, NoteView, PageHit, PersonalNote, PersonalNotes};
+use crate::personal_notes::{search_pages, MessageSource, NoteColor, NoteView, PageHit, PersonalNote, PersonalNotes};
 use crate::store::MessageStore;
 use crate::ui_core::note_board::{contains, page_range, reminder_status_text};
 
@@ -134,7 +136,9 @@ pub enum Told {
 pub struct NoteBoard {
     account: String,
     pub loaded: bool,
+    /// The notes to show; those of hidden conversations are left out until the PIN is entered.
     pub notes: Vec<PersonalNote>,
+    withheld: Withheld<PersonalNote>,
     pub reminders: HashMap<i64, ReminderStatus>,
     pub narrow: Narrowing,
     /// "Danh sách" instead of "Lưới".
@@ -168,11 +172,35 @@ impl NoteBoard {
         self.account.clear();
         self.loaded = false;
         self.notes.clear();
+        self.withheld.clear();
         self.reminders.clear();
         self.narrow.query.clear();
         self.narrow.labels.clear();
         self.page = 0;
         self.error.clear();
+    }
+
+    /// Show nothing of the conversations `threads`, which wait for their PIN.
+    pub fn set_hidden(&mut self, threads: &HashSet<String>) {
+        if self.withheld.set_threads(threads, &mut self.notes) {
+            let withheld = &self.withheld;
+            self.delete_ask.take_if(|note| withheld.covers(note));
+        }
+    }
+
+    /// What a note put inside note `id` inherits from it.
+    pub(super) fn sources_of(&self, id: Option<i64>) -> Vec<MessageSource> {
+        let around = self.notes.iter().find(|note| id.is_some() && note.id == id);
+        around.map(|note| note.sources().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Whether `note` must not be shown before the PIN is entered.
+    pub fn is_hidden(&self, note: &PersonalNote) -> bool {
+        self.withheld.covers(note)
+    }
+
+    pub(super) fn hidden_threads(&self) -> &HashSet<String> {
+        self.withheld.threads()
     }
 
     /// Stop asking for labels that are gone from `catalog`.
@@ -183,6 +211,7 @@ impl NoteBoard {
     /// [`read_board`] came back.
     pub fn came(&mut self, read: Result<BoardRead>) {
         self.loaded = true;
+        self.withheld.clear();
         match read {
             Ok((notes, reminders)) => {
                 self.notes = notes;
@@ -195,6 +224,7 @@ impl NoteBoard {
                 self.error = format!("Không thể tải ghi chú: {error}");
             }
         }
+        self.withheld.take_out(&mut self.notes);
     }
 
     pub fn show_view(&mut self, view: NoteView) {
@@ -242,9 +272,11 @@ impl NoteBoard {
 
     /// `note` was written: its card has the new revision while the board is read again.
     pub fn stored(&mut self, note: &PersonalNote) {
+        self.withheld.put_back(&mut self.notes);
         if let Some(card) = self.notes.iter_mut().find(|card| card.id.is_some() && card.id == note.id) {
             card.clone_from(note);
         }
+        self.withheld.take_out(&mut self.notes);
         self.loaded = false;
     }
 
@@ -334,13 +366,21 @@ impl NoteBoard {
         if self.is_pinned(target) != Some(pinned) {
             return None;
         }
+        self.withheld.put_back(&mut self.notes);
+        let order = self.order_after(pinned, dragged, target);
+        self.withheld.take_out(&mut self.notes);
+        order.map(|ids_top_first| NoteJob::Order { ids_top_first })
+    }
+
+    /// Put `dragged` in the place of `target` among all notes that are `pinned` or not.
+    fn order_after(&mut self, pinned: bool, dragged: i64, target: i64) -> Option<Vec<i64>> {
         let ids: Vec<i64> = self.notes.iter().filter(|note| note.pinned == pinned).filter_map(|note| note.id).collect();
         let from = ids.iter().position(|id| *id == dragged)?;
         let to = ids.iter().position(|id| *id == target)?;
         let order = moved(&ids, from, to);
         let place = |note: &PersonalNote| order.iter().position(|id| Some(*id) == note.id).unwrap_or(usize::MAX);
         self.notes.sort_by_key(|note| (!note.pinned, if note.pinned == pinned { place(note) } else { 0 }));
-        Some(NoteJob::Order { ids_top_first: order })
+        Some(order)
     }
 
     /// Alt+arrow on card `id` of a board with `columns`. Gives back the write and the new place
@@ -391,7 +431,9 @@ impl NoteBoard {
             }
             NoteJobDone::DeletedForever { result: Err(error), .. } => Told::Failed(format!("Không thể xóa: {error}")),
             NoteJobDone::Undone { note_id, result } => {
+                self.withheld.put_back(&mut self.notes);
                 self.notes.retain(|note| note.id != Some(note_id));
+                self.withheld.take_out(&mut self.notes);
                 self.loaded = false;
                 match result {
                     Ok(()) => Told::Done("Đã hoàn tác."),

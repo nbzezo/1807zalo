@@ -108,6 +108,16 @@ pub enum NoteAttachment {
     },
 }
 
+impl NoteAttachment {
+    /// The message whose file this is; `None` for an own copy.
+    pub fn source(&self) -> Option<&MessageSource> {
+        match self {
+            Self::Conversation { source } => Some(source),
+            Self::LocalCopy { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersonalNote {
     pub account_id: String,
@@ -131,9 +141,23 @@ pub struct PersonalNote {
     pub blocks: Vec<NoteBlock>,
     /// The note this one is a subpage of.
     pub parent_id: Option<i64>,
+    /// Sources of the notes this one lies inside, read along with it.
+    pub inherited: Vec<MessageSource>,
 }
 
 impl PersonalNote {
+    /// The messages and files this note, or one it lies inside, was made from.
+    pub fn sources(&self) -> impl Iterator<Item = &MessageSource> {
+        let files = self.attachments.iter().filter_map(NoteAttachment::source);
+        let quotes = self.blocks.iter().filter_map(|block| block.source.as_ref());
+        self.source.iter().chain(files).chain(quotes).chain(&self.inherited)
+    }
+
+    /// Conversations [`Self::sources`] lie in.
+    pub fn conversations(&self) -> impl Iterator<Item = &str> {
+        self.sources().map(|source| source.thread_id.as_str())
+    }
+
     /// Every stored note was deleted: go on as a new one, which nothing stored belongs to.
     pub fn begin_anew(&mut self) {
         (self.id, self.revision, self.parent_id) = (None, 0, None);
@@ -161,6 +185,7 @@ impl PersonalNote {
             label_ids: Vec::new(),
             blocks: Vec::new(),
             parent_id: None,
+            inherited: Vec::new(),
         })
     }
 
@@ -581,6 +606,34 @@ impl<'a> PersonalNotes<'a> {
         Ok(changed == 1)
     }
 
+    /// The sources of the notes around note `id`, from the nearest outwards.
+    fn inherited_sources(&self, id: i64) -> Result<Vec<MessageSource>> {
+        const AROUND: &str = "WITH RECURSIVE around(id,parent_id) AS (
+             SELECT id,parent_id FROM personal_notes WHERE account_id=?1 AND id=?2
+             UNION SELECT n.id,n.parent_id FROM personal_notes n JOIN around ON n.id=around.parent_id
+             WHERE n.account_id=?1)";
+        let mut stmt = self.conn.prepare(&format!(
+            "{AROUND} SELECT source_json,blocks_json FROM personal_notes n JOIN around ON n.id=around.id
+             WHERE n.account_id=?1 AND n.id<>?2"
+        ))?;
+        let rows = stmt.query_map(params![self.account, id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut sources = Vec::new();
+        for row in rows {
+            let (source, blocks): (Option<String>, Option<String>) = row?;
+            sources.extend(source.as_deref().map(serde_json::from_str::<MessageSource>).transpose()?);
+            let blocks: Vec<NoteBlock> = blocks.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+            sources.extend(blocks.into_iter().filter_map(|block| block.source));
+        }
+        let mut stmt = self.conn.prepare(&format!(
+            "{AROUND} SELECT payload_json FROM personal_note_attachments a JOIN around ON a.note_id=around.id
+             WHERE a.account_id=?1 AND a.note_id<>?2"
+        ))?;
+        for payload in stmt.query_map(params![self.account, id], |r| r.get::<_, String>(0))? {
+            sources.extend(serde_json::from_str::<NoteAttachment>(&payload?)?.source().cloned());
+        }
+        Ok(sources)
+    }
+
     /// Read fresh content only for a still-pending delivery of this account and schedule.
     pub fn load_reminder_delivery(
         &self,
@@ -864,6 +917,7 @@ impl<'a> PersonalNotes<'a> {
             label_ids,
             blocks: Vec::new(),
             parent_id,
+            inherited: if parent_id.is_some() { self.inherited_sources(id)? } else { Vec::new() },
         })
         .map(|mut note| {
             let stored: Vec<NoteBlock> = blocks_json.as_deref().and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default();

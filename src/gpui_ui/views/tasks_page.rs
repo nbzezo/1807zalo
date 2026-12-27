@@ -314,7 +314,7 @@ impl Workspace {
             self.tasks.data.enter_account(&uin, epoch);
         }
         if self.tasks.data.detail.editor.is_none() {
-            if let Some(editor) = self.tasks.data.detail.recovery.take(&uin) {
+            if let Some(editor) = self.tasks.data.recovered(&uin, self.page() == Page::Tasks) {
                 self.install_task_editor(editor, cx);
             }
         }
@@ -473,7 +473,7 @@ impl Workspace {
         self.tasks.asked = None;
     }
 
-    fn close_task_menus(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_task_menus(&mut self, cx: &mut Context<Self>) {
         self.tasks.menu.update(cx, |menu, cx| menu.forget(cx));
         self.tasks.menu_for = None;
         self.tasks.card.forget();
@@ -1079,7 +1079,8 @@ impl Workspace {
 
     /// Ask before `asked` are deleted.
     pub(super) fn ask_to_delete_tasks(&mut self, asked: &[&PersonalTask], cx: &mut Context<Self>) {
-        self.tasks.data.confirm_delete = DeleteAsk::new(asked, &self.tasks.data.tasks);
+        let ask = DeleteAsk::new(asked, &self.tasks.data.tasks);
+        self.tasks.data.ask_to_delete(ask);
         cx.notify();
     }
 

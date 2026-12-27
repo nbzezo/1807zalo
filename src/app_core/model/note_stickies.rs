@@ -1,8 +1,11 @@
 //! Notes pinned to the desktop ("Dán lên màn hình"), each in a window of its own: what is typed
 //! there, where the windows are and when both are written.
 
+use std::collections::HashSet;
+
 use anyhow::{anyhow, Result};
 
+use super::withheld::FromConversation;
 use crate::personal_notes::{ChecklistItem, PersonalNote, PersonalNotes, StickyPlacement};
 
 /// Seconds after the last keystroke or move before a sticky is written.
@@ -256,6 +259,11 @@ impl Stickies {
         }
     }
 
+    /// The stickies to show while the conversations `hidden` wait for their PIN.
+    pub fn shown<'a>(&'a self, hidden: &'a HashSet<String>) -> impl Iterator<Item = &'a Sticky> {
+        self.list.iter().filter(|sticky| !sticky.note.is_from(hidden))
+    }
+
     pub fn is_pinned(&self, note_id: i64) -> bool {
         self.list.iter().any(|sticky| sticky.placement.note_id == note_id)
     }
@@ -366,6 +374,8 @@ impl Stickies {
                     Ok(Some(note)) if note.deleted_at_ms.is_none() => {
                         if note.revision != sticky.note.revision {
                             sticky.show(note);
+                        } else {
+                            sticky.note.inherited = note.inherited;
                         }
                     }
                     Ok(_) => gone.push(id),

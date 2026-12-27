@@ -15,6 +15,7 @@ use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::note_reminders::ReminderPopup;
+use crate::app_core::model::withheld::PIN_FIRST;
 use crate::app_core::settings::TrayBubbleMode;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::gpui_ui::components::button::{Button, TextButton};
@@ -67,6 +68,11 @@ impl Workspace {
             && WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::NoteReminder { request, job }).is_ok())
     }
 
+    /// Whether the reminder on screen is about something of a hidden conversation.
+    fn reminds_of_hidden(&self, cx: &App) -> bool {
+        self.notes.data.reminders.popup_is_from(&self.locked_threads(cx))
+    }
+
     /// Take an answer about reminders, or the beat of the worker. Gives back what is neither.
     pub(super) fn reminder_event(&mut self, event: GuiEvent, cx: &mut Context<Self>) -> Option<GuiEvent> {
         match event {
@@ -87,6 +93,7 @@ impl Workspace {
     }
 
     fn reminder_tick(&mut self, cx: &mut Context<Self>) {
+        self.withhold_hidden_items(cx);
         let (may, time) = (self.may_remind(cx), self.notes.time(cx));
         let reminders = &mut self.notes.data.reminders;
         reminders.suspend(!may);
@@ -135,6 +142,10 @@ impl Workspace {
                 if !self.notes.data.reminders.waits_for(request, ReminderTarget::Note, note.id) {
                     return;
                 }
+                if self.notes.data.board.is_hidden(&note) || self.reminds_of_hidden(cx) {
+                    self.notes.data.reminders.error = PIN_FIRST.into();
+                    return;
+                }
                 if self.notes.data.editor.picking.is_some() || self.notes.viewed.is_some() {
                     self.notes.data.reminders.error =
                         "Hãy hoàn tất thao tác tệp hoặc đóng ảnh rồi bấm Mở ghi chú để thử lại.".into();
@@ -150,6 +161,10 @@ impl Workspace {
             }
             ReminderReply::OpenedTask(Some(task)) => {
                 if !self.notes.data.reminders.waits_for(request, ReminderTarget::Task, task.id) {
+                    return;
+                }
+                if self.tasks.data.is_hidden(&task) || self.reminds_of_hidden(cx) {
+                    self.notes.data.reminders.error = PIN_FIRST.into();
                     return;
                 }
                 if self.notes.data.editor.picking.is_some()
@@ -413,6 +428,7 @@ impl Render for ReminderCard {
         };
         let reminders = &view.notes.data.reminders;
         let Some(popup) = &reminders.popup else { return card.into_any_element() };
+        let simple = simple || popup.is_from(view.notes.data.hidden_threads());
         let is_task = popup.is_task();
         let line = |role, ink, text: String| div().w_full().role_text(role).text_color(ink).child(written(text));
         let mut lines = Vec::new();

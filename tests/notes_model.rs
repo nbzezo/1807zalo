@@ -667,7 +667,7 @@ fn a_file_from_the_history_is_attached_once_and_saved() {
 fn due(id: i64, target: ReminderTarget) -> ReminderPreview {
     let claim =
         NoteReminderClaim { target, account_id: ME.into(), item_id: id, delivery_id: 10 + id, claimed_at_ms: 5 };
-    ReminderPreview { claim, title: " ".into(), body: String::new(), due_at_ms: None }
+    ReminderPreview { claim, title: " ".into(), body: String::new(), due_at_ms: None, conversations: Vec::new() }
 }
 
 #[test]

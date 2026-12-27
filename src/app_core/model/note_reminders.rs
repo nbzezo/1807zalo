@@ -3,6 +3,8 @@
 
 use chrono::{NaiveDateTime, TimeZone};
 
+use std::collections::HashSet;
+
 use crate::note_reminder_work::{ReminderJob, ReminderPreview, ReminderRequest, ReminderWork};
 use crate::note_reminders::{NoteReminderClaim, ReminderTarget};
 use crate::ui_core::date_pick::day_word;
@@ -41,6 +43,11 @@ impl ReminderPopup {
         } else {
             "Bạn có ghi chú đến hạn"
         }
+    }
+
+    /// Whether it is about something of the conversations `hidden`, and must not say what.
+    pub fn is_from(&self, hidden: &HashSet<String>) -> bool {
+        self.preview.conversations.iter().any(|id| hidden.contains(id))
     }
 
     /// The bold line; `simple` popups do not say what is due.
@@ -125,6 +132,11 @@ impl Reminders {
         }
     }
 
+    /// Whether the popup is about something from the conversations `hidden`.
+    pub fn popup_is_from(&self, hidden: &std::collections::HashSet<String>) -> bool {
+        self.popup.as_ref().is_some_and(|popup| popup.is_from(hidden))
+    }
+
     /// Whether the user still waits for `id` to open.
     pub fn waits_for(&self, request: &ReminderRequest, target: ReminderTarget, id: Option<i64>) -> bool {
         self.work.activation(request).filter(|claim| claim.target == target).map(|claim| claim.item_id) == id
@@ -137,7 +149,7 @@ impl Reminders {
             return;
         };
         let title = format!("{} đã nhắc", open_label(claim.target));
-        let preview = ReminderPreview { title, claim, body: String::new(), due_at_ms: None };
+        let preview = ReminderPreview { title, claim, body: String::new(), due_at_ms: None, conversations: Vec::new() };
         self.popup = Some(ReminderPopup { request, preview, shown_at: now });
     }
 

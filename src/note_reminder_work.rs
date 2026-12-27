@@ -42,6 +42,8 @@ pub struct ReminderPreview {
     pub body: String,
     /// The task's deadline or the note's reminder time, for "Hạn 17:00 hôm nay".
     pub due_at_ms: Option<i64>,
+    /// Where it comes from, to say nothing of a hidden conversation.
+    pub conversations: Vec<String>,
 }
 
 pub enum ReminderReply {
@@ -81,6 +83,7 @@ impl ReminderJob {
                             title: note.title.chars().take(100).collect(),
                             body: note.body.chars().take(240).collect(),
                             due_at_ms: note.reminder.as_ref().map(|reminder| reminder.due_at_ms),
+                            conversations: note.conversations().map(str::to_owned).collect(),
                         });
                     }
                 }
@@ -95,6 +98,7 @@ impl ReminderJob {
                             title: task.content.title.chars().take(100).collect(),
                             body: task.content.description.chars().take(240).collect(),
                             due_at_ms: task.content.due_at_ms.or(task.content.start_at_ms),
+                            conversations: conversations_around(&tasks, task)?,
                         });
                     }
                 }
@@ -116,6 +120,17 @@ impl ReminderJob {
             )),
         }
     }
+}
+
+/// The conversations `task` and the tasks it lies inside come from.
+fn conversations_around(tasks: &PersonalTasks<'_>, task: crate::personal_tasks::PersonalTask) -> Result<Vec<String>> {
+    let (mut found, mut seen, mut next) = (Vec::new(), std::collections::HashSet::new(), Some(task));
+    while let Some(task) = next {
+        found.extend(task.conversations().into_iter().map(str::to_owned));
+        let parent = task.content.parent_id.filter(|id| seen.insert(*id));
+        next = parent.map(|id| tasks.load(id)).transpose()?.flatten();
+    }
+    Ok(found)
 }
 
 #[derive(Default)]

@@ -6,6 +6,7 @@
 use super::*;
 use crate::app_core::model::note_stickies::{self, read_stickies, Sticky, StickyInput, MAX_STICKIES};
 use crate::app_core::model::notes::store_anew;
+use crate::app_core::model::withheld::FromConversation;
 use crate::personal_notes::{PersonalNote, PersonalNotes, StickyPlacement};
 
 fn with_notes<T>(account: &str, run: impl FnOnce(&PersonalNotes) -> anyhow::Result<T>) -> anyhow::Result<T> {
@@ -119,9 +120,13 @@ impl ZaloGuiApp {
         let now = ctx.input(|input| input.time);
         let open_note = self.notes_ui.data.editor.draft(&account).and_then(|draft| draft.note.id);
         let animations = (self.settings.animations_enabled, self.settings.normalized_animation_speed());
+        let hidden = self.notes_ui.data.hidden_threads().clone();
         let stickies = &mut self.notes_ui.data.stickies;
         for index in 0..stickies.list.len().min(MAX_STICKIES) {
             let sticky = &mut stickies.list[index];
+            if sticky.note.is_from(&hidden) {
+                continue;
+            }
             let read_only = open_note == sticky.note.id;
             let (input, is_used) = show_sticky(ctx, pal, animations, &account, sticky, read_only);
             stickies.input(index, input, now);

@@ -724,8 +724,7 @@ impl Shell {
     ) -> bool {
         let Some(notes) = &mut self.notes else { return true };
         notes.settle_saves();
-        let first =
-            [(notes.import_recovery.has_pending(), MESSAGE_FIRST), (notes.editor.picking.is_some(), FILES_FIRST)];
+        let first = [(notes.holds_unseen(), MESSAGE_FIRST), (notes.editor.picking.is_some(), FILES_FIRST)];
         if let Some((_, text)) = first.into_iter().find(|(holds, _)| *holds) {
             self.toast(text, ToastKind::Info, cx);
             return false;

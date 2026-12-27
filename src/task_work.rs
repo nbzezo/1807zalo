@@ -105,13 +105,16 @@ pub fn visible_indices<T: chrono::TimeZone>(
 
 /// "Nhân bản": a new unsaved task with the same content, labels and related people. It starts
 /// over (not done, checklist unticked, no per-period states) and leaves the attachments behind,
-/// since their files belong to the original.
+/// since their files belong to the original; a conversation one came from is kept as the source.
 pub fn duplicate_task(task: &PersonalTask) -> PersonalTask {
     let mut copy = task.clone();
     copy.id = None;
     copy.revision = 0;
     copy.created_at_ms = 0;
     copy.updated_at_ms = 0;
+    if copy.content.source.is_none() {
+        copy.content.source = task.attachments.iter().find_map(|file| file.source()).cloned();
+    }
     copy.attachments.clear();
     copy.content.state = TaskState::Todo;
     copy.content.periods.clear();

@@ -51,6 +51,13 @@ impl ZaloGuiApp {
         self.leave_page(Page::Tasks);
     }
 
+    pub(super) fn withhold_hidden_tasks(&mut self, hidden: &HashSet<String>) {
+        if self.tasks_ui.data.set_hidden(hidden) {
+            self.close_task_history();
+            self.drop_task_pictures();
+        }
+    }
+
     pub(super) fn invalidate_tasks(&mut self) {
         self.tasks_ui.data.invalidate();
     }
@@ -96,7 +103,7 @@ impl ZaloGuiApp {
             self.tasks_ui.data.enter_account(&self.user_uin, self.active_account_epoch);
         }
         if self.tasks_ui.data.detail.editor.is_none() {
-            if let Some(editor) = self.tasks_ui.data.detail.recovery.take(&self.user_uin) {
+            if let Some(editor) = self.tasks_ui.data.recovered(&self.user_uin, self.page == Page::Tasks) {
                 self.install_task_editor(editor);
             }
         }
@@ -220,7 +227,7 @@ impl ZaloGuiApp {
             self.open_label_manager(false);
         }
         if let Some(ask) = actions.delete.take() {
-            self.tasks_ui.data.confirm_delete = Some(ask);
+            self.tasks_ui.data.ask_to_delete(Some(ask));
         }
         self.render_task_delete_confirm(ctx, pal);
         let change = actions.change.take().and_then(|job| {

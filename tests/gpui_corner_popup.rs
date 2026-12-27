@@ -91,12 +91,7 @@ fn pin_lock(hides: bool) -> AppLockConfig {
 }
 
 /// The app without anybody signed in, or on the conversation with An. Bình and a group wrote nothing new.
-fn open(
-    signed_in: bool,
-    settings: AppSettings,
-    lock: AppLockConfig,
-    cx: &mut TestAppContext,
-) -> Screen<'_> {
+fn open(signed_in: bool, settings: AppSettings, lock: AppLockConfig, cx: &mut TestAppContext) -> Screen<'_> {
     cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
     let (events, source) = event_channel();
     let account = Account { uin: UIN.into(), name: "Người dùng thử".into(), ..Account::default() };
@@ -125,8 +120,13 @@ fn open(
             thread("102", "Bình", false, vec![old("1020", "Bình")]),
             thread("103", "Nhóm lớp", true, vec![old("1030", "Chi")]),
         ];
-        let list =
-            StoredList { account, epoch: account_epoch(), threads, labels: Some(Default::default()), ..Default::default() };
+        let list = StoredList {
+            account,
+            epoch: account_epoch(),
+            threads,
+            labels: Some(Default::default()),
+            ..Default::default()
+        };
         screen.event(GuiEvent::StoredListLoaded(Box::new(list)));
         assert_eq!(screen.selected().as_deref(), Some("An"));
     }
@@ -622,7 +622,13 @@ fn a_due_reminder_waits_for_the_window_of_a_message(cx: &mut TestAppContext) {
         delivery_id: 1,
         claimed_at_ms: unix_now() * 1000,
     };
-    let preview = ReminderPreview { claim, title: "Uống thuốc".into(), body: String::new(), due_at_ms: None };
+    let preview = ReminderPreview {
+        claim,
+        title: "Uống thuốc".into(),
+        body: String::new(),
+        due_at_ms: None,
+        conversations: Vec::new(),
+    };
     screen.event(GuiEvent::NoteReminder {
         request: ReminderWork::default().request(UIN, account_epoch()),
         job: ReminderJob::Poll,

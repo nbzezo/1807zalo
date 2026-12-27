@@ -45,6 +45,7 @@ pub mod photo_viewer;
 pub mod poll_card;
 pub mod popup_state;
 pub mod print_window;
+pub mod put_aside;
 pub mod reaction_pictures;
 pub mod schedule;
 pub mod scroll_motion;

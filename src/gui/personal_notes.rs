@@ -6,6 +6,7 @@ use crate::app_core::model::note_board::{read_board, CardAction, CardStep, PageS
 use crate::app_core::model::note_editor::{label_named, task_from, EditorAsk, EditorFocus, Viewer};
 use crate::app_core::model::note_files::{file_detail, FileChooser};
 use crate::app_core::model::notes::{read_import_targets, Leave, Notes, IMPORT_ROWS};
+use crate::app_core::model::withheld::{HIDDEN_NOT_SAVED, PIN_FIRST};
 use crate::note_filter::{KeyStep, NoteFilter, NoteFlag};
 use crate::note_jobs::{NoteJob, NoteJobDone};
 use crate::personal_notes::{ChecklistItem, NoteAttachment, NoteColor, NoteView, PersonalNote};
@@ -228,6 +229,10 @@ impl ZaloGuiApp {
             ReminderReply::Acknowledged(claim, _changed) => self.notes_ui.data.reminder_acknowledged(&claim),
             ReminderReply::Opened(Some(note)) => {
                 if !self.notes_ui.data.reminders.waits_for(&request, ReminderTarget::Note, note.id) { return; }
+                if self.notes_ui.data.board.is_hidden(&note) || self.notes_ui.data.reminders.popup_is_from(&self.locked_threads()) {
+                    self.notes_ui.data.reminders.error = PIN_FIRST.into();
+                    return;
+                }
                 if self.notes_ui.data.editor.picking.is_some() || self.notes_ui.image_view.is_some() {
                     self.notes_ui.data.reminders.error = "Hãy hoàn tất thao tác tệp hoặc đóng ảnh rồi bấm Mở ghi chú để thử lại.".into();
                     return;
@@ -257,6 +262,10 @@ impl ZaloGuiApp {
             }
             ReminderReply::OpenedTask(Some(task)) => {
                 if !self.notes_ui.data.reminders.waits_for(&request, ReminderTarget::Task, task.id) { return; }
+                if self.tasks_ui.data.is_hidden(&task) || self.notes_ui.data.reminders.popup_is_from(&self.locked_threads()) {
+                    self.notes_ui.data.reminders.error = PIN_FIRST.into();
+                    return;
+                }
                 if self.notes_ui.data.editor.picking.is_some() || self.notes_ui.image_view.is_some() || self.task_history_open() {
                     self.notes_ui.data.reminders.error = "Hãy hoàn tất thao tác tệp hoặc đóng ảnh rồi bấm Mở công việc để thử lại.".into();
                     return;
@@ -299,7 +308,7 @@ impl ZaloGuiApp {
         }
         let is_task = popup.is_task();
         let open_label = popup.open_label();
-        let simple = self.settings.tray_bubble_mode == super::TrayBubbleMode::Simple;
+        let simple = self.settings.tray_bubble_mode == super::TrayBubbleMode::Simple || popup.is_from(self.notes_ui.data.hidden_threads());
         let work_area = {
             #[cfg(windows)]
             { super::win32_frameless::active_window_work_area() }
@@ -557,8 +566,7 @@ impl ZaloGuiApp {
         if draft.dirty {
             self.invalidate_note_reminder_reads();
         }
-        let store = MessageStore::open(&db_path_for_account(&account));
-        if self.notes_ui.data.save(&account, store, &crate::account_manager::accounts_dir(), chrono::Utc::now().timestamp_millis()) {
+        if self.store_open_note(&account) {
             return true;
         }
         self.page = Page::Notes;
@@ -566,11 +574,36 @@ impl ZaloGuiApp {
         false
     }
 
+    fn store_open_note(&mut self, account: &str) -> bool {
+        let store = MessageStore::open(&db_path_for_account(account));
+        self.notes_ui.data.save(account, store, &crate::account_manager::accounts_dir(), chrono::Utc::now().timestamp_millis())
+    }
+
+    /// Notes and tasks of hidden conversations leave the screen until the PIN is entered. An open
+    /// note is stored first; what cannot be stored stays in memory.
+    fn withhold_hidden_items(&mut self) {
+        let hidden = self.locked_threads();
+        self.withhold_hidden_tasks(&hidden);
+        let account = self.user_uin.clone();
+        if !self.notes_ui.data.set_hidden(&account, &hidden) {
+            return;
+        }
+        self.clear_note_image();
+        self.notes_ui.data.close_chooser();
+        if !self.local_wipe_pending && self.notes_ui.data.editor.draft(&account).is_some_and(|draft| draft.dirty) {
+            self.invalidate_note_reminder_reads();
+            if !self.store_open_note(&account) {
+                self.show_toast(HIDDEN_NOT_SAVED);
+            }
+        }
+        self.notes_ui.data.close_editor(&account);
+    }
+
     pub(super) fn flush_all_personal_notes(&mut self) -> bool {
         if self.guard_pending_note_import() { return false; }
         if !self.guard_task_editor(true) || self.wipe_holds_notes() { return false; }
-        if self.notes_ui.data.import_recovery.has_pending() {
-            self.show_toast("Còn nội dung thêm vào ghi chú chưa lưu. Hãy đăng nhập lại đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.");
+        if self.notes_ui.data.holds_unseen() {
+            self.show_toast("Còn nội dung thêm vào ghi chú chưa lưu. Hãy đăng nhập lại đúng tài khoản, hoặc mở hội thoại đang ẩn bằng mã PIN, rồi vào trang Ghi chú và đóng ghi chú đang mở để lưu hoặc bỏ thay đổi trước khi thoát.");
             return false;
         }
         if self.notes_ui.data.editor.picking.is_some() {
@@ -589,6 +622,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn tick_personal_notes(&mut self, ctx: &egui::Context) {
+        self.withhold_hidden_items();
         let suspended = !self.is_logged_in || self.account_switch_in_flight || self.lock.locked
             || !self.settings.enable_notifications || self.settings.tray_bubble_mode == super::TrayBubbleMode::Off;
         self.notes_ui.data.reminders.suspend(suspended);
@@ -606,7 +640,7 @@ impl ZaloGuiApp {
             return;
         }
         if self.is_logged_in && self.notes_ui.data.import.is_none() {
-            if let Some((import, initial_text)) = self.notes_ui.data.import_recovery.take(&self.user_uin) {
+            if let Some((import, initial_text)) = self.notes_ui.data.recovered_import(&self.user_uin, self.page == Page::Notes) {
                 self.begin_note_import(ctx, import, initial_text);
             }
         }
@@ -2239,6 +2273,7 @@ impl ZaloGuiApp {
             if let (Some(parent), Ok(mut child)) = (draft.note.id, PersonalNote::new(&account)) {
                 child.parent_id = Some(parent);
                 child.color = draft.note.color;
+                child.inherited = draft.note.sources().cloned().collect();
                 open_note = Some(child);
             }
         }

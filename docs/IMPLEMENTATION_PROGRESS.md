@@ -105,6 +105,10 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Xong 27/12/2026 ở cả hai giao diện.
 - [ ] S10.1: tin cũ trên máy, ghi chú, công việc và quy tắc trả lời tự động còn gắn mã cũ của người đổi mã; người đó có thể hiện thành hai hội thoại, và hội thoại mới không tự ẩn theo. Lý do: gộp nhầm người thì không tách lại được; cần một trường hợp thật, xem `docs/log_bug.md`.
 - [x] Trước β4: tên đặt trong ứng dụng được ưu tiên hơn tên từ Zalo, có nút "Dùng lại tên từ Zalo", ở cả hai giao diện. Xong 27/12/2026.
+- [x] Trước β4: ghi chú và công việc lấy từ hội thoại đang ẩn được giấu hẳn cho tới khi nhập PIN, ở cả hai giao diện (người dùng chọn 27/12/2026). Bộ lọc ở `app_core/model/withheld.rs`; bản nháp chưa lưu chờ ở `ui_core/put_aside.rs`. Xong 27/12/2026.
+- [ ] S10.1: số đếm trong bảng quản lý nhãn vẫn tính cả ghi chú và công việc đang giấu. Lý do: chỉ lộ con số, không lộ nội dung; sửa phải đọc nguồn của từng mục khi đếm.
+- [ ] S10.1: dòng đang gõ dở trong ô thêm nhanh công việc (Ctrl+J) của một hội thoại bị bỏ khi hội thoại đó bị ẩn lại. Lý do: khoá ứng dụng trên GPUI vốn cũng bỏ dòng này; giữ lại cần đổi cả hai trường hợp.
+- [ ] S10.1: công việc tạo từ ghi chú trích tin của nhiều hội thoại chỉ giữ một nguồn, nên không ẩn theo các hội thoại còn lại. Lý do: định dạng lưu công việc chỉ có một nguồn.
 - [ ] Sau khi có bản ghi lệnh: gửi tên gợi nhớ lên Zalo. Lý do: chưa có bản ghi của Zalo Web, và AGENTS.md không cho đoán giao thức.
 - [ ] Sau S11: liên kết liên hệ Google theo cách chọn tay, nếu người dùng vẫn cần. Lý do: cần thêm quyền nhạy cảm của Google và không khớp tự động đúng người được.
 - [x] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó.

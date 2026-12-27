@@ -1,6 +1,7 @@
 //! Personal notes: the board, the editor, the message or file on its way into a note, reminders
 //! and desktop notes, with the rules that join them.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::Result;
@@ -9,8 +10,10 @@ use super::note_board::{CardAction, CardStep, NoteBoard, Told};
 use super::note_editor::NoteEditor;
 use super::note_files::FileChooser;
 use super::note_reminders::{ReminderPopup, Reminders};
+use super::note_saving::SaveState;
 use super::note_saving::Saves;
 use super::note_stickies::Stickies;
+use super::withheld::FromConversation;
 use crate::note_draft::NoteDraft;
 use crate::note_history::{HistoryRequest, HistorySelection, HistoryWork};
 use crate::note_jobs::NoteJobDone;
@@ -91,6 +94,8 @@ pub struct Notes {
     pub editor: NoteEditor,
     pub import: Option<NoteImport>,
     pub import_recovery: ImportRecovery,
+    /// Notes of hidden conversations that could not be stored.
+    aside: Vec<NoteDraft>,
     import_nonce: u64,
     pub chooser: Option<FileChooser>,
     pub history_work: HistoryWork,
@@ -122,6 +127,58 @@ impl Notes {
         }
     }
 
+    /// Show nothing of the conversations `threads`, which wait for their PIN. A message of them on its
+    /// way into a note is put aside. Returns whether the open note is one of theirs; the caller stores
+    /// and closes it.
+    pub fn set_hidden(&mut self, account: &str, threads: &HashSet<String>) -> bool {
+        self.board.set_hidden(threads);
+        if let Some(pending) = self.import.take_if(|pending| threads.contains(&pending.import.source.thread_id)) {
+            self.end_import(&pending);
+            self.import_recovery.retain(pending.import, pending.initial_text);
+        }
+        if let Some(pending) = self.import.as_mut() {
+            pending.notes.retain(|note| !note.is_from(threads));
+        }
+        let Some(draft) = self.editor.draft(account) else {
+            let shown = |draft: &NoteDraft| draft.note.account_id == account && !self.board.is_hidden(&draft.note);
+            if let Some(at) = self.aside.iter().position(shown) {
+                let draft = self.aside.remove(at);
+                self.editor.drafts.insert(account.to_owned(), draft);
+            }
+            return false;
+        };
+        if !self.board.is_hidden(&draft.note) {
+            return false;
+        }
+        let open = self.editor.open;
+        if self.save_state(account) == SaveState::Failed {
+            self.aside.extend(self.editor.drafts.remove(account));
+        }
+        open
+    }
+
+    /// Whether something typed waits where the user does not see it: for its account or for the PIN.
+    pub fn holds_unseen(&self) -> bool {
+        self.import_recovery.has_pending() || !self.aside.is_empty()
+    }
+
+    /// Whether the draft of `account` must not be shown before the PIN is entered.
+    pub fn draft_is_hidden(&self, account: &str) -> bool {
+        self.editor.draft(account).is_some_and(|draft| self.board.is_hidden(&draft.note))
+    }
+
+    /// The conversations that wait for their PIN.
+    pub fn hidden_threads(&self) -> &HashSet<String> {
+        self.board.hidden_threads()
+    }
+
+    /// A message `account` left on its way into a note, unless it waits for the PIN. One that did
+    /// comes back once the page is shown (`on_page`).
+    pub fn recovered_import(&mut self, account: &str, on_page: bool) -> Option<(MessageImport, String)> {
+        let hidden = self.board.hidden_threads();
+        self.import_recovery.take_shown(account, on_page, |import| hidden.contains(&import.source.thread_id))
+    }
+
     /// The session ends. Drafts and an edited message stay for their owner.
     pub fn leave_account(&mut self) {
         self.reminders.leave_account();
@@ -138,6 +195,10 @@ impl Notes {
     #[must_use]
     pub fn were_wiped(&mut self, account: &str) -> Vec<PersonalNote> {
         self.settle_saves();
+        for draft in self.aside.iter_mut().filter(|draft| draft.note.account_id == account) {
+            draft.note.begin_anew();
+            draft.error = None;
+        }
         let typed = self.editor.drafts.get_mut(account).filter(|draft| draft.dirty);
         let open = typed.as_ref().and_then(|draft| draft.note.id);
         if let Some(draft) = typed {
@@ -161,8 +222,18 @@ impl Notes {
 
     /// Open `note` in the editor. The draft open before is saved already; when it is this very
     /// note and `note` was read before that save, the draft stays.
-    pub fn edit(&mut self, account: &str, note: PersonalNote) {
+    pub fn edit(&mut self, account: &str, mut note: PersonalNote) {
         self.close_chooser();
+        let same = |draft: &NoteDraft| draft.note.account_id == account && draft.note.id == note.id;
+        if let Some(at) = self.aside.iter().position(same).filter(|_| note.id.is_some()) {
+            let kept = self.aside.remove(at);
+            let previous = self.editor.show(account, note);
+            self.editor.drafts.insert(account.to_owned(), kept);
+            return self.retire(previous);
+        }
+        if note.id.is_none() && note.inherited.is_empty() {
+            note.inherited = self.board.sources_of(note.parent_id);
+        }
         let newer = |draft: &&NoteDraft| draft.note.id == note.id && draft.note.revision > note.revision;
         let note = self.editor.draft(account).filter(newer).map_or(note.clone(), |draft| draft.note.clone());
         let previous = self.editor.show(account, note);
@@ -261,6 +332,7 @@ impl Notes {
         }
         if let Some(draft) = self.editor.drafts.get_mut(account).filter(|draft| draft.note.id == Some(id)) {
             draft.note.parent_id = parent;
+            draft.note.inherited = self.board.sources_of(parent);
             draft.changed(now);
             return CardStep::Nothing;
         }

@@ -19,7 +19,7 @@ use zalo_rust::app_core::model::task_view::PageView;
 use zalo_rust::app_core::model::tasks::Tasks;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
-use zalo_rust::app_lock::AppLockConfig;
+use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig};
 use zalo_rust::chat::{ChatMessage, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
@@ -30,6 +30,7 @@ use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::tasks_fields::TaskField;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::login::unix_now;
+use zalo_rust::note_message::MessageImport;
 use zalo_rust::personal_tasks::{PersonalTask, TaskKind, TaskRepeat, TaskState};
 use zalo_rust::store::MessageStore;
 use zalo_rust::task_work::{ListOp, TaskJob, TaskReply, TaskWork};
@@ -810,4 +811,49 @@ fn a_hidden_conversation_is_not_offered_for_a_task(cx: &mut TestAppContext) {
         assert!(app.tasks(|tasks| tasks.view.send.is_some()));
         assert_eq!(app.cx.debug_bounds("An").is_some(), offered);
     }
+}
+
+#[gpui::test]
+fn tasks_of_a_hidden_conversation_come_with_its_pin_and_go_with_the_lock(cx: &mut TestAppContext) {
+    let mut stored = Stored::new();
+    let message = ChatMessage { id: "7".into(), text: "Bí mật".into(), ..ChatMessage::default() };
+    let source = MessageImport::new(UIN, "101", &message, false).unwrap().source;
+    let secret = stored.task("Kín", |task| {
+        task.content.source = Some(source);
+        task.content.due_at_ms = Some(at(-2, 9));
+    });
+    stored.task("Thường", |_| {});
+    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+    let settings = serde_json::from_value(serde_json::json!({
+        "hidden_threads": ["101"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    }));
+    let mut app = open_with(stored, settings.unwrap(), cx);
+    app.keys(PAGE_KEYS[5]);
+    let shown =
+        |app: &App| app.tasks(|tasks| tasks.tasks.iter().map(|task| task.content.title.clone()).collect::<Vec<_>>());
+    let badge = |app: &App| app.tasks(|tasks| tasks.overdue_badge(chrono::Utc::now().timestamp_millis()));
+    assert_eq!((shown(&app), badge(&app)), (vec!["Thường".to_owned()], String::new()));
+
+    let view = app.workspace();
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
+    app.work();
+    app.keys(PAGE_KEYS[5]);
+    assert_eq!((shown(&app).len(), badge(&app)), (2, "1".to_owned()));
+    app.open_from_list(secret);
+    app.type_text("!");
+    assert_eq!(app.open_task(), Some(secret));
+
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.lock_hidden(cx)));
+    app.wait(3);
+    assert!(!app.has_pane());
+    assert_eq!((shown(&app), badge(&app)), (vec!["Thường".to_owned()], String::new()));
+
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
+    app.work();
+    assert_ne!(app.read(Workspace::page), Page::Tasks, "the user stays in the conversation");
+    app.keys(PAGE_KEYS[5]);
+    assert_eq!(app.open_task(), Some(secret), "what was typed is back");
+    app.wait(3);
+    assert!(app.stored.get(secret).content.title.contains('!'));
 }

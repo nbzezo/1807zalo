@@ -3,9 +3,10 @@
 
 use super::task_detail::{Autosave, TaskDetail};
 use super::task_files::TaskFiles;
-use super::task_quick::{QuickAdd, QuickLine};
+use super::task_quick::{Capture, QuickAdd, QuickLine};
 use super::task_rows::{shown_tasks, tasks_in_view, ListRows};
 use super::task_view::TasksView;
+use super::withheld::{FromConversation, Withheld};
 use crate::chat::Thread;
 use crate::labels::Label;
 use crate::personal_notes::{MessageSource, NoteAttachment};
@@ -15,6 +16,7 @@ use crate::task_lists::{TaskList, TaskSection, TaskView, LIST_COLORS};
 use crate::task_work::{duplicate_task, ListOp, TaskJob, TaskPatch, TaskReply, TaskRequest, TaskWork};
 use crate::ui_core::note_board::preview;
 use crate::ui_core::task_board::{quick_counts, summary_text, QuickView, TaskGrouping};
+use std::collections::HashSet;
 
 /// Most tasks one summary message lists.
 const SUMMARY_LIMIT: usize = 30;
@@ -175,7 +177,9 @@ pub struct Tasks {
     /// A job is on its way; no other one starts before it is back.
     pub loading: bool,
     pub loaded: bool,
+    /// The tasks to show; those of hidden conversations are left out until the PIN is entered.
     pub tasks: Vec<PersonalTask>,
+    withheld: Withheld<PersonalTask>,
     pub lists: Vec<TaskList>,
     pub sections: Vec<TaskSection>,
     pub views: Vec<TaskView>,
@@ -219,6 +223,7 @@ impl Tasks {
         self.identity = None;
         self.return_focus = false;
         self.tasks.clear();
+        self.withheld.clear();
         self.lists.clear();
         self.sections.clear();
         self.views.clear();
@@ -330,6 +335,9 @@ impl Tasks {
         if !self.detail.wrote_for(editor.task.id) {
             self.quick.subtask_text.clear();
         }
+        if let Some(replaced) = self.detail.editor.take() {
+            self.detail.recovery.retain(replaced);
+        }
         self.detail.install(editor);
     }
 
@@ -391,7 +399,7 @@ impl Tasks {
         }
         if exiting && self.detail.recovery.has_pending() {
             return Leave::Stay(
-                "Còn bản nháp công việc. Đăng nhập đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.",
+                "Còn bản nháp công việc. Đăng nhập đúng tài khoản, hoặc mở hội thoại đang ẩn bằng mã PIN, rồi vào trang Công việc để lưu hoặc bỏ thay đổi trước khi thoát.",
             );
         }
         Leave::Free
@@ -415,6 +423,70 @@ impl Tasks {
         }
         self.close_pane();
         Ok(())
+    }
+
+    /// Show nothing of the conversations `threads`, which wait for their PIN. A task of them that is
+    /// open is put aside, with what is not saved, once a save on its way is back. Returns whether the
+    /// detail pane closed.
+    pub fn set_hidden(&mut self, threads: &HashSet<String>) -> bool {
+        if self.withheld.set_threads(threads, &mut self.tasks) {
+            if self.follow_ask.is_some() {
+                self.answer_follow_up(FollowChoice::Neither);
+            }
+            (self.confirm_delete, self.view.send) = (None, None);
+            let is_covered =
+                |capture: &mut Capture| capture.thread.as_ref().is_some_and(|thread| threads.contains(&thread.id));
+            self.quick.capture.take_if(is_covered);
+        }
+        let covered = |editor: &&TaskEditor| self.withheld.covers(&editor.task);
+        let Some(editor) = self.detail.editor.as_ref().filter(covered) else { return false };
+        if self.loading && editor.saving() {
+            return false;
+        }
+        if editor.dirty() {
+            self.files.clear_images();
+            self.detail.put_aside();
+        } else {
+            self.close_pane();
+            self.detail.confirm_discard = false;
+        }
+        self.detail.events = None;
+        true
+    }
+
+    /// An unsaved task `account` left behind, unless it waits for the PIN. One that did comes back
+    /// once the page is shown (`on_page`).
+    pub fn recovered(&mut self, account: &str, on_page: bool) -> Option<TaskEditor> {
+        if self.loading && self.is_opening() {
+            return None;
+        }
+        let withheld = &self.withheld;
+        self.detail.recovery.take_shown(account, on_page, |editor| withheld.covers(&editor.task))
+    }
+
+    /// Whether `task` must not be shown before the PIN is entered.
+    pub fn is_hidden(&self, task: &PersonalTask) -> bool {
+        self.withheld.covers(task)
+    }
+
+    /// Ask before tasks are deleted. The question also tells of subtasks that are not shown.
+    pub fn ask_to_delete(&mut self, ask: Option<DeleteAsk>) {
+        let Some(mut ask) = ask else { return };
+        let goes = |task: &&PersonalTask| ask.targets.iter().any(|(id, _)| task.parent() == Some(*id));
+        let unseen = self.withheld.iter().filter(goes).count();
+        if unseen > 0 {
+            ask.body.push_str(&format!(" {unseen} việc con từ hội thoại đang ẩn cũng bị xóa."));
+        }
+        self.confirm_delete = Some(ask);
+    }
+
+    /// Name and state of task `id` that another one waits for.
+    pub fn waited_for(&self, id: i64) -> (String, bool) {
+        match self.tasks.iter().find(|task| task.id == Some(id)) {
+            Some(task) => (preview(&task.content.title, 30), task.content.state.terminal()),
+            None if self.withheld.holds(Some(id)) => ("Công việc của hội thoại đang ẩn".to_owned(), false),
+            None => ("Công việc đã xóa".to_owned(), false),
+        }
     }
 
     /// Close the detail pane, and queue the copies it leaves behind.
@@ -749,6 +821,19 @@ impl Tasks {
         on_page: bool,
         labels: Option<&[Label]>,
     ) -> Vec<Effect> {
+        self.withheld.put_back(&mut self.tasks);
+        let effects = self.answered(account, result, on_page, labels);
+        self.withheld.take_out(&mut self.tasks);
+        effects
+    }
+
+    fn answered(
+        &mut self,
+        account: &str,
+        result: Result<TaskReply, String>,
+        on_page: bool,
+        labels: Option<&[Label]>,
+    ) -> Vec<Effect> {
         self.loading = false;
         self.work.cancel();
         let job = self.retry.take();
@@ -956,6 +1041,9 @@ impl Tasks {
         let subtask = task.content.parent_id.is_some();
         let open_after = self.quick.open_after;
         self.quick.stored(subtask);
+        if self.withheld.covers(&task) {
+            return vec![Effect::Toast("Đã lưu công việc.".into())];
+        }
         let title = preview(&task.content.title, 60);
         if subtask {
             return vec![Effect::Toast(format!("Đã thêm việc con “{title}”."))];

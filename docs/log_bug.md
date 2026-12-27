@@ -648,9 +648,9 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026. Cả hai giao diện.
 - [x] **"Xoá dữ liệu tin nhắn cục bộ" không báo là ghi chú và công việc cũng mất** (ghi 26/12/2026, kiểm lại S8)
   - Trạng thái: **đã sửa** 26/12/2026. Hộp hỏi nay nói rõ. Việc xoá không đổi.
-- [ ] **Ghi chú và công việc tạo từ hội thoại đang ẩn vẫn hiện tên hội thoại đó** (ghi 26/12/2026, kiểm lại S8)
+- [x] **Ghi chú và công việc tạo từ hội thoại đang ẩn vẫn hiện tên hội thoại đó** (ghi 26/12/2026, kiểm lại S8)
   - Hiện tượng: thẻ ghi chú, thẻ nguồn và nhóm công việc theo hội thoại vẫn ghi tên. Bấm mở thì vẫn phải nhập PIN.
-  - Trạng thái: **chưa sửa**. Lý do: phải chọn giữa giấu cả ghi chú và chỉ giấu tên; cần hỏi người dùng, trước β4.
+  - Trạng thái: **đã sửa** 27/12/2026. Người dùng chọn giấu hẳn cả ghi chú và công việc cho tới khi nhập PIN của hội thoại đó, kể cả trang con, việc con và ghi chú dán màn hình; lời nhắc chỉ báo chung chung. Áp dụng cho mục có tin, tệp hoặc trích dẫn lấy từ hội thoại ẩn, và công việc không có nguồn nhưng gắn với người hoặc nhóm đó. Bộ lọc chung ở `src/app_core/model/withheld.rs`, cả hai giao diện, có test.
 - [x] **Ghi chú đang sửa lúc xoá dữ liệu cục bộ thì không lưu được nữa** (ghi 26/12/2026, kiểm lại S8)
   - Hiện tượng: báo ghi chú không còn tồn tại, và chặn thoát tới khi chọn "Bỏ thay đổi". Phát hiện khi đọc mã. Bấm thoát trong lúc đang xoá cũng không có phản hồi (GPUI).
   - Trạng thái: **đã sửa** 27/12/2026. Phần chưa lưu thành ghi chú mới, kể cả chữ gõ trong ghi chú dán màn hình; khi đang xoá thì không ghi gì vào dữ liệu cũ, và bấm thoát thì được báo phải chờ. Có ở cả hai giao diện. GPUI có test hành vi, egui có test mô hình và test đọc mã nguồn.

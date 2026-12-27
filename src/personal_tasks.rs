@@ -138,6 +138,19 @@ pub struct PersonalTask {
 }
 
 impl PersonalTask {
+    /// Conversations this task took a message or a file from. One that took nothing counts for the
+    /// people and groups it is about.
+    pub fn conversations(&self) -> Vec<&str> {
+        let files = self.attachments.iter().filter_map(NoteAttachment::source);
+        let sources: Vec<&str> =
+            self.content.source.iter().chain(files).map(|source| source.thread_id.as_str()).collect();
+        if sources.is_empty() {
+            self.related.iter().map(|party| party.id.as_str()).collect()
+        } else {
+            sources
+        }
+    }
+
     pub fn new(account: &str, kind: TaskKind) -> Result<Self> {
         if !crate::account_manager::is_safe_uin(account) {
             bail!("Thiếu mã tài khoản hiện tại");

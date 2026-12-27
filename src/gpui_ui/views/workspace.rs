@@ -455,6 +455,8 @@ impl Workspace {
         self.show_unread(window, cx);
         self.refresh(cx);
         self.loaded = true;
+        self.withhold_hidden_items(cx);
+        self.follow_stickies(cx);
         self.read_planned(cx);
         for (event, seat) in std::mem::take(&mut self.early) {
             self.receive(event, seat, window, cx);
@@ -821,6 +823,7 @@ impl Workspace {
     /// Lock the hidden conversations again and leave one that is open.
     pub fn lock_hidden(&mut self, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.withhold_hidden_items(cx);
         self.cover_media(cx);
         self.list.pin_entered = false;
         let settings = self.settings.read(cx);
@@ -837,6 +840,7 @@ impl Workspace {
     /// The PIN of the hidden conversations was set, changed or taken away.
     pub fn pin_changed(&mut self, task: PinTask, cx: &mut Context<Self>) {
         self.unlocked.clear();
+        self.withhold_hidden_items(cx);
         self.cover_media(cx);
         self.pin_checked = Default::default();
         self.list.pin_entered = false;
@@ -977,6 +981,7 @@ impl Workspace {
         self.leave_library(cx);
         self.pause_tasks(cx);
         self.lock_notes(cx);
+        self.withhold_hidden_items(cx);
         if self.page == Page::Contacts {
             self.page = Page::Messages;
         }
@@ -1075,6 +1080,7 @@ impl Render for Workspace {
         pictures::start_frame(cx);
         self.chat.texts.clear_drawn();
         self.group_work.frame += 1;
+        self.withhold_hidden_items(cx);
         self.follow_tasks(cx);
         let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {

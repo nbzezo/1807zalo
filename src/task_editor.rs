@@ -193,22 +193,32 @@ impl TaskEditor {
 
 #[derive(Default)]
 pub struct TaskRecovery {
-    pending: std::collections::HashMap<String, TaskEditor>,
+    pending: crate::ui_core::put_aside::PutAside<TaskEditor>,
 }
 impl TaskRecovery {
     pub fn live_files(&self, account: &str) -> Vec<NoteAttachment> {
         self.pending
-            .get(account)
-            .map(TaskEditor::live_files)
-            .unwrap_or_default()
+            .iter()
+            .filter(|editor| editor.task.account_id == account)
+            .flat_map(TaskEditor::live_files)
+            .collect()
     }
     pub fn retain(&mut self, editor: TaskEditor) {
         if editor.dirty() {
-            self.pending.insert(editor.task.account_id.clone(), editor);
+            let same = |other: &TaskEditor| {
+                editor.task.id.is_some()
+                    && (&other.task.account_id, other.task.id) == (&editor.task.account_id, editor.task.id)
+            };
+            self.pending.drop_if(same);
+            self.pending.push(editor);
         }
     }
     pub fn take(&mut self, account: &str) -> Option<TaskEditor> {
-        self.pending.remove(account)
+        self.take_shown(account, true, |_| false)
+    }
+    /// The first one of `account` that is not `hidden`. One that was waits for its page to be `on_page`.
+    pub fn take_shown(&mut self, account: &str, on_page: bool, hidden: impl Fn(&TaskEditor) -> bool) -> Option<TaskEditor> {
+        self.pending.take(on_page, |editor| editor.task.account_id == account, hidden)
     }
     pub fn has_pending(&self) -> bool {
         !self.pending.is_empty()

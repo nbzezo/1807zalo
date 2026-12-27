@@ -106,19 +106,28 @@ pub struct MessageImport {
 /// RAM recovery only: forced identity changes must not move edits to another owner.
 #[derive(Default)]
 pub struct ImportRecovery {
-    pending: std::collections::HashMap<String, (MessageImport, String)>,
+    pending: crate::ui_core::put_aside::PutAside<(MessageImport, String)>,
 }
 
 impl ImportRecovery {
     pub fn retain(&mut self, import: MessageImport, initial_text: String) {
         if import.text != initial_text {
-            self.pending
-                .insert(import.account.clone(), (import, initial_text));
+            self.pending.push((import, initial_text));
         }
     }
 
     pub fn take(&mut self, account: &str) -> Option<(MessageImport, String)> {
-        self.pending.remove(account)
+        self.take_shown(account, true, |_| false)
+    }
+
+    /// The first one of `account` that is not `hidden`. One that was waits for its page to be `on_page`.
+    pub fn take_shown(
+        &mut self,
+        account: &str,
+        on_page: bool,
+        hidden: impl Fn(&MessageImport) -> bool,
+    ) -> Option<(MessageImport, String)> {
+        self.pending.take(on_page, |(import, _)| import.account == account, |(import, _)| hidden(import))
     }
 
     pub fn has_pending(&self) -> bool {

@@ -19,6 +19,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Sửa lỗi
 
+- **Ghi chú và công việc của trò chuyện đang ẩn**: Được giấu hẳn cho tới khi bạn mở trò chuyện đó bằng mã PIN. Lời nhắc vẫn hiện nhưng không nêu nội dung.
 - **Tên bạn đặt cho hội thoại**: Không còn bị tên từ Zalo ghi đè khi tải lại danh bạ.
 - **Người liên hệ được Zalo đổi mã**: Khi hội thoại chuyển sang mã mới, bản nháp, tệp chờ gửi, nhãn, ghim và các thiết lập đi theo.
 - **Bấm Enter trên nút của cuộc gọi đến**: Chỉ chạy nút đang chọn, không nghe máy cùng lúc.

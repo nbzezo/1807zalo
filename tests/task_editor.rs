@@ -177,7 +177,7 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     let notes = include_str!("../src/gui/personal_notes.rs");
     let workspace = include_str!("../src/gui/workspace.rs");
     assert!(board.contains("self.send_task_job(TaskJob::Open { id })"));
-    assert!(board.contains("self.tasks_ui.data.detail.recovery.take(&self.user_uin)"));
+    assert!(board.contains("self.tasks_ui.data.recovered(&self.user_uin, self.page == Page::Tasks)"));
     assert!(popup.contains("self.tasks_ui.data.detail.recovery.retain(editor)"));
     assert!(popup.contains("self.tasks_ui.data.settle_pane("));
     assert!(popup.contains("egui::Modifiers::COMMAND, egui::Key::S"));
