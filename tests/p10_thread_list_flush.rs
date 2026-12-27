@@ -327,6 +327,43 @@ fn a_delete_drops_the_staged_list_that_still_holds_the_conversation() {
 }
 
 #[test]
+fn a_friend_outlives_the_deleted_conversation_and_later_deletes() {
+    let _ws = enter();
+    let mut cache = SummaryCache::default();
+    let friend = |id: &str, name: &str| {
+        let mut known = thread(id, name);
+        known.presentation.is_friend = Some(true);
+        known
+    };
+    let all = vec![thread("100", "An"), friend("200", "Bình"), thread("300", "Chi")];
+    write_batch(PersistBatch::full(UIN.into(), epoch(), all), &mut cache);
+    let delete = |id: &str, order: &[&str], cache: &mut SummaryCache| {
+        let job = zalo_rust::persist_queue::DeleteJob {
+            origin: zalo_rust::account_manager::active_stamp(),
+            op_id: 3,
+            thread_id: id.into(),
+            is_group: false,
+            order: order.iter().map(|id| id.to_string()).collect(),
+            held: Default::default(),
+        };
+        zalo_rust::persist_queue::delete(&job, cache).unwrap();
+    };
+    delete("200", &["100", "300"], &mut cache);
+    let contact = zalo_rust::thread_delete::left_contact(&friend("200", "Bình")).unwrap();
+    let order = ["100", "300", "200"].map(String::from).to_vec();
+    write_batch(PersistBatch::changed(UIN.into(), epoch(), vec![contact], order), &mut cache);
+    flush_thread_list();
+    let stored = || on_disk(UIN).unwrap().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    assert_eq!(stored(), ["100", "300", "200"]);
+    delete("300", &["100", "200"], &mut cache);
+    assert_eq!(stored(), ["100", "200"], "another delete does not drop the friend");
+    let shown = zalo_rust::chat::load_gui_thread_summaries(UIN, "").unwrap();
+    let back = shown.iter().find(|known| known.id == "200").expect("listed after a restart");
+    assert!(back.messages.is_empty() && back.preview.is_empty());
+    assert_eq!((back.name.as_str(), back.presentation.is_friend), ("Bình", Some(true)));
+}
+
+#[test]
 fn a_delete_that_rolls_back_keeps_the_staged_list() {
     let _ws = enter();
     let mut cache = SummaryCache::default();

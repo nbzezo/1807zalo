@@ -125,6 +125,17 @@ pub struct JumpTarget {
 }
 
 impl ThreadDataState {
+    /// List `contact` again after its conversation was deleted. Returns whether the list changed:
+    /// a new message may have brought the conversation back by now.
+    pub fn keep_contact(&mut self, contact: Option<Box<Thread>>) -> bool {
+        let Some(contact) = contact.filter(|contact| !self.threads.iter().any(|t| t.id == contact.id)) else {
+            return false;
+        };
+        self.threads.push(*contact);
+        self.thread_list_cache = None;
+        true
+    }
+
     /// Keep what stays in memory bounded: conversations that are not open lose all but their
     /// newest messages, which are stored on this machine, and the caches keep their limits.
     pub fn compact(&mut self, active: Option<&str>) {

@@ -918,7 +918,7 @@ pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<(usiz
             }
         };
         let closed = store.closed_thread_ids()?;
-        let list: Vec<Thread> = list.into_iter().filter(|t| !closed.contains(&t.id)).collect();
+        let list = crate::thread_delete::storable(&list, &closed);
         let report = delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || {
             drop_thread_list_for(uin);
             write_thread_list(uin, &list)

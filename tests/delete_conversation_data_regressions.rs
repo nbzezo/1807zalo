@@ -479,7 +479,7 @@ fn production_paths_use_the_conversation_policy() {
 
     let gui = src("src/gui.rs");
     let removal = src("src/gui/removal.rs");
-    let ok = between(&removal, "Some(DeleteEnd::Done { thread_id, command, told }) => {", "Some(DeleteEnd::Failed {");
+    let ok = between(&removal, "Some(DeleteEnd::Done { thread_id, command, told, contact }) => {", "Some(DeleteEnd::Failed {");
     assert!(ok.contains("self.forget_deleted_thread_data(&thread_id);") && ok.contains("self.show_toast(told);"));
     let forget = between(&gui, "fn forget_deleted_thread_data(", "\n    }\n");
     for call in [

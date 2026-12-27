@@ -4,6 +4,7 @@
 //! before it); only when it succeeds is the server asked to delete the conversation for this
 //! side. A failed local delete puts the conversation back and never calls the server.
 
+use crate::chat::{SidebarPresentation, Thread};
 use crate::message_edit::RecallResult;
 
 /// Confirmation text: what deleting a conversation actually does.
@@ -43,6 +44,33 @@ pub fn restore_cleared_messages(now: &mut Vec<crate::chat::ChatMessage>, saved: 
 /// Shown once the local delete succeeded.
 pub fn deleted_toast(name: &str) -> String {
     format!("Đã xoá hội thoại \"{name}\"")
+}
+
+/// What stays of a deleted conversation with a friend, who is still in the contacts: the person,
+/// without a message. The same entry comes with the friends of the account.
+pub fn left_contact(thread: &Thread) -> Option<Thread> {
+    let known = &thread.presentation;
+    let is_friend = known.is_friend.unwrap_or(known.contact_name);
+    let is_person = !thread.is_group && !crate::chat::is_oa_or_system_thread(thread);
+    (is_friend && is_person).then(|| Thread {
+        id: thread.id.clone(),
+        name: thread.name.clone(),
+        avatar: thread.avatar.clone(),
+        presentation: SidebarPresentation {
+            is_friend: known.is_friend,
+            contact_name: known.contact_name,
+            hidden: known.hidden,
+            muted: known.muted,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+/// The conversations of `list` to store: of the `closed` ones only friends stay, as contacts.
+pub fn storable(list: &[Thread], closed: &std::collections::HashSet<String>) -> Vec<Thread> {
+    let stored = |thread: &Thread| if closed.contains(&thread.id) { left_contact(thread) } else { Some(thread.clone()) };
+    list.iter().filter_map(stored).collect()
 }
 
 /// Confirmation text with the scheduled messages that will be cancelled: `Some(n)` the count read

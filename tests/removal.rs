@@ -297,12 +297,39 @@ fn the_server_is_asked_once_the_data_here_is_gone() {
     let mut app = App::new(&["g", "b"]);
     let job = app.delete("g");
     let end = app.removals.delete_ended(job.op_id, stamp(), &Ok(2));
-    let Some(DeleteEnd::Done { thread_id, command, told }) = end else { panic!("it is gone") };
+    let Some(DeleteEnd::Done { thread_id, command, told, contact }) = end else { panic!("it is gone") };
     assert_eq!(thread_id, "g");
     assert!(told.contains("Tên g") && told.contains('2'), "{told}");
     let WorkerCmd::DeleteThread { op_id, thread_id, is_group, last_cli_msg_id, .. } = *command else { panic!() };
     assert_eq!((op_id, thread_id.as_str(), is_group, last_cli_msg_id.as_str()), (job.op_id, "g", true, "g-1"));
     assert_eq!(app.removals.held().count(), 0);
+    assert!(contact.is_none(), "a group leaves nothing");
+}
+
+#[test]
+fn a_friend_stays_in_the_contacts_without_the_conversation() {
+    let mut app = App::new(&["a", "b", "c"]);
+    app.data.threads[0].presentation.is_friend = Some(true);
+    app.data.threads[0].presentation.last_message_id = "a-1".into();
+    app.data.threads[1].presentation.is_friend = Some(false);
+    app.data.threads[1].presentation.contact_name = true;
+    let mut contact_of = |id: &str| {
+        let job = app.delete(id);
+        match app.removals.delete_ended(job.op_id, stamp(), &Ok(0)) {
+            Some(DeleteEnd::Done { contact, .. }) => contact,
+            _ => panic!("it is gone"),
+        }
+    };
+    let friend = contact_of("a");
+    assert!(contact_of("b").is_none(), "no longer a friend");
+    assert!(contact_of("c").is_none(), "never a friend");
+    let kept = friend.as_deref().unwrap();
+    assert!(kept.messages.is_empty() && kept.preview.is_empty() && kept.presentation.last_message_id.is_empty());
+    assert_eq!((kept.name.as_str(), kept.presentation.is_friend), ("Tên a", Some(true)));
+    assert!(app.data.keep_contact(friend.clone()));
+    assert!(!app.data.keep_contact(friend), "a conversation that is back is left as it is");
+    assert!(!app.data.keep_contact(None));
+    assert_eq!(app.ids(), ["a"]);
 }
 
 #[test]

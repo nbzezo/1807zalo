@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Danh bạ**: Xoá cuộc trò chuyện với một người bạn không còn làm người đó biến mất khỏi Danh bạ.
+
 ## [0.29.0-beta.5] - 2026-12-27
 
 Bản thử nghiệm thứ năm của đợt thay nền giao diện. Từ bản này, mở ứng dụng như bình thường là vào giao diện mới.

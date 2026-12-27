@@ -144,7 +144,7 @@ impl Workspace {
     ) -> Changed {
         match self.removals.delete_ended(op_id, origin, &result) {
             None => Changed::Nothing,
-            Some(DeleteEnd::Done { thread_id, command, told }) => {
+            Some(DeleteEnd::Done { thread_id, command, told, contact }) => {
                 self.draft_changed(&thread_id);
                 self.compose.drafts.forget(&thread_id);
                 self.planned.model.forget_thread(&thread_id);
@@ -162,7 +162,7 @@ impl Workspace {
                     crate::logger::log_error("gpui::delete_thread", "worker channel closed");
                     WorkspaceEvent::Failed(SERVER_FAIL_TEXT.to_owned())
                 });
-                Changed::Nothing
+                Changed::one(thread_id, self.data.keep_contact(contact))
             }
             Some(DeleteEnd::Failed { held, why }) => {
                 self.take_marked(cx);

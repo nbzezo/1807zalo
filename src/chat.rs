@@ -2475,7 +2475,7 @@ pub fn write_threads_cache_for(uin: &str, slim: &[Thread]) {
     });
 }
 
-/// Write `slim` without the closed conversations to `accounts/<uin>_threads.json`.
+/// Write `slim` without the closed conversations, of which only the friends stay, to `accounts/<uin>_threads.json`.
 ///
 /// # Errors
 /// Returns the serialization or file error.
@@ -2485,7 +2485,7 @@ pub fn write_thread_list_file(uin: &str, slim: &[Thread]) -> anyhow::Result<()> 
     }
     with_account_storage_lock(|| {
         let closed = closed_thread_ids_for(uin);
-        let kept: Vec<&Thread> = slim.iter().filter(|t| !closed.contains(&t.id)).collect();
+        let kept = crate::thread_delete::storable(slim, &closed);
         let text = serde_json::to_string(&kept)?;
         let path = crate::account_manager::threads_snapshot_path(uin);
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {

@@ -764,3 +764,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: GPUI cần một phông dự phòng của máy và dừng ứng dụng khi không có, dù ứng dụng đã kèm phông riêng. Windows và macOS luôn có phông đó.
   - Vị trí: `last_resort` trong `src/gpui_ui/fonts.rs`, `renamed` trong `src/system_font.rs`.
   - Trạng thái: **đã sửa** 27/12/2026: phông kèm theo được đăng ký làm phông dự phòng. Có test cho việc đổi tên phông; đã mở thử trên máy không phông.
+- [x] **Xoá hội thoại làm người bạn biến mất khỏi Danh bạ** (ghi 27/12/2026, có từ bản egui)
+  - Hiện tượng: Danh bạ lấy người từ danh sách hội thoại, nên xoá cuộc trò chuyện thì người đó mất theo, cho tới lần làm mới danh bạ.
+  - Vị trí: `left_contact`, `storable` trong `src/thread_delete.rs`; `keep_contact` trong `src/app_core/model/threads.rs`; `ingest_startup_snapshot` trong `src/store.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện: tin nhắn vẫn bị xoá, chỉ giữ tên và ảnh của người bạn trong tệp danh sách. Không đổi cấu trúc cơ sở dữ liệu. Có test, gồm cả sau khi mở lại ứng dụng.

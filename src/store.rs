@@ -4904,6 +4904,7 @@ impl MessageStore {
                         .persist_snapshot_thread(&thread)
                         .map_err(serde::de::Error::custom)?;
                     if self.0.is_closed_thread(&thread.id).map_err(serde::de::Error::custom)? {
+                        summaries.extend(crate::thread_delete::left_contact(&thread));
                         continue;
                     }
                     thread.messages = Vec::new();

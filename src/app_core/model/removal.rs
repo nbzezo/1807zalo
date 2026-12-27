@@ -310,6 +310,8 @@ pub enum DeleteEnd<T> {
         command: Box<WorkerCmd>,
         /// Told once the worker has that command.
         told: String,
+        /// The friend it was with, who stays in the contacts. See [`ThreadDataState::keep_contact`].
+        contact: Option<Box<Thread>>,
     },
     /// The conversation has to be put back.
     Failed { held: Box<Deleting<T>>, why: String },
@@ -419,6 +421,7 @@ impl<T> Removals<T> {
                 let Deleting { thread, name, is_group, last_msg_id, .. } = held;
                 let (thread_id, last_cli_msg_id) = (thread.id.clone(), last_msg_id);
                 DeleteEnd::Done {
+                    contact: thread_delete::left_contact(&thread).map(Box::new),
                     thread_id: thread.id,
                     command: Box::new(WorkerCmd::DeleteThread { origin, op_id, thread_id, is_group, last_cli_msg_id }),
                     told: thread_delete::success_toast(&name, cancelled),

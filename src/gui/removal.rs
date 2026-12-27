@@ -49,8 +49,11 @@ impl ZaloGuiApp {
     pub(super) fn finish_delete(&mut self, op_id: u64, origin: AccountStamp, result: Result<usize, String>) {
         match self.acct.dialogs.removals.delete_ended(op_id, origin, &result) {
             None => {}
-            Some(DeleteEnd::Done { thread_id, command, told }) => {
+            Some(DeleteEnd::Done { thread_id, command, told, contact }) => {
                 self.forget_deleted_thread_data(&thread_id);
+                if self.acct.thread_data.keep_contact(contact) {
+                    self.persist_threads_async();
+                }
                 if WORKER_TX.get().is_some_and(|tx| tx.send(*command).is_ok()) {
                     self.show_toast(told);
                 } else {
