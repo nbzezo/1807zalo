@@ -5,6 +5,30 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.7] - 2026-12-27
+
+Bản thử nghiệm thứ bảy và là bản cuối của đợt thay nền giao diện. Giao diện cũ đã được gỡ, ứng dụng chỉ còn một giao diện.
+
+**Cách dùng thử**
+
+1. Nên tạo một bản sao lưu trước khi cài.
+2. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+3. Nếu gặp lỗi khiến bạn không dùng tiếp được, cài lại v0.29.0-beta.6 từ trang Releases. Bản đó vẫn mở được giao diện cũ bằng `--egui`.
+
+**Nên thử**
+
+- Dùng như hằng ngày, nhất là trong nhóm đông đang nhắn dồn dập và lúc vừa có mạng trở lại.
+- Nút Đồng bộ ở cột bên trái và bảng đồng bộ nhanh.
+- Ghi chú và Công việc: thêm tệp từ một hội thoại.
+- Gõ tiếng Việt bằng UniKey hoặc EVKey trong khung chat, ghi chú và ô tìm kiếm.
+- Cuộc gọi, popup tin nhắn ở góc, ghi chú dán trên màn hình, in ảnh, sao lưu và Google Drive.
+- Cập nhật từ Cài đặt → Phiên bản ứng dụng, xem ứng dụng có tự mở lại không.
+
+**Lỗi và giới hạn đã biết**
+
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+- Các phần cần Windows thật (cuộc gọi, popup góc, in ảnh, Drive, cập nhật) mới được kiểm tra tự động.
+
 ### Thay đổi
 
 - **Chỉ còn một giao diện**: Giao diện cũ đã được gỡ, ứng dụng nhẹ hơn. Lối tắt có `--egui` hoặc `--gpui` vẫn mở được như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
