@@ -2222,10 +2222,8 @@ fn the_contacts_page_lists_and_filters_who_is_not_hidden(cx: &mut TestAppContext
     assert_eq!(listed(&app), "An");
     app.click(330.0, 172.0);
     assert_eq!(listed(&app), "Nhóm Kỹ thuật");
-    app.click(330.0, 226.0);
-    assert_eq!(listed(&app), "");
     app.click(330.0, 118.0);
-    app.click(700.0, 276.0);
+    app.press("An");
     assert_eq!((app.page(), app.selected().as_str()), (Page::Messages, "An"));
 }
 
@@ -2612,6 +2610,54 @@ fn a_history_that_no_worker_deletes_stays(cx: &mut TestAppContext) {
     app.settle();
     assert_eq!(app.reading().1, 10);
     assert_eq!(app.toasts(), ["Không xoá được lịch sử trò chuyện trên máy: chưa sẵn sàng lưu dữ liệu"]);
+}
+
+#[gpui::test]
+fn contacts_are_sorted_narrowed_to_a_label_and_have_the_menu_of_their_conversation(cx: &mut TestAppContext) {
+    let mut app = open_to_label("1000000000047", AppSettings::default(), cx);
+    let listed = |app: &App| app.read(|view, _| view.listed_contacts().join(" "));
+    app.click(70.0, 228.0);
+    assert_eq!(listed(&app), "An Bình");
+    app.press("Tên (A-Z)");
+    app.press("Tên (Z-A)");
+    assert_eq!(listed(&app), "Bình An");
+    assert!(app.cx.debug_bounds("Tên (Z-A)  ✓").is_none(), "the menu closed");
+    app.press("Tên (Z-A)");
+    assert!(app.cx.debug_bounds("Tên (Z-A)  ✓").is_some());
+    app.press("Tên (Z-A)");
+    assert!(app.cx.debug_bounds("Tên (Z-A)  ✓").is_none(), "the button closes its menu again");
+
+    let workspace = app.workspace().unwrap();
+    app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.start_managing_labels(false, cx)));
+    let_store_answer(&mut app);
+    app.keys("escape");
+    assert_eq!(app.top(), None);
+    app.press("Tuỳ chọn với An");
+    assert!(app.cx.debug_bounds("Ghim hội thoại").is_some());
+    app.press("Tuỳ chọn với An");
+    assert!(app.cx.debug_bounds("Ghim hội thoại").is_none(), "so does the one of a contact");
+    app.press("Tuỳ chọn với An");
+    app.press("Phân loại");
+    app.press("Gia đình");
+    let_store_answer(&mut app);
+    assert_eq!((app.page(), listed(&app).as_str()), (Page::Contacts, "Bình An"));
+    app.press("Tất cả");
+    app.press("Gia đình");
+    assert_eq!(listed(&app), "An");
+    app.press("Gia đình");
+    app.press("Tất cả");
+    assert_eq!(listed(&app), "Bình An");
+
+    app.click(620.0, 174.0);
+    app.keys("tab");
+    app.keys("enter");
+    assert!(app.cx.debug_bounds("Tên (A-Z)").is_some(), "a key opens the menu of the button in focus");
+    assert!(app.cx.debug_bounds("Khách hàng").is_none(), "and of no other");
+    app.keys("escape");
+
+    app.press("Tuỳ chọn với Bình");
+    app.press("Hẹn giờ gửi tin nhắn / Nhắc hẹn");
+    assert_eq!((app.page(), app.selected()), (Page::Messages, "Bình".to_owned()));
 }
 
 #[gpui::test]

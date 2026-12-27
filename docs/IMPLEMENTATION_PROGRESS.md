@@ -143,7 +143,9 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7: số tin chưa đọc và thông báo của tài khoản khác trên GPUI (S7.5d3). Trên Windows dùng bóng báo của khay; popup góc làm ở S9.2.
 - [ ] S10.1: cửa sổ "Danh sách nhắc hẹn" và xem trước tài liệu trên GPUI chưa đổi cỡ được như bản egui. Lý do: hai cửa sổ này neo giữa màn hình, cần cách đổi cỡ khác với ba cửa sổ đã làm.
 - [x] S9.4: "Kiểm tra cập nhật" trong menu tài khoản, nút cập nhật trên thanh tiêu đề.
-- [ ] S7: hỏi người dùng về các nút không có chức năng ở trang Danh bạ; xem `docs/log_bug.md`.
+- [x] S7: nút sắp xếp, nút lọc và dấu "•••" ở trang Danh bạ hoạt động ở cả hai giao diện; bỏ hai mục lời mời luôn trống (người dùng chọn 27/12/2026).
+- [ ] Sau kế hoạch: đưa lại hai mục "Lời mời kết bạn" và "Lời mời vào nhóm và cộng đồng". Lý do: ứng dụng chưa biết cách tải lời mời; cần bản ghi giao tiếp thật của Zalo trong `docs/re-notes/` trước.
+- [ ] S10.1: xoá hội thoại của một người bạn thì người đó cũng rời trang Danh bạ cho tới lần đồng bộ sau; xem `docs/log_bug.md`. Lý do: danh bạ lấy từ danh sách hội thoại, tách ra phải đổi cách lưu.
 - [x] S7.1b: phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; nút Đăng xuất.
 - [x] S7.1b: danh sách chọn và bảng chọn màu mở ngược lên khi gần mép dưới; bảng chọn màu có dòng số R G B. Khác egui có chủ ý: bỏ độ trong suốt (A), "Blending" và nút U8 của thư viện egui, vì màu giao diện luôn đục.
 - [ ] S10.1: chế độ "Hệ thống" trên Linux không báo giao diện sáng/tối: egui chọn Tối, GPUI chọn Sáng.

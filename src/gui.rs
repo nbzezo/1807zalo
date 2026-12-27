@@ -28,7 +28,7 @@ use crate::app_core::settings::{format_simple_tray_notification, AppSettings, Tr
 use crate::app_core::model::calls::{self, ActiveCall, Callee, CameraReadiness, Me};
 use crate::app_core::model::arrivals::{self, Admitted, Turn};
 use crate::app_core::model::composer::{self, DraftWrite, Drafts, FailedEdit, MentionCandidate, Submit, Switched};
-use crate::app_core::model::contacts::ContactsTab;
+use crate::app_core::model::contacts::{ContactsTab, ContactsView};
 use crate::app_core::model::inbox::{self, startup_selected_thread_index, Inbox, ListCache, ListQuery, ThreadFilter};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
@@ -1227,6 +1227,7 @@ pub struct ZaloGuiApp {
     /// Narrow windows: the Danh bạ menu is open full-width instead of the list.
     contacts_sidebar_open: bool,
     contacts_sub_tab: ContactsTab,
+    contacts_view: ContactsView,
     contacts_search_query: String,
     schedule_custom_input: String,
     phone_sync: crate::app_core::model::phone_sync::PhoneSync,
@@ -1553,6 +1554,7 @@ impl ZaloGuiApp {
             feed_sidebar_open: false,
             contacts_sidebar_open: false,
             contacts_sub_tab: ContactsTab::Friends,
+            contacts_view: ContactsView::default(),
             contacts_search_query: String::new(),
             schedule_custom_input: String::new(),
             phone_sync: Default::default(),

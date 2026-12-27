@@ -223,7 +223,11 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [ ] **Trang Danh bạ có nút không làm gì** (ghi 26/12/2026, S7.2)
   - Hiện tượng: nút "Tên (A-Z)", "Tất cả" và dấu "•••" ở mỗi hàng không có chức năng; hai mục "Lời mời kết bạn" và "Lời mời vào nhóm và cộng đồng" luôn trống vì ứng dụng chưa bao giờ tải các lời mời đó. Giống nhau ở cả hai giao diện.
   - Vị trí: `src/gui/modals.rs`, `src/gpui_ui/views/contacts.rs`.
-  - Trạng thái: **chưa sửa**, cần người dùng chọn: làm cho hoạt động hay bỏ đi.
+  - Trạng thái: **đã sửa** 27/12/2026, ở cả egui và GPUI. Ba nút đã hoạt động; hai mục lời mời được bỏ tới khi ứng dụng tải được lời mời. Test: `tests/contacts_model.rs`, `tests/gpui_workspace.rs`.
+- [ ] **Xoá hội thoại của một người bạn thì người đó cũng rời trang Danh bạ** (ghi 27/12/2026)
+  - Hiện tượng: phát hiện khi đọc mã. Người đó vẫn là bạn trên Zalo và hiện lại sau lần đồng bộ danh bạ kế tiếp. Có từ trước, ở cả hai giao diện.
+  - Vị trí: `src/app_core/model/contacts.rs` lấy người từ danh sách hội thoại.
+  - Trạng thái: **chưa sửa**, để S10.1. Lý do: phải lưu danh bạ tách khỏi danh sách hội thoại.
 - [x] **Xoá dữ liệu cục bộ đúng lúc đang chuyển tài khoản có thể xoá nhầm dữ liệu của tài khoản kia** (ghi 26/12/2026, S7.2)
   - Hiện tượng: bấm chuyển sang tài khoản khác, trong lúc chờ lại xác nhận "Xoá dữ liệu" thì dữ liệu bị xoá là của tài khoản vừa chuyển sang. Phát hiện khi đọc mã, chưa có ai gặp.
   - Vị trí: `render_wipe_confirm` trong `src/gui/modals.rs`, `Shell::wipe` trong `src/gpui_ui/shell.rs`. Test: `tests/gpui_live.rs` (chỉ cho GPUI).

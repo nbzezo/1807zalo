@@ -1,13 +1,14 @@
 //! What the contacts page lists and how an account is found by its phone number.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use zalo_rust::account_manager::AccountStamp;
-use zalo_rust::app_core::model::contacts::{initial, Contacts, ContactsTab};
+use zalo_rust::app_core::model::contacts::{initial, Contacts, ContactsOrder, ContactsTab, ContactsView};
 use zalo_rust::app_core::model::phone_lookup::{new_conversation, PhoneLookup};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::chat::{FriendshipStatus, PhoneLookupResult, Thread, VanishSetting};
+use zalo_rust::labels::Label;
 
 const OWN: &str = "1000000000001";
 const CLOUD: &str = "900";
@@ -24,11 +25,22 @@ struct Page {
     settings: AppSettings,
     unlocked: HashSet<String>,
     friends: HashSet<String>,
+    labels: Vec<Label>,
+    labelled: HashMap<String, Vec<i64>>,
+    view: ContactsView,
 }
 
 impl Page {
     fn new(threads: Vec<Thread>) -> Self {
-        Self { threads, settings: AppSettings::default(), unlocked: HashSet::new(), friends: HashSet::new() }
+        Self {
+            threads,
+            settings: AppSettings::default(),
+            unlocked: HashSet::new(),
+            friends: HashSet::new(),
+            labels: Vec::new(),
+            labelled: HashMap::new(),
+            view: ContactsView::default(),
+        }
     }
 
     fn contacts(&self) -> Contacts<'_> {
@@ -37,13 +49,15 @@ impl Page {
             settings: &self.settings,
             unlocked: &self.unlocked,
             friend_ids: &self.friends,
+            labels: &self.labels,
+            labelled: Some(&self.labelled),
             send2me_id: CLOUD,
             own_uin: OWN,
         }
     }
 
     fn names(&self, tab: ContactsTab, query: &str) -> Vec<&str> {
-        self.contacts().rows(tab, query).into_iter().map(|row| self.threads[row].name.as_str()).collect()
+        self.contacts().rows(tab, query, self.view).into_iter().map(|row| self.threads[row].name.as_str()).collect()
     }
 }
 
@@ -60,8 +74,35 @@ fn friends_come_by_name_without_regard_to_accents() {
     assert_eq!(page.names(ContactsTab::Friends, ""), ["an", "Ân", "Bình", "Đức", "7 Sắc"]);
     assert_eq!(page.names(ContactsTab::Friends, "duc"), ["Đức"]);
     assert_eq!(page.names(ContactsTab::Groups, ""), ["Nhóm A"]);
-    assert!(page.names(ContactsTab::FriendRequests, "").is_empty());
     assert_eq!(page.contacts().page_name(), "Danh bạ (5 bạn bè · 1 nhóm)");
+}
+
+#[test]
+fn from_the_last_letter_names_without_one_still_come_last() {
+    let names = ["7 Sắc", "Ân", "Đức", "an", "Bình", "9 Sắc"];
+    let mut page = Page::new(names.iter().enumerate().map(|(id, name)| thread(&id.to_string(), name)).collect());
+    page.view.order = ContactsOrder::NameDown;
+    assert_eq!(page.names(ContactsTab::Friends, ""), ["Đức", "Bình", "Ân", "an", "9 Sắc", "7 Sắc"]);
+}
+
+#[test]
+fn a_label_narrows_both_lists_until_it_is_deleted() {
+    let mut page =
+        Page::new(vec![thread("1", "An"), thread("2", "Bình"), thread("3", "Nhóm A"), thread("4", "Nhóm B")]);
+    let label = |id, name: &str| Label { id, name: name.into(), color: [0; 3], position: id };
+    page.labels = vec![label(1, "Gia đình"), label(2, "Khách hàng ở tỉnh xa")];
+    page.labelled = [("1", vec![2]), ("2", vec![1, 2]), ("4", vec![1])].map(|(id, own)| (id.into(), own)).into();
+    assert_eq!(page.view.shown(&page.labels), "Tất cả");
+    page.view.label = Some(1);
+    assert_eq!(page.names(ContactsTab::Friends, ""), ["Bình"]);
+    assert_eq!(page.names(ContactsTab::Friends, "an"), [""; 0]);
+    assert_eq!(page.names(ContactsTab::Groups, ""), ["Nhóm B"]);
+    page.view.label = Some(2);
+    assert_eq!(page.names(ContactsTab::Friends, ""), ["An", "Bình"]);
+    assert_eq!(page.view.shown(&page.labels), "Khách hàng ở…");
+    assert_eq!(page.contacts().page_name(), "Danh bạ (2 bạn bè · 2 nhóm)", "the count is of all");
+    page.labels.pop();
+    assert_eq!((page.names(ContactsTab::Friends, "").len(), page.view.shown(&page.labels)), (2, "Tất cả".into()));
 }
 
 #[test]

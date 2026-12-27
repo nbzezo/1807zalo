@@ -10,7 +10,7 @@ use crate::app_core::model::inbox::{is_hidden, is_hidden_locked, is_pinned};
 use crate::app_core::model::labels::TITLE;
 use crate::app_core::model::thread_actions::{hide_thread, mute_thread, open_after_hiding, pin_thread};
 use crate::app_core::worker::WorkerCmd;
-use crate::gpui_ui::components::context_menu::{context_menu, MenuRow, SubMenu};
+use crate::gpui_ui::components::context_menu::{context_menu, Close, MenuRow, SubMenu};
 use crate::gpui_ui::components::menu::{menu_divider, MenuItem};
 use crate::gpui_ui::theme::solid;
 use crate::login::unix_now;
@@ -18,7 +18,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::thread_row::mute_choices;
 use crate::unread::is_thread_muted;
 
-const WIDTH: f32 = 224.0;
+pub(super) const WIDTH: f32 = 224.0;
 const LABELS_WIDTH: f32 = 156.0;
 const FOLDERS_WIDTH: f32 = 168.0;
 const MUTE_WIDTH: f32 = 184.0;
@@ -26,8 +26,16 @@ const MUTE_WIDTH: f32 = 184.0;
 impl Workspace {
     /// `row` of the conversation `id`, with its menu.
     pub(super) fn with_menu(&self, id: &str, row: AnyElement, cx: &Context<Self>) -> AnyElement {
+        context_menu(SharedString::from(format!("menu-{id}")), WIDTH, row, Self::menu_of(id, cx)).into_any_element()
+    }
+
+    /// Rows of the menu of the conversation `id`.
+    pub(super) fn menu_of(
+        id: &str,
+        cx: &Context<Self>,
+    ) -> impl Fn(&Close, &mut Window, &mut App) -> Vec<MenuRow> + 'static {
         let (view, thread) = (cx.entity().downgrade(), id.to_owned());
-        let menu = context_menu(SharedString::from(format!("menu-{id}")), WIDTH, row, move |close, _, cx| {
+        move |close, _, cx| {
             view.upgrade().map_or_else(Vec::new, |view| {
                 // Runs a choice after the menu closed.
                 let pick = {
@@ -42,8 +50,7 @@ impl Workspace {
                 };
                 view.read(cx).menu_rows(&thread, &pick, cx)
             })
-        });
-        menu.into_any_element()
+        }
     }
 
     fn menu_rows(&self, id: &str, pick: &dyn Fn(MenuItem, Run) -> MenuItem, cx: &App) -> Vec<MenuRow> {

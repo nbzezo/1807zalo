@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    anchored, canvas, deferred, div, point, px, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle,
+    anchored, canvas, deferred, div, point, px, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
@@ -266,6 +266,67 @@ impl RenderOnce for ContextMenu {
                 cx.stop_propagation();
             })
             .child(self.target)
+            .children(menu)
+    }
+}
+
+type Button = Box<dyn FnOnce(ClickHandler, bool, &mut Window, &mut App) -> AnyElement>;
+
+/// A button with a menu that opens below it, from its right edge where the window ends too soon.
+#[derive(IntoElement)]
+pub struct MenuButton {
+    id: ElementId,
+    width: f32,
+    button: Button,
+    rows: Rows,
+}
+
+/// `button` draws the button from what a click does and whether the menu is open.
+pub fn menu_button(
+    id: impl Into<ElementId>,
+    width: f32,
+    button: impl FnOnce(ClickHandler, bool, &mut Window, &mut App) -> AnyElement + 'static,
+    rows: impl Fn(&Close, &mut Window, &mut App) -> Vec<MenuRow> + 'static,
+) -> MenuButton {
+    MenuButton { id: id.into(), width, button: Box::new(button), rows: Rc::new(rows) }
+}
+
+/// Where a button with a menu is, and whether the menu was open as the pointer went down.
+#[derive(Default)]
+struct ButtonPlace {
+    area: Cell<Bounds<Pixels>>,
+    was_open: Cell<bool>,
+}
+
+impl RenderOnce for MenuButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state((self.id.clone(), "menu"), cx, MenuState::new);
+        let place = window.use_keyed_state((self.id.clone(), "place"), cx, |_, _| Rc::<ButtonPlace>::default());
+        let place = place.read(cx).clone();
+        let (opened, at, width) = (state.clone(), place.clone(), MenuLook::Page.card_width(self.width));
+        let click: ClickHandler = Rc::new(move |event, window, cx| {
+            // The press that closed the menu does not open it again.
+            if !matches!(event, ClickEvent::Mouse(_)) || !at.was_open.get() {
+                let area = at.area.get();
+                let end = view_edges(window).2;
+                let fits = area.left() / pt_px(1.0, window) + width <= end;
+                let corner = if fits { area.bottom_left() } else { area.bottom_right() };
+                opened.update(cx, |menu, cx| menu.open(corner, window, cx));
+            }
+        });
+        let button = (self.button)(click, state.read(cx).is_open(), window, cx);
+        let rows = self.rows;
+        let menu = menu_popup(&state, MenuLook::Page, self.width, |close, window, cx| rows(close, window, cx), window, cx);
+        let (measured, pressed) = (place.clone(), place);
+        let measure = canvas(move |bounds, _, _| measured.area.set(bounds), |_, (), _, _| ()).absolute().inset_0();
+        div()
+            .id(self.id)
+            .relative()
+            .flex_none()
+            .block_mouse_except_scroll()
+            .capture_any_mouse_down(move |_, _, cx| pressed.was_open.set(state.read(cx).is_open()))
+            .child(measure)
+            .child(button)
             .children(menu)
     }
 }

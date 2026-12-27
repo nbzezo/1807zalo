@@ -12,6 +12,22 @@ use crate::app_core::model::removal;
 use crate::app_core::model::thread_info::{self, Section, Shared, SharedFile, SharedLink, SharedPhoto};
 use crate::app_core::model::thread_scripts;
 
+/// What the menu of a conversation does.
+pub(super) enum ThreadCtxAction {
+    TogglePin(String, bool, bool),
+    ToggleArchive(String, bool, bool),
+    SetLabel(String, Option<i64>),
+    ManageLabels(bool),
+    ToggleUnread(String, bool, bool),
+    SetMute(String, bool, Option<i64>, String),
+    ToggleHide(String, bool, bool),
+    OpenSchedule(usize),
+    DeleteConv(String, String, bool, String),
+    LeaveGroup(String, String),
+    /// Put a conversation in a folder, or take it out.
+    AssignFolder(String, String, bool),
+}
+
 /// Computes the vertical height reserved for the central chat message ScrollArea
 /// so the composer toolbar and optional sticker picker remain visible on compact windows (e.g. 480x360).
 pub(crate) fn compute_chat_stream_height(avail_h: f32, reserved_bottom_h: f32) -> f32 {
@@ -775,6 +791,8 @@ impl ZaloGuiApp {
         }
         if self.page == Page::Contacts {
             self.render_contacts_page(root, pal);
+            self.render_pending_delete_thread_confirm(ctx, pal);
+            self.render_pending_leave_group_confirm(ctx, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
             self.render_wipe_confirm(ctx, pal);
@@ -1650,21 +1668,6 @@ impl ZaloGuiApp {
                     self.take_keyboard_thread_target(&filtered_indices);
                 let mut clicked_msg_hit: Option<(String, String)> = None;
                 let mut clicked_msg_hit_id = String::new();
-                #[derive(Clone)]
-                enum ThreadCtxAction {
-                    TogglePin(String, bool, bool),
-                    ToggleArchive(String, bool, bool),
-                    SetLabel(String, Option<i64>),
-                    ManageLabels(bool),
-                    ToggleUnread(String, bool, bool),
-                    SetMute(String, bool, Option<i64>, String),
-                    ToggleHide(String, bool, bool),
-                    OpenSchedule(usize),
-                    DeleteConv(String, String, bool, String),
-                    LeaveGroup(String, String),
-                    /// Gán/bỏ thread vào Chat Folder (WaveA3).
-                    AssignFolder(String, String, bool),
-                }
                 let mut pending_ctx_action: Option<ThreadCtxAction> = None;
                 let now_unix = crate::login::unix_now();
                 egui::ScrollArea::vertical()
@@ -1724,7 +1727,6 @@ impl ZaloGuiApp {
                             );
                             let is_hidden = self.settings.hidden_threads.contains(&t.id)
                                 || t.presentation.hidden;
-                            let is_archived_now = self.is_thread_archived(&t.id, t.is_group);
                             let cur_labels = self.thread_label_ids(&t.id).to_vec();
                             let shown_labels = cur_labels.len().min(4);
                             let labels_width = shown_labels as f32 * 9.0 + if cur_labels.len() > 4 { 28.0 } else { 0.0 };
@@ -2125,288 +2127,8 @@ impl ZaloGuiApp {
                             } else {
                                 row_resp
                             };
-                            let tid_cl = t.id.clone();
-                            let tname_cl = t.name.clone();
-                            let tgroup_cl = t.is_group;
-                            let unread_now =
-                                self.acct.thread_data.unread_counts.get(&t.id).copied().unwrap_or(0) > 0;
-                            let last_msg_id_cl =
-                                t.messages.last().map(|m| m.id.clone()).unwrap_or_default();
                             row_resp.context_menu(|ui| {
-                                style_context_menu(ui, pal, 224.0);
-
-                                let pin_label = if is_user_pinned {
-                                    "Bỏ ghim hội thoại"
-                                } else {
-                                    "Ghim hội thoại"
-                                };
-                                if context_menu_item(ui, Some(lucide::PIN), pin_label, pal, false)
-                                    .clicked()
-                                {
-                                    pending_ctx_action = Some(ThreadCtxAction::TogglePin(
-                                        tid_cl.clone(),
-                                        tgroup_cl,
-                                        !is_user_pinned,
-                                    ));
-                                    ui.close();
-                                }
-
-                                if self.settings.split_priority_inbox && !is_hidden {
-                                    let archive_label = if is_archived_now {
-                                        "Chuyển sang mục Ưu tiên"
-                                    } else {
-                                        "Chuyển sang mục Khác"
-                                    };
-                                    if context_menu_item(
-                                        ui,
-                                        Some(lucide::FOLDER_OPEN),
-                                        archive_label,
-                                        pal,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        pending_ctx_action = Some(ThreadCtxAction::ToggleArchive(
-                                            tid_cl.clone(),
-                                            tgroup_cl,
-                                            !is_archived_now,
-                                        ));
-                                        ui.close();
-                                    }
-                                }
-
-                                context_menu_divider(ui, pal);
-
-                                ui.menu_button(
-                                    RichText::new(format!("{}  Phân loại", lucide::SLIDERS))
-                                        .role(TextRole::Label)
-                                        .color(pal.text_primary),
-                                    |ui| {
-                                        style_context_menu(ui, pal, 156.0);
-                                        for label in &self.acct.profile.shared_labels.catalog {
-                                            let is_cur = cur_labels.contains(&label.id);
-                                            if context_menu_color_dot_item(
-                                                ui, &label.name, rgb(label.color), is_cur, pal,
-                                            )
-                                            .clicked()
-                                            {
-                                                let next_lbl = Some(label.id);
-                                                pending_ctx_action =
-                                                    Some(ThreadCtxAction::SetLabel(
-                                                        tid_cl.clone(),
-                                                        next_lbl,
-                                                    ));
-                                                ui.close();
-                                            }
-                                        }
-                                        if !cur_labels.is_empty() {
-                                            context_menu_divider(ui, pal);
-                                            if context_menu_item(
-                                                ui,
-                                                Some(lucide::X),
-                                                "Bỏ phân loại",
-                                                pal,
-                                                false,
-                                            )
-                                            .clicked()
-                                            {
-                                                pending_ctx_action = Some(
-                                                    ThreadCtxAction::SetLabel(tid_cl.clone(), None),
-                                                );
-                                                ui.close();
-                                            }
-                                        }
-                                        context_menu_divider(ui, pal);
-                                        for title in ["+ Thêm phân loại", "Quản lý phân loại"] {
-                                            if ui.button(title).clicked() {
-                                                pending_ctx_action = Some(ThreadCtxAction::ManageLabels(title == "+ Thêm phân loại"));
-                                                ui.close();
-                                            }
-                                        }
-                                    },
-                                );
-
-                                if !self.settings.chat_folders.is_empty() {
-                                    ui.menu_button(
-                                        RichText::new(format!(
-                                            "{}  Thêm vào thư mục hội thoại",
-                                            lucide::FOLDER_OPEN
-                                        ))
-                                        .role(TextRole::Label)
-                                        .color(pal.text_primary),
-                                        |ui| {
-                                            style_context_menu(ui, pal, 168.0);
-                                            for fname in self
-                                                .settings
-                                                .chat_folders
-                                                .iter()
-                                                .map(|f| f.name.clone())
-                                                .collect::<Vec<_>>()
-                                            {
-                                                let has = self
-                                                    .settings
-                                                    .chat_folders
-                                                    .iter()
-                                                    .find(|f| f.name == fname)
-                                                    .is_some_and(|f| f.contains(&tid_cl));
-                                                let txt = if has {
-                                                    format!("{fname}  ✓")
-                                                } else {
-                                                    fname.clone()
-                                                };
-                                                if context_menu_item(ui, None, &txt, pal, false)
-                                                    .clicked()
-                                                {
-                                                    pending_ctx_action = Some(
-                                                        ThreadCtxAction::AssignFolder(
-                                                            tid_cl.clone(),
-                                                            fname.clone(),
-                                                            !has,
-                                                        ),
-                                                    );
-                                                    ui.close();
-                                                }
-                                            }
-                                        },
-                                    );
-                                }
-                                let unread_label = if unread_now {
-                                    "Đánh dấu đã đọc"
-                                } else {
-                                    "Đánh dấu chưa đọc"
-                                };
-                                if context_menu_item(
-                                    ui,
-                                    Some(lucide::MESSAGE_SQUARE),
-                                    unread_label,
-                                    pal,
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    pending_ctx_action = Some(ThreadCtxAction::ToggleUnread(
-                                        tid_cl.clone(),
-                                        tgroup_cl,
-                                        !unread_now,
-                                    ));
-                                    ui.close();
-                                }
-
-                                context_menu_divider(ui, pal);
-
-                                if is_muted {
-                                    if context_menu_item(
-                                        ui,
-                                        Some(lucide::BELL),
-                                        "Mở lại thông báo",
-                                        pal,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        pending_ctx_action = Some(ThreadCtxAction::SetMute(
-                                            tid_cl.clone(),
-                                            tgroup_cl,
-                                            None,
-                                            "Đã mở lại thông báo hội thoại".into(),
-                                        ));
-                                        ui.close();
-                                    }
-                                } else {
-                                    ui.menu_button(
-                                        RichText::new(format!("{}  Tắt thông báo", lucide::BELL))
-                                            .role(TextRole::Label)
-                                            .color(pal.text_primary),
-                                        |ui| {
-                                            style_context_menu(ui, pal, 184.0);
-                                            let opts = thread_row::mute_choices(now_unix);
-                                            for (opt_label, dur_s) in opts {
-                                                if context_menu_item(
-                                                    ui, None, opt_label, pal, false,
-                                                )
-                                                .clicked()
-                                                {
-                                                    pending_ctx_action =
-                                                        Some(ThreadCtxAction::SetMute(
-                                                            tid_cl.clone(),
-                                                            tgroup_cl,
-                                                            Some(dur_s),
-                                                            format!(
-                                                                "🔕 Đã tắt thông báo ({opt_label})"
-                                                            ),
-                                                        ));
-                                                    ui.close();
-                                                }
-                                            }
-                                        },
-                                    );
-                                }
-
-                                let hide_label = if is_hidden {
-                                    "Bỏ ẩn trò chuyện"
-                                } else {
-                                    "Ẩn trò chuyện"
-                                };
-                                if context_menu_item(ui, Some(lucide::LOCK), hide_label, pal, false)
-                                    .clicked()
-                                {
-                                    pending_ctx_action = Some(ThreadCtxAction::ToggleHide(
-                                        tid_cl.clone(),
-                                        tgroup_cl,
-                                        !is_hidden,
-                                    ));
-                                    ui.close();
-                                }
-
-                                if context_menu_item(
-                                    ui,
-                                    Some(lucide::CLOCK),
-                                    "Hẹn giờ gửi tin nhắn / Nhắc hẹn",
-                                    pal,
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    pending_ctx_action = Some(ThreadCtxAction::OpenSchedule(i));
-                                    ui.close();
-                                }
-
-                                context_menu_divider(ui, pal);
-
-                                if context_menu_item(
-                                    ui,
-                                    Some(lucide::TRASH_2),
-                                    "Xóa hội thoại",
-                                    pal,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    pending_ctx_action = Some(ThreadCtxAction::DeleteConv(
-                                        tid_cl.clone(),
-                                        tname_cl.clone(),
-                                        tgroup_cl,
-                                        last_msg_id_cl.clone(),
-                                    ));
-                                    ui.close();
-                                }
-
-                                if tgroup_cl
-                                    && context_menu_item(
-                                        ui,
-                                        Some(lucide::LOG_OUT),
-                                        "Rời nhóm",
-                                        pal,
-                                        true,
-                                    )
-                                    .clicked()
-                                {
-                                    pending_ctx_action = Some(ThreadCtxAction::LeaveGroup(
-                                        tid_cl.clone(),
-                                        tname_cl.clone(),
-                                    ));
-                                    ui.close();
-                                }
+                                pending_ctx_action = self.thread_menu(ui, pal, i).or(pending_ctx_action.take());
                             });
 
                             if row_resp.clicked() {
@@ -2662,125 +2384,425 @@ impl ZaloGuiApp {
                     }
                 }
                 if let Some(act) = pending_ctx_action {
-                    match act {
-                        ThreadCtxAction::TogglePin(tid, is_group, pin) => {
-                            let threads = &mut self.acct.thread_data.threads;
-                            let told = crate::app_core::model::thread_actions::pin_thread(&mut self.settings, threads, &tid, pin);
-                            self.show_toast(told);
-                            self.settings.save();
-                            self.persist_threads_async();
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::PinThread {
-                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                    thread_id: tid,
-                                    is_group,
-                                    pin,
-                                });
-                            }
-                        }
-                        ThreadCtxAction::ToggleArchive(tid, is_group, archive) => {
-                            let (previous_archived, op_seq) =
-                                self.begin_archived_thread_toggle(&tid, is_group, archive);
-                            if archive {
-                                self.show_toast("Đã chuyển sang mục Khác");
-                            } else {
-                                self.show_toast("Đã chuyển sang mục Ưu tiên");
-                            }
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::UpdateArchivedThread {
-                                    uin: self.user_uin.clone(),
-                                    activation_gen: crate::account_manager::account_epoch(),
-                                    thread_id: tid,
-                                    is_group,
-                                    archive,
-                                    previous_archived,
-                                    version: self.archived_state.version,
-                                    op_seq,
-                                });
-                            }
-                        }
-                        ThreadCtxAction::ManageLabels(create) => self.open_label_manager(create),
-                        ThreadCtxAction::SetLabel(tid, lbl_opt) => {
-                            let change = crate::app_core::model::labels::picked_for_thread(&tid, self.thread_label_ids(&tid), lbl_opt);
-                            self.change_labels(|labels| change.run(labels));
-                        }
-                        ThreadCtxAction::AssignFolder(tid, fname, add) => {
-                            let folder = self.settings.chat_folders.iter_mut().find(|f| f.name == fname);
-                            if let Some(told) = folder.map(|f| f.assign(&tid, add)) {
-                                self.show_toast(told);
-                            }
-                            self.settings.save();
-                        }
-                        ThreadCtxAction::ToggleUnread(tid, is_group, unread) => {
-                            if unread {
-                                self.acct.thread_data.unread_counts.insert(tid.clone(), 1);
-                                self.show_toast("Đã đánh dấu chưa đọc");
-                            } else {
-                                self.mark_thread_read(&tid);
-                            }
-                            let title = thread_row::window_title(self.acct.thread_data.total_unread());
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::MarkThreadUnread {
-                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                    thread_id: tid,
-                                    is_group,
-                                    unread,
-                                });
-                            }
-                        }
-                        ThreadCtxAction::SetMute(tid, is_group, dur_opt, toast_txt) => {
-                            let threads = &mut self.acct.thread_data.threads;
-                            let mute = dur_opt.is_some();
-                            let of = (tid.as_str(), is_group);
-                            let dur_sec = crate::app_core::model::thread_actions::mute_thread(&mut self.settings, threads, of, dur_opt, now_unix);
-                            self.settings.save();
-                            self.persist_threads_async();
-                            self.show_toast(toast_txt);
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::MuteThread {
-                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                    thread_id: tid,
-                                    is_group,
-                                    duration_sec: dur_sec,
-                                    mute,
-                                });
-                            }
-                        }
-                        ThreadCtxAction::ToggleHide(tid, is_group, hide) => {
-                            let is_hidden_now = self
-                                .acct.thread_data.threads
-                                .iter()
-                                .find(|t| t.id == tid)
-                                .map(|t| t.presentation.hidden)
-                                .unwrap_or(true);
-                            if !hide && self.is_thread_hidden_locked(&tid, is_hidden_now) {
-                                self.open_hidden_pin_modal(HiddenPinAction::UnhideThread {
-                                    thread_id: tid,
-                                    is_group,
-                                });
-                            } else {
-                                self.apply_hide_thread(tid, is_group, hide);
-                            }
-                        }
-                        ThreadCtxAction::OpenSchedule(idx) => {
-                            self.switch_thread_with_draft(idx);
-                            self.acct.dialogs.schedule_modal_open = true;
-                        }
-                        ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {
-                            self.request_store_read(crate::store_reads::StoreReadKind::DeleteThreadConfirm {
-                                thread_id: tid,
-                                thread_name: tname,
-                                is_group,
-                                last_msg_id,
-                            });
-                        }
-                        ThreadCtxAction::LeaveGroup(group_id, name) => {
-                            self.acct.dialogs.pending_leave_group = Some(LeaveQuestion { group_id, name });
-                        }
-                    }
+                    self.run_thread_action(ctx, act);
                 }
             });
+    }
+
+    /// Menu of the conversation at `i`; returns what was picked in it.
+    pub(super) fn thread_menu(&self, ui: &mut egui::Ui, pal: &ThemePalette, i: usize) -> Option<ThreadCtxAction> {
+        let t = self.acct.thread_data.threads.get(i)?;
+        let mut pending_ctx_action = None;
+        let now_unix = crate::login::unix_now();
+        let is_user_pinned = inbox::is_pinned(t, &self.settings.pinned_threads);
+        let is_muted = crate::unread::is_thread_muted(&self.settings.muted_threads, t, now_unix);
+        let is_hidden = self.settings.hidden_threads.contains(&t.id) || t.presentation.hidden;
+        let is_archived_now = self.is_thread_archived(&t.id, t.is_group);
+        let cur_labels = self.thread_label_ids(&t.id);
+        let tid_cl = t.id.clone();
+        let tname_cl = t.name.clone();
+        let tgroup_cl = t.is_group;
+        let unread_now =
+            self.acct.thread_data.unread_counts.get(&t.id).copied().unwrap_or(0) > 0;
+        let last_msg_id_cl =
+            t.messages.last().map(|m| m.id.clone()).unwrap_or_default();
+        style_context_menu(ui, pal, 224.0);
+
+        let pin_label = if is_user_pinned {
+            "Bỏ ghim hội thoại"
+        } else {
+            "Ghim hội thoại"
+        };
+        if context_menu_item(ui, Some(lucide::PIN), pin_label, pal, false)
+            .clicked()
+        {
+            pending_ctx_action = Some(ThreadCtxAction::TogglePin(
+                tid_cl.clone(),
+                tgroup_cl,
+                !is_user_pinned,
+            ));
+            ui.close();
+        }
+
+        if self.settings.split_priority_inbox && !is_hidden {
+            let archive_label = if is_archived_now {
+                "Chuyển sang mục Ưu tiên"
+            } else {
+                "Chuyển sang mục Khác"
+            };
+            if context_menu_item(
+                ui,
+                Some(lucide::FOLDER_OPEN),
+                archive_label,
+                pal,
+                false,
+            )
+            .clicked()
+            {
+                pending_ctx_action = Some(ThreadCtxAction::ToggleArchive(
+                    tid_cl.clone(),
+                    tgroup_cl,
+                    !is_archived_now,
+                ));
+                ui.close();
+            }
+        }
+
+        context_menu_divider(ui, pal);
+
+        ui.menu_button(
+            RichText::new(format!("{}  Phân loại", lucide::SLIDERS))
+                .role(TextRole::Label)
+                .color(pal.text_primary),
+            |ui| {
+                style_context_menu(ui, pal, 156.0);
+                for label in &self.acct.profile.shared_labels.catalog {
+                    let is_cur = cur_labels.contains(&label.id);
+                    if context_menu_color_dot_item(
+                        ui, &label.name, rgb(label.color), is_cur, pal,
+                    )
+                    .clicked()
+                    {
+                        let next_lbl = Some(label.id);
+                        pending_ctx_action =
+                            Some(ThreadCtxAction::SetLabel(
+                                tid_cl.clone(),
+                                next_lbl,
+                            ));
+                        ui.close();
+                    }
+                }
+                if !cur_labels.is_empty() {
+                    context_menu_divider(ui, pal);
+                    if context_menu_item(
+                        ui,
+                        Some(lucide::X),
+                        "Bỏ phân loại",
+                        pal,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        pending_ctx_action = Some(
+                            ThreadCtxAction::SetLabel(tid_cl.clone(), None),
+                        );
+                        ui.close();
+                    }
+                }
+                context_menu_divider(ui, pal);
+                for title in ["+ Thêm phân loại", "Quản lý phân loại"] {
+                    if ui.button(title).clicked() {
+                        pending_ctx_action = Some(ThreadCtxAction::ManageLabels(title == "+ Thêm phân loại"));
+                        ui.close();
+                    }
+                }
+            },
+        );
+
+        if !self.settings.chat_folders.is_empty() {
+            ui.menu_button(
+                RichText::new(format!(
+                    "{}  Thêm vào thư mục hội thoại",
+                    lucide::FOLDER_OPEN
+                ))
+                .role(TextRole::Label)
+                .color(pal.text_primary),
+                |ui| {
+                    style_context_menu(ui, pal, 168.0);
+                    for fname in self
+                        .settings
+                        .chat_folders
+                        .iter()
+                        .map(|f| f.name.clone())
+                        .collect::<Vec<_>>()
+                    {
+                        let has = self
+                            .settings
+                            .chat_folders
+                            .iter()
+                            .find(|f| f.name == fname)
+                            .is_some_and(|f| f.contains(&tid_cl));
+                        let txt = if has {
+                            format!("{fname}  ✓")
+                        } else {
+                            fname.clone()
+                        };
+                        if context_menu_item(ui, None, &txt, pal, false)
+                            .clicked()
+                        {
+                            pending_ctx_action = Some(
+                                ThreadCtxAction::AssignFolder(
+                                    tid_cl.clone(),
+                                    fname.clone(),
+                                    !has,
+                                ),
+                            );
+                            ui.close();
+                        }
+                    }
+                },
+            );
+        }
+        let unread_label = if unread_now {
+            "Đánh dấu đã đọc"
+        } else {
+            "Đánh dấu chưa đọc"
+        };
+        if context_menu_item(
+            ui,
+            Some(lucide::MESSAGE_SQUARE),
+            unread_label,
+            pal,
+            false,
+        )
+        .clicked()
+        {
+            pending_ctx_action = Some(ThreadCtxAction::ToggleUnread(
+                tid_cl.clone(),
+                tgroup_cl,
+                !unread_now,
+            ));
+            ui.close();
+        }
+
+        context_menu_divider(ui, pal);
+
+        if is_muted {
+            if context_menu_item(
+                ui,
+                Some(lucide::BELL),
+                "Mở lại thông báo",
+                pal,
+                false,
+            )
+            .clicked()
+            {
+                pending_ctx_action = Some(ThreadCtxAction::SetMute(
+                    tid_cl.clone(),
+                    tgroup_cl,
+                    None,
+                    "Đã mở lại thông báo hội thoại".into(),
+                ));
+                ui.close();
+            }
+        } else {
+            ui.menu_button(
+                RichText::new(format!("{}  Tắt thông báo", lucide::BELL))
+                    .role(TextRole::Label)
+                    .color(pal.text_primary),
+                |ui| {
+                    style_context_menu(ui, pal, 184.0);
+                    let opts = thread_row::mute_choices(now_unix);
+                    for (opt_label, dur_s) in opts {
+                        if context_menu_item(
+                            ui, None, opt_label, pal, false,
+                        )
+                        .clicked()
+                        {
+                            pending_ctx_action =
+                                Some(ThreadCtxAction::SetMute(
+                                    tid_cl.clone(),
+                                    tgroup_cl,
+                                    Some(dur_s),
+                                    format!(
+                                        "🔕 Đã tắt thông báo ({opt_label})"
+                                    ),
+                                ));
+                            ui.close();
+                        }
+                    }
+                },
+            );
+        }
+
+        let hide_label = if is_hidden {
+            "Bỏ ẩn trò chuyện"
+        } else {
+            "Ẩn trò chuyện"
+        };
+        if context_menu_item(ui, Some(lucide::LOCK), hide_label, pal, false)
+            .clicked()
+        {
+            pending_ctx_action = Some(ThreadCtxAction::ToggleHide(
+                tid_cl.clone(),
+                tgroup_cl,
+                !is_hidden,
+            ));
+            ui.close();
+        }
+
+        if context_menu_item(
+            ui,
+            Some(lucide::CLOCK),
+            "Hẹn giờ gửi tin nhắn / Nhắc hẹn",
+            pal,
+            false,
+        )
+        .clicked()
+        {
+            pending_ctx_action = Some(ThreadCtxAction::OpenSchedule(i));
+            ui.close();
+        }
+
+        context_menu_divider(ui, pal);
+
+        if context_menu_item(
+            ui,
+            Some(lucide::TRASH_2),
+            "Xóa hội thoại",
+            pal,
+            true,
+        )
+        .clicked()
+        {
+            pending_ctx_action = Some(ThreadCtxAction::DeleteConv(
+                tid_cl.clone(),
+                tname_cl.clone(),
+                tgroup_cl,
+                last_msg_id_cl.clone(),
+            ));
+            ui.close();
+        }
+
+        if tgroup_cl
+            && context_menu_item(
+                ui,
+                Some(lucide::LOG_OUT),
+                "Rời nhóm",
+                pal,
+                true,
+            )
+            .clicked()
+        {
+            pending_ctx_action = Some(ThreadCtxAction::LeaveGroup(
+                tid_cl.clone(),
+                tname_cl.clone(),
+            ));
+            ui.close();
+        }
+        pending_ctx_action
+    }
+
+    pub(super) fn run_thread_action(&mut self, ctx: &egui::Context, act: ThreadCtxAction) {
+        match act {
+            ThreadCtxAction::TogglePin(tid, is_group, pin) => {
+                let threads = &mut self.acct.thread_data.threads;
+                let told = crate::app_core::model::thread_actions::pin_thread(&mut self.settings, threads, &tid, pin);
+                self.show_toast(told);
+                self.settings.save();
+                self.persist_threads_async();
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::PinThread {
+                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                        thread_id: tid,
+                        is_group,
+                        pin,
+                    });
+                }
+            }
+            ThreadCtxAction::ToggleArchive(tid, is_group, archive) => {
+                let (previous_archived, op_seq) =
+                    self.begin_archived_thread_toggle(&tid, is_group, archive);
+                if archive {
+                    self.show_toast("Đã chuyển sang mục Khác");
+                } else {
+                    self.show_toast("Đã chuyển sang mục Ưu tiên");
+                }
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::UpdateArchivedThread {
+                        uin: self.user_uin.clone(),
+                        activation_gen: crate::account_manager::account_epoch(),
+                        thread_id: tid,
+                        is_group,
+                        archive,
+                        previous_archived,
+                        version: self.archived_state.version,
+                        op_seq,
+                    });
+                }
+            }
+            ThreadCtxAction::ManageLabels(create) => self.open_label_manager(create),
+            ThreadCtxAction::SetLabel(tid, lbl_opt) => {
+                let change = crate::app_core::model::labels::picked_for_thread(&tid, self.thread_label_ids(&tid), lbl_opt);
+                self.change_labels(|labels| change.run(labels));
+            }
+            ThreadCtxAction::AssignFolder(tid, fname, add) => {
+                let folder = self.settings.chat_folders.iter_mut().find(|f| f.name == fname);
+                if let Some(told) = folder.map(|f| f.assign(&tid, add)) {
+                    self.show_toast(told);
+                }
+                self.settings.save();
+            }
+            ThreadCtxAction::ToggleUnread(tid, is_group, unread) => {
+                if unread {
+                    self.acct.thread_data.unread_counts.insert(tid.clone(), 1);
+                    self.show_toast("Đã đánh dấu chưa đọc");
+                } else {
+                    self.mark_thread_read(&tid);
+                }
+                let title = thread_row::window_title(self.acct.thread_data.total_unread());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::MarkThreadUnread {
+                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                        thread_id: tid,
+                        is_group,
+                        unread,
+                    });
+                }
+            }
+            ThreadCtxAction::SetMute(tid, is_group, dur_opt, toast_txt) => {
+                let now_unix = crate::login::unix_now();
+                let threads = &mut self.acct.thread_data.threads;
+                let mute = dur_opt.is_some();
+                let of = (tid.as_str(), is_group);
+                let dur_sec = crate::app_core::model::thread_actions::mute_thread(&mut self.settings, threads, of, dur_opt, now_unix);
+                self.settings.save();
+                self.persist_threads_async();
+                self.show_toast(toast_txt);
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::MuteThread {
+                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                        thread_id: tid,
+                        is_group,
+                        duration_sec: dur_sec,
+                        mute,
+                    });
+                }
+            }
+            ThreadCtxAction::ToggleHide(tid, is_group, hide) => {
+                let is_hidden_now = self
+                    .acct.thread_data.threads
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .map(|t| t.presentation.hidden)
+                    .unwrap_or(true);
+                if !hide && self.is_thread_hidden_locked(&tid, is_hidden_now) {
+                    self.open_hidden_pin_modal(HiddenPinAction::UnhideThread {
+                        thread_id: tid,
+                        is_group,
+                    });
+                } else {
+                    self.apply_hide_thread(tid, is_group, hide);
+                }
+            }
+            ThreadCtxAction::OpenSchedule(idx) => {
+                self.leave_page(Page::Contacts);
+                self.switch_thread_with_draft(idx);
+                self.acct.dialogs.schedule_modal_open = true;
+            }
+            ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {
+                self.request_store_read(crate::store_reads::StoreReadKind::DeleteThreadConfirm {
+                    thread_id: tid,
+                    thread_name: tname,
+                    is_group,
+                    last_msg_id,
+                });
+            }
+            ThreadCtxAction::LeaveGroup(group_id, name) => {
+                self.acct.dialogs.pending_leave_group = Some(LeaveQuestion { group_id, name });
+            }
+        }
     }
 
     /// Metadata of the selected conversation shared by the header, the info drawer and the chat stream.

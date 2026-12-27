@@ -5,22 +5,26 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, size, AnyElement, AppContext, Context, Div, Entity, Focusable, InteractiveElement, IntoElement,
+    div, px, size, AnyElement, App, AppContext, Context, Div, Entity, Focusable, InteractiveElement, IntoElement,
     ParentElement, Pixels, SharedString, Size, Styled, Subscription, Window,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{v_virtual_list, VirtualListScrollHandle};
 
+use super::thread_menu::WIDTH as MENU_WIDTH;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
-use crate::app_core::model::contacts::{initial, Contacts, ContactsTab};
+use crate::app_core::model::contacts::{
+    choice, initial, more_hint, Contacts, ContactsOrder, ContactsTab, ContactsView, EVERYONE, LABEL_MENU, ORDER_MENU,
+};
 use crate::app_core::model::inbox::ThreadFilter;
 use crate::gpui_ui::components::avatar::photo;
-use crate::gpui_ui::components::form_button::FormButton;
-use crate::gpui_ui::components::press::Press;
+use crate::gpui_ui::components::context_menu::{menu_button, Close, MenuRow};
+use crate::gpui_ui::components::menu::MenuItem;
+use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::text::{icon, sign, written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
+use crate::gpui_ui::theme::{palette, pt, pt_px, solid, view_size};
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::type_scale::{self, TextRole};
@@ -33,6 +37,8 @@ const PAGE_TOP: f32 = 23.0;
 const CARD_PAD: (f32, f32) = (20.0, 16.0);
 const FILTER_HEIGHT: f32 = 34.0;
 const PILL_WIDTH: f32 = 126.0;
+/// Room for both buttons beside the text field.
+const PILLS: f32 = 2.0 * (PILL_WIDTH + 10.0);
 const PHONE_HINT: &str = "Thêm bạn qua số điện thoại";
 const OPEN_HINT: &str = "Bấm để mở cuộc trò chuyện";
 
@@ -50,6 +56,7 @@ pub(super) struct ContactsPage {
     tab: ContactsTab,
     /// The list of tabs is open in a window without room for both.
     side_open: bool,
+    shown: ContactsView,
     /// The same text in the box beside the tabs and in the one above the contacts.
     fields: [Entity<InputState>; 2],
     typed: String,
@@ -77,6 +84,7 @@ impl ContactsPage {
         Self {
             tab: ContactsTab::Friends,
             side_open: false,
+            shown: ContactsView::default(),
             fields,
             typed: String::new(),
             count: 0,
@@ -91,15 +99,20 @@ impl ContactsPage {
     }
 }
 
+fn has_room_for_pills(width: f32) -> bool {
+    width - 2.0 * CARD_PAD.0 >= 160.0 + PILLS
+}
+
 fn line() -> f32 {
     type_scale::size(TextRole::Body) * fonts::line_ratio()
 }
 
 impl Piece {
-    fn height(self) -> f32 {
+    /// `wraps` when the buttons are below the text field.
+    fn height(self, wraps: bool) -> f32 {
         match self {
             Self::Heading => PAGE_TOP + line() + 17.0,
-            Self::Filter => CARD_PAD.1 + FILTER_HEIGHT + 14.0,
+            Self::Filter => CARD_PAD.1 + FILTER_HEIGHT + if wraps { FILTER_HEIGHT + 10.0 } else { 0.0 } + 14.0,
             Self::Letter(_) => 10.0 + line() + 11.0,
             Self::Row(_) => ROW + 6.0,
             Self::End => CARD_PAD.1 - 7.0 + 18.0,
@@ -109,12 +122,14 @@ impl Piece {
 
 impl Workspace {
     /// What the page lists its contacts from.
-    pub(super) fn contacts_of<'a>(&'a self, cx: &'a gpui::App) -> Contacts<'a> {
+    pub(super) fn contacts_of<'a>(&'a self, cx: &'a App) -> Contacts<'a> {
         Contacts {
             threads: &self.data.threads,
             settings: self.settings.read(cx),
             unlocked: &self.unlocked,
             friend_ids: &self.friend_ids,
+            labels: self.label_catalog(),
+            labelled: self.labels.as_ref().map(|labels| &labels.threads),
             send2me_id: &self.account.send2me_id,
             own_uin: &self.account.uin,
         }
@@ -126,7 +141,7 @@ impl Workspace {
             return;
         }
         let tab = self.contacts.tab;
-        let rows = self.contacts_of(cx).rows(tab, &self.contacts.typed);
+        let rows = self.contacts_of(cx).rows(tab, &self.contacts.typed, self.contacts.shown);
         let mut pieces = vec![Piece::Heading, Piece::Filter];
         let mut letter = None;
         for index in &rows {
@@ -185,12 +200,7 @@ impl Workspace {
         }
         let margin = if collapsed { 12.0 } else { 24.0 };
         let main_width = width - side.unwrap_or_default();
-        let body = match self.contacts.tab {
-            ContactsTab::Friends | ContactsTab::Groups => {
-                self.contacts_list(margin, main_width - 2.0 * margin, window, cx).into_any_element()
-            }
-            ContactsTab::FriendRequests | ContactsTab::GroupInvites => Self::no_invites(cx).into_any_element(),
-        };
+        let body = self.contacts_list(margin, main_width - 2.0 * margin, window, cx);
         let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(palette(cx).bg_chat_canvas);
         area.child(main.child(self.contacts_header(collapsed, window, cx)).child(body)).into_any_element()
     }
@@ -322,7 +332,8 @@ impl Workspace {
     }
 
     fn contacts_list(&mut self, margin: f32, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let heights = self.contacts.pieces.iter().map(|piece| piece.height());
+        let wraps = !has_room_for_pills(width);
+        let heights = self.contacts.pieces.iter().map(|piece| piece.height(wraps));
         let sizes: Vec<Size<Pixels>> = heights.map(|height| size(px(0.0), pt_px(height, window))).collect();
         let total = sizes.iter().fold(px(0.0), |sum, size| sum + size.height);
         let scroll = self.contacts.scroll().clone();
@@ -335,7 +346,7 @@ impl Workspace {
             shown.into_iter().map(draw).collect::<Vec<AnyElement>>()
         });
 
-        let above = pt_px(Piece::Heading.height() + Piece::Filter.height(), window);
+        let above = pt_px(Piece::Heading.height(wraps) + Piece::Filter.height(wraps), window);
         let typing = self.contacts.fields[1].focus_handle(cx).is_focused(window);
         let hidden = (typing && scroll.offset().y + above <= px(0.0)).then(|| {
             let field = self.contacts_field(1, FILTER_HEIGHT, cx).w(pt(width));
@@ -353,22 +364,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pal = palette(cx);
-        let inner = width - 2.0 * CARD_PAD.0;
+        let (inner, wraps) = (width - 2.0 * CARD_PAD.0, !has_room_for_pills(width));
         let card = div().w_full().h_full().px(pt(CARD_PAD.0 - 1.0)).bg(pal.bg_sidebar).border_color(pal.border);
         let card = card.border_l(pt(1.0)).border_r(pt(1.0));
         let drawn = match piece {
             Piece::Heading => {
-                let text = self.contacts.tab.heading(self.contacts.count).unwrap_or_default();
+                let text = self.contacts.tab.heading(self.contacts.count);
                 let heading = div().pt(pt(PAGE_TOP)).role_text(TextRole::Body);
                 heading.text_color(pal.text_primary).child(text)
             }
             Piece::Filter => {
-                let pills = 2.0 * (PILL_WIDTH + 10.0);
-                let has_pills = inner >= 160.0 + pills;
-                let field_width = if has_pills { (inner - pills).min(270.0) } else { inner.max(120.0) };
+                let field_width = if wraps { inner.max(120.0) } else { (inner - PILLS).min(270.0) };
                 let field = self.contacts_field(1, FILTER_HEIGHT, cx).w(pt(field_width));
-                let row = div().flex().gap(pt(10.0)).child(field);
-                let row = row.when(has_pills, |el| el.children(contact_pills(cx)));
+                let pills = div().flex().gap(pt(10.0)).children(self.contact_pills(cx));
+                let row = div().flex().gap(pt(10.0)).when(wraps, |el| el.flex_col()).child(field).child(pills);
                 card.border_t(pt(1.0)).rounded_t(pt(10.0)).pt(pt(CARD_PAD.1 - 2.0)).child(row)
             }
             Piece::Letter(letter) => {
@@ -382,13 +391,14 @@ impl Workspace {
                 div().relative().h(pt(CARD_PAD.1 - 7.0)).overflow_hidden().child(foot)
             }
         };
-        div().h(pt(piece.height())).px(pt(margin)).child(drawn).into_any_element()
+        div().h(pt(piece.height(wraps))).px(pt(margin)).child(drawn).into_any_element()
     }
 
     fn contact_row(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let pal = palette(cx);
         let contact = self.data.threads.get(index)?;
         let id = contact.id.clone();
+        let more = self.contact_more(&id, &contact.name, cx);
         let open = Self::on_click(cx, move |view, _, cx| view.open_contact(&id, cx));
         let face = photo(&contact.name, contact.is_group, contact.avatar.as_deref(), 42.0, cx);
         let name = div().flex_1().min_w_0().truncate().role_text(TextRole::Body).child(contact.name.clone());
@@ -401,57 +411,123 @@ impl Workspace {
             .w_full()
             .h(pt(ROW))
             .pl(pt(5.0))
-            .pr(pt(16.0))
+            .pr(pt(48.0))
             .gap(pt(13.0))
             .text_color(pal.text_primary)
             .hover(|style| style.bg(pal.bg_hover))
             .child(face)
             .child(name)
-            .child(sign("•••", 13.0).flex_none().text_color(pal.text_muted))
             .child(under.bg(pal.border.opacity(0.45)));
-        Some(row)
+        let row = self.with_menu(&contact.id, row.into_any_element(), cx);
+        Some(div().relative().child(row).child(more))
     }
 
-    fn no_invites(cx: &mut Context<Self>) -> Div {
+    /// Button "•••" of a contact, with the menu of the conversation.
+    fn contact_more(&self, id: &str, name: &str, cx: &Context<Self>) -> Div {
+        let pal = palette(cx);
+        let hint = SharedString::from(more_hint(name));
+        let button_id = SharedString::from(format!("contact-more-button-{id}"));
+        let button = menu_button(
+            SharedString::from(format!("contact-more-{id}")),
+            MENU_WIDTH,
+            move |click, open, window, cx| {
+                Press::new(button_id, hint.clone())
+                    .tooltip((!open).then_some(hint))
+                    .expanded(open)
+                    .radius(7.0)
+                    .on_click(Some(click))
+                    .render(window, cx)
+                    .w(pt(32.0))
+                    .h(pt(28.0))
+                    .justify_center()
+                    .text_color(if open { pal.text_primary } else { pal.text_muted })
+                    .hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary))
+                    .child(sign("•••", 13.0))
+                    .into_any_element()
+            },
+            Self::menu_of(id, cx),
+        );
+        div().absolute().right(pt(8.0)).top(pt((ROW - 28.0) / 2.0)).child(button)
+    }
+
+    /// Buttons that sort the contacts and pick whose are listed.
+    fn contact_pills(&self, cx: &Context<Self>) -> [AnyElement; 2] {
+        let shown = self.contacts.shown;
+        let picked = shown.label_of(self.label_catalog()).map(|label| label.id);
+        let order = format!("{}  {}", shown.order.title(), lucide::CHEVRON_DOWN);
+        let whose = shown.shown(self.label_catalog());
+        let filter = format!("{}  {whose}  {}", lucide::SLIDERS, lucide::CHEVRON_DOWN);
         let view = cx.entity();
-        let look_up = FormButton::plain("contacts-lookup", "Tìm bạn qua số điện thoại")
-            .letter(lucide::SEARCH)
-            .role(TextRole::Label)
-            .on_click(move |_, _, cx| view.update(cx, |_, cx| cx.emit(WorkspaceEvent::LookUp { ask: false })));
-        let text = div().role_text(TextRole::Body).text_color(palette(cx).text_muted);
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .pt(pt(PAGE_TOP + 60.0))
-            .gap(pt(16.0))
-            .child(text.child("Chưa có lời mời mới nào đang chờ xử lý."))
-            .child(look_up)
+        let orders = menu_button(
+            "contacts-order",
+            ORDER_MENU,
+            pill("contacts-order-button", shown.order.title().to_owned(), order, false),
+            move |close, _, _| {
+                let rows = ContactsOrder::ALL.map(|order| {
+                    let row = MenuItem::context(order.title(), choice(order.title(), order == shown.order));
+                    Self::shows(&view, close, row, ContactsView { order, ..shown })
+                });
+                rows.into()
+            },
+        );
+        let (view, catalog) = (cx.entity(), self.label_catalog().to_vec());
+        let labels = menu_button(
+            "contacts-label",
+            LABEL_MENU,
+            pill("contacts-label-button", whose, filter, picked.is_some()),
+            move |close, _, _| {
+                let everyone = MenuItem::context("everyone", choice(EVERYONE, picked.is_none()));
+                let mut rows = vec![Self::shows(&view, close, everyone, ContactsView { label: None, ..shown })];
+                rows.extend(catalog.iter().map(|label| {
+                    let (id, color) = (("contacts-label", label.id as u64), solid(label.color));
+                    let row = MenuItem::context_dot(id, label.name.clone(), color, picked == Some(label.id));
+                    Self::shows(&view, close, row, ContactsView { label: Some(label.id), ..shown })
+                }));
+                rows
+            },
+        );
+        [orders.into_any_element(), labels.into_any_element()]
+    }
+
+    /// `row` of a menu that lists the contacts as `shown`.
+    fn shows(view: &Entity<Self>, close: &Close, row: MenuItem, shown: ContactsView) -> MenuRow {
+        let (view, close) = (view.clone(), close.clone());
+        let row = row.on_click(move |_, window, cx| {
+            close(window, cx);
+            view.update(cx, |view, cx| {
+                view.contacts.shown = shown;
+                view.list_contacts(cx);
+            });
+        });
+        row.into()
     }
 }
 
-/// How the contacts are sorted and which are shown, which cannot be changed yet.
-fn contact_pills(cx: &gpui::App) -> [Div; 2] {
-    let pal = palette(cx);
-    let texts = [
-        format!("Tên (A-Z)  {}", lucide::CHEVRON_DOWN),
-        format!("{}  Tất cả  {}", lucide::SLIDERS, lucide::CHEVRON_DOWN),
-    ];
-    texts.map(|text| {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
+/// Button that shows `text` and opens a menu, tinted while it leaves some contacts out.
+fn pill(
+    id: &'static str,
+    name: String,
+    text: String,
+    is_set: bool,
+) -> impl FnOnce(ClickHandler, bool, &mut Window, &mut App) -> AnyElement {
+    move |click, open, window, cx| {
+        let pal = palette(cx);
+        Press::new(id, name)
+            .expanded(open)
+            .radius(8.0)
+            .on_click(Some(click))
+            .render(window, cx)
             .justify_center()
-            .w(pt(PILL_WIDTH))
+            .min_w(pt(PILL_WIDTH))
             .h(pt(FILTER_HEIGHT))
-            .bg(pal.bg_input)
+            .px(pt(8.0))
+            .bg(if is_set { pal.bg_selected } else { pal.bg_input })
             .border(pt(1.0))
             .border_color(pal.border)
-            .rounded(pt(8.0))
+            .whitespace_nowrap()
             .role_text(TextRole::Label)
-            .text_color(pal.text_primary)
+            .text_color(if is_set { pal.primary_text } else { pal.text_primary })
             .child(written(text))
-    })
+            .into_any_element()
+    }
 }
