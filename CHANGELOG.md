@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.8] - 2026-12-27
+
 Bản thử nghiệm thứ tám: ghi chú và công việc nổi trên mọi trang, kiểu giao diện "Chiều sâu" tùy chọn, tin thông báo ở góc và trang Dung lượng làm lại.
 
 **Cách dùng thử**
