@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.6] - 2026-12-27
+
+Bản sửa lỗi cho v0.29.0-beta.5: biểu tượng hiện lại trên Windows. Mở ứng dụng như bình thường vẫn là giao diện mới; thêm `--egui` vào lối tắt để về giao diện cũ.
+
+**Nên thử**
+
+- Nhìn lại các biểu tượng: cột bên trái, đầu khung chat, thanh soạn tin, khung thông tin nhóm, menu chuột phải và cửa sổ cuộc gọi, ở cả chế độ sáng và tối.
+- Các mục nên thử của v0.29.0-beta.5 vẫn áp dụng.
+
 ### Sửa lỗi
 
 - **Biểu tượng trên Windows**: Các biểu tượng ở nút, menu và danh sách hiện lại đầy đủ; trước đó chỉ thấy ô trống.
