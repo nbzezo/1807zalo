@@ -131,7 +131,8 @@ impl Workspace {
             let icons = if compact { 0.0 } else { 2.0 * 1.3 * label };
             texts + icons + 2.0 * (2.0 * SEGMENT_PAD_X + SEGMENT_TRACK_PAD) + SEGMENT_TRACK_PAD + gap + 6.0
         });
-        let name = nfc(&thread.name).into_owned();
+        let (shown, second) = self.shown_names(thread, cx);
+        let name = nfc(&shown).into_owned();
         let title_width = text_width(name.clone(), type_scale::size(TextRole::Title), window);
         let room = width - 2.0 * pad - AVATAR - GAP - 6.0;
         let fixed = 10.0 + views_width + if narrow { 0.0 } else { 8.0 + gap };
@@ -145,7 +146,7 @@ impl Workspace {
             .relative()
             .flex_none()
             .size(pt(AVATAR))
-            .child(photo(&thread.name, thread.is_group, thread.avatar.as_deref(), AVATAR, cx))
+            .child(photo(&shown, thread.is_group, thread.avatar.as_deref(), AVATAR, cx))
             .when(!thread.is_group && online.is_some_and(|(online, _)| *online), |el| {
                 let at = AVATAR - 4.0;
                 let around = if pal.is_deep { pal.bg_chat_canvas } else { pal.bg_sidebar };
@@ -180,6 +181,11 @@ impl Workspace {
         let ink = if types.is_some() { pal.primary_text } else { status_tone.ink(&pal) };
         let dots = types.is_some().then(|| self.typing_dots(DOTS, (ink, ink), cx));
         let status = types.unwrap_or(status);
+        let status = match second {
+            Some(second) if status.is_empty() => second,
+            Some(second) => format!("{status} · {second}"),
+            None => status,
+        };
         let status = if thread.is_group {
             Press::new("chat-status", "Xem thông tin và thành viên nhóm")
                 .tooltip(Some("Xem thông tin và thành viên nhóm".into()))

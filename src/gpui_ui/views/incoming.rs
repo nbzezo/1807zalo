@@ -427,6 +427,10 @@ impl Workspace {
                 self.change_settings(cx, |settings, threads| apply_mute_events(settings, threads, events));
                 Changed::All
             }
+            GuiEvent::PhoneBook { origin, event } if ours(&origin) => {
+                self.phone_book_came(event, cx);
+                Changed::Nothing
+            }
             GuiEvent::GroupNamesSynced { names, .. } => {
                 self.groups_renamed(names, cx);
                 Changed::Nothing

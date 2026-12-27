@@ -94,6 +94,7 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::General, "Danh bạ", "contacts"),
     entry(T::General, "Hiển thị tất cả danh bạ", ""),
     entry(T::General, "Chỉ hiển thị bạn bè đang sử dụng Zalo", ""),
+    entry(T::General, "Ưu tiên tên danh bạ", "google tên hiển thị contacts"),
     entry(T::General, "Ngôn ngữ & Dịch thuật", "language translate"),
     entry(T::General, "Khởi động & Lưu trữ", "startup tray"),
     entry(T::General, "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ", "tray"),

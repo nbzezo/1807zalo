@@ -11,12 +11,14 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{v_virtual_list, VirtualListScrollHandle};
 
+use super::phone_book::second_name;
 use super::thread_menu::WIDTH as MENU_WIDTH;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::model::contacts::{
     choice, initial, more_hint, Contacts, ContactsOrder, ContactsTab, ContactsView, EVERYONE, LABEL_MENU, ORDER_MENU,
 };
 use crate::app_core::model::inbox::ThreadFilter;
+use crate::contact_book::BookGroup;
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::context_menu::{menu_button, Close, MenuRow};
 use crate::gpui_ui::components::menu::MenuItem;
@@ -49,6 +51,11 @@ enum Piece {
     Filter,
     Letter(char),
     Row(usize),
+    /// Heading of a group of the address book, with how many rows it has.
+    Group(BookGroup, usize),
+    Entry(BookGroup, usize),
+    /// Stands for the rows of the address book while there are none.
+    Note(&'static str),
     End,
 }
 
@@ -62,7 +69,7 @@ pub(super) struct ContactsPage {
     typed: String,
     count: usize,
     pieces: Vec<Piece>,
-    scrolls: [VirtualListScrollHandle; 2],
+    scrolls: [VirtualListScrollHandle; 3],
     _subscriptions: [Subscription; 2],
 }
 
@@ -89,13 +96,13 @@ impl ContactsPage {
             typed: String::new(),
             count: 0,
             pieces: Vec::new(),
-            scrolls: [VirtualListScrollHandle::new(), VirtualListScrollHandle::new()],
+            scrolls: std::array::from_fn(|_| VirtualListScrollHandle::new()),
             _subscriptions: subscriptions,
         }
     }
 
     fn scroll(&self) -> &VirtualListScrollHandle {
-        &self.scrolls[usize::from(self.tab == ContactsTab::Groups)]
+        &self.scrolls[self.tab as usize]
     }
 }
 
@@ -113,8 +120,8 @@ impl Piece {
         match self {
             Self::Heading => PAGE_TOP + line() + 17.0,
             Self::Filter => CARD_PAD.1 + FILTER_HEIGHT + if wraps { FILTER_HEIGHT + 10.0 } else { 0.0 } + 14.0,
-            Self::Letter(_) => 10.0 + line() + 11.0,
-            Self::Row(_) => ROW + 6.0,
+            Self::Letter(_) | Self::Group(..) => 10.0 + line() + 11.0,
+            Self::Row(_) | Self::Entry(..) | Self::Note(_) => ROW + 6.0,
             Self::End => CARD_PAD.1 - 7.0 + 18.0,
         }
     }
@@ -132,6 +139,7 @@ impl Workspace {
             labelled: self.labels.as_ref().map(|labels| &labels.threads),
             send2me_id: &self.account.send2me_id,
             own_uin: &self.account.uin,
+            book: &self.phone_book.book,
         }
     }
 
@@ -141,11 +149,15 @@ impl Workspace {
             return;
         }
         let tab = self.contacts.tab;
-        let rows = self.contacts_of(cx).rows(tab, &self.contacts.typed, self.contacts.shown);
+        if tab == ContactsTab::PhoneBook {
+            return self.list_phone_book(cx);
+        }
+        let contacts = self.contacts_of(cx);
+        let rows = contacts.rows(tab, &self.contacts.typed, self.contacts.shown);
         let mut pieces = vec![Piece::Heading, Piece::Filter];
         let mut letter = None;
         for index in &rows {
-            let first = self.data.threads.get(*index).map(|thread| initial(&thread.name));
+            let first = self.data.threads.get(*index).map(|thread| initial(&contacts.name_of(thread)));
             if tab == ContactsTab::Friends && letter != first {
                 letter = first;
                 pieces.extend(first.map(Piece::Letter));
@@ -156,6 +168,37 @@ impl Workspace {
         self.contacts.count = rows.len();
         self.contacts.pieces = pieces;
         cx.notify();
+    }
+
+    fn list_phone_book(&mut self, cx: &mut Context<Self>) {
+        let rows = self.phone_book_rows(&self.contacts.typed);
+        let mut pieces = vec![Piece::Heading, Piece::Filter];
+        pieces.extend(self.phone_book.note(rows.len()).map(Piece::Note));
+        for group in BookGroup::ALL {
+            let own = || rows.iter().filter(move |(of, _)| *of == group);
+            let count = own().count();
+            if count > 0 {
+                pieces.push(Piece::Group(group, count));
+                pieces.extend(own().map(|(_, index)| Piece::Entry(group, *index)));
+            }
+        }
+        pieces.push(Piece::End);
+        self.contacts.count = rows.len();
+        self.contacts.pieces = pieces;
+        cx.notify();
+    }
+
+    /// Whether the buttons are below the text field. The address book has none.
+    fn wraps_pills(&self, width: f32) -> bool {
+        self.contacts.tab != ContactsTab::PhoneBook && !has_room_for_pills(width)
+    }
+
+    pub(super) fn contacts_tab(&self) -> ContactsTab {
+        self.contacts.tab
+    }
+
+    pub(super) fn contacts_query(&self) -> &str {
+        &self.contacts.typed
     }
 
     fn show_contacts_tab(&mut self, tab: ContactsTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -201,9 +244,10 @@ impl Workspace {
         let margin = if collapsed { 12.0 } else { 24.0 };
         let main_width = width - side.unwrap_or_default();
         let body = self.contacts_list(margin, main_width - 2.0 * margin, window, cx);
+        let head = self.phone_book_head(margin, cx);
         let pal = palette(cx);
         let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(through(&pal, pal.bg_chat_canvas));
-        let main = main.child(self.contacts_header(collapsed, window, cx)).child(body);
+        let main = main.child(self.contacts_header(collapsed, window, cx)).children(head).child(body);
         area.child(sheet(main, columns.gap, &pal, window)).into_any_element()
     }
 
@@ -334,14 +378,18 @@ impl Workspace {
     }
 
     fn contacts_list(&mut self, margin: f32, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let wraps = !has_room_for_pills(width);
+        let wraps = self.wraps_pills(width);
         let heights = self.contacts.pieces.iter().map(|piece| piece.height(wraps));
         let sizes: Vec<Size<Pixels>> = heights.map(|height| size(px(0.0), pt_px(height, window))).collect();
         let total = sizes.iter().fold(px(0.0), |sum, size| sum + size.height);
         let scroll = self.contacts.scroll().clone();
         let viewport = scroll.bounds().size.height;
         let bar = (viewport > px(0.0) && total > viewport).then(|| scrolling::bar(&scroll, window, cx));
-        let id = if self.contacts.tab == ContactsTab::Groups { "contact-groups" } else { "contact-friends" };
+        let id = match self.contacts.tab {
+            ContactsTab::Friends => "contact-friends",
+            ContactsTab::Groups => "contact-groups",
+            ContactsTab::PhoneBook => "contact-book",
+        };
         let list = v_virtual_list(cx.entity(), id, Rc::new(sizes), move |view, range, window, cx| {
             let shown: Vec<Piece> = view.contacts.pieces.get(range).unwrap_or_default().to_vec();
             let draw = |piece| view.contact_piece(piece, margin, width, window, cx);
@@ -366,7 +414,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pal = palette(cx);
-        let (inner, wraps) = (width - 2.0 * CARD_PAD.0, !has_room_for_pills(width));
+        let (inner, wraps) = (width - 2.0 * CARD_PAD.0, self.wraps_pills(width));
         let fill = if pal.is_deep { pal.bg_elevated } else { pal.bg_sidebar };
         let card = div().w_full().h_full().px(pt(CARD_PAD.0 - 1.0)).bg(fill).border_color(pal.border);
         let card = card.border_l(pt(1.0)).border_r(pt(1.0));
@@ -377,9 +425,13 @@ impl Workspace {
                 heading.text_color(pal.text_primary).child(text)
             }
             Piece::Filter => {
-                let field_width = if wraps { inner.max(120.0) } else { (inner - PILLS).min(270.0) };
+                let is_book = self.contacts.tab == ContactsTab::PhoneBook;
+                let pills = if is_book { 0.0 } else { PILLS };
+                let room = if wraps { inner } else { (inner - pills).min(270.0) };
+                let field_width = room.max(120.0);
                 let field = self.contacts_field(1, FILTER_HEIGHT, cx).w(pt(field_width));
-                let pills = div().flex().gap(pt(10.0)).children(self.contact_pills(cx));
+                let pills = (!is_book).then(|| self.contact_pills(cx));
+                let pills = div().flex().gap(pt(10.0)).children(pills.into_iter().flatten());
                 let row = div().flex().gap(pt(10.0)).when(wraps, |el| el.flex_col()).child(field).child(pills);
                 card.border_t(pt(1.0)).rounded_t(pt(10.0)).pt(pt(CARD_PAD.1 - 2.0)).child(row)
             }
@@ -388,6 +440,12 @@ impl Workspace {
                 card.child(text.child(letter.to_string()))
             }
             Piece::Row(index) => card.children(self.contact_row(index, window, cx)),
+            Piece::Group(group, count) => {
+                let text = div().pt(pt(10.0)).role_text(TextRole::Body).text_color(pal.text_secondary);
+                card.child(text.child(format!("{} ({count})", group.title())))
+            }
+            Piece::Entry(group, index) => card.children(self.phone_book_row(group, index, ROW, cx)),
+            Piece::Note(note) => card.child(self.phone_book_note(note, cx)),
             Piece::End => {
                 // Only the foot of the card shows: corners get no rounder than half its height.
                 let foot = card.absolute().bottom_0().h(pt(40.0)).border_b(pt(1.0)).rounded_b(pt(10.0));
@@ -401,12 +459,15 @@ impl Workspace {
         let pal = palette(cx);
         let contact = self.data.threads.get(index)?;
         let id = contact.id.clone();
-        let more = self.contact_more(&id, &contact.name, cx);
+        let (shown, second) = self.shown_names(contact, cx);
+        let more = self.contact_more(&id, &shown, cx);
         let open = Self::on_click(cx, move |view, _, cx| view.open_contact(&id, cx));
-        let face = photo(&contact.name, contact.is_group, contact.avatar.as_deref(), 42.0, cx);
-        let name = div().flex_1().min_w_0().truncate().role_text(TextRole::Body).child(contact.name.clone());
+        let face = photo(&shown, contact.is_group, contact.avatar.as_deref(), 42.0, cx);
+        let name = div().max_w_full().truncate().role_text(TextRole::Body).child(shown.clone());
+        let second = second.map(|second| second_name(second, pal.text_muted));
+        let name = div().flex().flex_1().min_w_0().items_center().gap(pt(8.0)).child(name).children(second);
         let under = div().absolute().left(pt(60.0)).right(pt(8.0)).bottom(pt(-0.5)).h(pt(1.0));
-        let row = Press::new(SharedString::from(format!("contact-{}", contact.id)), contact.name.clone())
+        let row = Press::new(SharedString::from(format!("contact-{}", contact.id)), shown)
             .tooltip(Some(OPEN_HINT.into()))
             .radius(8.0)
             .on_click(Some(open))

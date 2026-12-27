@@ -650,6 +650,11 @@ pub enum GuiEvent {
         epoch: u64,
         names: Vec<(String, String)>,
     },
+    /// The address book of the account was read, changed or imported.
+    PhoneBook {
+        origin: crate::account_manager::AccountStamp,
+        event: crate::contact_book::PhoneBookEvent,
+    },
     MuteSnapshotSynced {
         account: String,
         epoch: u64,

@@ -8,6 +8,7 @@ use zalo_rust::app_core::model::phone_lookup::{new_conversation, PhoneLookup};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::chat::{FriendshipStatus, PhoneLookupResult, Thread, VanishSetting};
+use zalo_rust::contact_book::{AddressBook, BookEntry, LookupState, QueueState};
 use zalo_rust::labels::Label;
 
 const OWN: &str = "1000000000001";
@@ -28,6 +29,7 @@ struct Page {
     labels: Vec<Label>,
     labelled: HashMap<String, Vec<i64>>,
     view: ContactsView,
+    book: AddressBook,
 }
 
 impl Page {
@@ -40,6 +42,7 @@ impl Page {
             labels: Vec::new(),
             labelled: HashMap::new(),
             view: ContactsView::default(),
+            book: AddressBook::default(),
         }
     }
 
@@ -53,6 +56,7 @@ impl Page {
             labelled: Some(&self.labelled),
             send2me_id: CLOUD,
             own_uin: OWN,
+            book: &self.book,
         }
     }
 
@@ -205,4 +209,29 @@ fn a_new_conversation_keeps_when_messages_delete_themselves() {
     assert_eq!(thread.preview, "SĐT: 0900000000");
     assert!(thread.avatar.is_none() && !thread.is_group);
     assert_eq!(thread.vanish.map(|v| v.duration_sec), Some(60));
+}
+
+/// "an" is Zalo's "Hoa Lê" and "Chị Hoa kho" with 0912 345 678 in the address book.
+fn hoa(id: &str) -> AddressBook {
+    let entry = BookEntry {
+        phone: "84912345678".into(),
+        name: "Chị Hoa kho".into(),
+        state: LookupState::Found,
+        user_id: id.into(),
+        zalo_name: "Hoa Lê".into(),
+        ..BookEntry::default()
+    };
+    AddressBook::new(vec![entry], QueueState::default())
+}
+
+#[test]
+fn friends_are_found_and_sorted_by_the_address_book_name() {
+    let mut page = Page::new(vec![thread("1", "Hoa Lê"), thread("2", "Dũng"), thread("3", "Mai")]);
+    page.book = hoa("1");
+    assert_eq!(page.names(ContactsTab::Friends, ""), ["Dũng", "Hoa Lê", "Mai"]);
+    assert_eq!(page.names(ContactsTab::Friends, "kho"), ["Hoa Lê"]);
+    assert_eq!(page.names(ContactsTab::Friends, "0912345678"), ["Hoa Lê"]);
+    page.settings.prefer_phone_book_names = true;
+    assert_eq!(page.names(ContactsTab::Friends, ""), ["Hoa Lê", "Dũng", "Mai"], "listed as Chị Hoa kho");
+    assert_eq!(page.contacts().name_of(&page.threads[0]), "Chị Hoa kho");
 }

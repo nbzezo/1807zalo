@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::inbox::is_hidden;
 use crate::app_core::settings::AppSettings;
 use crate::chat::{is_cloud_thread, is_system_or_oa_thread, Thread};
+use crate::contact_book::AddressBook;
 use crate::labels::Label;
 use crate::text_norm::truncate_chars;
 use crate::ui_core::lucide;
@@ -15,15 +16,17 @@ use crate::vn_search::{fold_vn_search, NameQuery};
 pub enum ContactsTab {
     Friends,
     Groups,
+    PhoneBook,
 }
 
 impl ContactsTab {
-    pub const ALL: [Self; 2] = [Self::Friends, Self::Groups];
+    pub const ALL: [Self; 3] = [Self::Friends, Self::Groups, Self::PhoneBook];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Friends => "Danh sách bạn bè",
             Self::Groups => "Danh sách nhóm và cộng đồng",
+            Self::PhoneBook => "Danh bạ của bạn",
         }
     }
 
@@ -31,6 +34,7 @@ impl ContactsTab {
         match self {
             Self::Friends => lucide::USER,
             Self::Groups => lucide::USERS,
+            Self::PhoneBook => lucide::PHONE,
         }
     }
 
@@ -39,14 +43,15 @@ impl ContactsTab {
         match self {
             Self::Friends => format!("Bạn bè ({count})"),
             Self::Groups => format!("Nhóm và cộng đồng ({count})"),
+            Self::PhoneBook => format!("Danh bạ đã nhập ({count})"),
         }
     }
 
     pub fn filter_hint(self) -> &'static str {
-        if self == Self::Groups {
-            "Tìm nhóm..."
-        } else {
-            "Tìm bạn..."
+        match self {
+            Self::Friends => "Tìm bạn...",
+            Self::Groups => "Tìm nhóm...",
+            Self::PhoneBook => "Tìm tên hoặc số...",
         }
     }
 }
@@ -124,6 +129,7 @@ pub struct Contacts<'a> {
     pub labelled: Option<&'a HashMap<String, Vec<i64>>>,
     pub send2me_id: &'a str,
     pub own_uin: &'a str,
+    pub book: &'a AddressBook,
 }
 
 impl Contacts<'_> {
@@ -145,6 +151,7 @@ impl Contacts<'_> {
         let is_shown = match tab {
             ContactsTab::Friends => self.is_friend(thread),
             ContactsTab::Groups => thread.is_group,
+            ContactsTab::PhoneBook => false,
         };
         is_shown
             && (!is_hidden(self.settings, &thread.id, thread.presentation.hidden) || self.unlocked.contains(&thread.id))
@@ -156,6 +163,12 @@ impl Contacts<'_> {
         format!("Danh bạ ({} bạn bè · {} nhóm)", count(ContactsTab::Friends), count(ContactsTab::Groups))
     }
 
+    /// The name a contact is listed under.
+    pub fn name_of(&self, thread: &Thread) -> String {
+        let prefer_book = self.settings.prefer_phone_book_names;
+        self.book.names((&thread.id, &thread.name), thread.presentation.contact_name, prefer_book).0
+    }
+
     fn has_label(&self, thread: &Thread, label: i64) -> bool {
         self.labelled.and_then(|labelled| labelled.get(&thread.id)).is_some_and(|own| own.contains(&label))
     }
@@ -165,16 +178,19 @@ impl Contacts<'_> {
     pub fn rows(&self, tab: ContactsTab, query: &str, view: ContactsView) -> Vec<usize> {
         let label = view.label_of(self.labels).map(|label| label.id);
         let is_shown = |thread: &Thread| self.is_in(thread, tab) && label.is_none_or(|id| self.has_label(thread, id));
+        let raw = query;
         let query = NameQuery::new(query);
+        let matches =
+            |thread: &Thread| query.matches(&thread.name) || self.book.search_rank(&thread.id, &query, raw).is_some();
         let threads = self.threads.iter().enumerate();
-        let mut rows: Vec<usize> =
-            threads.filter(|(_, t)| is_shown(t) && query.matches(&t.name)).map(|(index, _)| index).collect();
+        let mut rows: Vec<usize> = threads.filter(|(_, t)| is_shown(t) && matches(t)).map(|(index, _)| index).collect();
         rows.sort_by_cached_key(|index| {
-            let name = self.threads[*index].name.trim();
+            let name = self.name_of(&self.threads[*index]);
+            let name = name.trim();
             (initial(name) == '#', fold_vn_search(name), name.to_lowercase())
         });
         if view.order == ContactsOrder::NameDown {
-            let lettered = rows.partition_point(|index| initial(&self.threads[*index].name) != '#');
+            let lettered = rows.partition_point(|index| initial(&self.name_of(&self.threads[*index])) != '#');
             rows[..lettered].reverse();
             rows[lettered..].reverse();
         }

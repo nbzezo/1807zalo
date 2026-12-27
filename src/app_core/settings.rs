@@ -232,6 +232,9 @@ pub struct AppSettings {
     /// Names the user gave to conversations, by account.
     #[serde(default)]
     pub own_names_by_uin: HashMap<String, super::model::own_names::OwnNames>,
+    /// Contacts of the imported address book show the name it gives them before their Zalo name.
+    #[serde(default)]
+    pub prefer_phone_book_names: bool,
     pub(crate) auto_check_updates: bool,
     /// Download a new release in the background and ask only before installing it.
     #[serde(default = "settings_default_true")]
@@ -352,6 +355,7 @@ impl Default for AppSettings {
             chat_folders_by_uin: HashMap::new(),
             active_chat_folder_by_uin: HashMap::new(),
             own_names_by_uin: HashMap::new(),
+            prefer_phone_book_names: false,
             auto_check_updates: true,
             auto_download_updates: true,
             receive_beta_updates: false,

@@ -29,6 +29,7 @@ use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
+use crate::app_core::model::phone_book::PhoneBook;
 use crate::app_core::model::phone_lookup::{new_conversation, stored_vanish};
 use crate::app_core::model::print_work::PrintAsk;
 use crate::app_core::model::profile_sheet::{chat_opened, new_chat};
@@ -282,6 +283,8 @@ pub struct Workspace {
     pub(super) filter: ThreadFilter,
     pub(super) page: Page,
     pub(super) contacts: ContactsPage,
+    /// The address book the user imported for this account.
+    pub(super) phone_book: PhoneBook,
     pub(super) feed: FeedPage,
     pub(super) library: LibraryPage,
     pub(super) tasks: TasksPage,
@@ -419,6 +422,7 @@ impl Workspace {
             filter: ThreadFilter::All,
             page: Page::Messages,
             contacts: ContactsPage::new(window, cx),
+            phone_book: PhoneBook::default(),
             feed: FeedPage::new(window, cx),
             library: LibraryPage::new(window, cx),
             tasks: TasksPage::new(window, cx),
@@ -484,6 +488,7 @@ impl Workspace {
         self.withhold_hidden_items(cx);
         self.follow_stickies(cx);
         self.read_planned(cx);
+        self.read_phone_book(cx);
         for (event, seat) in std::mem::take(&mut self.early) {
             self.receive(event, seat, window, cx);
         }
@@ -601,6 +606,7 @@ impl Workspace {
             own_uin: &self.account.uin,
             unlocked: &self.unlocked,
             filter: self.filter,
+            book: &self.phone_book.book,
         }
     }
 

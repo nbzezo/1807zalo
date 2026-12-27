@@ -189,7 +189,7 @@ async fn send(request: RequestBuilder) -> Result<Response> {
     check(request.send().await.map_err(network_error)?).await
 }
 
-async fn send_json(request: RequestBuilder) -> Result<Value> {
+pub(crate) async fn send_json(request: RequestBuilder) -> Result<Value> {
     send(request).await?.json().await.map_err(network_error)
 }
 
@@ -205,6 +205,35 @@ pub async fn connect(
     endpoints: Endpoints,
     open_browser: &dyn Fn(&str) -> Result<(), String>,
 ) -> Result<Grant> {
+    let answer = authorize(&client, &credentials, &endpoints, SCOPE, open_browser).await?;
+    if !grants(&answer, SCOPE) {
+        bail!("Bạn chưa cho phép ứng dụng lưu tệp vào Google Drive; hãy kết nối lại và đánh dấu quyền đó");
+    }
+    let refresh_token = answer["refresh_token"]
+        .as_str()
+        .map(|t| Zeroizing::new(t.to_owned()))
+        .context("Google không cấp quyền truy cập lâu dài, hãy thử kết nối lại")?;
+    let drive = Drive::new(client, credentials, endpoints, refresh_token.clone());
+    let about = drive.get("about", &[("fields", "user(emailAddress)")]).await?;
+    let email = about["user"]["emailAddress"].as_str().unwrap_or("Google Drive").to_owned();
+    Ok(Grant { refresh_token, email })
+}
+
+/// Whether the answer of [`authorize`] includes `scope`; the user can leave out a permission.
+pub(crate) fn grants(answer: &Value, scope: &str) -> bool {
+    answer["scope"].as_str().unwrap_or_default().split(' ').any(|granted| granted == scope)
+}
+
+/// Ask for `scope` in the browser that `open_browser` starts, wait for the answer on a local port
+/// and trade it for tokens. Only the Drive permission is asked for lasting access; any other one
+/// ends with its access token.
+pub(crate) async fn authorize(
+    client: &Client,
+    credentials: &Credentials,
+    endpoints: &Endpoints,
+    scope: &str,
+    open_browser: &dyn Fn(&str) -> Result<(), String>,
+) -> Result<Value> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .context("Không mở được cổng nhận kết quả đăng nhập")?;
@@ -218,10 +247,10 @@ pub async fn connect(
             ("client_id", credentials.client_id.as_str()),
             ("redirect_uri", &redirect),
             ("response_type", "code"),
-            ("scope", SCOPE),
+            ("scope", scope),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
-            ("access_type", "offline"),
+            ("access_type", if scope == SCOPE { "offline" } else { "online" }),
             ("prompt", "consent"),
             ("state", &state),
         ],
@@ -230,7 +259,7 @@ pub async fn connect(
     let code = tokio::time::timeout(SIGN_IN_TIMEOUT, wait_for_code(&listener, &state))
         .await
         .map_err(|_| anyhow!("Hết thời gian chờ đăng nhập Google, hãy thử lại"))??;
-    let answer = send_json(client.post(&endpoints.token).form(&[
+    send_json(client.post(&endpoints.token).form(&[
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
         ("client_id", &credentials.client_id),
@@ -238,19 +267,7 @@ pub async fn connect(
         ("redirect_uri", &redirect),
         ("code_verifier", &verifier),
     ]))
-    .await?;
-    let granted = answer["scope"].as_str().unwrap_or_default();
-    if !granted.split(' ').any(|scope| scope == SCOPE) {
-        bail!("Bạn chưa cho phép ứng dụng lưu tệp vào Google Drive; hãy kết nối lại và đánh dấu quyền đó");
-    }
-    let refresh_token = answer["refresh_token"]
-        .as_str()
-        .map(|t| Zeroizing::new(t.to_owned()))
-        .context("Google không cấp quyền truy cập lâu dài, hãy thử kết nối lại")?;
-    let drive = Drive::new(client, credentials, endpoints, refresh_token.clone());
-    let about = drive.get("about", &[("fields", "user(emailAddress)")]).await?;
-    let email = about["user"]["emailAddress"].as_str().unwrap_or("Google Drive").to_owned();
-    Ok(Grant { refresh_token, email })
+    .await
 }
 
 /// Accept connections until one carries the answer to this sign-in. Browsers also open idle
@@ -266,7 +283,7 @@ async fn wait_for_code(
         let answer = parse_answer(&head, state);
         let (status, text) = match &answer {
             Some(Ok(_)) => ("200 OK", "Đã nhận đăng nhập. Bạn có thể đóng trang này và quay lại ứng dụng."),
-            Some(Err(_)) => ("200 OK", "Chưa kết nối Google Drive. Hãy quay lại ứng dụng để thử lại."),
+            Some(Err(_)) => ("200 OK", "Chưa kết nối Google. Hãy quay lại ứng dụng để thử lại."),
             None => ("404 Not Found", "Không có nội dung."),
         };
         let page = format!(
@@ -313,7 +330,7 @@ fn parse_answer(head: &str, state: &str) -> Option<Result<Zeroizing<String>>> {
     if let Some(code) = value("code") {
         return Some(Ok(Zeroizing::new(code)));
     }
-    value("error").map(|_| Err(anyhow!("Bạn chưa cho phép kết nối Google Drive")))
+    value("error").map(|_| Err(anyhow!("Bạn chưa cho phép kết nối Google")))
 }
 
 /// Drive of one connected Google account.

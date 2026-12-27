@@ -45,7 +45,9 @@ fn open_folder(dir: Result<std::path::PathBuf, String>, cx: &mut Context<Setting
 
 impl SettingsWindow {
     pub(super) fn general(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let contacts = rows(self.options(Choice::Contacts, window, cx), cx);
+        let mut contacts = self.options(Choice::Contacts, window, cx);
+        contacts.push(self.switch(Switch::BookNames, cx));
+        let contacts = rows(contacts, cx);
         let language = self.field(Field::Translate).map(|field| {
             let field = TextField::new(field, "Dịch tin nhắn sang ngôn ngữ").height(LINE).tight();
             let title = "Dịch tin nhắn sang ngôn ngữ";

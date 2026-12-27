@@ -24,6 +24,7 @@ const THREADS: &str = "threads.json";
 /// Preferences that apply to the whole app and mean the same on every machine.
 pub const SHARED_KEYS: &[&str] = &[
     "show_all_contacts",
+    "prefer_phone_book_names",
     "language",
     "close_to_tray",
     "translate_target",

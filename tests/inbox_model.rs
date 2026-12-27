@@ -11,6 +11,7 @@ use zalo_rust::app_core::model::stored_list::{apply_settings, friend_ids};
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::settings::{AppSettings, ChatFolder};
 use zalo_rust::chat::{ArchivedMembershipState, ChatMessage, Thread};
+use zalo_rust::contact_book::{AddressBook, BookEntry, LookupState, QueueState};
 use zalo_rust::message_search::{DbHit, MAX_HITS};
 use zalo_rust::ui_core::thread_row::{row_preview, row_time, window_title};
 
@@ -28,6 +29,7 @@ struct Fixture {
     friends: HashSet<String>,
     unlocked: HashSet<String>,
     filter: ThreadFilter,
+    book: AddressBook,
 }
 
 fn message(id: &str, text: &str, ts: i64) -> ChatMessage {
@@ -67,6 +69,7 @@ impl Fixture {
             friends: HashSet::from(["an".into(), "binh".into()]),
             unlocked: HashSet::new(),
             filter: ThreadFilter::All,
+            book: AddressBook::default(),
         }
     }
 
@@ -88,6 +91,7 @@ impl Fixture {
             own_uin: "me",
             unlocked: &self.unlocked,
             filter: self.filter,
+            book: &self.book,
         }
     }
 
@@ -385,4 +389,27 @@ fn a_stored_list_takes_the_pins_and_mutes_of_the_settings_once() {
     let muted: Vec<_> = threads.iter().filter(|t| t.unread.muted).map(|t| t.id.as_str()).collect();
     assert_eq!((threads.len(), pinned, muted), (3, vec!["3"], vec!["2"]));
     assert_eq!(friend_ids(&threads), HashSet::from(["1".to_owned()]));
+}
+
+/// "an" is Zalo's "Hoa Lê" and "Chị Hoa kho" with 0912 345 678 in the address book.
+fn hoa(id: &str) -> AddressBook {
+    let entry = BookEntry {
+        phone: "84912345678".into(),
+        name: "Chị Hoa kho".into(),
+        state: LookupState::Found,
+        user_id: id.into(),
+        zalo_name: "Hoa Lê".into(),
+        ..BookEntry::default()
+    };
+    AddressBook::new(vec![entry], QueueState::default())
+}
+
+#[test]
+fn the_search_finds_people_by_the_address_book_too() {
+    let mut page = Fixture::new();
+    assert!(page.rows("kho").is_empty() && page.rows("0912345").is_empty());
+    page.book = hoa("an");
+    assert_eq!(page.rows("chi hoa kho"), ["an"]);
+    assert_eq!(page.rows("0912 345"), ["an"]);
+    assert!(page.rows("0913").is_empty());
 }

@@ -36,6 +36,7 @@ pub mod note_stickies;
 pub mod notes;
 pub mod other_accounts;
 pub mod own_names;
+pub mod phone_book;
 pub mod phone_lookup;
 pub mod phone_sync;
 pub mod planned;

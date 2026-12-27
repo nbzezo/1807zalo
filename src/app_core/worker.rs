@@ -1043,6 +1043,12 @@ pub enum WorkerCmd {
     CheckForUpdates {
         silent: bool,
     },
+    /// Read an address book into the account of `origin`; answers with [`GuiEvent::PhoneBook`].
+    ImportPhoneBook {
+        origin: crate::account_manager::AccountStamp,
+        source: crate::contact_book::BookSource,
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
     /// Download and verify a release in the background; answers with [`GuiEvent::UpdateStaged`].
     StageUpdate {
         version: String,
@@ -1352,6 +1358,139 @@ pub(crate) fn connected_drive(uin: &str) -> anyhow::Result<crate::drive_backup::
     let config = crate::auto_backup::load(&crate::account_manager::accounts_dir(), uin)?;
     let grant = config.drive.ok_or_else(|| anyhow::anyhow!("Chưa kết nối Google Drive"))?;
     open_drive(&grant)
+}
+
+/// Rings when the address book queue may have something to do before its next look.
+static PHONE_BOOK_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// Longest sleep between two looks at the address book queue.
+const PHONE_BOOK_IDLE: Duration = Duration::from_secs(60);
+
+pub(in crate::app_core) fn wake_phone_book_queue() {
+    PHONE_BOOK_WAKE.notify_one();
+}
+
+/// Open the database of `origin` for the address book, unless another account is active by now.
+fn with_phone_book<T>(
+    origin: &crate::account_manager::AccountStamp,
+    work: impl FnOnce(&mut rusqlite::Connection) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    crate::chat::with_account_storage_lock(|| {
+        if crate::account_manager::active_stamp() != *origin {
+            anyhow::bail!("Tài khoản đã đổi, danh bạ chưa được nhập");
+        }
+        let mut store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&origin.uin))?;
+        work(&mut store.conn)
+    })
+}
+
+/// Read an address book and store it for `origin`. `None` when the user closed the file dialog.
+/// Blocking.
+fn import_phone_book(
+    origin: &crate::account_manager::AccountStamp,
+    source: crate::contact_book::BookSource,
+    cancelled: &std::sync::atomic::AtomicBool,
+    runtime: &tokio::runtime::Handle,
+) -> anyhow::Result<Option<(crate::contact_book::Imported, crate::contact_book::AddressBook)>> {
+    use crate::contact_book::{AddressBook, BookSource, Imported};
+    let contacts = match source {
+        BookSource::Google => {
+            let (client, credentials) = drive_access()?;
+            runtime.block_on(crate::drive_backup::until_cancelled(
+                cancelled,
+                crate::google_contacts::fetch(
+                    &client,
+                    &credentials,
+                    &crate::drive_backup::Endpoints::default(),
+                    crate::endpoints::PEOPLE_API,
+                    &super::desktop::open_external_url,
+                ),
+            ))?
+        }
+        BookSource::File => {
+            let Some(path) = super::attachments::pick_single_file() else {
+                return Ok(None);
+            };
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > crate::contact_import::MAX_FILE_BYTES) {
+                anyhow::bail!("Tệp danh bạ quá lớn");
+            }
+            let bytes = std::fs::read(&path).map_err(|_| anyhow::anyhow!("Không đọc được tệp danh bạ"))?;
+            crate::contact_import::parse_file(&bytes).map_err(anyhow::Error::msg)?
+        }
+    };
+    let names = crate::contact_import::phone_names(&contacts);
+    if names.is_empty() {
+        anyhow::bail!("Danh bạ này không có số di động nào");
+    }
+    let (now, _) = crate::contact_book::clock();
+    with_phone_book(origin, |conn| {
+        let added = crate::contact_book::import(conn, &names, now)?;
+        Ok(Some((Imported { phones: names.len(), added }, AddressBook::read(conn)?)))
+    })
+}
+
+/// Look the numbers of the active account's address book up on Zalo, one at a time, at the pace of
+/// [`crate::contact_book`].
+async fn run_phone_book_queue(session: std::sync::Arc<tokio::sync::Mutex<Session>>, gui_tx: GuiTx) {
+    loop {
+        let pause = phone_book_turn(&session, &gui_tx).await;
+        tokio::select! {
+            () = tokio::time::sleep(pause.min(PHONE_BOOK_IDLE)) => {}
+            () = PHONE_BOOK_WAKE.notified() => {}
+        }
+    }
+}
+
+/// Do the next lookup when it is due. Returns how long to sleep before looking again.
+async fn phone_book_turn(session: &tokio::sync::Mutex<Session>, gui_tx: &GuiTx) -> Duration {
+    use crate::contact_book::{self, clock, AddressBook, Outcome, Turn};
+    use crate::contact_book::PhoneBookEvent;
+    let origin = crate::account_manager::active_stamp();
+    if !crate::account_manager::is_safe_uin(&origin.uin) || SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst) {
+        return PHONE_BOOK_IDLE;
+    }
+    let s = session.lock().await.clone();
+    if s.login.as_ref().is_none_or(|login| login.uin != origin.uin) {
+        return PHONE_BOOK_IDLE;
+    }
+    let stamp = origin.clone();
+    let claim = tokio::task::spawn_blocking(move || {
+        with_phone_book(&stamp, |conn| {
+            let queue = contact_book::load_queue(conn)?;
+            let (now, today) = clock();
+            let wait = match contact_book::next_turn(&queue, now, today, contact_book::jitter_after(queue.last_at)) {
+                Turn::Go => Duration::ZERO,
+                Turn::WaitUntil(at) => return Ok((Duration::from_secs(u64::try_from(at - now).unwrap_or(1)), None)),
+                Turn::Paused | Turn::DayDone => return Ok((PHONE_BOOK_IDLE, None)),
+            };
+            let Some(phone) = contact_book::next_waiting(conn)? else {
+                return Ok((PHONE_BOOK_IDLE, None));
+            };
+            contact_book::begin_lookup(conn, now, today)?;
+            Ok((wait, Some(phone)))
+        })
+    })
+    .await;
+    let phone = match claim {
+        Ok(Ok((_, Some(phone)))) => phone,
+        Ok(Ok((wait, None))) => return wait.max(Duration::from_secs(1)),
+        _ => return PHONE_BOOK_IDLE,
+    };
+    let outcome = crate::chat::look_up_book_phone(&s, &phone).await;
+    if matches!(outcome, Outcome::Refused) {
+        crate::logger::log_error("gui::phone_book", "phone lookup refused, the queue pauses");
+    }
+    let stamp = origin.clone();
+    let stored = tokio::task::spawn_blocking(move || {
+        with_phone_book(&stamp, |conn| {
+            contact_book::finish_lookup(conn, &phone, &outcome, clock().0)?;
+            AddressBook::read(conn)
+        })
+    })
+    .await;
+    if let Ok(Ok(data)) = stored {
+        let _ = gui_tx.send(GuiEvent::PhoneBook { origin, event: PhoneBookEvent::Loaded(Ok(data)) });
+    }
+    Duration::from_secs(contact_book::LOOKUP_GAP_SECS.unsigned_abs())
 }
 
 /// Make one automatic backup with the saved settings of the task's account.
@@ -3770,6 +3909,7 @@ async fn start_background_work(
                         }
                     });
                 }
+                tokio::spawn(run_phone_book_queue(session.clone(), gui_tx.clone()));
                 {
                     // Vanish sweep (tin nhắn tự xoá local-only): nhịp tick 2s riêng.
                     // RẺ: early-return ngay khi `VANISH_THREADS` rỗng (cache memory, không
@@ -8570,6 +8710,25 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let greeting = "Xin chào, kết bạn với mình nhé!";
                 let answer = checked(crate::chat::send_friend_request(&s, &user_id, greeting).await);
                 tell_friend_step(&gui_tx_clone, &origin, FriendStep::Ask, (user_id, &user_name), &answer);
+            });
+        }
+        WorkerCmd::ImportPhoneBook { origin, source, cancelled } => {
+            let gui_tx = gui_tx.clone();
+            let runtime = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || {
+                use crate::contact_book::PhoneBookEvent;
+                let result = import_phone_book(&origin, source, &cancelled, &runtime);
+                let result = match result {
+                    Ok(Some((imported, data))) => {
+                        let _ = gui_tx.send(GuiEvent::PhoneBook { origin: origin.clone(), event: PhoneBookEvent::Loaded(Ok(data)) });
+                        Ok(Some(imported))
+                    }
+                    Ok(None) => Ok(None),
+                    Err(_) if cancelled.load(std::sync::atomic::Ordering::SeqCst) => Ok(None),
+                    Err(error) => Err(error.to_string()),
+                };
+                let _ = gui_tx.send(GuiEvent::PhoneBook { origin, event: PhoneBookEvent::Imported(result) });
+                wake_phone_book_queue();
             });
         }
         WorkerCmd::LookupPhone { origin, phone } => {
