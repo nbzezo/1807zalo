@@ -15,6 +15,7 @@ use zalo_rust::app_core::model::updates::{Updates, VERSION};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::UiWaker;
 use zalo_rust::auto_backup::{AutoBackupView, BackupCopy, BackupSource, Destination, Period};
+use zalo_rust::drive_backup::RECONNECT;
 use zalo_rust::drive_store::{self, FileStore, Rule};
 use zalo_rust::local_backup::{RestoreSummary, PHASE_MESSAGES};
 
@@ -69,6 +70,17 @@ fn the_card_tells_the_state_and_offers_the_way_forward() {
     let lost = AutoBackupView { drive_email: None, ..on_drive() };
     assert_eq!(card(&lost), ("Google Drive cần kết nối lại", Tone::Warning, StateButton::Reconnect));
     assert_eq!(card(&on_drive()).1, Tone::Good);
+}
+
+#[test]
+fn the_card_leads_to_the_room_on_drive_only_while_drive_is_connected() {
+    let shows = |view: &AutoBackupView| StateCard::of(view, NOW).shows_storage(view);
+    assert!(shows(&on_drive()));
+    assert!(shows(&AutoBackupView { last_error: "Google Drive đã đầy".into(), ..on_drive() }), "room is what it needs");
+    assert!(!shows(&view()), "backups go to a folder");
+    assert!(!shows(&AutoBackupView { drive_email: None, ..on_drive() }), "to be connected again");
+    assert!(!shows(&AutoBackupView { last_error: RECONNECT.into(), ..on_drive() }), "refused by Google");
+    assert!(!shows(&AutoBackupView { enabled: false, ..on_drive() }));
 }
 
 #[test]

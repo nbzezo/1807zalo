@@ -2,34 +2,55 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, relative, AnyElement, AppContext, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Styled,
-    Window,
+    div, relative, AnyElement, App, AppContext, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Styled, Window,
 };
 
 use super::settings::{SettingsEvent, SettingsWindow};
-use super::settings_rows::{body, button, caption, card, divider, label, LINE, ROW_GAP};
+use super::settings_rows::{body, button, caption, card, label, main_button, rows, LINE, ROW_GAP};
+use crate::app_core::model::backup_page::{BackupPage, NOT_CONNECTED, NOT_CONNECTED_ABOUT, SIGN_IN_FOR_DRIVE};
 use crate::gpui_ui::components::form_button::FormButton;
-use crate::gpui_ui::components::paint;
 use crate::gpui_ui::components::press::Press;
-use crate::gpui_ui::components::tooltip;
+use crate::gpui_ui::components::segmented::Segmented;
+use crate::gpui_ui::components::{paint, tooltip};
 use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, soft_tint};
+use crate::gpui_ui::theme::{palette, pt};
 use crate::storage_manager::{
     clear_all_caches, ensure_media_category_dir, format_bytes, is_scanning, latest_snapshot, open_in_file_manager,
     storage_root, trigger_scan, MediaCategory, StorageSnapshot,
 };
 use crate::ui_core::lucide;
+use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::type_scale::TextRole;
 
-const CLEAR: &str = "Dọn dẹp bộ nhớ đệm";
-const MEDIA: &str = "Tin nhắn media";
+/// What the search finds the place for Drive by.
+pub(super) const DRIVE_STORAGE: &str = "Dung lượng trên Drive";
+/// Width of the buttons at the end of the rows.
+const ACT_W: f32 = 84.0;
 
-/// Row about one kind of data: what it is, and how much there is at its right.
-fn kind(glyph: impl IntoElement, title: &'static str, about: &'static str, end: Div, cx: &gpui::App) -> Div {
+/// Whose room the page is about.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum StoragePlace {
+    #[default]
+    Machine,
+    Drive,
+}
+
+/// Row about one kind of data: what it is, how much there is, and what can be done with it.
+fn kind(
+    glyph: impl IntoElement,
+    title: &'static str,
+    about: &'static str,
+    bytes: u64,
+    act: Option<FormButton>,
+    cx: &App,
+) -> AnyElement {
     let glyph = div().flex().flex_none().items_center().justify_center().size(pt(28.0)).child(glyph);
     let texts =
         div().flex().flex_col().flex_1().min_w_0().gap(pt(ROW_GAP)).child(body(title)).child(caption(about, cx));
-    div().flex().items_center().w_full().gap(pt(12.0)).child(glyph).child(texts).child(end.flex_none())
+    let size = body(format_bytes(bytes)).flex_none();
+    let row = div().flex().items_center().w_full().gap(pt(12.0)).child(glyph).child(texts).child(size);
+    row.children(act).into_any_element()
 }
 
 fn legend(color: Hsla, name: &'static str) -> Div {
@@ -39,21 +60,56 @@ fn legend(color: Hsla, name: &'static str) -> Div {
 
 impl SettingsWindow {
     pub(super) fn storage(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let places = [(StoragePlace::Machine, "Trên máy này"), (StoragePlace::Drive, "Google Drive")];
+        let view = cx.entity();
+        let choose = move |place, _: &mut Window, cx: &mut App| {
+            view.update(cx, |view, cx| view.show_storage_of(place, cx));
+        };
+        let places = div().flex().child(Segmented::new("storage-place", self.storage_place, places, choose));
+        let content = match self.storage_place {
+            StoragePlace::Machine => self.machine_storage(window, cx),
+            StoragePlace::Drive => self.drive_place(window, cx).relative().child(self.anchor(DRIVE_STORAGE)),
+        };
+        vec![div().flex().flex_col().gap(pt(16.0)).child(places).child(content).into_any_element()]
+    }
+
+    /// Show the room taken in `place`, which is measured again for Drive.
+    pub(super) fn show_storage_of(&mut self, place: StoragePlace, cx: &mut Context<Self>) {
+        self.storage_place = place;
+        if place == StoragePlace::Drive {
+            self.on_work(cx, |work, cx| work.on_drive_files(cx, |files, _| files.storage.reset()));
+        }
+        cx.notify();
+    }
+
+    /// Open the page with what the files take on Drive.
+    pub(super) fn show_drive_storage(&mut self, cx: &mut Context<Self>) {
+        self.show(SettingsTab::DataStorage, cx);
+        self.show_storage_of(StoragePlace::Drive, cx);
+    }
+
+    fn machine_storage(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let used = latest_snapshot().unwrap_or_default();
-        let overview = self.disk_use(&used, window, cx);
-        let kinds = div()
-            .flex()
-            .flex_col()
-            .gap(pt(16.0))
-            .child(self.media(&used, window, cx))
-            .child(self.cache(&used, window, cx))
-            .child(self.system_data(&used, cx))
-            .child(self.counted_at(&used, window, cx));
-        let sections = [
-            self.section("Tổng quan dung lượng", None, overview, cx),
-            self.section("Chi tiết dữ liệu lưu trên máy", None, kinds, cx),
-        ];
-        sections.map(IntoElement::into_any_element).into()
+        let overview = self.disk_use(&used, window, cx).relative().child(self.anchor("Tổng quan dung lượng"));
+        let media = self.media(&used, cx).relative().child(self.anchor("Chi tiết dữ liệu lưu trên máy"));
+        let page = div().flex().flex_col().gap(pt(16.0)).child(overview).child(media);
+        page.child(self.working_data(&used, cx)).child(self.counted_at(&used, window, cx))
+    }
+
+    fn drive_place(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.uin.is_empty() || self.workspace.read(cx).is_stored_only() {
+            return div().child(body(SIGN_IN_FOR_DRIVE).text_color(palette(cx).text_secondary));
+        }
+        let (title, about) = match self.on_work(cx, |work, _| work.saved_backup()) {
+            Ok(view) if view.drive_email.is_some() => return self.drive_storage(&view, window, cx),
+            Ok(_) => (NOT_CONNECTED, NOT_CONNECTED_ABOUT.to_owned()),
+            Err(reason) => ("Cần thiết lập lại sao lưu", BackupPage::unreadable(&reason)),
+        };
+        let open = main_button("storage-backup", "Mở trang Sao lưu")
+            .on_click(cx.listener(|view, _, _, cx| view.show(SettingsTab::Backup, cx)));
+        let about = body(about).text_color(palette(cx).text_secondary).pt(pt(6.0));
+        let card = card(cx).child(div().role_text(TextRole::Title).child(title)).child(about);
+        card.child(div().flex().pt(pt(14.0)).child(open))
     }
 
     fn disk_use(&self, used: &StorageSnapshot, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -110,80 +166,38 @@ impl SettingsWindow {
             )
     }
 
-    fn media(&self, used: &StorageSnapshot, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let pal = palette(cx);
-        let open = self.media_open;
-        let mark = if open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT };
-        let mark = div().flex().items_center().justify_center().size(pt(24.0)).child(icon(mark, 14.5));
-        let end = div().flex().items_center().gap(pt(14.0)).child(body(format_bytes(used.media_total_bytes)));
-        let end = end.child(mark.text_color(pal.text_secondary));
-        let glyph = icon(lucide::IMAGE, 16.5).text_color(pal.text_secondary);
-        let about = "Ảnh, video, tệp và tin nhắn thoại lưu trên máy này";
-        let head = Press::new("storage-media", MEDIA)
-            .expanded(open)
-            .radius(8.0)
-            .on_click(Some(std::rc::Rc::new(cx.listener(|view, _, _, cx| {
-                view.media_open = !view.media_open;
-                cx.notify();
-            }))))
-            .render(window, cx)
-            .w_full()
-            .hover(|style| style.bg(pal.bg_hover))
-            .child(kind(glyph, MEDIA, about, end, cx));
-        let rows = [
-            (MediaCategory::Photos, lucide::IMAGE, used.media_photos_bytes),
-            (MediaCategory::Videos, lucide::FILM, used.media_videos_bytes),
-            (MediaCategory::Files, lucide::FILE_TEXT, used.media_files_bytes),
-            (MediaCategory::Voices, lucide::MIC, used.media_voices_bytes),
+    fn media(&self, used: &StorageSnapshot, cx: &mut Context<Self>) -> Div {
+        const ABOUT: &str = "Lưu trên máy này";
+        let ink = palette(cx).text_secondary;
+        let kinds = [
+            (MediaCategory::Photos, lucide::IMAGE, "Ảnh", used.media_photos_bytes),
+            (MediaCategory::Videos, lucide::FILM, "Video", used.media_videos_bytes),
+            (MediaCategory::Files, lucide::FILE_TEXT, "Tệp", used.media_files_bytes),
+            (MediaCategory::Voices, lucide::MIC, "Tin nhắn thoại", used.media_voices_bytes),
         ];
-        let rows = rows.map(|(category, glyph, bytes)| {
-            let open = FormButton::filled(category.folder_name(), "Mở")
-                .letter(lucide::FOLDER_OPEN)
-                .role(TextRole::Label)
-                .radius(6.0)
-                .width(66.0)
-                .height(26.0)
-                .on_click(cx.listener(move |view, _, _, _| {
-                    open_in_file_manager(&ensure_media_category_dir(&view.uin, category));
-                }));
-            let glyph =
-                div().flex().flex_none().items_center().justify_center().size(pt(20.0)).child(icon(glyph, 13.5));
-            let size = label(format_bytes(bytes)).text_color(pal.text_secondary);
-            div()
-                .flex()
-                .items_center()
-                .gap(pt(8.0))
-                .child(glyph.text_color(pal.text_secondary))
-                .child(label(category.label_vi()).flex_1())
-                .child(size)
-                .child(div().pl(pt(8.0)).child(open))
+        let kinds = kinds.map(|(category, glyph, title, bytes)| {
+            let open = button(category.folder_name(), "Mở").tooltip(format!("Mở thư mục {}", title.to_lowercase()));
+            let open = open.width(ACT_W).on_click(cx.listener(move |view, _, _, _| {
+                open_in_file_manager(&ensure_media_category_dir(&view.uin, category));
+            }));
+            kind(icon(glyph, 16.5).text_color(ink), title, ABOUT, bytes, Some(open), cx)
         });
-        let rows = open.then(|| div().flex().flex_col().gap(pt(14.0)).children(rows));
-        card(cx).child(head).when_some(rows, |el, rows| el.child(divider(cx)).child(rows))
+        rows(kinds, cx)
     }
 
-    fn cache(&self, used: &StorageSnapshot, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// What the app needs to work: data that can be made again, and data that cannot.
+    fn working_data(&self, used: &StorageSnapshot, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
-        let clear = Press::new("clear-cache", CLEAR)
-            .tooltip(Some(CLEAR.into()))
-            .radius(6.0)
-            .on_click(Some(std::rc::Rc::new(cx.listener(|view, _, _, cx| view.clear_caches(cx)))))
-            .render(window, cx)
-            .justify_center()
-            .size(pt(28.0))
-            .text_color(pal.text_secondary)
-            .hover(|style| style.bg(soft_tint(&pal, pal.danger)).text_color(pal.danger_text))
-            .child(icon(lucide::TRASH_2, 15.0));
-        let end = div().flex().items_center().gap(pt(14.0)).child(body(format_bytes(used.cache_bytes))).child(clear);
-        let about = "Dữ liệu tạm để tăng tốc ứng dụng, có thể dọn dẹp an toàn";
-        card(cx).child(kind(paint::cylinder(pal.text_secondary, None), "Bộ nhớ đệm", about, end, cx))
-    }
-
-    fn system_data(&self, used: &StorageSnapshot, cx: &Context<Self>) -> Div {
-        let pal = palette(cx);
-        let end = div().pr(pt(6.0)).child(body(format_bytes(used.system_bytes)));
-        let glyph = paint::cylinder(pal.text_secondary, Some(pal.bg_elevated));
-        card(cx).child(kind(glyph, "Dữ liệu hệ thống", "Cơ sở dữ liệu tin nhắn và dữ liệu vận hành ứng dụng", end, cx))
+        let clear = button("clear-cache", "Dọn dẹp").width(ACT_W).enabled(!self.clearing);
+        let clear = clear.on_click(cx.listener(|view, _, _, cx| view.clear_caches(cx)));
+        let cache = "Dữ liệu tạm để tăng tốc ứng dụng, có thể dọn dẹp an toàn";
+        let system = "Cơ sở dữ liệu tin nhắn và dữ liệu vận hành ứng dụng";
+        let glyph = |behind| paint::cylinder(pal.text_secondary, behind);
+        let kinds = [
+            kind(glyph(None), "Bộ nhớ đệm", cache, used.cache_bytes, Some(clear), cx),
+            kind(glyph(Some(pal.bg_elevated)), "Dữ liệu hệ thống", system, used.system_bytes, None, cx),
+        ];
+        rows(kinds, cx)
     }
 
     fn counted_at(&self, used: &StorageSnapshot, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -211,6 +225,7 @@ impl SettingsWindow {
         if std::mem::replace(&mut self.clearing, true) {
             return;
         }
+        cx.notify();
         let freed = cx.background_spawn(async { clear_all_caches() });
         cx.spawn(async move |view, cx| {
             let freed = freed.await;

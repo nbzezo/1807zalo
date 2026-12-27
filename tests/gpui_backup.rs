@@ -518,6 +518,44 @@ fn the_card_changes_what_the_store_does(cx: &mut TestAppContext) {
     assert!(!files.videos && files.photos && files.has_key(), "the rest stays");
 }
 
+const MANAGE: &str = "Quản lý dung lượng…";
+
+#[gpui::test]
+fn the_state_card_leads_to_the_room_on_drive(cx: &mut TestAppContext) {
+    let commands = worker();
+    keep_files(|_| {});
+    let mut app = open(commands, AppSettings::default(), vec![document()], cx);
+    app.settings(SettingsTab::Backup);
+    answer_store(&mut app);
+    let (_, _, listed) = only(&mut app);
+    finish(&mut app, &listed, Ok(LocalBackupDone::Listed(Vec::new())));
+    assert!(app.shows(MANAGE) && app.shows("Tải lên ngay"));
+    app.press("Sao lưu ngay");
+    assert!(!app.shows(MANAGE), "a backup runs");
+    let (_, _, run) = only(&mut app);
+    finish(&mut app, &run, Err("Không đủ chỗ"));
+    app.press(MANAGE);
+    let tab = |app: &App| app.cx.read(|cx| app.shell.read(cx).settings_window().unwrap().read(cx).tab());
+    assert_eq!(tab(&app), SettingsTab::DataStorage);
+    assert!(!app.shows("Dọn dẹp") && !app.shows("Mở trang Sao lưu"), "the place for Drive is open");
+    app.press("Trên máy này");
+    assert!(app.shows("Dọn dẹp") && app.shows("Thay đổi vị trí"));
+    app.settings(SettingsTab::Backup);
+    app.settings(SettingsTab::DataStorage);
+    assert!(app.shows("Dọn dẹp"), "the page starts with this machine");
+}
+
+#[gpui::test]
+fn without_drive_the_page_about_room_leads_to_the_backup(cx: &mut TestAppContext) {
+    let mut app = set_up(cx);
+    app.settings(SettingsTab::Backup);
+    assert!(app.shows("Sao lưu ngay") && !app.shows(MANAGE), "backups go to a folder");
+    app.settings(SettingsTab::DataStorage);
+    app.press("Google Drive");
+    app.press("Mở trang Sao lưu");
+    assert!(app.shows("Sao lưu ngay"));
+}
+
 #[gpui::test]
 fn locking_forgets_the_typed_password(cx: &mut TestAppContext) {
     let mut app = start(cx);

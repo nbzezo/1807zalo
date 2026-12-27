@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use gpui::accesskit::Role;
 use gpui::{
     canvas, div, font, img, point, size, AnyElement, App, AppContext, Bounds, Context, Div, Entity, FocusHandle,
-    Focusable, FontWeight, HitboxBehavior, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Render,
+    Focusable, FontWeight, HitboxBehavior, Hsla, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Render,
     RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, StyledText, Subscription, Task,
-    TextRun, Window, WindowTextSystem,
+    TextRun, Window, WindowTextSystem, WrappedLine,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::Theme;
@@ -17,21 +17,22 @@ use gpui_component::Theme;
 use super::corner_popup::CornerPopup;
 use super::selected_text::{SelectsText, Texts};
 use crate::app_core::app_icon::APP_ICON_PNG;
+use crate::gpui_ui::components::paint;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::shortcuts::{CopySelection, Quit};
 use crate::gpui_ui::text::{color_emoji, icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{hovered_fill, palette, pt, pt_px, soft_tint, solid, white, Palette};
-use crate::gpui_ui::{fonts, main_window, pictures};
+use crate::gpui_ui::{main_window, pictures};
 use crate::text_norm::nfc;
 use crate::ui_core::avatar;
 use crate::ui_core::corner_popup::{
     avatar_letter, button_label, corner, reply_hint, toggle_label, CardAction, CardPlaces, AVATAR, BUTTON_W,
-    CARD_RADIUS, CARD_W, CLOSE_HINT, CLOSE_SIDE, CLOSE_X, CLOSE_Y, COUNTDOWN_FROM_BOTTOM, COUNTDOWN_H, FOOTER_H,
-    INNER_W, PAD_TOP, PAD_X, PREVIEW_ROWS, REPLY_NAME, SEND_HINT, SIMPLE_PAD, SIMPLE_RADIUS, SIMPLE_SIZE, STRIP_H,
-    TEXT_TOP, TEXT_W, TEXT_X, TITLE_H, TOGGLE_H, WINDOW_TITLE,
+    CARD_RADIUS, CARD_W, CLOSE_HINT, CLOSE_SIDE, CLOSE_X, FOOTER_H, INNER_W, PAD_TOP, PAD_X, PREVIEW_ROWS, REPLY_NAME,
+    SEND_HINT, SIMPLE_PAD, SIMPLE_RADIUS, SIMPLE_SIZE, STRIP_H, TEXT_LINE, TEXT_TOP, TEXT_W, TEXT_X, TITLE_H,
+    TITLE_TOP, TOGGLE_GAP, WINDOW_TITLE,
 };
 use crate::ui_core::lucide;
-use crate::ui_core::popup_state::{age_label, badge_label, collapsed_preview, IncomingPopupState};
+use crate::ui_core::popup_state::{age_label, collapsed_preview, unread_label, IncomingPopupState};
 use crate::ui_core::type_scale::{self, TextRole};
 
 /// How often the window looks whether its time is over, and draws the time that is left.
@@ -48,8 +49,80 @@ static LOGO: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| {
 struct CardText {
     text: SharedString,
     runs: Vec<TextRun>,
+    /// Where the word that shows the rest of the text starts, from the corner of the text.
+    toggle: Option<(f32, f32)>,
     waiting: Option<(String, &'static str)>,
     places: CardPlaces,
+}
+
+/// Lays out the message of a card.
+struct Shaper<'a> {
+    /// Pixels in a point.
+    unit: Pixels,
+    system: &'a WindowTextSystem,
+    family: SharedString,
+    pal: Palette,
+    /// Bytes at the start that name the sender.
+    sender: usize,
+}
+
+impl Shaper<'_> {
+    fn run(&self, len: usize, weight: FontWeight, color: Hsla) -> TextRun {
+        let mut face = font(self.family.clone());
+        face.weight = weight;
+        TextRun { len, font: face, color, background_color: None, underline: None, strikethrough: None }
+    }
+
+    fn runs(&self, text: &str) -> Vec<TextRun> {
+        let sender = self.sender.min(text.len());
+        let runs = [
+            self.run(sender, FontWeight::SEMIBOLD, self.pal.text_primary),
+            self.run(text.len() - sender, FontWeight::NORMAL, self.pal.text_secondary),
+        ];
+        color_emoji(text, runs.into_iter().filter(|run| run.len > 0).collect())
+    }
+
+    fn size(&self) -> Pixels {
+        self.unit * type_scale::size(TextRole::Body)
+    }
+
+    fn lines(&self, text: &str) -> Vec<WrappedLine> {
+        let (text, runs) = (SharedString::from(text.to_owned()), self.runs(text));
+        let lines = self.system.shape_text(text, self.size(), &runs, Some(self.unit * TEXT_W), None);
+        lines.map(|lines| lines.into_vec()).unwrap_or_default()
+    }
+
+    /// Room that `text` takes in the look of the word after the message.
+    fn width(&self, text: &'static str) -> f32 {
+        let run = self.run(text.len(), FontWeight::SEMIBOLD, self.pal.text_primary);
+        self.system.shape_line(text.into(), self.size(), &[run], None).width() / self.unit
+    }
+
+    /// Rows of `text`, and where its last one ends.
+    fn end(&self, text: &str) -> (usize, f32) {
+        let lines = self.lines(text);
+        let rows = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
+        let last = lines.last().and_then(|line| line.position_for_index(line.len(), self.unit * TEXT_LINE));
+        (rows, last.map_or(0.0, |end| end.x / self.unit))
+    }
+
+    /// The start of `text`, one paragraph, that leaves `room` free at the end of the last row of
+    /// the preview. It ends with a whole word, unless one fills the row.
+    fn shortened(&self, text: &str, room: f32) -> String {
+        const DOTS: &str = "…";
+        let lines = self.lines(text);
+        let Some(line) = lines.first() else { return String::new() };
+        let height = self.unit * TEXT_LINE;
+        let row = line.wrap_boundaries().len().min(PREVIEW_ROWS - 1) as f32;
+        let place = |x: f32| {
+            let found = line.index_for_position(point(self.unit * x, height * (row + 0.5)), height);
+            text.floor_char_boundary(found.unwrap_or_else(|end| end))
+        };
+        let (start, end) = (place(0.0), place(TEXT_W - room - self.width(DOTS)));
+        let word = text.get(start..end).and_then(|row| row.rfind(char::is_whitespace));
+        let end = word.map_or(end, |space| start + space);
+        format!("{}{DOTS}", text[..end].trim_end_matches(|c: char| c.is_whitespace() || c == '…'))
+    }
 }
 
 /// Lay out the card. `unit`: pixels in a point.
@@ -57,34 +130,32 @@ fn lay_out(
     popup: &IncomingPopupState,
     interactive: bool,
     unit: Pixels,
-    shaper: &WindowTextSystem,
+    system: &WindowTextSystem,
     cx: &App,
 ) -> CardText {
-    let pal = palette(cx);
     let expanded = popup.expanded && interactive;
     let (body, cut) = if expanded { (popup.text.clone(), false) } else { collapsed_preview(&popup.text) };
     let sender = if popup.sender.is_empty() { String::new() } else { format!("{}: ", nfc(&popup.sender)) };
-    let run = |len: usize, weight, color| {
-        let mut face = font(Theme::global(cx).font_family.clone());
-        face.weight = weight;
-        TextRun { len, font: face, color, background_color: None, underline: None, strikethrough: None }
-    };
-    let runs = vec![
-        run(sender.len(), FontWeight::SEMIBOLD, pal.text_primary),
-        run(body.len(), FontWeight::NORMAL, pal.text_secondary),
-    ];
-    let text = format!("{sender}{body}");
-    let runs = color_emoji(&text, runs.into_iter().filter(|run| run.len > 0).collect());
-    let text = SharedString::from(text);
-    let letters = type_scale::size(TextRole::Label);
-    let lines = shaper.shape_text(text.clone(), unit * letters, &runs, Some(unit * TEXT_W), None).unwrap_or_default();
-    let rows: usize = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
-    let expandable = interactive && !popup.private && (expanded || cut || rows > PREVIEW_ROWS);
-    let drawn = if expanded { rows } else { rows.min(PREVIEW_ROWS) };
+    let family = Theme::global(cx).font_family.clone();
+    let shaper = Shaper { unit, system, family, pal: palette(cx), sender: sender.len() };
+    let mut text = format!("{sender}{body}");
+    let (mut rows, mut end) = shaper.end(&text);
+    let too_long = !expanded && (cut || rows > PREVIEW_ROWS);
+    let expandable = interactive && !popup.private && (expanded || too_long);
+    let room = if expandable { TOGGLE_GAP + shaper.width(toggle_label(expanded)) } else { 0.0 };
+    if too_long {
+        text = shaper.shortened(&text, room);
+        (rows, end) = shaper.end(&text);
+    }
+    let mut toggle = None;
+    if expandable {
+        let fits = end + room <= TEXT_W;
+        rows += usize::from(!fits);
+        toggle = Some((if fits { end + TOGGLE_GAP } else { 0.0 }, (rows - 1) as f32 * TEXT_LINE));
+    }
     let waiting = popup.waiting_line().filter(|_| interactive);
-    let line = (unit * letters * fonts::line_ratio()).round() / unit;
-    let height = drawn as f32 * line;
-    CardText { text, runs, places: CardPlaces::new(height, expandable, waiting.is_some(), interactive), waiting }
+    let places = CardPlaces::new(rows, waiting.is_some(), interactive);
+    CardText { runs: shaper.runs(&text), text: text.into(), toggle, waiting, places }
 }
 
 /// Place and size of the window for what `view` shows now, in the corner of `screen`.
@@ -112,7 +183,7 @@ pub(super) struct CornerCard {
     /// Which popup the box belongs to, and its conversation.
     reply_of: Option<(Instant, String)>,
     /// What the empty box says.
-    hint: String,
+    hint: &'static str,
     texts: Texts,
     /// Where the window was put last, and the scale it had then.
     placed: Option<(Bounds<Pixels>, f32)>,
@@ -172,7 +243,7 @@ impl CornerCard {
             popup,
             reply,
             reply_of: None,
-            hint: String::new(),
+            hint: "",
             texts: Texts::default(),
             placed: None,
             was_held: false,
@@ -204,7 +275,7 @@ impl CornerCard {
         let of = (popup.arrived_at, popup.thread_id.clone());
         let (hint, draft) = (reply_hint(popup), popup.reply_draft.clone());
         if self.hint != hint {
-            self.hint.clone_from(&hint);
+            self.hint = hint;
             self.reply.update(cx, |reply, cx| reply.set_placeholder(hint, window, cx));
         }
         if self.reply_of.as_ref() == Some(&of) {
@@ -288,55 +359,66 @@ impl CornerCard {
         let places = layout.places;
         self.keep_place((CARD_W, places.height), window, cx);
         let held = popup.is_held();
-        let close = Press::new("popup-close", CLOSE_HINT).tooltip(Some(CLOSE_HINT.into()));
+        let close = Press::new("popup-close", CLOSE_HINT).tooltip(Some(CLOSE_HINT.into())).radius(0.5 * CLOSE_SIDE);
         let close = close.on_click(Some(self.asks(CardAction::Dismiss))).render(window, cx);
+        let left = (remaining.unwrap_or(1.0) * 100.0).ceil() as u8;
         let close = close
             .justify_center()
             .size_full()
-            .text_color(pal.text_muted)
-            .child(icon(lucide::X, 12.5).ml(pt(2.0)).mt(pt(2.0)));
+            .text_color(pal.text_secondary)
+            .hover(|style| style.bg(pal.bg_hover))
+            .child(paint::progress_ring(left, CLOSE_SIDE, pal.primary, pal.border))
+            .child(icon(lucide::X, 11.0));
+        let hides = masked || popup.private;
+        let count = unread_label(popup.unread_total).filter(|_| !hides).map(|count| {
+            let pill = div().flex().flex_none().items_center().h(pt(19.0)).px(pt(8.0)).rounded(pt(9.5));
+            let pill = pill.bg(soft_tint(pal, pal.primary)).text_color(pal.primary_text);
+            pill.role_text(TextRole::Label).strong().child(count)
+        });
+        let name = div().min_w_0().truncate().role_text(TextRole::Title).strong();
+        let name = name.child(written(nfc(&popup.title).to_string()));
         let age = age_label(popup.arrived_at.elapsed().as_secs());
-        let title = at(TEXT_X, PAD_TOP, CLOSE_X - 4.0 - TEXT_X, TITLE_H)
+        let title = at(TEXT_X, TITLE_TOP, CLOSE_X - 8.0 - TEXT_X, TITLE_H)
             .flex()
             .items_center()
             .gap(pt(8.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .role_text(TextRole::Body)
-                    .strong()
-                    .child(written(nfc(&popup.title).to_string())),
-            )
-            .child(div().flex_none().role_text(TextRole::Caption).text_color(pal.text_muted).child(age));
+            .child(div().flex().flex_1().min_w_0().items_center().gap(pt(8.0)).child(name).children(count))
+            .child(div().flex_none().role_text(TextRole::Label).text_color(pal.text_muted).child(age));
         let reading = popup.expanded && interactive;
-        let toggle = places.toggle.map(|y| self.toggle(y, reading, pal, window, cx));
         let strip = layout.waiting.as_ref().zip(places.waiting);
         let strip = strip.map(|((line, button), y)| self.waiting(y, line, button, pal, window, cx));
         let footer = places.footer.map(|y| self.footer(y, &popup, pal, window, cx));
-        let countdown = remaining.map(|share| {
-            let bar = div().absolute().left(pt(PAD_X)).bottom(pt(COUNTDOWN_FROM_BOTTOM - COUNTDOWN_H));
-            bar.w(pt(INNER_W * share)).h(pt(COUNTDOWN_H)).rounded(pt(1.0)).bg(pal.text_muted.opacity(0.55))
-        });
         frame(CARD_RADIUS, pal.border)
             .children(self.surface(interactive && !held, cx))
-            .child(face(&popup, masked, pal, window, cx))
+            .child(face(&popup, hides, pal, window, cx))
             .child(title)
-            .child(at(CLOSE_X, CLOSE_Y, CLOSE_SIDE, CLOSE_SIDE).occlude().child(close))
-            .child(self.message(layout, reading, cx))
-            .children(toggle)
+            .child(at(CLOSE_X, TITLE_TOP, CLOSE_SIDE, CLOSE_SIDE).occlude().child(close))
+            .child(self.message(layout, reading, pal, window, cx))
             .children(strip)
             .children(footer)
-            .children(countdown)
     }
 
-    /// The text of the message: two rows, or all of it to scroll and select.
-    fn message(&self, layout: CardText, reading: bool, cx: &mut Context<Self>) -> AnyElement {
-        let place = at(TEXT_X, TEXT_TOP, TEXT_W, layout.places.text_h).role_text(TextRole::Label);
+    /// The text of the message: its first rows, or all of it to scroll and select.
+    fn message(
+        &self,
+        layout: CardText,
+        reading: bool,
+        pal: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let toggle = layout.toggle.map(|(x, y)| {
+            let label = toggle_label(reading);
+            let toggle = Press::new("popup-toggle", label).expanded(reading);
+            let toggle = toggle.on_click(Some(self.asks(CardAction::ToggleExpanded))).render(window, cx);
+            let toggle = toggle.occlude().absolute().left(pt(x)).top(pt(y)).h(pt(TEXT_LINE)).whitespace_nowrap();
+            toggle.strong().text_color(pal.primary_text).child(label)
+        });
+        let place = at(TEXT_X, TEXT_TOP, TEXT_W, layout.places.text_h).role_text(TextRole::Body);
+        let place = place.line_height(pt(TEXT_LINE)).debug_selector(|| "popup-text".to_owned());
         if !reading {
             let text = StyledText::new(layout.text).with_runs(layout.runs);
-            return place.child(div().w_full().line_clamp(PREVIEW_ROWS).text_ellipsis().child(text)).into_any_element();
+            return place.child(text).children(toggle).into_any_element();
         }
         let name = self.reply_of.as_ref().map(|(at, _)| format!("{at:?}")).unwrap_or_default();
         let (text, mark) = self.texts.named(name, cx).runs(&layout.text, layout.runs, true);
@@ -347,19 +429,12 @@ impl CornerCard {
                 let _ = view.update(cx, |view, cx| view.watch_texts(&texts, window, cx));
             },
         );
+        let least = layout.toggle.map_or(0.0, |(_, y)| y + TEXT_LINE);
+        let text = div().relative().min_h(pt(least)).child(text).child(mark).children(toggle);
         place
-            .child(div().id("popup-text").size_full().overflow_y_scroll().child(div().child(text).child(mark)))
             .child(watch.absolute().inset_0())
+            .child(div().id("popup-text").size_full().overflow_y_scroll().child(text))
             .into_any_element()
-    }
-
-    fn toggle(&self, y: f32, reading: bool, pal: &Palette, window: &mut Window, cx: &mut App) -> Div {
-        let (label, chevron) = (toggle_label(reading), if reading { lucide::CHEVRON_UP } else { lucide::CHEVRON_DOWN });
-        let toggle = Press::new("popup-toggle", label).expanded(reading);
-        let toggle = toggle.on_click(Some(self.asks(CardAction::ToggleExpanded))).render(window, cx);
-        let label = written(format!("{label} {chevron}"));
-        let toggle = toggle.occlude().h_full().role_text(TextRole::Label).strong().text_color(pal.primary_text);
-        at(TEXT_X, y, TEXT_W, TOGGLE_H).flex().child(toggle.child(label))
     }
 
     /// The line that tells what waits behind this popup.
@@ -372,12 +447,13 @@ impl CornerCard {
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        let strip = Press::new("popup-waiting", format!("{line}. {button}")).radius(8.0);
+        let strip = Press::new("popup-waiting", format!("{line}. {button}")).radius(10.0);
         let strip = strip.on_click(Some(self.asks(CardAction::ShowWaiting))).render(window, cx);
         let strip = strip
             .size_full()
             .gap(pt(8.0))
-            .px(pt(10.0))
+            .px(pt(12.0))
+            .rounded(pt(10.0))
             .bg(soft_tint(pal, pal.primary))
             .role_text(TextRole::Label)
             .text_color(pal.primary_text)
@@ -401,7 +477,7 @@ impl CornerCard {
         let tint = soft_tint(pal, pal.primary);
         let (fill, ink) = if sends { (pal.primary, pal.primary_fg) } else { (tint, pal.primary_text) };
         let hover = if sends { hovered_fill(pal, fill) } else { fill };
-        let button = Press::new("popup-button", label).radius(8.0).tooltip(sends.then(|| SEND_HINT.into()));
+        let button = Press::new("popup-button", label).radius(0.5 * FOOTER_H).tooltip(sends.then(|| SEND_HINT.into()));
         let button = button
             .on_click(Some(self.asks(action)))
             .render(window, cx)
@@ -409,7 +485,7 @@ impl CornerCard {
             .h_full()
             .bg(fill)
             .hover(|style| style.bg(hover))
-            .role_text(TextRole::Label)
+            .role_text(TextRole::Body)
             .strong()
             .text_color(ink)
             .child(label);
@@ -418,9 +494,8 @@ impl CornerCard {
             return row.child(button.occlude().w_full());
         }
         let used = popup.reply_focused || sends;
-        let letters = if popup.reply_draft.is_empty() { TextRole::Body } else { TextRole::Label };
         let input = Input::new(&self.reply).appearance(false).aria_label(REPLY_NAME);
-        let input = Styled::h(input, pt(FOOTER_H - 8.0)).px(pt(0.0)).py(pt(0.0)).role_text(letters);
+        let input = Styled::h(input, pt(FOOTER_H - 8.0)).px(pt(0.0)).py(pt(0.0)).role_text(TextRole::Body);
         let field = div()
             .debug_selector(|| REPLY_NAME.to_owned())
             .occlude()
@@ -428,11 +503,11 @@ impl CornerCard {
             .flex_1()
             .min_w_0()
             .items_center()
-            .px(pt(9.0))
+            .px(pt(13.0))
             .bg(pal.bg_input)
             .border(pt(1.0))
             .border_color(if used { pal.primary } else { pal.border })
-            .rounded(pt(8.0))
+            .rounded(pt(0.5 * FOOTER_H))
             .child(input);
         row.child(field).child(button.occlude().w(pt(BUTTON_W)))
     }
@@ -452,9 +527,8 @@ fn frame(radius: f32, line: gpui::Hsla) -> Div {
     div().relative().size_full().child(edge)
 }
 
-/// Picture of the conversation with the number of unread messages and the logo of the app.
-fn face(popup: &IncomingPopupState, masked: bool, pal: &Palette, window: &mut Window, cx: &mut App) -> Div {
-    let hides = masked || popup.private;
+/// Picture of the conversation with the logo of the app.
+fn face(popup: &IncomingPopupState, hides: bool, pal: &Palette, window: &mut Window, cx: &mut App) -> Div {
     let disc = |fill| {
         let disc = div().flex().items_center().justify_center().size_full().rounded(pt(0.5 * AVATAR));
         disc.bg(fill).sized_text(avatar::label_size(0.5 * AVATAR))
@@ -472,27 +546,10 @@ fn face(popup: &IncomingPopupState, masked: bool, pal: &Palette, window: &mut Wi
     };
     let logo = LOGO.clone().map(|logo| {
         let logo = pictures::fit("corner-popup-logo".to_owned(), logo, LOGO_SIDE, window, cx);
-        let badge = at(AVATAR - 14.0, AVATAR - 14.0, 18.0, 18.0).rounded(pt(6.0)).p(pt(2.0)).bg(pal.bg_elevated);
+        let badge = at(AVATAR - 15.0, AVATAR - 15.0, 18.0, 18.0).rounded(pt(6.0)).p(pt(2.0)).bg(pal.bg_elevated);
         badge.child(img(logo).size(pt(LOGO_SIDE)))
     });
-    let count = badge_label(popup.unread_total).filter(|_| !hides).map(|count| {
-        let pill = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(pt(15.0))
-            .min_w(pt(16.0))
-            .px(pt(4.0))
-            .rounded(pt(7.5))
-            .bg(pal.primary)
-            .role_text(TextRole::Caption)
-            .strong()
-            .text_color(pal.primary_fg)
-            .child(count);
-        let ring = div().absolute().right(pt(-7.0)).top(pt(-6.0)).p(pt(2.0)).rounded(pt(9.5)).bg(pal.bg_elevated);
-        ring.child(pill)
-    });
-    at(PAD_X, PAD_TOP, AVATAR, AVATAR).child(picture).children(logo).children(count)
+    at(PAD_X, PAD_TOP, AVATAR, AVATAR).child(picture).children(logo)
 }
 
 impl Render for CornerCard {

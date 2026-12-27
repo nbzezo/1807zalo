@@ -1,4 +1,4 @@
-//! Page "Dung lượng trên Drive" of the settings: what chat files take by kind, conversation and
+//! What the page about room shows for Google Drive: what chat files take by kind, conversation and
 //! month, and the removal of a month.
 
 use gpui::{

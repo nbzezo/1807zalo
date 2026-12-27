@@ -18,6 +18,7 @@ use super::lock::LockView;
 use super::passcode_form::PasscodeForm;
 use super::settings_backup::BackupView;
 use super::settings_rows::{divider, label};
+use super::settings_storage::{StoragePlace, DRIVE_STORAGE};
 use super::settings_sync::KEY_HINT;
 use super::sync_work::is_syncing;
 use super::workspace::Workspace;
@@ -170,7 +171,7 @@ pub struct SettingsWindow {
     /// Internal id that opens the chosen backup.
     pub(super) backup_key: Entity<InputState>,
     pub(super) key_steps_open: bool,
-    pub(super) media_open: bool,
+    pub(super) storage_place: StoragePlace,
     pub(super) backup_view: BackupView,
     /// Pictures and files kept for speed are being deleted.
     pub(super) clearing: bool,
@@ -254,7 +255,7 @@ impl SettingsWindow {
             }
         }));
         subscriptions.push(cx.observe(&workspace, |view, _, cx| {
-            if matches!(view.tab, SettingsTab::Sync | SettingsTab::Backup) {
+            if matches!(view.tab, SettingsTab::Sync | SettingsTab::Backup | SettingsTab::DataStorage) {
                 cx.notify();
             }
         }));
@@ -284,7 +285,7 @@ impl SettingsWindow {
             accounts: SavedAccountsCache::default(),
             backup_key,
             key_steps_open: false,
-            media_open: false,
+            storage_place: StoragePlace::default(),
             backup_view: BackupView::default(),
             clearing: false,
             progress: None,
@@ -329,6 +330,7 @@ impl SettingsWindow {
     pub fn show(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.lock_form = None;
+        self.storage_place = StoragePlace::default();
         self.target.set(None);
         self.scroll = ScrollHandle::new();
         self.helpers = (tab == SettingsTab::Utilities).then(Helpers::read);
@@ -360,6 +362,10 @@ impl SettingsWindow {
     fn show_row(&mut self, tab: SettingsTab, title: &'static str, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.show(tab, cx);
+        }
+        if tab == SettingsTab::DataStorage {
+            let place = if title == DRIVE_STORAGE { StoragePlace::Drive } else { StoragePlace::Machine };
+            self.show_storage_of(place, cx);
         }
         self.target.set(Some(title));
         cx.notify();
@@ -721,10 +727,10 @@ impl Render for SettingsWindow {
         if self.tab == SettingsTab::Sync {
             self.show_backup_key(window, cx);
         }
-        let question = if self.tab == SettingsTab::Backup {
-            self.restore_question(window, cx).or_else(|| self.month_question(window, cx))
-        } else {
-            None
+        let question = match self.tab {
+            SettingsTab::Backup => self.restore_question(window, cx),
+            SettingsTab::DataStorage => self.month_question(window, cx),
+            _ => None,
         };
         let pal = palette(cx);
         let (view_width, view_height) = view_size(window);

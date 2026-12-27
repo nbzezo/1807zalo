@@ -7,7 +7,7 @@ use gpui::{div, AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement
 use super::settings::SettingsWindow;
 use super::settings_backup::{buttons, usable_rows};
 use super::settings_rows::{body, button, caption, danger_button, label, main_button, pill, LINE};
-use crate::app_core::model::backup_page::{Job, Step};
+use crate::app_core::model::backup_page::Job;
 use crate::app_core::model::drive_files::{
     rule_names, settings_changed, shows_card, stop_uploading, sweep_now, KEEP, KEEP_ABOUT, KEEP_NOTE, KINDS, LARGE,
     LARGE_ABOUT, NEEDS_BACKUP, NEEDS_BACKUP_ABOUT, RULES, SIZES, START_OVER_ABOUT, STORE_ABOUT, STORE_TITLE,
@@ -171,20 +171,11 @@ impl SettingsWindow {
                 view.told(UPLOADING_ALL, cx);
             }
         });
-        let manage = cx.listener(|view, _: &ClickEvent, _, cx| {
-            view.on_work(cx, |work, cx| {
-                work.on_backup_page(cx, |page, _| page.open(Step::Storage));
-                work.on_drive_files(cx, |files, _| files.storage.reset());
-            });
-        });
         let send = button("files-send-all", row.button).enabled(row.can_send).on_click(send);
-        let manage = button("files-manage", "Quản lý dung lượng…").enabled(row.can_manage).on_click(manage);
         div()
-            .relative()
-            .child(self.anchor("Dung lượng trên Drive"))
             .child(body(row.title))
             .child(caption(row.detail, cx).pt(pt(8.0)))
-            .child(buttons().pt(pt(12.0)).child(send).child(manage))
+            .child(buttons().pt(pt(12.0)).child(send))
     }
 
     /// Way out when the store on Drive cannot be used from here.
