@@ -4,6 +4,7 @@
 //! All decisions are made on [`Rgba`] values; [`ThemePalette::convert`] turns the result into the
 //! color type a frontend draws with.
 
+use super::appearance::ThemeStyle;
 use super::tokens::{self, PaletteTokens, Rgb, Rgba};
 
 /// A color type a frontend draws with.
@@ -96,6 +97,16 @@ palette! {
 /// The one color `theme.json` neither lists nor changes: it follows the accent.
 const NOT_IN_THEME_FILE: &str = "primary_fg";
 
+/// Name in `theme.json` of the colors of a mode and style.
+const fn theme_file_map(dark: bool, style: ThemeStyle) -> &'static str {
+    match (style, dark) {
+        (ThemeStyle::Classic, true) => "dark",
+        (ThemeStyle::Classic, false) => "light",
+        (ThemeStyle::Depth, true) => "depth_dark",
+        (ThemeStyle::Depth, false) => "depth_light",
+    }
+}
+
 pub const DARK_INK: Rgba = [15, 23, 42, u8::MAX];
 pub const WHITE: Rgba = [u8::MAX; 4];
 
@@ -149,9 +160,14 @@ pub fn format_hex_color([r, g, b, a]: Rgba) -> String {
 }
 
 impl<C: PaletteColor> ThemePalette<C> {
-    /// Built-in palette of a mode, without the user's changes.
+    /// Built-in palette of a mode in the classic style, without the user's changes.
     pub fn built_in(dark: bool) -> Self {
-        if dark { ThemePalette::<Rgba>::dark().convert() } else { ThemePalette::<Rgba>::light().convert() }
+        Self::built_in_styled(dark, ThemeStyle::Classic)
+    }
+
+    /// Built-in palette of a mode and style, without the user's changes.
+    pub fn built_in_styled(dark: bool, style: ThemeStyle) -> Self {
+        ThemePalette::<Rgba>::from_tokens(dark, tokens::styled(dark, style)).convert()
     }
 
     pub(crate) fn stranger_fg(&self) -> C {
@@ -245,28 +261,24 @@ impl ThemePalette<Rgba> {
         candidate
     }
 
-    /// Load either the built-in dark/light palette or apply custom overrides from `theme.json` (#7).
-    pub(crate) fn load_with_custom_override(dark_mode: bool) -> Self {
-        let mut base = if dark_mode {
-            Self::dark()
-        } else {
-            Self::light()
-        };
+    /// The built-in palette of a mode and style with the changes from `theme.json` (#7).
+    pub(crate) fn load_with_custom_override(dark: bool, style: ThemeStyle) -> Self {
+        let mut base = Self::built_in_styled(dark, style);
         if let Ok(raw) = std::fs::read_to_string("theme.json") {
-            base.apply_json_overrides(&raw);
+            base.apply_json_overrides(&raw, style);
         }
         base
     }
 
-    /// Apply any `#RRGGBB` color overrides from a JSON string (`theme.json`) (#7).
-    fn apply_json_overrides(&mut self, json_text: &str) {
+    /// Apply any `#RRGGBB` color overrides from a JSON string (`theme.json`) (#7). Colors outside
+    /// the maps, as in files older than the styles, belong to the classic style alone.
+    pub fn apply_json_overrides(&mut self, json_text: &str, style: ThemeStyle) {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(json_text) else {
             return;
         };
-        let sub = if self.is_dark {
-            val.get("dark").unwrap_or(&val)
-        } else {
-            val.get("light").unwrap_or(&val)
+        let sub = val.get(theme_file_map(self.is_dark, style));
+        let Some(sub) = sub.or_else(|| (style == ThemeStyle::Classic).then_some(&val)) else {
+            return;
         };
         for (key, target) in self.named() {
             if key == NOT_IN_THEME_FILE {
@@ -278,17 +290,19 @@ impl ThemePalette<Rgba> {
         }
     }
 
-    /// Export a sample `theme.json` containing both `dark` and `light` token maps (#7).
+    /// Export a sample `theme.json` with the token maps of every mode and style (#7).
     pub fn export_template(path: &str) -> std::io::Result<()> {
         let to_map = |mut p: Self| -> serde_json::Map<String, serde_json::Value> {
             let colors = p.named().into_iter().filter(|(key, _)| *key != NOT_IN_THEME_FILE);
             colors.map(|(key, color)| (key.to_owned(), format_hex_color(*color).into())).collect()
         };
-        let doc = serde_json::json!({
-            "_comment": "1807zalo custom theme file (#7). Edit hex colors (#RRGGBB) under dark/light and reload in Settings.",
-            "dark": to_map(Self::dark()),
-            "light": to_map(Self::light()),
-        });
+        let comment = "1807zalo custom theme file (#7). Edit hex colors (#RRGGBB) under dark/light, or depth_dark/depth_light for the depth style, and reload in Settings.";
+        let mut doc = serde_json::json!({ "_comment": comment });
+        for style in ThemeStyle::ALL {
+            for dark in [true, false] {
+                doc[theme_file_map(dark, style)] = to_map(Self::built_in_styled(dark, style)).into();
+            }
+        }
         let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
         std::fs::write(path, text)
     }
@@ -330,8 +344,8 @@ impl ThemePalette<Rgba> {
 
     /// Contrast ratios of the text/surface pairs the macOS-style palette promises to keep at
     /// WCAG 2.1 AA (>= 4.5:1), for the regression suite.
-    pub fn built_in_text_contrasts(dark: bool) -> Vec<(&'static str, f32)> {
-        let p = Self::built_in(dark);
+    pub fn built_in_text_contrasts(dark: bool, style: ThemeStyle) -> Vec<(&'static str, f32)> {
+        let p = Self::built_in_styled(dark, style);
         let row = p.on_selected_row();
         vec![
             ("text_primary/bg_app", contrast(p.text_primary, p.bg_app)),

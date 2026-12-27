@@ -20,6 +20,30 @@ pub fn migrate_font_choice(current: &str, already_migrated: bool) -> (String, bo
     }
 }
 
+/// Look of the interface, chosen apart from light and dark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeStyle {
+    /// The original look.
+    #[default]
+    Classic,
+    /// Tinted surfaces that set the content apart from the window around it.
+    Depth,
+}
+
+impl ThemeStyle {
+    /// Every style, in the order the settings picker shows them.
+    pub const ALL: [ThemeStyle; 2] = [ThemeStyle::Classic, ThemeStyle::Depth];
+
+    /// Vietnamese label for the settings picker.
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeStyle::Classic => "Tiêu chuẩn",
+            ThemeStyle::Depth => "Chiều sâu",
+        }
+    }
+}
+
 /// How tightly the conversation list and the message stream are packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

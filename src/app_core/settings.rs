@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ui_core::appearance::{self, ConversationDensity, DEFAULT_FONT_CHOICE};
+use crate::ui_core::appearance::{self, ConversationDensity, ThemeStyle, DEFAULT_FONT_CHOICE};
 use crate::ui_core::palette::ThemePalette;
 use crate::ui_core::scroll_motion::{self, normalized_speed, ScrollSpeeds};
 use crate::ui_core::tokens::Rgba;
@@ -140,6 +140,9 @@ pub struct AppSettings {
     pub(crate) friend_src_group: bool,
     pub(crate) friend_src_card: bool,
     pub(crate) theme_mode: String, // "light" | "dark" | "system"
+    /// Look of the interface, in every mode.
+    #[serde(default)]
+    pub(crate) theme_style: ThemeStyle,
     pub(crate) use_avatar_as_wallpaper: bool,
     pub(crate) font_family: String,
     /// One-time move of the old bundled-font default to the system font (see `appearance`).
@@ -290,6 +293,7 @@ impl Default for AppSettings {
             friend_src_group: true,
             friend_src_card: true,
             theme_mode: "dark".into(),
+            theme_style: ThemeStyle::Classic,
             use_avatar_as_wallpaper: false,
             font_family: DEFAULT_FONT_CHOICE.into(),
             font_default_migrated: true,
@@ -405,9 +409,9 @@ impl AppSettings {
         crate::unread::normalize_muted_threads(&mut self.muted_threads, now_unix);
     }
 
-    /// The built-in palette with the changes from `theme.json` and the user's own colors.
-    pub(crate) fn palette(&self, dark: bool) -> ThemePalette<Rgba> {
-        let mut palette = ThemePalette::<Rgba>::load_with_custom_override(dark);
+    /// The built-in palette of the chosen style with the changes from `theme.json` and the user's own colors.
+    pub fn palette(&self, dark: bool) -> ThemePalette<Rgba> {
+        let mut palette = ThemePalette::<Rgba>::load_with_custom_override(dark, self.theme_style);
         palette.apply_custom_colors(
             self.custom_primary_color.as_deref(),
             self.custom_accent_color.as_deref(),

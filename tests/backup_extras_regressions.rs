@@ -225,10 +225,11 @@ fn every_setting_is_either_carried_or_kept_local() {
 
 #[test]
 fn a_setting_value_from_a_newer_app_falls_back_alone() {
-    let raw = json!({"tray_bubble_mode": "FromTheFuture", "theme_mode": "light", "hidden_threads": ["h"]});
+    let raw = json!({"tray_bubble_mode": "FromTheFuture", "theme_style": "glass", "theme_mode": "light", "hidden_threads": ["h"]});
     let read = zalo_rust::app_core::settings::switch_account_settings_json(&raw.to_string(), None, UIN, 0).unwrap();
     let read: Value = serde_json::from_str(&read).unwrap();
     assert_eq!((&read["theme_mode"], &read["hidden_threads"]), (&json!("light"), &json!(["h"])));
+    assert_eq!(read["theme_style"], "classic");
     assert!(zalo_rust::app_core::settings::switch_account_settings_json("{cut", None, UIN, 0).is_err());
 }
 

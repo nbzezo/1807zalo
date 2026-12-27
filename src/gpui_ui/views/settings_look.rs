@@ -18,10 +18,10 @@ use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::select::Select;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, see_through, solid, white};
-use crate::ui_core::appearance::ConversationDensity;
+use crate::ui_core::appearance::{ConversationDensity, ThemeStyle};
 use crate::ui_core::lucide;
 use crate::ui_core::palette::{format_hex_color, ThemePalette};
-use crate::ui_core::tokens::fixed;
+use crate::ui_core::tokens::{self, fixed};
 use crate::ui_core::type_scale::TextRole;
 
 const FEED: &str = "Tường nhà / Nhật ký bạn bè";
@@ -33,6 +33,8 @@ impl SettingsWindow {
         let about_files = "Tùy biến giao diện qua tệp chủ đề hoặc nạp thêm bộ nhãn dán ngoài";
         let modes = self.modes(window, cx);
         let modes = self.section("Chế độ hiển thị", Some(about_mode), modes, cx);
+        let about_style = "Giữ giao diện quen thuộc hoặc dùng bảng màu có chiều sâu";
+        let styles = self.styles(window, cx);
         let kind = self.typeface(window, cx);
         let motion = self.motion(window, cx);
         let colors = self.colors(window, cx);
@@ -40,6 +42,7 @@ impl SettingsWindow {
         let feed = self.feed(window, cx);
         let sections = [
             div().flex().flex_col().gap(pt(ROW_GAP)).child(feed).child(modes),
+            self.section("Kiểu giao diện", Some(about_style), styles, cx),
             self.section("Phông chữ & Kích thước hiển thị", Some(about_type), kind, cx),
             self.section("Hiệu ứng chuyển động", None, motion, cx),
             self.section("Tùy biến màu sắc giao diện & Tin nhắn", None, colors, cx),
@@ -132,6 +135,65 @@ impl SettingsWindow {
                 .child(text)
         });
         card(cx).child(div().flex().flex_wrap().justify_center().gap(pt(gap)).children(samples))
+    }
+
+    /// The styles, each drawn in its own colors of the mode in use.
+    fn styles(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let pal = palette(cx);
+        let width = ((self.card - 14.0) / 2.0).clamp(84.0, 229.0);
+        let stored = self.settings.read(cx).theme_style;
+        let samples = ThemeStyle::ALL.map(|style| {
+            let chosen = stored == style;
+            let edge = if chosen { 1.8 } else { 1.0 };
+            let own = tokens::styled(pal.is_dark, style);
+            let name = style.label();
+            let key = if style == ThemeStyle::Depth { "style-depth" } else { "style-classic" };
+            let line = |width: f32| div().w(gpui::relative(width)).h(pt(6.0)).rounded(pt(4.0));
+            let column = || div().flex().flex_col().h_full().gap(pt(6.0)).p(pt(8.0));
+            let divided = |el: Div| el.border_r(pt(1.0)).border_color(solid(own.border));
+            let nav = divided(column()).w(gpui::relative(0.2)).bg(solid(own.bg_app));
+            let nav = nav.children([1.0, 0.7, 0.85].map(|part| line(part).bg(solid(own.text_muted)).opacity(0.5)));
+            let row = |fill| div().w_full().h(pt(18.0)).rounded(pt(4.0)).bg(solid(fill));
+            let list = divided(column()).w(gpui::relative(0.3)).bg(solid(own.bg_sidebar));
+            let list = list.child(row(own.primary)).child(row(own.bg_hover)).child(row(own.bg_hover));
+            let bubble = |fill| div().w(gpui::relative(0.6)).h(pt(16.0)).rounded(pt(8.0)).bg(solid(fill));
+            let chat = column().flex_1().min_w_0().bg(solid(own.bg_chat_canvas));
+            let chat = chat.child(bubble(own.bubble_in_bg)).child(bubble(own.bubble_out_bg).self_end());
+            let sample = div()
+                .flex()
+                .w_full()
+                .h(pt(84.0))
+                .rounded(pt(8.0))
+                .overflow_hidden()
+                .border(pt(edge))
+                .border_color(if chosen { pal.primary } else { pal.border })
+                .when(!chosen, |el| el.group_hover(key, |el| el.border_color(pal.text_secondary)))
+                .child(nav)
+                .child(list)
+                .child(chat);
+            let ink = if chosen { pal.primary } else { pal.text_primary };
+            let title = label(name).text_color(ink).when(chosen, |el| el.strong());
+            let text = div().flex().items_center().justify_center().w_full().h(pt(20.0)).gap(pt(5.5));
+            let pick = cx.listener(move |view, _, _, cx| {
+                view.change(cx, |settings| settings.theme_style = style);
+                view.save(cx);
+                cx.emit(SettingsEvent::Look);
+                view.told(format!("Đã chuyển sang kiểu {name}"), cx);
+            });
+            Press::new(key, name)
+                .toggle(gpui::accesskit::Role::RadioButton, chosen)
+                .radius(8.0)
+                .on_click(Some(std::rc::Rc::new(pick)))
+                .render(window, cx)
+                .group(key)
+                .flex_col()
+                .w(pt(width))
+                .h(pt(117.0))
+                .gap(pt(12.0))
+                .child(sample)
+                .child(text.child(ring(chosen, 7.0, cx)).child(title))
+        });
+        card(cx).child(div().flex().flex_wrap().justify_center().gap(pt(14.0)).children(samples))
     }
 
     fn typeface(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {

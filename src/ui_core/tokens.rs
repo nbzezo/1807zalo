@@ -2,6 +2,8 @@
 //! regression suite uses to keep them readable. Pure data and arithmetic: no UI framework dependency, so
 //! `tests/theme_contrast_regressions.rs` can check every promised pair directly.
 
+use super::appearance::ThemeStyle;
+
 /// An opaque sRGB color as `[r, g, b]`.
 pub type Rgb = [u8; 3];
 /// An sRGB color with straight (unmultiplied) alpha as `[r, g, b, a]`.
@@ -144,6 +146,90 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
     bubble_in_meta: [0x5C, 0x64, 0x70],
 };
 
+/// Dark palette of the depth style: blue-tinted surfaces that get lighter toward the user.
+pub const DEPTH_DARK: PaletteTokens = PaletteTokens {
+    bg_app: [0x1D, 0x25, 0x32],
+    bg_sidebar: [0x1D, 0x25, 0x32],
+    bg_chat_canvas: [0x17, 0x19, 0x1E],
+    bg_elevated: [0x2F, 0x34, 0x3E],
+    bg_hover: [0x33, 0x3B, 0x49],
+    bg_selected: [0x1C, 0x3D, 0x6B],
+    bg_input: [0x29, 0x2D, 0x35],
+    bg_input_track: [0x2B, 0x31, 0x3C],
+    bg_popover: [0x27, 0x2B, 0x33],
+    scrim: [0x06, 0x09, 0x10, 0xB2],
+    border: [0x47, 0x50, 0x60],
+    text_primary: [0xF1, 0xF3, 0xF6],
+    text_secondary: [0xC3, 0xC9, 0xD3],
+    text_muted: [0xA4, 0xAC, 0xB9],
+    text_on_selected_muted: [0xC3, 0xC9, 0xD3],
+    primary: [0x00, 0x68, 0xFF],
+    primary_text: [0x7A, 0xB7, 0xFF],
+    primary_hover: [0x60, 0xA5, 0xFA],
+    accent_online: [0x4A, 0xDE, 0x80],
+    danger: [0xDC, 0x26, 0x26],
+    danger_text: [0xFC, 0x85, 0x85],
+    warning: [0xFB, 0xBF, 0x24],
+    warning_bg: [0x34, 0x29, 0x16],
+    warning_border: [0xF5, 0x9E, 0x0B],
+    warning_fg: [0xFE, 0xF3, 0xC7],
+    success: [0x15, 0x80, 0x3D],
+    reaction_star: [0xFB, 0xBF, 0x24],
+    code_bg: [0x12, 0x15, 0x1A],
+    link_text: [0x6A, 0xAE, 0xFC],
+    primary_fg: [0xFF, 0xFF, 0xFF],
+    bubble_out_bg: [0x00, 0x5F, 0xE8],
+    bubble_out_text: [0xFF, 0xFF, 0xFF],
+    bubble_out_meta: [0xE3, 0xEE, 0xFF],
+    bubble_out_read: [0x8F, 0xF0, 0xFF],
+    bubble_in_bg: [0x29, 0x2D, 0x35],
+    bubble_in_border: [0x29, 0x2D, 0x35],
+    bubble_in_text: [0xF1, 0xF3, 0xF6],
+    bubble_in_meta: [0xAE, 0xB5, 0xC1],
+};
+
+/// Light palette of the depth style: white content on a cool, tinted window.
+pub const DEPTH_LIGHT: PaletteTokens = PaletteTokens {
+    bg_app: [0xE0, 0xE7, 0xF2],
+    bg_sidebar: [0xE0, 0xE7, 0xF2],
+    bg_chat_canvas: [0xFF, 0xFF, 0xFF],
+    bg_elevated: [0xFF, 0xFF, 0xFF],
+    bg_hover: [0xD3, 0xDD, 0xEB],
+    bg_selected: [0xCF, 0xE0, 0xFB],
+    bg_input: [0xED, 0xF0, 0xF5],
+    bg_input_track: [0xD9, 0xE1, 0xEC],
+    bg_popover: [0xFD, 0xFD, 0xFE],
+    scrim: [0x0F, 0x17, 0x2A, 0x84],
+    border: [0xC9, 0xD3, 0xE1],
+    text_primary: [0x1B, 0x1D, 0x22],
+    text_secondary: [0x47, 0x4E, 0x5C],
+    text_muted: [0x56, 0x5E, 0x6D],
+    text_on_selected_muted: [0x47, 0x4E, 0x5C],
+    primary: [0x00, 0x68, 0xFF],
+    primary_text: [0x00, 0x4F, 0xC6],
+    primary_hover: [0x00, 0x55, 0xD4],
+    accent_online: [0x07, 0x60, 0x3E],
+    danger: [0xC3, 0x18, 0x18],
+    danger_text: [0xB0, 0x14, 0x14],
+    warning: [0x7F, 0x4A, 0x00],
+    warning_bg: [0xFF, 0xFB, 0xEB],
+    warning_border: [0xD9, 0x77, 0x06],
+    warning_fg: [0x92, 0x40, 0x0E],
+    success: [0x15, 0x80, 0x3D],
+    reaction_star: [0x7F, 0x4A, 0x00],
+    code_bg: [0xF1, 0xF4, 0xF8],
+    link_text: [0x00, 0x50, 0xC8],
+    primary_fg: [0xFF, 0xFF, 0xFF],
+    bubble_out_bg: [0x00, 0x5F, 0xE8],
+    bubble_out_text: [0xFF, 0xFF, 0xFF],
+    bubble_out_meta: [0xE3, 0xEE, 0xFF],
+    bubble_out_read: [0x8F, 0xF0, 0xFF],
+    bubble_in_bg: [0xED, 0xF0, 0xF5],
+    bubble_in_border: [0xC4, 0xCD, 0xD9],
+    bubble_in_text: [0x1B, 0x1D, 0x22],
+    bubble_in_meta: [0x56, 0x60, 0x70],
+};
+
 impl PaletteTokens {
     /// Every opaque color token as `(field name, rgb)`, in declaration order; `scrim` (the only
     /// translucent token) is read directly. Used by the design-doc sync test.
@@ -201,6 +287,11 @@ pub mod fixed {
     pub const WINDOW_MINIMIZE_MAC: Rgb = [0xFE, 0xBC, 0x2E];
     pub const WINDOW_ZOOM_MAC: Rgb = [0x28, 0xC8, 0x40];
     pub const WINDOW_CLOSE_HOVER_WIN: Rgb = [0xE8, 0x11, 0x23];
+
+    /// Window backdrop of the depth style, from the top left to the bottom right. Text has to read
+    /// on all three; `bg_app` is the solid color that stands in for them.
+    pub const DEPTH_DARK_BACKDROP: [Rgb; 3] = [[0x1A, 0x2D, 0x42], [0x1D, 0x25, 0x32], [0x32, 0x27, 0x2C]];
+    pub const DEPTH_LIGHT_BACKDROP: [Rgb; 3] = [[0xCF, 0xE1, 0xF0], [0xE0, 0xE7, 0xF2], [0xF7, 0xE5, 0xD8]];
 
     /// A deadline of a saved message that has passed.
     pub const OVERDUE: Rgb = [0xFF, 0x00, 0x00];
@@ -320,12 +411,18 @@ pub mod fixed {
     pub const CALL_ACCEPT_FG_DARK: Rgb = [0x0A, 0x14, 0x0E];
 }
 
-/// Built-in tokens for the requested mode.
+/// Built-in tokens for the requested mode in the classic style.
 pub fn palette(dark: bool) -> &'static PaletteTokens {
-    if dark {
-        &DARK
-    } else {
-        &LIGHT
+    styled(dark, ThemeStyle::Classic)
+}
+
+/// Built-in tokens for the requested mode and style.
+pub fn styled(dark: bool, style: ThemeStyle) -> &'static PaletteTokens {
+    match (style, dark) {
+        (ThemeStyle::Classic, true) => &DARK,
+        (ThemeStyle::Classic, false) => &LIGHT,
+        (ThemeStyle::Depth, true) => &DEPTH_DARK,
+        (ThemeStyle::Depth, false) => &DEPTH_LIGHT,
     }
 }
 
