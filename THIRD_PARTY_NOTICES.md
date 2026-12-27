@@ -40,7 +40,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## GPUI và gpui-component (giao diện mới, mở bằng `--gpui`)
+## GPUI và gpui-component (giao diện đồ họa)
 
 Nguồn: <https://crates.io/crates/gpui> và <https://crates.io/crates/gpui-component>, giấy phép Apache-2.0. Toàn văn giấy phép ở `LICENSE-APACHE`.
 

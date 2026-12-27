@@ -36,6 +36,32 @@ Mọi thay đổi trước khi merge phải pass các kiểm tra tự động v�
 ## 5. Responsive UI, RAM, Storage & Tích hợp OS
 - [ ] Thu nhỏ cửa sổ ở mọi kích thước (`< 620px` đến `1920px+`) không chồng chữ ở Chat Header, thanh sidebar có nút thu/mở `«` / `»`
 - [ ] Thu nhỏ / minimize xuống taskbar hoặc treo máy 15+ phút không crash / không panic (`clamp` an toàn)
-- [ ] Mở/đóng xem ảnh HD giải phóng `hd_*` textures, bộ nhớ sticker & media giới hạn bởi `ResourceLru` (`64 MB` bảo vệ `FRAME_TOUCHED_TEXTURES`)
+- [ ] Mở/đóng xem ảnh HD giải phóng `hd_*` textures, bộ nhớ sticker & media giới hạn bởi `ResourceLru` (`128 MB`, giữ ảnh đang hiện trên màn hình; còn 4 MB khi cửa sổ ẩn hoặc khoá)
 - [ ] Windows Close-to-Tray + lưu `app_settings.json` trước đăng nhập (`#213`); Linux Wayland thoát sạch khi đóng (`#207`); corner popup chỉ bật trên Windows (`#208`)
 - [ ] Quản lý bộ nhớ 3 tầng (`storage_manager.rs`) quét và di chuyển thư mục lưu trữ không làm mất session/DB
+
+## 6. Nghiệm thu giao diện GPUI (27/12/2026)
+
+Đối chiếu từng mục ở phần 2–5 trước khi GPUI thành giao diện mặc định. "Đạt" nghĩa là mã có và được gọi từ `src/gpui_ui/`, kèm test nêu tên; "Windows" là phần chỉ người dùng thử tay được, vì máy tự kiểm chạy Linux.
+
+| Mục | Kết quả | Test chính | Còn phải thử tay |
+| :--- | :--- | :--- | :--- |
+| Mã QR, làm mờ khi hết hạn | Đạt | `gpui_login`, `login_lock_model`, `login_attempt_regressions` | |
+| Giữ phiên khi mở lại | Đạt | `session_vault_regressions`, `gpui_workspace` | |
+| Nhiều tài khoản cách ly | Đạt | `gpui_workspace`, `gpui_live`, `storage_isolation_regressions` | |
+| Đồng bộ từ điện thoại | Đạt | `gpui_live`, `sync_v2_integration` | Điện thoại thật |
+| Khoá ứng dụng | Đạt | `gpui_login`, `gpui_calls`, `gpui_corner_popup` | |
+| Bộ gõ tiếng Việt, Enter | Đạt | `gpui_live`, `gpui_workspace` | Windows: UniKey, EVKey |
+| Tốc độ cuộn chuột, trackpad, số dòng mỗi nấc | Đạt | `gpui_workspace`, `scroll_input_regressions` | Windows |
+| Tự tải tin cũ | Đạt | `older_messages_autoload`, `gpui_workspace` | |
+| Chuyển động, công tắc tắt | Đạt | `chat_motion_regressions`, `gpui_workspace` | |
+| Album ảnh | Đạt | `gpui_workspace`, `message_media_rules` | |
+| Dán ảnh, xem trước, thư mục lưu | Đạt | `gpui_workspace`, `gpui_live`, `download_dir_regressions` | Windows, macOS: dán ảnh |
+| Thẻ OA, tắt thông báo hai chiều | Đạt | `gpui_workspace`, `mute_sync_regressions` | Tài khoản thật |
+| Khung ảnh giữ chỗ, tin tự xoá | Đạt | `gpui_workspace`, `wave1_pr_regressions` | |
+| Thanh nút khi rê chuột, nhắc tên, nhấn đúp để trả lời, tài khoản hệ thống | Đạt | `message_menu`, `wave1_pr_regressions`, `gpui_live`, `chat_pane_rules` | |
+| Co giãn cửa sổ | Đạt | `gpui_workspace`, `workspace_layout_characterization` | |
+| Thu nhỏ hoặc để yên 15 phút | Đạt sau khi sửa: trả bộ nhớ khi ẩn, khoá hoặc không dùng | `mem_compact_regressions` | Windows |
+| Ảnh HD và giới hạn bộ nhớ ảnh | Đạt | `media_resources_regressions` | |
+| Khay, popup góc, lưu cài đặt khi thoát | Đạt | `gpui_corner_popup`, `exit_flush_regressions` | Windows |
+| Quản lý lưu trữ | Đạt sau khi sửa: tự dọn bộ đệm quá 64 MB khi mở | `storage_stats_regressions`, `download_dir_regressions` | |

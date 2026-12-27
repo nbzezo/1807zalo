@@ -756,3 +756,11 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [x] **Ctrl+Q trong cửa sổ cuộc gọi thoát ngay, không hỏi về phần chưa lưu** (ghi 27/12/2026, giao diện mới)
   - Vị trí: `src/gpui_ui/main_window.rs`.
   - Trạng thái: **đã sửa** 27/12/2026. Lệnh thoát nay hỏi như ở cửa sổ chính.
+- [x] **Giao diện mới giữ nguyên bộ nhớ khi thu xuống khay, và bộ đệm trên đĩa lớn dần** (ghi 27/12/2026, giao diện mới, tìm thấy khi nghiệm thu S10.3)
+  - Hiện tượng: ảnh đã xem (tới 128 MB) không được trả lại khi cửa sổ ẩn, khoá hoặc không dùng; thư mục `cache` chỉ được dọn khi bấm nút.
+  - Vị trí: `save_memory` trong `src/gpui_ui/shell.rs`; `ThreadDataState::compact`; `prune_cache_in_background` trong `src/storage_manager.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026, như egui. Phần giới hạn dữ liệu hội thoại dùng chung và có test; phần trả ảnh chưa có test riêng.
+- [x] **Giao diện mới thoát ngay trên máy Linux không có phông chữ** (ghi 27/12/2026, tìm thấy khi cài thử gói trên GitHub)
+  - Hiện tượng: GPUI cần một phông dự phòng của máy và dừng ứng dụng khi không có, dù ứng dụng đã kèm phông riêng. Windows và macOS luôn có phông đó.
+  - Vị trí: `last_resort` trong `src/gpui_ui/fonts.rs`, `renamed` trong `src/system_font.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026: phông kèm theo được đăng ký làm phông dự phòng. Có test cho việc đổi tên phông; đã mở thử trên máy không phông.

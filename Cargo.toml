@@ -170,10 +170,11 @@ assets = [
 ]
 
 [features]
-default = ["ui-egui"]
-# The egui desktop window. Without a UI feature the app has only the terminal and headless modes.
+default = ["ui-egui", "ui-gpui"]
+# The former desktop window, opened with `--egui`. Without a UI feature the app has only the terminal
+# and headless modes.
 ui-egui = ["dep:eframe", "dep:egui"]
-# The GPUI desktop window that replaces egui (docs/adr/0005-gpui-frontend.md), opened with `--gpui`.
+# The GPUI desktop window that replaces egui (docs/adr/0005-gpui-frontend.md).
 ui-gpui = ["dep:gpui", "dep:gpui-component", "dep:gpui_platform_linux", "dep:gpui_platform_macos", "dep:gpui_platform_windows", "dep:objc2", "dep:objc2-app-kit", "dep:raw-window-handle", "dep:x11rb"]
 # Window tests of the GPUI frontend, without a display: `cargo test --features gpui-tests`.
 gpui-tests = ["ui-gpui", "gpui/test-support"]

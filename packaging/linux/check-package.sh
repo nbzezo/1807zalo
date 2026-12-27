@@ -50,7 +50,7 @@ fi
 
 "$program" --version
 export LIBGL_ALWAYS_SOFTWARE=1
-for frontend in --gui --gpui; do
+for frontend in --gui --egui; do
     data="$(mktemp -d)"
     status=0
     timeout 20 xvfb-run -a -s '-screen 0 1280x800x24' "$program" "$frontend" --data-dir "$data" >"$data/out" 2>&1 || status=$?

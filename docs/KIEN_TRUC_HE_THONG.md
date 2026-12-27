@@ -49,7 +49,7 @@ Phần giao diện đồ họa gồm `src/gui.rs` và các module con phân tác
 - `src/gui/modals.rs`: Các màn hình & modal phụ: Danh bạ, Nhật ký Social, Hẹn giờ, Cài đặt, Trình quản lý bộ nhớ 3 tầng, Quản lý tài khoản, Cuộc gọi, `ImageViewerModal` và Dev Inspector.
 - `src/gui/app_lock_ui.rs`: Màn hình khóa mã PIN 4 số, modal thiết lập nhanh PIN4 và khóa nhanh `Ctrl+L`.
 - `src/gui/stickers.rs`: Vẽ bảng chọn nhãn dán và dải gợi ý khi gõ; trạng thái ở `src/app_core/model/stickers.rs`.
-- `src/gui/launch.rs`: Mở cửa sổ chính và chạy vòng lặp eframe. Toàn bộ `src/gui*` nằm sau tính năng build `ui-egui` (mặc định bật); `cargo build --no-default-features` cho bản chỉ có TUI, MCP, agent và API.
+- `src/gui/launch.rs`: Mở cửa sổ chính và chạy vòng lặp eframe. Toàn bộ `src/gui*` là giao diện cũ, mở bằng `--egui`, nằm sau tính năng build `ui-egui` (mặc định bật); `cargo build --no-default-features` cho bản chỉ có TUI, MCP, agent và API.
 - `src/gui/theme.rs`: Áp bảng màu của `src/ui_core/palette.rs` vào egui, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
 - `src/gui/poll_card.rs`: Thẻ hiển thị và tương tác bình chọn nhóm (Group Polls).
 - `src/gui/color_emoji.rs`: Giải mã và render bộ emoji màu Twemoji (`twemoji72.pack`).
@@ -91,9 +91,9 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 
 ### Giao diện GPUI (`src/gpui_ui/`)
 
-Đang làm, nằm sau tính năng build `ui-gpui` (mặc định tắt); tiến độ ở `docs/IMPLEMENTATION_PROGRESS.md`. Phải giống hệt bản egui.
+Giao diện mặc định, nằm sau tính năng build `ui-gpui` (mặc định bật); tiến độ ở `docs/IMPLEMENTATION_PROGRESS.md`. Phải giống hệt bản egui.
 
-- `launch.rs`, `shell.rs`: Mở cửa sổ chính bằng `--gpui`; view gốc giữ cài đặt và luồng sự kiện. Màn hình chưa chuyển hiện thông báo thay thế. Các lớp nổi xếp theo `ui_core::overlay`, Esc đóng lớp mở sau cùng.
+- `launch.rs`, `shell.rs`: Mở cửa sổ chính; view gốc giữ cài đặt và luồng sự kiện. Màn hình chưa chuyển hiện thông báo thay thế. Các lớp nổi xếp theo `ui_core::overlay`, Esc đóng lớp mở sau cùng.
 - `shortcuts.rs`, `shortcut_sheet.rs`, `toasts.rs`: Mọi phím tắt của cả cửa sổ, bảng phím tắt (Ctrl+/) và chồng thông báo ở góc.
 - `main_window.rs`, `x11.rs`, `win32.rs`: Đóng xuống khay, hiện lại khi bấm khay hoặc mở ứng dụng lần nữa, thoát hẳn (Ctrl+Q). Trên Windows, mọi lời gọi khay nằm ngoài lượt cập nhật của GPUI.
 - `title_bar.rs`: Thanh tiêu đề tự vẽ; kích thước và lời gợi ý lấy từ `src/ui_core/title_bar.rs`.

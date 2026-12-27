@@ -1100,7 +1100,7 @@ impl Render for Workspace {
         let missing = empty_state(
             lucide::INFO,
             "Màn hình này chưa có trên giao diện mới",
-            "Mở lại 1807zalo không kèm --gpui để dùng giao diện hiện tại.",
+            "Mở lại 1807zalo kèm --egui để dùng giao diện cũ.",
             cx,
         );
         let info = with_list.then(|| self.place_info(columns, window, cx)).flatten();

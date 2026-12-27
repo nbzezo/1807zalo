@@ -249,9 +249,27 @@ pub fn rebuild_with_cmap(
     index: u32,
     mapping: &std::collections::BTreeMap<u32, u16>,
 ) -> Option<Vec<u8>> {
+    with_table(data, index, b"cmap", &build_cmap_format12(mapping))
+}
+
+/// Copy face `index` of `data` into a standalone font that is found under the name `family`: its
+/// family, full and PostScript name, in Windows Unicode, American English.
+pub fn renamed(data: &[u8], index: u32, family: &str) -> Option<Vec<u8>> {
+    let text: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let length = u16::try_from(text.len()).ok()?;
+    let ids = [1_u16, 4, 6];
+    let mut name: Vec<u8> = [0_u16, 3, 6 + 12 * 3].into_iter().flat_map(u16::to_be_bytes).collect();
+    for id in ids {
+        name.extend([3, 1, 0x409, id, length, 0].into_iter().flat_map(u16::to_be_bytes));
+    }
+    name.extend(text);
+    with_table(data, index, b"name", &name)
+}
+
+/// Copy face `index` of `data` with the table `tag` replaced.
+fn with_table(data: &[u8], index: u32, tag: &[u8; 4], new: &[u8]) -> Option<Vec<u8>> {
     let raw = ttf_parser::RawFace::parse(data, index).ok()?;
-    let new_cmap = build_cmap_format12(mapping);
-    let cmap_tag = ttf_parser::Tag::from_bytes(b"cmap");
+    let replaced = ttf_parser::Tag::from_bytes(tag);
     let cff_tag = ttf_parser::Tag::from_bytes(b"CFF ");
     let mut tables: Vec<(ttf_parser::Tag, &[u8])> = Vec::new();
     let mut is_cff = false;
@@ -259,8 +277,8 @@ pub fn rebuild_with_cmap(
         if record.tag == cff_tag {
             is_cff = true;
         }
-        if record.tag == cmap_tag {
-            tables.push((record.tag, new_cmap.as_slice()));
+        if record.tag == replaced {
+            tables.push((record.tag, new));
             continue;
         }
         let start = record.offset as usize;

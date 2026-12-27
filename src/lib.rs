@@ -33,6 +33,7 @@ pub mod endpoints;
 pub mod event_budget;
 pub mod external_media;
 pub mod feed;
+pub mod frontend;
 pub mod generation_cell;
 /// Group membership notices built from `act_type: "group"` control events.
 pub mod group_events;

@@ -380,6 +380,7 @@ enum PromptMode {
 
 fn prompt_mode(args: &[String]) -> PromptMode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
+    let window = has("--gui") || has("--gpui") || has("--egui");
     if [
         "--mcp",
         "--agent",
@@ -390,14 +391,14 @@ fn prompt_mode(args: &[String]) -> PromptMode {
     .into_iter()
     .any(has)
         || (has("--api-only") && super::api_port(args).is_some())
-        || (has("--logout") && !has("--gui") && !has("--tui") && !has("--qr"))
+        || (has("--logout") && !window && !has("--tui") && !has("--qr"))
     {
         return PromptMode::Unavailable;
     }
-    if !cfg!(feature = "ui-egui") {
+    if !cfg!(any(feature = "ui-egui", feature = "ui-gpui")) {
         return PromptMode::Terminal;
     }
-    if !has("--gui")
+    if !window
         && (has("--tui") || has("--qr") || args.iter().any(|a| a.starts_with("--phone")))
     {
         return PromptMode::Terminal;

@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Giao diện mới là mặc định**: Mở ứng dụng như bình thường là vào giao diện mới, không cần `--gpui`. Muốn về giao diện cũ thì thêm `--egui` vào lối tắt. Hai giao diện dùng chung dữ liệu và phiên đăng nhập. Nếu máy không mở được giao diện mới, ứng dụng tự mở giao diện cũ.
+
 ### Sửa lỗi
 
 - **Tin bạn gửi từ điện thoại bị tính là tin mới**: Khi đang cuộn lên đọc tin cũ, nút cuộn xuống không còn đếm tin của chính bạn. Tin của bạn trong lịch sử nhóm và Cloud của tôi cũng không còn bị nhận nhầm là tin đến; tin đã lưu nhầm được hiện lại đúng bên khi hội thoại tải lịch sử.
@@ -12,9 +16,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Tin trong "Đã lưu"**: Có nút "Bỏ hạn" để xoá hạn đã đặt mà vẫn giữ ghi chú.
 - **Xoá dữ liệu cục bộ**: Khi phiên đăng nhập hết hạn giữa chừng, dữ liệu vẫn được xoá đúng tài khoản thay vì chỉ báo là đã xoá.
 - **Ô thêm nhanh công việc (Ctrl+J)**: Dòng đang gõ không còn mất khi khoá ứng dụng hoặc khi hội thoại bị ẩn lại.
+- **Giao diện mới trên Linux tối giản**: Không còn thoát ngay khi máy chưa cài phông chữ nào.
 - **Giao diện mới trên Linux**: Biểu tượng cảm xúc hiện đủ màu, chế độ "Hệ thống" chọn đúng sáng hoặc tối, và cửa sổ mở đúng kích thước.
 - **Giao diện mới**: Thanh trượt chỉnh được bằng phím mũi tên; đổi được kích thước cửa sổ "Danh sách nhắc hẹn" và cửa sổ xem trước tài liệu. Trên Windows, cửa sổ in ẩn và hiện cùng cửa sổ chính khi thu xuống khay.
-- **Giao diện mới trên macOS**: Bộ cài kèm giao diện mới (`--gpui`), với ba nút tròn bên trái, menu ứng dụng, thu về Dock khi đóng cửa sổ, ghim ghi chú trên cùng và mục "Quyền thông báo macOS" trong Cài đặt.
+- **Giao diện mới trên macOS**: Bộ cài kèm giao diện mới, với ba nút tròn bên trái, menu ứng dụng, thu về Dock khi đóng cửa sổ, ghim ghi chú trên cùng và mục "Quyền thông báo macOS" trong Cài đặt.
 
 ## [0.29.0-beta.4] - 2026-12-27
 

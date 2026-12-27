@@ -117,6 +117,11 @@ const TOAST_SLIDE_MIN: f32 = 0.05;
 
 /// How often the lock looks at the clocks.
 const LOCK_CLOCK: Duration = Duration::from_secs(5);
+/// Turns of that clock between two times that an unused window gives memory back.
+const IDLE_TURNS: u32 = 12;
+/// Bytes of pictures kept while the window is hidden or locked, and while another one is used.
+const HIDDEN_PICTURES: u64 = 4 * 1024 * 1024;
+const UNUSED_PICTURES: u64 = 8 * 1024 * 1024;
 
 /// Time to tell the server that a call ended because the app does.
 const HANG_UP: Duration = Duration::from_millis(80);
@@ -223,6 +228,8 @@ pub struct Shell {
     system_answers: bool,
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
+    /// Turns of the clock since the window was last used.
+    idle_turns: u32,
     _tasks: [Task<()>; 2],
     _subscriptions: [Subscription; 9],
 }
@@ -328,6 +335,7 @@ impl Shell {
             system,
             system_answers: false,
             focus,
+            idle_turns: 0,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
             _subscriptions: [appearance, focus_lost, unlocked, lock_changed, clicked, told, called, asked, released],
         };
@@ -1506,9 +1514,28 @@ impl Shell {
         if self.lock.update(cx, |lock, cx| lock.tick(in_call, cx)) {
             self.close_lock(window, cx);
         }
+        self.save_memory(window, cx);
         if self.updates.read(cx).waits {
             cx.notify();
         }
+    }
+
+    /// Give memory back while nobody uses the window, now and then.
+    fn save_memory(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let hidden = main_window::is_out_of_sight(window, cx);
+        if !hidden && window.is_window_active() {
+            self.idle_turns = 0;
+            return;
+        }
+        if self.idle_turns.is_multiple_of(IDLE_TURNS) {
+            self.on_loaded(cx, |view, _| view.save_memory());
+            if hidden {
+                give_back_memory(cx);
+            } else {
+                pictures::shrink_to(UNUSED_PICTURES, cx);
+            }
+        }
+        self.idle_turns = self.idle_turns.wrapping_add(1);
     }
 
     /// Lock when closing the window only hides it. On Windows the photo to print hides too.
@@ -1580,6 +1607,7 @@ impl Shell {
         }
         self.lock.update(cx, |lock, cx| lock.close(window, cx));
         self.calls.update(cx, |calls, cx| calls.set_locked(true, cx));
+        give_back_memory(cx);
         cx.notify();
     }
 
@@ -2851,4 +2879,10 @@ impl Render for Shell {
             .when(!locked, |el| el.child(self.toasts.clone()))
             .child(watch_pointer(self.lock.clone()))
     }
+}
+
+/// Keep only a few pictures and give the rest of the memory back. Only for a hidden or locked window.
+fn give_back_memory(cx: &mut App) {
+    pictures::shrink_to(HIDDEN_PICTURES, cx);
+    crate::mem_compact::give_back_memory();
 }

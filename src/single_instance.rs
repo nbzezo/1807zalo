@@ -40,6 +40,18 @@ const RELAUNCH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 /// # Errors
 /// Returns an error when the program cannot be found or started.
 pub fn relaunch(program: Option<&Path>) -> std::io::Result<()> {
+    start_again(program, &[])
+}
+
+/// Like [`relaunch`], but open the former window, which needs less of the graphics card.
+///
+/// # Errors
+/// Same as [`relaunch`].
+pub fn relaunch_in_former_window() -> std::io::Result<()> {
+    start_again(None, &[crate::frontend::FORMER])
+}
+
+fn start_again(program: Option<&Path>, more: &[&str]) -> std::io::Result<()> {
     let program = match program {
         Some(program) => program.to_path_buf(),
         None => crate::updater::portable_install_path(
@@ -50,6 +62,7 @@ pub fn relaunch(program: Option<&Path>) -> std::io::Result<()> {
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     relaunch_command(&program, &args, &std::env::current_dir()?)
+        .args(more)
         .spawn()
         .map(|_| ())
 }
@@ -76,7 +89,8 @@ pub fn relaunch_command(program: &Path, args: &[String], dir: &Path) -> std::pro
                 command.arg(arg).arg(url);
             }
         } else if arg.starts_with("--proxy=")
-            || matches!(arg.as_str(), "--dev" | "-v" | "--verbose" | "--gpui")
+            || matches!(arg.as_str(), "--dev" | "-v" | "--verbose")
+            || crate::frontend::is_choice(arg)
         {
             command.arg(arg);
         }

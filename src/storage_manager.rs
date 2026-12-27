@@ -650,6 +650,11 @@ pub fn clear_all_caches() -> u64 {
 /// Default automatic disk budget for temporary cache files (`cache/`): 64 MiB.
 pub const DEFAULT_CACHE_DISK_BUDGET: u64 = 64 * 1024 * 1024;
 
+/// Once per run: keep the cache folder within [`DEFAULT_CACHE_DISK_BUDGET`].
+pub fn prune_cache_in_background() {
+    std::thread::spawn(|| prune_cache_to_budget(DEFAULT_CACHE_DISK_BUDGET));
+}
+
 /// Evict oldest files (by modification time) in `cache/` until total size is at or below
 /// `max_bytes`. Returns total bytes freed.
 pub fn prune_cache_to_budget(max_bytes: u64) -> u64 {

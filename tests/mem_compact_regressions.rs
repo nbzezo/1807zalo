@@ -108,3 +108,27 @@ fn resource_lru_shrinks_without_evicting_protected_entries() {
     assert_eq!(evicted, vec!["oldest", "newest"]);
     assert_eq!(lru.used(), 40);
 }
+
+#[test]
+fn the_state_of_conversations_stays_bounded_around_the_open_one() {
+    use zalo_rust::app_core::model::threads::ThreadDataState;
+    use zalo_rust::chat::{ChatMessage, Thread};
+
+    let thread = |id: &str| Thread {
+        id: id.into(),
+        messages: (0..200).map(|i| ChatMessage { id: i.to_string(), ..Default::default() }).collect(),
+        ..Default::default()
+    };
+    let mut data = ThreadDataState { threads: vec![thread("open"), thread("other")], ..Default::default() };
+    data.history_reached_start.extend(["open".to_owned(), "other".to_owned()]);
+    data.group_members_map.insert("open".into(), Vec::new());
+    data.group_members_map.extend((0..100).map(|i| (i.to_string(), Vec::new())));
+    data.user_online_map.extend((0..1000).map(|i| (i.to_string(), (true, String::new()))));
+    data.compact(Some("open"));
+
+    assert_eq!([data.threads[0].messages.len(), data.threads[1].messages.len()], [200, 80]);
+    assert!(data.history_reached_start.contains("open"));
+    assert!(!data.history_reached_start.contains("other"), "its older messages have to be read again");
+    assert!(data.group_members_map.len() <= 48 && data.group_members_map.contains_key("open"));
+    assert!(data.user_online_map.len() <= 384);
+}

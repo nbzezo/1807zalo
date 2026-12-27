@@ -108,7 +108,7 @@ fn main() -> Result<()> {
     if force_gpui && !cfg!(feature = "ui-gpui") && !zalo_rust::single_instance::was_relaunched() {
         anyhow::bail!("Bản này chưa có giao diện mới. Hãy chạy lại không kèm --gpui.");
     }
-    let force_gui = force_gpui || args.iter().any(|a| a == "--gui");
+    let force_gui = force_gpui || args.iter().any(|a| a == "--gui" || a == "--egui");
     let force_qr = args.iter().any(|a| a == "--qr");
     let force_logout = args.iter().any(|a| a == "--logout");
     let force_mcp = args.iter().any(|a| a == "--mcp");
@@ -380,7 +380,7 @@ fn main() -> Result<()> {
         }
 
         #[cfg(feature = "ui-gpui")]
-        if force_gpui || !cfg!(feature = "ui-egui") {
+        if zalo_rust::frontend::opens_gpui(&args) {
             return zalo_rust::gpui_ui::launch::run(s, instance_guard.as_mut());
         }
         #[cfg(feature = "ui-egui")]

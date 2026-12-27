@@ -61,6 +61,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S9.5 | Ghi chú dán lên màn hình trên GPUI: sửa tại chỗ, ghim trên cùng, nhớ vị trí, ẩn khi khoá. Đọc ghi SQLite ngoài luồng giao diện (`Stickies::lend`, `adopt`). Chưa chạy trên Windows thật | Xong 26/12/2026 |
 | S10.1 | Linux: emoji màu, chế độ "Hệ thống", kích thước cửa sổ, gói deb/rpm/AppImage kèm GPUI và bước kiểm gói. Cả GPUI: thanh trượt bằng phím, hai cửa sổ đổi cỡ được. Windows: cửa sổ in ẩn theo khay, mở rộng không tràn màn hình. Còn chờ người dùng quyết định: đổi mã liên hệ, danh bạ sau khi xoá hội thoại, số đếm nhãn, công việc nhiều nguồn | 27/12/2026 |
 | S10.2 | macOS: GPUI biên dịch được và nằm trong gói `.dmg`; ba nút tròn bên trái, menu ứng dụng, đóng cửa sổ thì thu về Dock, ghi chú ghim trên cùng, mục "Quyền thông báo macOS". Chưa mở trên máy Mac thật | Xong 27/12/2026 |
+| S10.3 | GPUI là giao diện mặc định, `--egui` mở giao diện cũ; không tạo được cửa sổ mới thì tự mở giao diện cũ. Hai giao diện cùng nằm trong tính năng build mặc định, gói và CI theo đó. Nghiệm thu từng mục ở `docs/FEATURE_CHECKLIST.md` phần 6; sửa hai chỗ thiếu về bộ nhớ và bộ đệm | Xong 27/12/2026 |
 | β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đã phát hành [v0.29.0-beta.4](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.4) ngày 27/12/2026 từ `00efe8c`, chờ người dùng dùng thử |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
@@ -106,12 +107,12 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S10.1: chỉnh thanh trượt GPUI bằng phím mũi tên, Home, End. Xong 27/12/2026. Test: `tests/gpui_print.rs`.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
 - [x] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Xong 27/12/2026 ở cả hai giao diện.
-- [ ] S10.1: tin cũ trên máy, ghi chú, công việc và quy tắc trả lời tự động còn gắn mã cũ của người đổi mã; người đó có thể hiện thành hai hội thoại, và hội thoại mới không tự ẩn theo. Lý do: gộp nhầm người thì không tách lại được; cần một trường hợp thật, xem `docs/log_bug.md`.
+- [ ] Sau kế hoạch (người dùng chọn 27/12/2026, không chặn S11.1): tin cũ trên máy, ghi chú, công việc và quy tắc trả lời tự động còn gắn mã cũ của người đổi mã; người đó có thể hiện thành hai hội thoại, và hội thoại mới không tự ẩn theo. Lý do: gộp nhầm người thì không tách lại được; cần một trường hợp thật, xem `docs/log_bug.md`.
 - [x] Trước β4: tên đặt trong ứng dụng được ưu tiên hơn tên từ Zalo, có nút "Dùng lại tên từ Zalo", ở cả hai giao diện. Xong 27/12/2026.
 - [x] Trước β4: ghi chú và công việc lấy từ hội thoại đang ẩn được giấu hẳn cho tới khi nhập PIN, ở cả hai giao diện (người dùng chọn 27/12/2026). Bộ lọc ở `app_core/model/withheld.rs`; bản nháp chưa lưu chờ ở `ui_core/put_aside.rs`. Xong 27/12/2026.
-- [ ] S10.1: số đếm trong bảng quản lý nhãn vẫn tính cả ghi chú và công việc đang giấu. Lý do: chỉ lộ con số, không lộ nội dung; sửa phải đọc nguồn của từng mục khi đếm.
+- [x] Người dùng chọn giữ nguyên 27/12/2026: số đếm trong bảng quản lý nhãn vẫn tính cả ghi chú và công việc đang giấu. Lý do: chỉ lộ con số, không lộ nội dung; sửa phải đọc nguồn của từng mục khi đếm.
 - [x] S10.1: dòng đang gõ dở trong ô thêm nhanh công việc (Ctrl+J) được giữ khi khoá ứng dụng hoặc hội thoại bị ẩn lại, ở cả hai giao diện; mở lại ô thì dòng hiện lại (`QuickAdd::put_capture_aside`). Xong 27/12/2026.
-- [ ] S10.1: công việc tạo từ ghi chú trích tin của nhiều hội thoại chỉ giữ một nguồn, nên không ẩn theo các hội thoại còn lại. Lý do: định dạng lưu công việc chỉ có một nguồn.
+- [ ] Sau kế hoạch (người dùng chọn 27/12/2026, không chặn S11.1): công việc tạo từ ghi chú trích tin của nhiều hội thoại chỉ giữ một nguồn, nên không ẩn theo các hội thoại còn lại. Lý do: định dạng lưu công việc chỉ có một nguồn.
 - [ ] Sau khi có bản ghi lệnh: gửi tên gợi nhớ lên Zalo. Lý do: chưa có bản ghi của Zalo Web, và AGENTS.md không cho đoán giao thức.
 - [ ] Sau S11: liên kết liên hệ Google theo cách chọn tay, nếu người dùng vẫn cần. Lý do: cần thêm quyền nhạy cảm của Google và không khớp tự động đúng người được.
 - [x] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó.
@@ -148,7 +149,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S9.4: "Kiểm tra cập nhật" trong menu tài khoản, nút cập nhật trên thanh tiêu đề.
 - [x] S7: nút sắp xếp, nút lọc và dấu "•••" ở trang Danh bạ hoạt động ở cả hai giao diện; bỏ hai mục lời mời luôn trống (người dùng chọn 27/12/2026).
 - [ ] Sau kế hoạch: đưa lại hai mục "Lời mời kết bạn" và "Lời mời vào nhóm và cộng đồng". Lý do: ứng dụng chưa biết cách tải lời mời; cần bản ghi giao tiếp thật của Zalo trong `docs/re-notes/` trước.
-- [ ] S10.1: xoá hội thoại của một người bạn thì người đó cũng rời trang Danh bạ cho tới lần đồng bộ sau; xem `docs/log_bug.md`. Lý do: danh bạ lấy từ danh sách hội thoại, tách ra phải đổi cách lưu.
+- [ ] Trước S11.1 (người dùng chọn sửa 27/12/2026): xoá hội thoại của một người bạn thì người đó cũng rời trang Danh bạ cho tới lần đồng bộ sau; xem `docs/log_bug.md`. Lý do: danh bạ lấy từ danh sách hội thoại, tách ra phải đổi cách lưu.
 - [x] S7.1b: phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; nút Đăng xuất.
 - [x] S7.1b: danh sách chọn và bảng chọn màu mở ngược lên khi gần mép dưới; bảng chọn màu có dòng số R G B. Khác egui có chủ ý: bỏ độ trong suốt (A), "Blending" và nút U8 của thư viện egui, vì màu giao diện luôn đục.
 - [x] S10.1: chế độ "Hệ thống" trên Linux: khi máy không khai báo sáng/tối thì GPUI chọn Tối như egui. GPUI luôn báo Sáng lúc đó, nên ứng dụng hỏi thẳng máy bằng `gdbus` (`declares_color_scheme` trong `gpui_ui/launch.rs`). Xong 27/12/2026.
@@ -164,6 +165,8 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S10.3: chạy thật các bước kiểm gói Linux (`linux-check` trong `ci-release.yml`: Ubuntu 22.04, Debian 11, Fedora, AppImage trên Debian 12). Lý do: máy tự kiểm không có Docker; chỉ chạy được khi đóng gói trên GitHub.
 - [ ] S10.3: thử trên máy Mac thật: Cmd+S ở ghi chú, ba nút tròn, kéo cửa sổ, thu về Dock rồi mở lại, menu ứng dụng, ghim ghi chú, gõ tiếng Việt. Lý do: máy tự kiểm chạy Linux, chỉ kiểm được biên dịch.
 - [ ] S10.3: dựng gói `.dmg` có GPUI trong `ci-release.yml` (`macos=true`, `publish=false`). Lý do: chỉ chạy được trên máy macOS của GitHub.
+- [ ] S11.1: công tắc "Chỉ vẽ tin nhắn đang hiển thị" chỉ còn tác dụng ở egui (GPUI luôn chỉ vẽ phần đang thấy); bỏ cùng egui. Lý do: hai giao diện dùng chung cài đặt, bỏ sớm thì giao diện cũ mất công tắc.
+- [ ] S11.1: mục "Khởi động cùng Windows" luôn mở giao diện mới, kể cả khi bật từ giao diện cũ. Lý do: lệnh khởi động dùng chung, và giao diện cũ sẽ được gỡ ở phiên này.
 - [ ] S11: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
 - [x] S10.1: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows (`win32::pull_onto_screen`). Xong 27/12/2026. Chưa thử trên Windows thật. Lý do: máy tự kiểm chạy Linux.
@@ -224,7 +227,7 @@ Nợ tạm:
 | :--- | :--- | :--- |
 | Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
 | Tính năng build `ui-gpui` trong `Cargo.toml` | S1.7 | S11.1 |
-| Cờ `--gpui` trong `src/main.rs` | S2.1 | S11.1 |
+| Cờ `--gpui` và `--egui` trong `src/main.rs`; đường lùi `open_former_window` (`gpui_ui/launch.rs`), `relaunch_in_former_window` | S2.1, S10.3 | S11.1 |
 | Worker cho GPUI nạp danh sách đã lưu theo cách riêng (`spawn_list_worker`, `stored_list`) | S5.11 | S11.1 |
 | Chương trình xem mẫu `src/bin/ui_gallery.rs` | S1.7 | S11.1 |
 

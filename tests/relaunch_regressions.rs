@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use zalo_rust::frontend::opens_gpui;
 use zalo_rust::single_instance::{acquire, acquire_for_gui, relaunch_command, Acquired};
 use zalo_rust::updater::{previous_portable_path, restore_previous_portable};
 
@@ -29,11 +30,23 @@ fn relaunch_keeps_proxy_dev_and_frontend_flags_only() {
         args_for(&["--proxy", "socks5://h:1", "--dev", "--gui"]),
         ["--gui", "--data-dir", "data", "--proxy", "socks5://h:1", "--dev"]
     );
-    assert_eq!(args_for(&["--gpui"]), ["--gui", "--data-dir", "data", "--gpui"], "the same frontend opens again");
+    for frontend in ["--gpui", "--egui"] {
+        assert_eq!(args_for(&[frontend]), ["--gui", "--data-dir", "data", frontend], "the same frontend opens again");
+    }
     assert_eq!(
         args_for(&["--proxy=http://h:1", "--proxy"]),
         ["--gui", "--data-dir", "data", "--proxy=http://h:1"]
     );
+}
+
+#[test]
+fn the_new_window_is_the_default_and_egui_brings_the_former_one() {
+    let opens = |args: &[&str]| opens_gpui(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    let (new, former) = (cfg!(feature = "ui-gpui"), cfg!(feature = "ui-egui"));
+    for args in [&[][..], &["--gui"], &["--gpui"], &["--gui", "--data-dir", "data"]] {
+        assert_eq!(opens(args), new, "{args:?}");
+    }
+    assert_eq!(opens(&["--gui", "--egui"]), new && !former);
 }
 
 /// Body of the process started by the next test; does nothing in a normal run.

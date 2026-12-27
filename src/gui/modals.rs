@@ -5919,7 +5919,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             }
         }
         if acts.spawn_multi_zalo {
-            match crate::app_core::desktop::open_second_window("--gui", &self.settings) {
+            match crate::app_core::desktop::open_second_window("--egui", &self.settings) {
                 Ok(told) => {
                     self.settings.save();
                     self.show_toast(told);

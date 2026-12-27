@@ -48,8 +48,23 @@ fn finish(again: &main_window::Again, result: anyhow::Result<()>) -> anyhow::Res
     }
     result.map_err(|e| {
         logger::append_crash_log(&format!("GPUI_EXIT_ERR: {e:#}\n"));
+        if cfg!(feature = "ui-egui") && super::has_screen() {
+            open_former_window();
+        }
         anyhow!("Không thể khởi chạy GUI: {e:#}")
     })
+}
+
+/// The new window cannot open here, for example without a graphics driver for it: tell the user and
+/// open the former one.
+fn open_former_window() {
+    exit::warn(
+        "Chưa mở được giao diện mới",
+        "1807zalo sẽ mở bằng giao diện cũ. Muốn luôn dùng giao diện cũ, thêm --egui khi mở.",
+    );
+    if let Err(e) = crate::single_instance::relaunch_in_former_window() {
+        logger::log_error("gui::former_window", &e.to_string());
+    }
 }
 
 fn run_window(session: Session, instance: Option<&mut InstanceGuard>, again: main_window::Again) -> anyhow::Result<()> {
@@ -97,6 +112,7 @@ fn start(
     #[cfg(target_os = "macos")]
     super::appkit::set_menu(cx);
     crate::updater::remove_previous();
+    crate::storage_manager::prune_cache_in_background();
 
     let with_shadow = size(px(SIZE.0 + SHADOWS), px(SIZE.1 + SHADOWS));
     let options = WindowOptions {

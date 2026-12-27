@@ -174,7 +174,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config nasm \
             libasound2-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libssl-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev \
             libgtk-3-dev
       - name: Enforce repository invariants
         run: python3 scripts/check_invariants.py
@@ -207,7 +207,7 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
-          cargo build --release --locked --features ui-gpui --bin 1807zalo
+          cargo build --release --locked --bin 1807zalo
           strip target/release/1807zalo
           chmod +x packaging/linux/install.sh packaging/linux/uninstall.sh
       - name: Package .deb (Debian / Ubuntu 22.04+ / Linux Mint / Kali / Pop!_OS / Zorin)
@@ -342,7 +342,7 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
-          cargo build --release --locked --features ui-gpui --bin 1807zalo
+          cargo build --release --locked --bin 1807zalo
           strip target/release/1807zalo
           chmod +x packaging/linux/install.sh packaging/linux/uninstall.sh
           mkdir -p dist pkg_deb/DEBIAN pkg_deb/usr/bin pkg_deb/usr/share/applications pkg_deb/usr/share/icons/hicolor/256x256/apps
@@ -429,8 +429,7 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         shell: pwsh
         run: |
-          # Both desktop windows until GPUI replaces egui; `--gpui` opens the new one.
-          cargo build --release --locked --features ui-gpui --bin 1807zalo
+          cargo build --release --locked --bin 1807zalo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target\release\1807zalo.exe "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.exe"
@@ -481,11 +480,11 @@ jobs:
 
           echo "=== [1/4] Building Apple Silicon (aarch64-apple-darwin) ==="
           CMAKE_TOOLCHAIN_FILE="$PWD/packaging/macos/toolchain-arm64.cmake" \
-            cargo build --release --locked --target aarch64-apple-darwin --features ui-gpui --bin 1807zalo
+            cargo build --release --locked --target aarch64-apple-darwin --bin 1807zalo
 
           echo "=== [2/4] Building Mac Intel (x86_64-apple-darwin) ==="
           CMAKE_TOOLCHAIN_FILE="$PWD/packaging/macos/toolchain-x86_64.cmake" \
-            cargo build --release --locked --target x86_64-apple-darwin --features ui-gpui --bin 1807zalo
+            cargo build --release --locked --target x86_64-apple-darwin --bin 1807zalo
 
           echo "=== [3/4] Creating Universal Binary (arm64 + x86_64) via lipo ==="
           mkdir -p target/universal-apple-darwin/release

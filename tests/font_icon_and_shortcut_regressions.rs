@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use zalo_rust::legacy_shortcuts::{
     empty_legacy_group_dir, encode_moves, plan_legacy_shortcut_moves, ShortcutMove, ShortcutRoots,
 };
-use zalo_rust::system_font::{emoji_font_by_name, rebuild_with_cmap, without_private_use_glyphs};
+use zalo_rust::system_font::{emoji_font_by_name, rebuild_with_cmap, renamed, without_private_use_glyphs};
 
 const BE_VIETNAM: &[u8] = include_bytes!("../src/assets/fonts/BeVietnamPro-Regular.ttf");
 const REFRESH_ICON: u32 = 0xE145;
@@ -226,4 +226,16 @@ fn a_color_emoji_font_gets_the_letter_it_is_asked_for_by_name_with() {
     let named = emoji_font_by_name(&emoji, 0).expect("it has color");
     assert_eq!(glyph(&named, smile), Some(shown), "what it showed stays");
     assert!(glyph(&named, u32::from('m')).is_some());
+}
+
+#[test]
+fn a_font_can_be_asked_for_by_another_name() {
+    let copy = renamed(BE_VIETNAM, 0, "Tên khác").expect("a font");
+    let (original, copy) = (ttf_parser::Face::parse(BE_VIETNAM, 0).unwrap(), ttf_parser::Face::parse(&copy, 0).unwrap());
+    let names: Vec<_> = copy.names().into_iter().filter_map(|name| Some((name.name_id, name.to_string()?))).collect();
+    let named = |id| (id, "Tên khác".to_owned());
+    use ttf_parser::name_id::{FAMILY, FULL_NAME, POST_SCRIPT_NAME};
+    assert_eq!(names, [named(FAMILY), named(FULL_NAME), named(POST_SCRIPT_NAME)]);
+    assert_eq!(copy.glyph_index('ệ'), original.glyph_index('ệ'));
+    assert!(renamed(b"no font", 0, "x").is_none());
 }

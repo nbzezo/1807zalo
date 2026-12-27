@@ -42,7 +42,6 @@ use crate::history_jump::{
 use crate::history_sync::should_auto_hydrate_thread;
 use crate::history_sync::{AutoOlder, OlderStep, OlderView};
 use crate::in_chat_filter::{filter_indices, is_filtering, VisibleRows};
-use crate::mem_compact::trim_inactive_threads;
 use crate::member_lookup::MemberLookup;
 use crate::message_model::DeliveryState;
 use crate::message_navigation::{message_reply_reference, render_limit_for_target};
@@ -71,8 +70,6 @@ const TOP_EDGE: f32 = EDGE + STRIP_GAP;
 pub(super) const STRIP_GAP: f32 = 6.0;
 /// Farther than this from the end the button that returns there shows.
 const FAR: f32 = 180.0;
-/// Messages kept in memory for a conversation that is not open.
-const KEPT_MESSAGES: usize = 80;
 
 /// Most frames spent on bringing a message to the middle.
 const CENTERING_FRAMES: u8 = 8;
@@ -665,14 +662,17 @@ impl Workspace {
         }
     }
 
+    /// Forget what can be read again from this machine. For a window that nobody uses.
+    pub fn save_memory(&mut self) {
+        let open = self.data.selected().map(|thread| thread.id.clone());
+        self.data.compact(open.as_deref());
+    }
+
     /// Start showing the messages of the conversation that was opened.
     fn open_messages(&mut self, id: String, cx: &mut Context<Self>) {
         self.only_starred(false, cx);
         self.info.picks_vanish = false;
-        for trimmed in trim_inactive_threads(&mut self.data.threads, Some(&id), KEPT_MESSAGES) {
-            self.data.history_reached_start.remove(&trimmed);
-            self.data.history_local_end.remove(&trimmed);
-        }
+        self.data.compact(Some(&id));
         let look = self.chat.look;
         self.chat = Chat { shown: (id, CHAT_RENDER_STEP), look, ..Chat::new(cx.background_executor().now()) };
         if self.stored_only {

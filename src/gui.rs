@@ -2603,45 +2603,28 @@ impl ZaloGuiApp {
         use std::sync::atomic::{AtomicBool, Ordering};
         static DISK_PRUNED_ONCE: AtomicBool = AtomicBool::new(false);
         if !DISK_PRUNED_ONCE.swap(true, Ordering::Relaxed) {
-            std::thread::spawn(|| {
-                let _ = crate::storage_manager::prune_cache_to_budget(
-                    crate::storage_manager::DEFAULT_CACHE_DISK_BUDGET,
-                );
-            });
+            crate::storage_manager::prune_cache_in_background();
         }
         let active_tid = self
             .acct.thread_data.threads
             .get(self.acct.thread_data.selected_thread_index)
             .map(|thread| thread.id.clone());
-        for thread_id in crate::mem_compact::trim_inactive_threads(
-            &mut self.acct.thread_data.threads,
-            active_tid.as_deref(),
-            80,
-        ) {
-            self.acct.thread_data.history_reached_start.remove(&thread_id);
-            self.acct.thread_data.history_local_end.remove(&thread_id);
-        }
+        self.acct.thread_data.compact(active_tid.as_deref());
         crate::mem_compact::cap_hash_map(&mut self.link_metadata_cache, 192, None);
         self.stickers.compact();
-        crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.group_members_map, 48, active_tid.as_ref());
         self.acct.workspace.groups.compact(active_tid.as_deref());
-        crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.edit_history_cache, 48, None);
         crate::mem_compact::cap_hash_map(&mut self.failed_stickers, 384, None);
         crate::mem_compact::cap_hash_map(&mut self.map_textures, 16, None);
         crate::mem_compact::cap_hash_map(&mut self.failed_maps, 96, None);
-        crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.polls, 96, None);
-        crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.user_online_map, 384, None);
         if self.acct.dialogs.doc_viewer.is_none() {
             self.acct.workspace.doc_viewer_textures = None;
         }
-        crate::mem_compact::cap_hash_set(&mut self.acct.thread_data.notified_msg_ids, 2048);
     }
 
     /// Give memory back to the OS. Only for a hidden or locked window.
     fn release_idle_memory(&mut self) {
         self.shrink_idle_textures(4 * 1024 * 1024);
-        crate::zproto_host::release_compiled_cache();
-        crate::mem_compact::trim_process_memory();
+        crate::mem_compact::give_back_memory();
     }
 
     /// Evict unprotected cached textures down to `target_budget` bytes when idle or locked.

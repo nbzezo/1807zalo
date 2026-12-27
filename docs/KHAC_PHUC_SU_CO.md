@@ -31,6 +31,10 @@ Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn �
 - **Nguyên nhân:** Tính năng gọi video H.264 sử dụng `ffmpeg` để thu hình từ thiết bị camera và giải mã luồng video nhận về.
 - **Cách khắc phục:** Kiểm tra `ffmpeg -version` trong terminal và đảm bảo `ffmpeg` đã nằm trong `PATH` của hệ thống.
 
+### 2.4. Giao diện mới không mở được hoặc hiển thị sai
+- **Nguyên nhân:** Giao diện mới vẽ bằng card đồ họa (DirectX 11 trên Windows, Vulkan hoặc OpenGL trên Linux, Metal trên macOS). Trình điều khiển quá cũ hoặc bị lỗi có thể làm cửa sổ không hiện.
+- **Cách khắc phục:** Ứng dụng tự mở giao diện cũ khi không tạo được cửa sổ mới. Nếu cửa sổ mở nhưng hiển thị sai, thoát hẳn rồi mở lại kèm `--egui`, và cập nhật trình điều khiển đồ họa.
+
 ---
 
 ## 3. Sự cố phiên đăng nhập
@@ -41,7 +45,7 @@ Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn �
 
 - Các lỗi mạng tạm thời (mất Wi-Fi, DNS chập chờn, HTTP 404/500 ở một host ứng viên) không còn tự ý xoá `session.json`, đồng thời `--logout` giữ nguyên cơ sở dữ liệu lịch sử cục bộ `accounts/<uin>_history.db`.
 - Từ `v0.1.7`, `session.json` được mã hoá cục bộ qua `session_vault` (Windows DPAPI theo user; macOS/Linux theo khóa AEAD gắn máy/người dùng). Nếu bạn chép `session.json` từ máy khác hoặc user OS khác sang, ứng dụng sẽ không giải mã được khóa phiên cũ và yêu cầu quét QR đăng nhập lại.
-- Nếu cần kiểm tra lỗi mạng thực tế, chạy `1807zalo --gui --dev` để xem log trong Dev Inspector.
+- Nếu cần kiểm tra lỗi mạng thực tế, chạy `1807zalo --egui --dev` để xem log trong Dev Inspector của giao diện cũ.
 
 ### 3.2. TUI trống hoặc lỗi `HTTP 404 Not Found` trên `.zaloapp.com`
 

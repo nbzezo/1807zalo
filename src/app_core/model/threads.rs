@@ -6,8 +6,12 @@ use std::time::Instant;
 use super::inbox::ListCache;
 use crate::app_core::events::{GuiEvent, LocalHistoryRequest};
 use crate::chat::{ChatMessage, Thread};
+use crate::mem_compact::{cap_hash_map, cap_hash_set, trim_inactive_threads};
 use crate::ui_core::poll_card::PollCardState;
 use crate::ui_core::popup_state::IncomingPopupState;
+
+/// Messages kept in memory of a conversation that is not open.
+const KEPT_MESSAGES: usize = 80;
 
 /// A loaded-message jump stays bound to its conversation and exact reference.
 pub struct QuoteJump {
@@ -121,6 +125,21 @@ pub struct JumpTarget {
 }
 
 impl ThreadDataState {
+    /// Keep what stays in memory bounded: conversations that are not open lose all but their
+    /// newest messages, which are stored on this machine, and the caches keep their limits.
+    pub fn compact(&mut self, active: Option<&str>) {
+        for id in trim_inactive_threads(&mut self.threads, active, KEPT_MESSAGES) {
+            self.history_reached_start.remove(&id);
+            self.history_local_end.remove(&id);
+        }
+        let active = active.map(str::to_owned);
+        cap_hash_map(&mut self.group_members_map, 48, active.as_ref());
+        cap_hash_map(&mut self.edit_history_cache, 48, None);
+        cap_hash_map(&mut self.polls, 96, None);
+        cap_hash_map(&mut self.user_online_map, 384, active.as_ref());
+        cap_hash_set(&mut self.notified_msg_ids, 2048);
+    }
+
     /// The id under which the conversation `id` is listed now. Answers to what was asked before
     /// its person got a new id still name the old one.
     pub fn id_now(&self, id: &str) -> String {

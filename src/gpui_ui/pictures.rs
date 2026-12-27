@@ -324,6 +324,17 @@ fn keep(key: String, image: Arc<RenderImage>, bytes: u64, cx: &mut App) -> Vec<A
     pictures.collect()
 }
 
+/// Let the pictures go that were used longest ago, down to `budget` bytes. What is on screen stays.
+pub(super) fn shrink_to(budget: u64, cx: &mut App) {
+    let Pictures { kept, used, drawn, .. } = pictures(cx);
+    let dropped: Vec<_> = used.shrink_to_budget(budget, drawn).iter().filter_map(|key| kept.remove(key)).collect();
+    for picture in dropped {
+        if let Picture::Ready(image) = picture {
+            cx.drop_image(image, None);
+        }
+    }
+}
+
 /// Ask again for what did not load: the worker drops requests made for another account.
 pub(super) fn forget_requests(cx: &mut App) {
     pictures(cx).kept.retain(|_, picture| matches!(picture, Picture::Ready(_)));

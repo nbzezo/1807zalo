@@ -33,10 +33,15 @@ pub fn application() -> anyhow::Result<Application> {
     Ok(Application::with_platform(platform()?))
 }
 
+/// Whether there is a screen to open any window on.
+fn has_screen() -> bool {
+    let has = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    !cfg!(target_os = "linux") || has("WAYLAND_DISPLAY") || has("DISPLAY")
+}
+
 #[cfg(target_os = "linux")]
 fn platform() -> anyhow::Result<Rc<dyn Platform>> {
-    let has = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    if !has("WAYLAND_DISPLAY") && !has("DISPLAY") {
+    if !has_screen() {
         anyhow::bail!("không tìm thấy màn hình (thiếu WAYLAND_DISPLAY và DISPLAY)");
     }
     Ok(gpui_platform_linux::current_platform(false))
@@ -59,9 +64,9 @@ pub fn quit_soon(cx: &App) {
 
 /// Set up the component library, the fonts, the shortcuts and `palette`. Call once, before opening a window.
 pub fn init(palette: theme::Palette, font_choice: &str, cx: &mut App) -> anyhow::Result<()> {
+    fonts::load(cx)?;
     gpui_component::init(cx);
     shortcuts::bind(cx);
-    fonts::load(cx)?;
     fonts::choose(font_choice, cx);
     theme::apply(palette, cx);
     Ok(())

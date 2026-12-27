@@ -12,6 +12,8 @@ use crate::system_font::{chosen_font, ChosenFont, FontFace};
 /// Bundled interface typeface; covers every Vietnamese diacritic.
 const BE_VIETNAM: &str = "Be Vietnam Pro";
 const OPEN_SANS: &str = "Open Sans";
+/// The regular face of [`BE_VIETNAM`].
+const REGULAR: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf");
 /// Icon font behind [`crate::ui_core::lucide`].
 pub const ICONS: &str = "lucide";
 
@@ -26,14 +28,22 @@ pub fn line_ratio() -> f32 {
 
 pub fn load(cx: &App) -> anyhow::Result<()> {
     let files: [&'static [u8]; 5] = [
-        include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf"),
+        REGULAR,
         include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf"),
         include_bytes!("../assets/fonts/OpenSans-Regular.ttf"),
         include_bytes!("../assets/fonts/OpenSans-SemiBold.ttf"),
         include_bytes!("../assets/fonts/lucide.ttf"),
     ];
     let emoji = emoji_font().map(|font| font.file.as_slice());
-    cx.text_system().add_fonts(files.into_iter().chain(emoji).map(Cow::Borrowed).collect())
+    let files = files.into_iter().chain(emoji).map(Cow::Borrowed);
+    cx.text_system().add_fonts(files.chain(last_resort().map(Cow::Owned)).collect())
+}
+
+/// The interface font under the name that GPUI asks for first when a font is missing. GPUI knows
+/// only fonts of the system there, and ends the app on a Linux machine that has none of them.
+fn last_resort() -> Option<Vec<u8>> {
+    let needed = !cfg!(any(target_os = "windows", target_os = "macos"));
+    needed.then(|| crate::system_font::renamed(REGULAR, 0, "Lilex")).flatten()
 }
 
 /// Color emoji font of a Linux desktop, changed so that GPUI takes it.

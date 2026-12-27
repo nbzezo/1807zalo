@@ -80,6 +80,7 @@ Sau khi cài, ứng dụng tự kiểm tra bản mới từ GitHub Releases (Cà
 | Lệnh | Chức năng |
 | :--- | :--- |
 | `1807zalo` | Mở giao diện đồ họa (mặc định) |
+| `1807zalo --egui` | Mở giao diện cũ, khi giao diện mới gặp trục trặc |
 | `1807zalo --tui --qr` | Mở giao diện terminal, đăng nhập bằng mã QR |
 | `1807zalo --data-dir <thư mục>` | Dùng thư mục riêng cho phiên, dữ liệu, media và bộ nhớ đệm |
 | `1807zalo --print-data-dir` | In thư mục dữ liệu đang dùng |
