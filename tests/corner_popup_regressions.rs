@@ -7,7 +7,7 @@ use zalo_rust::app_core::model::messages::ReactionNotice;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::ui_core::corner_popup::{button_label, corner, reply_hint, CardPlaces, AVATAR, PAD_TOP};
 use zalo_rust::ui_core::popup_state::{
-    age_label, badge_label, collapsed_preview, deliver, next_after_close, put_away, return_kept, IncomingPopupState,
+    age_label, collapsed_preview, deliver, next_after_close, put_away, return_kept, unread_label, IncomingPopupState,
     MAX_FULL_CHARS,
 };
 
@@ -148,10 +148,10 @@ fn preview_joins_lines_and_the_full_text_keeps_them() {
 }
 
 #[test]
-fn badge_and_age_labels() {
-    assert_eq!(badge_label(1), None);
-    assert_eq!(badge_label(31).as_deref(), Some("31"));
-    assert_eq!(badge_label(250).as_deref(), Some("99+"));
+fn unread_and_age_labels() {
+    assert_eq!(unread_label(1), None);
+    assert_eq!(unread_label(31).as_deref(), Some("31 tin mới"));
+    assert_eq!(unread_label(250).as_deref(), Some("99+ tin mới"));
     assert_eq!(age_label(59), "vừa xong");
     assert_eq!(age_label(60), "1 phút");
     assert_eq!(age_label(7300), "2 giờ");
@@ -159,15 +159,13 @@ fn badge_and_age_labels() {
 
 #[test]
 fn the_card_is_as_high_as_its_parts() {
-    let short = CardPlaces::new(15.0, false, false, true);
-    assert_eq!((short.toggle, short.waiting), (None, None));
-    assert_eq!(short.footer, Some(PAD_TOP + AVATAR + 10.0), "never over the picture");
-    let full = CardPlaces::new(30.4, true, true, true);
-    assert_eq!((full.text_h, full.toggle), (31.0, Some(65.0)));
-    assert_eq!((full.waiting, full.footer), (Some(97.0), Some(135.0)));
-    assert_eq!(full.height, 181.0);
-    assert_eq!(CardPlaces::new(900.0, true, false, true).text_h, 204.0, "the rest is scrolled to");
-    assert_eq!(CardPlaces::new(15.0, false, false, false).footer, None);
+    let short = CardPlaces::new(0, false, true);
+    assert_eq!((short.waiting, short.footer), (None, Some(PAD_TOP + AVATAR + 12.0)), "never over the picture");
+    let full = CardPlaces::new(3, true, true);
+    assert_eq!((full.text_h, full.waiting, full.footer), (60.0, Some(112.0), Some(160.0)));
+    assert_eq!(full.height, 210.0);
+    assert_eq!(CardPlaces::new(40, false, true).text_h, 200.0, "the rest is scrolled to");
+    assert_eq!(CardPlaces::new(1, false, false), CardPlaces { text_h: 20.0, waiting: None, footer: None, height: 74.0 });
 }
 
 #[test]
@@ -180,13 +178,15 @@ fn the_popup_stays_in_the_corner_of_its_screen() {
 #[test]
 fn the_button_and_the_box_say_what_they_do() {
     let mut p = popup("a", "", "một");
-    assert_eq!((button_label(&p), reply_hint(&p).as_str()), ("Mở chat", "Trả lời Chat a…"));
+    assert_eq!((button_label(&p), reply_hint(&p)), ("Mở chat", "Trả lời…"));
     p.reply_draft = " x ".into();
     assert!(p.can_send());
     assert_eq!(button_label(&p), "Gửi");
     assert_eq!(QuickReply::of(&p), QuickReply { thread_id: "a".into(), is_group: false, text: "x".into() });
+    p.is_group = true;
+    assert_eq!(reply_hint(&p), "Trả lời nhóm…");
     p.private = true;
-    assert_eq!(reply_hint(&p), "Trả lời nhanh…", "no name");
+    assert_eq!(reply_hint(&p), "Trả lời…", "nor that it is a group");
     let other = popup("", "", "một");
     assert_eq!(button_label(&other), "Mở 1807zalo");
     assert!(!other.can_send());

@@ -202,10 +202,6 @@ impl SettingsWindow {
             Step::Home => self.backup_home(&view, window, cx),
             Step::Place => self.backup_place(&view, window, cx),
             Step::Password => self.backup_password(&view, window, cx),
-            Step::Storage => {
-                let title = self.step_title("Dung lượng trên Drive", Step::Home, cx);
-                vec![title.into_any_element(), self.drive_storage(&view, window, cx).into_any_element()]
-            }
             Step::Found => {
                 let title = self.step_title("Khôi phục dữ liệu cũ", Step::Place, cx);
                 let copies = self.copies(false, cx).into_any_element();
@@ -311,7 +307,13 @@ impl SettingsWindow {
                 buttons().child(set_up).child(find)
             }
             StateButton::Reconnect => buttons().child(self.job_button(first, || Job::connect_drive(true), cx)),
-            StateButton::Backup(_) => buttons().child(self.job_button(first, || Job::backup(false), cx)),
+            StateButton::Backup(_) => {
+                let storage = state.shows_storage(view).then(|| {
+                    let show = cx.listener(|view, _: &ClickEvent, _, cx| view.show_drive_storage(cx));
+                    button("backup-storage", "Quản lý dung lượng…").on_click(show)
+                });
+                buttons().child(self.job_button(first, || Job::backup(false), cx)).children(storage)
+            }
         };
         state_card((state.glyph, tone_color(state.tone, cx)), state.title, state.detail, actions, cx)
     }

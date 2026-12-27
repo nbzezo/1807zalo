@@ -6,7 +6,10 @@
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use gpui::{point, px, AnyWindowHandle, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    point, px, AnyWindowHandle, AppContext, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext,
+};
 use gpui_component::Root;
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -363,10 +366,37 @@ fn a_long_message_is_read_in_place(cx: &mut TestAppContext) {
     assert!(high > low + 100.0 && high < 360.0, "{low} {high}");
     screen.pass(8000);
     assert!(screen.window().is_some() && !screen.shows(OPEN), "it stays, and a click on it opens nothing");
+    let mut card = screen.card();
+    let position = card.debug_bounds("popup-text").unwrap().center();
+    let delta = ScrollDelta::Pixels(point(px(0.0), px(-900.0)));
+    card.simulate_event(ScrollEvent { position, delta, ..Default::default() });
     screen.click("Thu gọn");
     assert_eq!(screen.height(), low);
     screen.keys("escape");
     assert!(screen.window().is_none());
+}
+
+/// The word after the message stands right behind it, and never outside the text.
+#[gpui::test]
+fn the_rest_of_a_message_is_offered_at_its_end(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let mut screen = open(true, AppSettings::default(), AppLockConfig::default(), cx);
+    let words = "Tàu chạy lúc tám giờ nên có mặt trước nửa tiếng ";
+    for (index, text) in [words.repeat(4), "a".repeat(400), "👨‍👩‍👧 đi chơi ".repeat(30)].iter().enumerate() {
+        screen.writes("103", &format!("104{index}"), "Chi", text);
+        for name in ["Xem thêm", "Thu gọn"] {
+            let mut card = screen.card();
+            let (text, word) = (card.debug_bounds("popup-text").unwrap(), card.debug_bounds(name).unwrap());
+            assert!(word.left() >= text.left() && word.right() <= text.right(), "{index} {name} {word:?} in {text:?}");
+            if name == "Xem thêm" {
+                assert_eq!((word.bottom(), text.size.height), (text.bottom(), px(60.0)), "{index} {name}");
+                screen.click(name);
+            }
+        }
+        screen.keys("escape");
+    }
+    screen.writes("103", "1050", "Chi", "Ngắn thôi");
+    assert!(!screen.shows("Xem thêm"));
 }
 
 #[gpui::test]

@@ -177,7 +177,8 @@ impl App<'_> {
                 self.cx.executor().advance_clock(std::time::Duration::from_millis(1));
                 self.cx.run_until_parked();
             }
-            if !worked {
+            // What came after a pause may have asked for more.
+            if !worked && self.commands.is_empty() {
                 return;
             }
         }

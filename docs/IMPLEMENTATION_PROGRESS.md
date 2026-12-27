@@ -69,6 +69,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | β7 | Bản beta cuối của kế hoạch, chỉ còn một giao diện. Cổng: người dùng thấy sẵn sàng cho bản chính thức chưa | [v0.29.0-beta.7](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.7), phát hành 27/12/2026, chờ phản hồi |
 | Sau β7 | Ghi chú và công việc nổi trên mọi trang; ghi chú mới tự có màu và tiêu đề; "Đi đến tin nhắn" từ bảng thông tin hội thoại (phiên riêng, nhánh `claude/notes-float-media-jump`). Chưa thử trên Windows thật: gõ Telex trong cửa sổ nổi, kéo cửa sổ ở tỉ lệ 125–150% | Xong 27/12/2026, vào bản beta sau |
 | Sau β7 | Kiểu giao diện "Chiều sâu" (tuỳ chọn): màu, nền, tấm nội dung, bóng; kế hoạch và số đo ở `docs/design/kieu-chieu-sau.md` (phiên riêng, nhánh `claude/nifty-cray-mn2mgi`). Chưa xem trên Windows thật | Xong 27/12/2026, vào bản beta sau |
+| Sau β7 | Tin thông báo ở góc màn hình vẽ lại; trang "Dung lượng" (trên máy và Google Drive) thay "Quản lý dữ liệu"; trang Sao lưu dẫn sang đó (phiên riêng, nhánh `claude/nifty-cray-mn2mgi`). Chưa xem trên Windows thật: máy tự kiểm chạy Linux | Xong 27/12/2026, vào bản beta sau |
+| β8 | Bản beta sau kế hoạch: ghi chú nổi, "Chiều sâu", tin thông báo ở góc, trang Dung lượng | v0.29.0-beta.8, chuẩn bị 27/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 

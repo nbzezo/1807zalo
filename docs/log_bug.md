@@ -798,3 +798,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: Cài đặt → Giao diện → "Chế độ hiển thị", chữ xanh của mục đang chọn chỉ tương phản 2,73:1 với nền thẻ tối, dưới mức nên có là 4,5:1. Vẫn đọc được.
   - Vị trí: `modes` trong `src/gpui_ui/views/settings_look.rs`, dùng `primary` thay vì `primary_text`.
   - Trạng thái: **chưa sửa**. Lý do: người dùng yêu cầu giữ nguyên giao diện hiện tại trong đợt đổi nền; sửa sẽ đổi màu chữ này.
+- [ ] **Ctrl+S bị bỏ qua khi danh sách công việc đang tải** (ghi 27/12/2026)
+  - Hiện tượng: bấm Lưu đúng lúc danh sách công việc đang tải (thường vài phần nghìn giây, lâu hơn khi máy rất bận) thì không lưu và không báo gì. Nội dung đang gõ vẫn còn, bấm lại là lưu. Lộ ra ở test cửa sổ trên máy Windows của GitHub.
+  - Vị trí: `Tasks::settle_pane` trong `src/app_core/model/tasks.rs` (`busy`).
+  - Trạng thái: **chưa sửa**. Lý do: có sẵn từ trước, không mất dữ liệu; nhớ lại lệnh Lưu đụng tới tự lưu và lúc đóng khung, nên làm riêng sau β8. Test `gpui_tasks` đã chờ đủ các sự kiện.

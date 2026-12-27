@@ -65,7 +65,11 @@ fn ui_strings_are_vietnamese() {
     assert_eq!(SEARCH_HINT, "Tìm trong Cài đặt…");
     assert_eq!(NO_MATCH_TEXT, "Không tìm thấy cài đặt phù hợp.");
     assert_eq!(tab_title(SettingsTab::Messages), "Tin nhắn");
-    assert_eq!(tab_title(SettingsTab::DataStorage), "Quản lý dữ liệu");
+    assert_eq!(tab_title(SettingsTab::DataStorage), "Dung lượng");
+    for (typed, label) in [("quản lý dữ liệu", "Tổng quan dung lượng"), ("dung luong tren drive", "Dung lượng trên Drive")] {
+        let found = search(typed, SEARCH_LIMIT);
+        assert_eq!((found[0].tab, found[0].label), (SettingsTab::DataStorage, label), "{typed}");
+    }
 }
 
 #[test]

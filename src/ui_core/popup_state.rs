@@ -226,7 +226,7 @@ pub fn next_after_close(
     Some(next)
 }
 
-/// Join the lines of a message into one paragraph for the two-line preview. The flag tells
+/// Join the lines of a message into one paragraph for the short preview. The flag tells
 /// whether the text was cut.
 pub fn collapsed_preview(text: &str) -> (String, bool) {
     let joined = text
@@ -249,12 +249,12 @@ pub fn age_label(secs: u64) -> String {
     }
 }
 
-/// Unread badge text, or `None` when a badge would say nothing new.
-pub fn badge_label(unread: usize) -> Option<String> {
+/// Label with the number of unread messages, or `None` when it would say nothing new.
+pub fn unread_label(unread: usize) -> Option<String> {
     match unread {
         0 | 1 => None,
-        2..=99 => Some(unread.to_string()),
-        _ => Some("99+".to_string()),
+        2..=99 => Some(format!("{unread} tin mới")),
+        _ => Some("99+ tin mới".to_string()),
     }
 }
 

@@ -5,12 +5,40 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+Bản thử nghiệm thứ tám: ghi chú và công việc nổi trên mọi trang, kiểu giao diện "Chiều sâu" tùy chọn, tin thông báo ở góc và trang Dung lượng làm lại.
+
+**Cách dùng thử**
+
+1. Nên tạo một bản sao lưu trước khi cài.
+2. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+3. Nếu gặp lỗi khiến bạn không dùng tiếp được, cài lại v0.29.0-beta.7 từ trang Releases.
+
+**Nên thử**
+
+- Mở một ghi chú rồi chuyển sang Tin nhắn: kéo cửa sổ, thu nhỏ, ghim cạnh đoạn chat, gõ tiếng Việt trong đó.
+- Cài đặt → Giao diện → Kiểu giao diện → "Chiều sâu", ở cả Sáng và Tối.
+- Tin thông báo ở góc màn hình: tin ngắn, tin dài với "Xem thêm", trả lời ngay trong thẻ.
+- Cài đặt → Dung lượng, mục "Trên máy này" và "Google Drive".
+- Cuộc gọi, in ảnh, sao lưu và cập nhật từ Cài đặt.
+
+**Lỗi và giới hạn đã biết**
+
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+- Các phần cần Windows thật (tin thông báo ở góc, cuộc gọi, in ảnh, Drive, cập nhật) mới được kiểm tra tự động.
+- Kiểu "Chiều sâu" dùng thêm một chút CPU khi rê chuột trên máy ảo hoặc máy không có card đồ họa.
+- Bấm Ctrl+S đúng lúc danh sách công việc đang tải thì chưa lưu; bấm lại là được.
+
 ### Thêm mới
 
 - **Vừa chat vừa ghi**: Ghi chú và công việc đang mở nổi trên mọi trang, đi theo khi bạn chuyển sang Tin nhắn, Danh bạ hay trang khác. Kéo để dời chỗ, "–" để thu thành thanh nhỏ, ghim để đứng cạnh đoạn chat. Tạo công việc từ một tin nhắn không còn rời khỏi đoạn chat.
 - **Ghi chú tự có màu và tiêu đề**: Mỗi ghi chú mới tự nhận một màu, đổi lại được ở nút bảng màu. Tiêu đề lấy từ dòng đầu của nội dung, ngay trên máy; khi bạn đã sửa thì ứng dụng không đổi nữa.
 - **Đi đến tin nhắn**: Bấm chuột phải vào ảnh, video, tệp hoặc liên kết trong bảng thông tin hội thoại để cuộn tới đúng tin nhắn đó.
 - **Kiểu giao diện "Chiều sâu"**: Chọn ở Cài đặt → Giao diện → Kiểu giao diện. Nền cửa sổ có màu chuyển nhẹ, nội dung mỗi trang nằm trong một tấm nổi bo góc, dùng được với cả Sáng và Tối. "Tiêu chuẩn" vẫn là mặc định và không đổi.
+
+### Thay đổi
+
+- **Tin thông báo ở góc màn hình**: Chữ to và rõ hơn, hiện tới 3 dòng, "Xem thêm" nằm ngay sau chữ. Số tin chưa đọc đứng cạnh tên ("3 tin mới"); thời gian còn lại là vòng tròn quanh nút đóng.
+- **Trang "Dung lượng" trong Cài đặt**: Tên mới của "Quản lý dữ liệu", gồm hai mục "Trên máy này" và "Google Drive". Phần quản lý dung lượng trên Drive chuyển từ trang Sao lưu sang đây; nút "Quản lý dung lượng…" ở trang Sao lưu dẫn thẳng tới.
 
 ## [0.29.0-beta.7] - 2026-12-27
 

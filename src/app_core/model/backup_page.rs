@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use zeroize::Zeroizing;
 
+use super::drive_files::is_ready;
 use crate::account_manager::accounts_dir;
 use crate::app_core::events::{BackupOperation, LocalBackupDone};
 use crate::app_core::worker::WorkerCmd;
@@ -65,8 +66,6 @@ pub enum Step {
     /// Where to keep backups, or where the old ones are.
     Place,
     Password,
-    /// What the file store takes on Drive.
-    Storage,
     /// Backups found on Drive on a machine that has none set up.
     Found,
 }
@@ -252,7 +251,16 @@ impl StateCard {
             format!("{last} {}\nGồm tin nhắn, cài đặt, danh bạ, ghi chú, công việc{key}.", next_run(view, now));
         Self { glyph: lucide::SHIELD_CHECK, tone: Tone::Good, title, detail, button }
     }
+
+    /// Whether the card leads to what the files take on Drive.
+    pub fn shows_storage(&self, view: &AutoBackupView) -> bool {
+        matches!(self.button, StateButton::Backup(_)) && is_ready(view)
+    }
 }
+
+pub const SIGN_IN_FOR_DRIVE: &str = "Hãy đăng nhập để xem dung lượng trên Google Drive.";
+pub const NOT_CONNECTED: &str = "Chưa nối Google Drive";
+pub const NOT_CONNECTED_ABOUT: &str = "Nối Drive ở trang Sao lưu để lưu tệp lên đó và xem dung lượng tại đây.";
 
 /// State of the page for the signed-in account. Not `Debug`: it holds passwords.
 #[derive(Default)]

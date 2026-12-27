@@ -697,7 +697,6 @@ impl DriveFiles {
             button,
             reconnect,
             can_send: view.keeps_files() && (totals.waiting > 0 || reconnect),
-            can_manage: view.drive_email.is_some(),
         }
     }
 
@@ -754,7 +753,6 @@ pub struct TotalsRow {
     /// The button connects Drive again.
     pub reconnect: bool,
     pub can_send: bool,
-    pub can_manage: bool,
 }
 
 /// Whether the store can be turned on: backups go to a connected Drive.
