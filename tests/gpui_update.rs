@@ -6,9 +6,10 @@
 mod gpui_app;
 
 use gpui::TestAppContext;
-use gpui_app::{incoming, open, worker, App};
+use gpui_app::{incoming, open, worker, App, UIN};
+use zalo_rust::account_manager::{account_epoch, AccountStamp};
 use zalo_rust::app_core::events::{GuiEvent, UpdateCheckResult};
-use zalo_rust::app_core::model::updates::{Updates, VERSION};
+use zalo_rust::app_core::model::updates::{Updates, CALL_FIRST, VERSION};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::ui_core::settings_search::SettingsTab;
@@ -183,4 +184,48 @@ fn the_button_of_the_settings_leads_to_a_new_release(cx: &mut TestAppContext) {
     app.settle();
     let tab = app.cx.read(|cx| app.shell.read(cx).settings_window().map(|view| view.read(cx).tab()));
     assert_eq!(tab, Some(SettingsTab::Update));
+}
+
+#[gpui::test]
+fn a_call_is_not_ended_by_an_update(cx: &mut TestAppContext) {
+    let mut app = start(cx);
+    app.tell(found(true));
+    app.press("Cập nhật ngay");
+    assert_eq!(app.sent(installs).len(), 1);
+    app.tell(GuiEvent::IncomingCall {
+        origin: AccountStamp::new(UIN.to_owned(), account_epoch()),
+        call_id: 42,
+        caller_id: "101".into(),
+        caller_name: "An".into(),
+        is_video: false,
+        is_group: false,
+    });
+    app.tell(GuiEvent::CallStateChanged("incall".into()));
+    app.tell(GuiEvent::UpdateAppliedAndRestarting { version: "99.0.0".into(), program: "moi".into() });
+    let told = app.toasts().pop().unwrap();
+    assert!(told.contains("Kết thúc cuộc gọi rồi bấm Cập nhật"), "{told}");
+    app.press("Cập nhật ngay");
+    assert_eq!(app.toasts().last().map(String::as_str), Some(CALL_FIRST));
+
+    app.tell(GuiEvent::CallStateChanged("free".into()));
+    let count = app.toasts().len();
+    app.press("Cập nhật ngay");
+    assert!(app.toasts().len() <= count && app.sent(installs).is_empty(), "it only starts: it is in place already");
+}
+
+#[gpui::test]
+fn an_update_is_not_downloaded_during_a_call(cx: &mut TestAppContext) {
+    let mut app = start(cx);
+    app.tell(found(true));
+    app.tell(GuiEvent::IncomingCall {
+        origin: AccountStamp::new(UIN.to_owned(), account_epoch()),
+        call_id: 42,
+        caller_id: "101".into(),
+        caller_name: "An".into(),
+        is_video: false,
+        is_group: false,
+    });
+    app.press("Cập nhật ngay");
+    assert!(app.sent(installs).is_empty());
+    assert_eq!(app.toasts().last().map(String::as_str), Some(CALL_FIRST));
 }

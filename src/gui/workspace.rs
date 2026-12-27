@@ -6161,7 +6161,7 @@ impl ZaloGuiApp {
                                                         )
                                                         .clicked()
                                                 {
-                                                    self.install_update();
+                                                    self.install_update(ctx);
                                                     self.updates.show(false);
                                                 }
                                             },

@@ -12,8 +12,10 @@ use gpui::{
 use gpui_component::Root;
 use tokio::sync::mpsc::UnboundedReceiver;
 use zalo_rust::account_manager::account_epoch;
+use zalo_rust::account_reset::BEING_WIPED;
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::lock::LockModel;
+use zalo_rust::app_core::model::note_board::CardAction;
 use zalo_rust::app_core::model::notes::Notes;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
@@ -797,9 +799,7 @@ fn a_note_that_cannot_be_stored_leaves_the_open_task_alone(cx: &mut TestAppConte
     open_new_task(&mut screen);
     screen.keys("ctrl-shift-n");
     assert!(screen.note().is_some(), "a note floats over the task");
-    let store = rusqlite::Connection::open(db_path_for_account(uin)).unwrap();
-    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON personal_notes BEGIN SELECT RAISE(ABORT, 'full'); END";
-    store.execute_batch(refuse).unwrap();
+    refuse(uin);
     let title = screen.workspace().read_with(screen.cx, |view, _| view.title_field().clone());
     screen.cx.update(|window, cx| title.update(cx, |title, cx| title.focus(window, cx)));
     screen.typed("đĩa đầy");
@@ -1049,4 +1049,176 @@ fn typing_on_the_desktop_while_its_note_is_on_its_way_to_the_app_is_not_lost(cx:
     screen.wait(Duration::from_secs(2));
     assert_eq!(screen.note().unwrap().body, "Cá Trứng Rau");
     assert_eq!(stored(uin, NoteView::All)[0].body, "Cá Trứng Rau");
+}
+
+#[gpui::test]
+fn what_was_typed_while_the_stored_data_was_deleted_becomes_a_new_note(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000201";
+    put(uin, "Đi chợ", "Rau", |_| {});
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, _| view.set_wiping(true)));
+    screen.click(450.0, 209.0);
+    screen.typed(" sớm");
+    screen.keys(QUIT_KEYS);
+    let toasts = |screen: &Screen<'_>| -> Vec<String> {
+        screen.cx.read(|cx| screen.shell.read(cx).toasts().read(cx).texts().map(str::to_owned).collect())
+    };
+    assert_eq!(toasts(&screen), [BEING_WIPED], "the user learns why the app stays");
+    let store = rusqlite::Connection::open(db_path_for_account(uin)).unwrap();
+    store.execute("DELETE FROM personal_notes", []).unwrap();
+    screen.event(GuiEvent::LocalDataWiped);
+    screen.wait(Duration::from_secs(3));
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["Đi chợ sớm"]);
+    assert_eq!(toasts(&screen), [BEING_WIPED], "and nothing failed");
+}
+
+#[gpui::test]
+fn what_was_typed_on_the_desktop_while_the_stored_data_was_deleted_is_kept(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000206";
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, _| view.set_wiping(true)));
+    screen.type_there("Cá ");
+    screen.keys(QUIT_KEYS);
+    screen.wait(Duration::from_secs(3));
+    assert_eq!(stored(uin, NoteView::All)[0].body, "Rau", "nothing goes into what is being deleted");
+    let toasts =
+        screen.cx.read(|cx| screen.shell.read(cx).toasts().read(cx).texts().map(str::to_owned).collect::<Vec<_>>());
+    assert_eq!(toasts, [BEING_WIPED]);
+    let store = rusqlite::Connection::open(db_path_for_account(uin)).unwrap();
+    store.execute_batch("DELETE FROM personal_note_stickies; DELETE FROM personal_notes").unwrap();
+    screen.event(GuiEvent::LocalDataWiped);
+    let notes = stored(uin, NoteView::All);
+    assert_eq!((notes.len(), notes[0].body.as_str()), (1, "Cá Rau"));
+    assert!(screen.desktop().is_empty());
+}
+
+#[gpui::test]
+fn a_note_opened_while_its_card_is_being_written_can_be_stored(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000202";
+    put(uin, "Đi chợ", "Rau", |_| {});
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-p");
+    screen.typed("chợ");
+    // Both within one turn: the store has not answered when the page is asked for.
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let id = view.notes().board.notes[0].id;
+            view.card_asked(id, CardAction::Pin, cx);
+        })
+    });
+    screen.cx.simulate_keystrokes("enter");
+    screen.settle();
+    screen.click(450.0, 209.0);
+    screen.typed(" sớm");
+    screen.wait(Duration::from_secs(3));
+    let notes = stored(uin, NoteView::All);
+    assert_eq!((notes[0].title.as_str(), notes[0].pinned), ("Đi chợ sớm", true));
+}
+
+#[gpui::test]
+fn a_note_opened_while_a_change_is_being_undone_can_be_stored(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000207";
+    put(uin, "Đi chợ", "Rau", |_| {});
+    let mut screen = open(uin, cx);
+    let before = screen.notes(|notes| notes.board.notes[0].clone());
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.card_asked(before.id, CardAction::Pin, cx)));
+    screen.settle();
+    let after = screen.notes(|notes| notes.board.notes[0].revision);
+    screen.keys("ctrl-p");
+    screen.typed("chợ");
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.undo_note(before, after, cx)));
+    screen.cx.simulate_keystrokes("enter");
+    screen.settle();
+    screen.click(450.0, 209.0);
+    screen.typed(" sớm");
+    screen.wait(Duration::from_secs(3));
+    let notes = stored(uin, NoteView::All);
+    assert_eq!((notes[0].title.as_str(), notes[0].pinned), ("Đi chợ sớm", false));
+}
+
+/// Leave a note with `title` that was not stored behind, and sign in as `next`.
+fn change_account(screen: &mut Screen<'_>, title: &str, next: &'static str) {
+    screen.keys("ctrl-n");
+    screen.click(450.0, 209.0);
+    screen.typed(title);
+    let again = GuiEvent::LoginSuccess { name: "Người khác".into(), uin: next.into(), avatar: None };
+    assert!(screen.events.send(GuiEvent::LoggedOut).is_ok());
+    assert!(screen.events.send(again).is_ok());
+    screen.settle();
+    screen.uin = next;
+}
+
+/// Have `uin` refuse new notes.
+fn refuse(uin: &str) -> rusqlite::Connection {
+    let store = rusqlite::Connection::open(db_path_for_account(uin)).unwrap();
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON personal_notes BEGIN SELECT RAISE(ABORT, 'full'); END";
+    store.execute_batch(refuse).unwrap();
+    store
+}
+
+#[gpui::test]
+fn the_app_does_not_end_while_the_note_of_another_account_cannot_be_stored(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (uin, next) = ("1000000000203", "1000000000204");
+    let mut screen = open(uin, cx);
+    let store = refuse(uin);
+    change_account(&mut screen, "của người trước", next);
+    let view = screen.workspace();
+    assert!(screen.cx.read(|cx| view.read(cx).notes_hold_app()));
+    let ended = std::rc::Rc::new(std::cell::Cell::new(false));
+    let quit = |screen: &mut Screen<'_>| {
+        let (view, then) = (screen.workspace(), ended.clone());
+        screen
+            .cx
+            .update(|_, cx| view.update(cx, |view, cx| view.before_quitting(Box::new(move |_, _| then.set(true)), cx)));
+        screen.settle();
+    };
+    quit(&mut screen);
+    assert!(!ended.get() && stored(uin, NoteView::All).is_empty());
+
+    store.execute_batch("DROP TRIGGER refuse").unwrap();
+    quit(&mut screen);
+    assert!(ended.get());
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["của người trước"]);
+    assert!(stored(next, NoteView::All).is_empty(), "each keeps its own");
+}
+
+#[gpui::test]
+fn what_waits_for_a_note_happens_in_order_once_it_is_stored(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000205";
+    let mut screen = open(uin, cx);
+    let store = refuse(uin);
+    screen.keys("ctrl-n");
+    screen.click(450.0, 209.0);
+    screen.typed("chờ");
+    let done = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let ask = |screen: &mut Screen<'_>, names: [&'static str; 2]| {
+        let view = screen.workspace();
+        for name in names {
+            let done = done.clone();
+            let then =
+                Box::new(move |_: &mut Workspace, _: &mut gpui::Context<Workspace>| done.borrow_mut().push(name));
+            screen.cx.update(|_, cx| view.update(cx, |view, cx| view.after_saving_note(then, cx)));
+        }
+        assert!(done.borrow().is_empty(), "not before the store answered");
+        screen.settle();
+    };
+    ask(&mut screen, ["một", "hai"]);
+    assert!(done.borrow().is_empty(), "nothing happens after a save that failed");
+    assert_eq!(screen.note().unwrap().title, "chờ");
+    store.execute_batch("DROP TRIGGER refuse").unwrap();
+    ask(&mut screen, ["ba", "bốn"]);
+    assert_eq!(*done.borrow(), ["ba", "bốn"], "what was given up does not come back");
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["chờ"]);
 }

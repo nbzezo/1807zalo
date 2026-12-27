@@ -81,8 +81,28 @@ fn render_note_item(ui: &mut egui::Ui, item: &crate::release_notes::NoteItem, pa
 }
 
 impl ZaloGuiApp {
-    /// Download the new release and put it in place, once the notes are stored.
-    pub(super) fn install_update(&mut self) {
+    pub(super) fn is_in_call(&self) -> bool {
+        self.active_call.as_ref().is_some_and(ActiveCall::is_live)
+    }
+
+    /// Close and start again, as the new release if there is one.
+    pub(super) fn relaunch(&mut self, ctx: &egui::Context) {
+        self.relaunch_on_exit = true;
+        self.allow_quit = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Download the new release and put it in place, once the notes are stored. One in place already only starts.
+    pub(super) fn install_update(&mut self, ctx: &egui::Context) {
+        if self.is_in_call() {
+            return self.show_toast(model::CALL_FIRST);
+        }
+        if self.updated_program.is_some() {
+            if self.flush_all_personal_notes() {
+                self.relaunch(ctx);
+            }
+            return;
+        }
         if self.flush_all_personal_notes() && self.updates.install(&mut self.settings) {
             self.settings.save_global();
         }
@@ -242,7 +262,7 @@ impl ZaloGuiApp {
             keep_card_above_scrim(ctx, &scrim.response, &card.response);
         }
         if download {
-            self.install_update();
+            self.install_update(ctx);
         }
         if skip {
             self.updates.skip(&mut self.settings);

@@ -7,8 +7,9 @@ use gpui::{canvas, div, App, AppContext, Context, InteractiveElement, IntoElemen
 
 use super::incoming::{Alert, Seat};
 use super::message_ops::MessageAsk;
-use super::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
+use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::AccountStamp;
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::model::planned::{self, AfterWrite, Planned};
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::ChatMessage;
@@ -331,11 +332,9 @@ impl Workspace {
         if !self.data.threads.iter().any(|thread| thread.id == thread_id) {
             return cx.emit(WorkspaceEvent::Told(planned::REMINDER_THREAD_GONE.to_owned()));
         }
-        if !self.open_by_id(thread_id, cx) {
-            return;
+        if self.open_at_message(thread_id, msg_id, cx) {
+            self.planned.model.looked_at(thread_id, msg_id);
         }
-        self.planned.model.looked_at(thread_id, msg_id);
-        self.open_message(msg_id, None, cx);
     }
 
     /// Row above the box of a conversation that messages wait for.

@@ -438,6 +438,23 @@ impl Stickies {
         log_failure("not updated", Err(error));
     }
 
+    /// The stored notes of `account` were deleted: nothing is on its desktop any more. Gives back as
+    /// new notes what was typed there and not saved, other than in the note `open` in the app.
+    #[must_use]
+    pub fn were_wiped(&mut self, account: &str, open: Option<i64>) -> Vec<PersonalNote> {
+        if self.account != account {
+            return Vec::new();
+        }
+        let wiped = std::mem::take(self);
+        let unsaved = wiped.list.into_iter().filter(|sticky| sticky.is_unsaved() && sticky.note.id != open);
+        let anew = |sticky: Sticky| {
+            let mut note = PersonalNote { body: sticky.body, checklist: sticky.checklist, ..sticky.note };
+            note.begin_anew();
+            note
+        };
+        unsaved.map(anew).collect()
+    }
+
     /// Whether the sticky of `note_id` has text that is not saved yet.
     pub fn is_unsaved(&self, note_id: Option<i64>) -> bool {
         self.list.iter().any(|sticky| sticky.note.id == note_id && sticky.is_unsaved())

@@ -299,15 +299,12 @@ impl ZaloGuiApp {
 
     /// Close and start again, so the staged restore is swapped in.
     fn relaunch_to_restore(&mut self, ctx: &egui::Context) {
-        if !self.flush_personal_note() {
-            return;
+        if self.is_in_call() {
+            return self.show_toast(crate::app_core::model::updates::CALL_FIRST);
         }
-        self.relaunch_on_exit = true;
-        self.allow_quit = true;
-        if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::EndCall);
+        if self.flush_personal_note() {
+            self.relaunch(ctx);
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     fn backup_state(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, card_w: f32, view: &AutoBackupView) {

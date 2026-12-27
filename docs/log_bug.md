@@ -647,14 +647,14 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [ ] **Ghi chú và công việc tạo từ hội thoại đang ẩn vẫn hiện tên hội thoại đó** (ghi 26/12/2026, kiểm lại S8)
   - Hiện tượng: thẻ ghi chú, thẻ nguồn và nhóm công việc theo hội thoại vẫn ghi tên. Bấm mở thì vẫn phải nhập PIN.
   - Trạng thái: **chưa sửa**. Lý do: phải chọn giữa giấu cả ghi chú và chỉ giấu tên; cần hỏi người dùng, trước β4.
-- [ ] **Ghi chú đang sửa lúc xoá dữ liệu cục bộ thì không lưu được nữa** (ghi 26/12/2026, kiểm lại S8)
+- [x] **Ghi chú đang sửa lúc xoá dữ liệu cục bộ thì không lưu được nữa** (ghi 26/12/2026, kiểm lại S8)
   - Hiện tượng: báo ghi chú không còn tồn tại, và chặn thoát tới khi chọn "Bỏ thay đổi". Phát hiện khi đọc mã. Bấm thoát trong lúc đang xoá cũng không có phản hồi (GPUI).
-  - Trạng thái: **chưa sửa**. Lý do: hiếm gặp; phải cho bản nháp thành ghi chú mới sau khi xoá. Dự kiến trước β4.
-- [ ] **GPUI: mở tin gốc của hội thoại ẩn từ ghi chú hoặc công việc thì sau khi nhập PIN không nhảy tới tin** (ghi 26/12/2026, kiểm lại S8)
-  - Trạng thái: **chưa sửa**. Lý do: màn nhập PIN chưa nhớ việc phải làm tiếp; không mất dữ liệu. Dự kiến trước β4.
-- [ ] **GPUI: mở ghi chú khác đúng lúc đang ghim hoặc đổi màu nó thì có thể báo xung đột khi lưu** (ghi 26/12/2026, kiểm lại S8)
+  - Trạng thái: **đã sửa** 27/12/2026. Phần chưa lưu thành ghi chú mới, kể cả chữ gõ trong ghi chú dán màn hình; khi đang xoá thì không ghi gì vào dữ liệu cũ, và bấm thoát thì được báo phải chờ. Có ở cả hai giao diện. GPUI có test hành vi, egui có test mô hình và test đọc mã nguồn.
+- [x] **GPUI: mở tin gốc của hội thoại ẩn từ ghi chú hoặc công việc thì sau khi nhập PIN không nhảy tới tin** (ghi 26/12/2026, kiểm lại S8)
+  - Trạng thái: **đã sửa** 27/12/2026. Áp dụng cho tin gốc, tin đã lưu và nhắc hẹn. Có test.
+- [x] **GPUI: mở ghi chú khác đúng lúc đang ghim hoặc đổi màu nó thì có thể báo xung đột khi lưu** (ghi 26/12/2026, kiểm lại S8)
   - Phát hiện khi đọc mã, chưa tái hiện.
-  - Trạng thái: **chưa sửa**. Lý do: chỉ xảy ra trong vài mili giây, cần tái hiện trước khi sửa. Dự kiến trước β4.
+  - Trạng thái: **đã sửa** 27/12/2026. Chờ ghi xong rồi mới mở, và mở bản mới nhất. Có test.
 - [x] **Bấm Enter trên nút "Từ chối" hoặc "Chỉ thoại" của cuộc gọi đến thì vừa chạy nút đó vừa nghe máy** (ghi 26/12/2026, S9.1)
   - Hiện tượng: chỉ gặp khi chọn nút bằng bàn phím. Có thể nghe máy và bật camera ngoài ý muốn. Phát hiện khi đọc mã.
   - Vị trí: `render_call_overlay` trong `src/gui/modals.rs`.
@@ -710,8 +710,15 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026. Có test.
 - [ ] **Nút tải lên trong danh sách File của khung thông tin bị lệch ở bản egui** (ghi 26/12/2026, S9.4)
   - Trạng thái: chưa sửa. Lý do: thử sửa thì khung thông tin bị rộng quá nên đã hoàn tác; GPUI không bị.
-- [ ] **Khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi** (ghi 26/12/2026, S9.4)
-  - Trạng thái: chưa sửa, có ở cả hai giao diện. Lý do: tìm ra khi gộp S9.4; cần thêm một câu hỏi mới. Dự kiến trước β5.
+- [x] **GPUI: mở một tin của hội thoại ẩn đang được chọn nhưng còn khoá thì ứng dụng tìm tin trước khi nhập PIN** (ghi 27/12/2026, sửa nợ trước β4)
+  - Hiện tượng: nội dung vẫn bị che, nhưng việc nhảy tới tin chạy sớm và không chạy lại sau khi nhập PIN. Test mới phát hiện.
+  - Trạng thái: **đã sửa** 27/12/2026. Có test.
+- [ ] **GPUI: phiên đăng nhập hết hạn đúng lúc đang xoá dữ liệu cục bộ thì chữ chưa lưu trong ghi chú dán màn hình có thể mất** (ghi 27/12/2026, sửa nợ trước β4)
+  - Trạng thái: chưa sửa. Lý do: cần hai việc hiếm xảy ra cùng lúc trong vài giây; phải thêm cách giữ chữ này ở màn hình đăng nhập. Dự kiến S10.1.
+- [ ] **Windows: khi không thay được tệp chương trình, bộ cài bản mới vẫn mở ra dù đang gọi** (ghi 27/12/2026, sửa nợ trước β5)
+  - Trạng thái: chưa sửa. Lý do: chỉ xảy ra ở đường dự phòng, và chưa thử được bộ cài Windows ở máy tự kiểm Linux. Dự kiến kiểm khi thử cập nhật thật ở β5.
+- [x] **Khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi** (ghi 26/12/2026, S9.4)
+  - Trạng thái: **đã sửa** 27/12/2026. Cả hai giao diện không tải bản mới hay khởi động lại khi đang gọi, và báo kết thúc cuộc gọi trước; áp dụng cả khi khởi động lại để khôi phục. Không thêm hộp thoại. GPUI có test hành vi, egui chỉ có test đọc mã nguồn.
 - [x] **Gõ trong ghi chú dán màn hình không tính là đang dùng ứng dụng, nên có thể bị tự khoá** (ghi 26/12/2026, S9.5)
   - Trạng thái: **đã sửa** 26/12/2026 ở cả hai giao diện. Chữ đang gõ không mất vì vẫn được lưu. Bản egui chưa có test riêng.
 - [x] **Ghi chú phiên bản bị cắt trong cửa sổ "Đã có phiên bản mới" và "Có gì mới" khi đang tải** (ghi 26/12/2026, S9.4)

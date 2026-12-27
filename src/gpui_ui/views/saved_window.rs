@@ -99,11 +99,7 @@ impl Workspace {
             cx.emit(WorkspaceEvent::Told(saved::THREAD_GONE.to_owned()));
             return false;
         }
-        let is_open = self.open_by_id(&item.thread_id, cx);
-        if is_open {
-            self.open_message(&item.msg_id, None, cx);
-        }
-        is_open
+        self.open_at_message(&item.thread_id, &item.msg_id, cx)
     }
 }
 

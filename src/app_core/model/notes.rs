@@ -101,6 +101,14 @@ pub struct Notes {
     pub(super) saves: Saves,
 }
 
+/// Store what [`Notes::were_wiped`] gave back.
+///
+/// # Errors
+/// The first note that could not be stored.
+pub fn store_anew(notes: &PersonalNotes<'_>, typed: &[PersonalNote], now_ms: i64) -> Result<()> {
+    typed.iter().try_for_each(|note| notes.save(note, now_ms).map(drop))
+}
+
 impl Notes {
     /// Keep a draft that is done only while it has file copies left to remove.
     pub(super) fn retire(&mut self, draft: Option<NoteDraft>) {
@@ -123,6 +131,22 @@ impl Notes {
         }
         self.editor.leave_account();
         self.board.clear();
+    }
+
+    /// The stored notes of `account` were deleted. Only what was typed and not stored yet is left, as
+    /// a new note. Gives back those that were typed on the desktop, for [`store_anew`].
+    #[must_use]
+    pub fn were_wiped(&mut self, account: &str) -> Vec<PersonalNote> {
+        self.settle_saves();
+        let typed = self.editor.drafts.get_mut(account).filter(|draft| draft.dirty);
+        let open = typed.as_ref().and_then(|draft| draft.note.id);
+        if let Some(draft) = typed {
+            draft.note.begin_anew();
+            draft.error = None;
+        } else {
+            self.editor.drafts.remove(account);
+        }
+        self.stickies.were_wiped(account, open)
     }
 
     pub fn close_chooser(&mut self) {

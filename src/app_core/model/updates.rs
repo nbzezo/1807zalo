@@ -6,6 +6,9 @@ use crate::app_core::worker::{send_command, WorkerCmd};
 use crate::release_notes::{CachedRelease, UpdateNotices};
 use crate::storage_manager::format_bytes;
 
+/// Starting again would end the call.
+pub const CALL_FIRST: &str = "Đang có cuộc gọi. Hãy kết thúc cuộc gọi rồi thử lại.";
+const RESTART_AFTER_CALL: &str = "Kết thúc cuộc gọi rồi bấm Cập nhật để khởi động lại.";
 /// Version of the running app.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -125,10 +128,12 @@ impl Updates {
         self.progress = Some((received, total));
     }
 
-    /// The new release is in place. Returns what the user is told before the app starts again.
-    pub fn installed(&mut self, version: &str) -> String {
+    /// The new release is in place. Returns what the user is told before the app starts again, which
+    /// a call puts off until the user asks for it.
+    pub fn installed(&mut self, version: &str, in_call: bool) -> String {
         self.downloading = false;
-        format!("✅ Đã cập nhật lên v{version} — Đang khởi động lại…")
+        let next = if in_call { RESTART_AFTER_CALL } else { "Đang khởi động lại…" };
+        format!("✅ Đã cập nhật lên v{version} — {next}")
     }
 
     /// Whether the new release has a file for this computer.

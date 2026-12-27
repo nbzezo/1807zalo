@@ -675,9 +675,7 @@ impl Workspace {
             return cx.emit(WorkspaceEvent::Told(told.to_owned()));
         }
         let (thread, message) = (source.thread_id.clone(), source.message_id.clone());
-        if self.open_by_id(&thread, cx) {
-            self.open_message(&message, None, cx);
-        }
+        self.open_at_message(&thread, &message, cx);
     }
 }
 

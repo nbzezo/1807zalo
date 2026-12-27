@@ -11,6 +11,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Popup tin nhắn ở góc màn hình trên giao diện mới** (Windows): Trả lời nhanh, mở trò chuyện, và che nội dung khi khoá ứng dụng hoặc trò chuyện bị ẩn. Trên Linux, biểu tượng khay có chấm khi còn tin chưa đọc.
 - **Số tin chưa đọc trên biểu tượng cửa sổ của giao diện mới** (Windows và Linux dùng X11).
 - **Sao lưu, Google Drive và cập nhật trên giao diện mới**: Tự sao lưu và khôi phục; lưu ảnh, video, tệp lên Drive và xem dung lượng; tìm và cài bản mới. Khi công việc đang soạn chưa lưu, ứng dụng hỏi trước khi khởi động lại.
+- **Ghi chú trên giao diện mới**: Bảng thẻ và cây trang, soạn theo khối, tìm kiếm, nhắc hẹn, đính kèm tệp, đưa tin nhắn vào ghi chú, thùng rác.
+- **Công việc trên giao diện mới**: Danh sách, bảng và lịch; thêm nhanh, việc lặp lại, nhãn, tệp, nhắc hẹn, và tạo công việc từ tin nhắn.
 - **Dán ghi chú lên màn hình trên giao diện mới**: Sửa ngay trên ghi chú, ghim trên cùng, nhớ vị trí và ẩn khi khoá ứng dụng.
 - **In ảnh trên giao diện mới**: Chọn máy in, khổ giấy, hướng, số bản, xoay, lật, màu, hoặc lưu trang in thành PNG.
 
@@ -21,6 +23,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Màn hình khoá khi có cuộc gọi**: Khung báo cuộc gọi không còn đẩy nút "Quên mã khoá? Đăng xuất" khỏi màn hình.
 - **Cuộc gọi ở giao diện sáng**: Đọc được chữ trạng thái camera.
 - **Gọi lại ngay sau khi cúp máy**: Cửa sổ cuộc gọi mới không còn tự biến mất.
+- **Cập nhật hoặc khôi phục khi đang gọi**: Không còn cắt ngang cuộc gọi. Ứng dụng nhắc kết thúc cuộc gọi trước.
+- **Ghi chú đang sửa khi xoá dữ liệu cục bộ**: Phần chưa lưu được giữ thành ghi chú mới, và ứng dụng thoát được bình thường.
 - **Đăng xuất khi đang gọi**: Kết thúc cuộc gọi trước khi đăng xuất.
 - **Trả lời nhanh từ popup góc**: Không còn có thể tạo tin trùng hoặc để lại số chưa đọc.
 - **Trả lời dở trong popup góc không còn mất**: Gõ trong popup được tính là đang dùng ứng dụng. Khi khoá hoặc thu xuống khay, phần đang gõ được giữ lại và hiện ra khi bạn quay lại.

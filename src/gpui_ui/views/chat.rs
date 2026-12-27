@@ -520,7 +520,7 @@ fn row_edits(old: &[RowSpec], new: &[RowSpec]) -> Vec<RowEdit> {
 
 impl Workspace {
     /// Whether the open conversation is hidden and still needs its PIN.
-    fn open_is_locked(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn open_is_locked(&self, cx: &Context<Self>) -> bool {
         self.data.selected().is_some_and(|thread| {
             is_hidden_locked(self.settings.read(cx), &self.unlocked, &thread.id, thread.presentation.hidden)
         })
@@ -1349,6 +1349,7 @@ impl Workspace {
             .width(170.0)
             .height(32.0)
             .on_click(cx.listener(|view, _, _, cx| {
+                view.after_pin = None;
                 if let Some(thread) = view.data.selected() {
                     cx.emit(WorkspaceEvent::AskPin(thread.id.clone()));
                 }

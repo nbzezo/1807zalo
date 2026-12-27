@@ -24,6 +24,7 @@ use super::notes_fields::{Field, NoteFields};
 use super::notes_reminder::ReminderSeat;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::account_manager::{accounts_dir, is_safe_uin, AccountStamp};
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::attachments::PickMode;
 use crate::app_core::model::note_board::{read_board, CardAction, CardStep, PageSearch, Told, BUSY};
 use crate::app_core::model::note_editor::{EditorFocus, Viewer};
@@ -48,7 +49,7 @@ use crate::gpui_ui::toasts::ToastAction;
 use crate::note_draft::AUTOSAVE_DELAY_MS;
 use crate::note_filter::NoteFlag;
 use crate::note_jobs::{self, LostJob, NoteJob, NoteJobDone};
-use crate::personal_notes::{ChecklistItem, NoteView, PersonalNote};
+use crate::personal_notes::{ChecklistItem, NoteView, PersonalNote, PersonalNotes};
 use crate::store::{db_path_for_account, MessageStore};
 use crate::ui_core::detail_pane::is_sheet;
 use crate::ui_core::lucide;
@@ -351,7 +352,9 @@ impl Workspace {
     /// Store the draft now, unless that is already happening.
     fn store_note(&mut self, cx: &mut Context<Self>) {
         if self.wiping {
-            self.forget_waiting();
+            if self.forget_waiting() {
+                cx.emit(WorkspaceEvent::Told(BEING_WIPED.to_owned()));
+            }
             return self.save_note_soon(cx);
         }
         let Some(job) = self.notes.data.save_job(&self.account.uin) else { return };
@@ -367,12 +370,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The open note could not be stored: what waited for it does not happen.
-    fn forget_waiting(&mut self) {
+    /// The open note could not be stored: what waited for it does not happen. Whether anything did.
+    fn forget_waiting(&mut self) -> bool {
         let waited = !std::mem::take(&mut self.notes.waiting).is_empty();
         if let Some(import) = self.notes.data.import.as_mut().filter(|_| waited) {
             import.error = "Hãy lưu lại bản nháp đang mở trước khi thêm tin nhắn.".into();
         }
+        waited
     }
 
     fn note_stored(&mut self, cx: &mut Context<Self>) {
@@ -549,12 +553,33 @@ impl Workspace {
         }
     }
 
+    /// Do `then` with `note` as it is after what its card asked for was written: saving an older copy
+    /// would fail.
+    pub(super) fn once_card_is_stored(
+        &mut self,
+        note: PersonalNote,
+        then: impl FnOnce(&mut Self, PersonalNote, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let (uin, id) = (self.account.uin.clone(), note.id);
+        let read = move |store: &mut MessageStore| {
+            let notes = PersonalNotes::new(&store.conn, &uin)?;
+            id.map_or(Ok(None), |id| notes.load(id))
+        };
+        self.on_store("gpui::await_note", read, cx, |view, stored, cx| {
+            then(view, stored.ok().flatten().unwrap_or(note), cx);
+        });
+    }
+
     /// Open `note` in the editor in place of the one open now, then do `then`.
     pub(super) fn edit_note(&mut self, note: PersonalNote, then: Option<Then>, cx: &mut Context<Self>) {
         let edit = |view: &mut Self, note: PersonalNote, cx: &mut Context<Self>| {
             let open = move |view: &mut Self, cx: &mut Context<Self>| {
                 if view.sticky_goes_on(note.id) {
                     return view.edit_note(note, then, cx);
+                }
+                if !view.notes.data.board.is_free(note.id) {
+                    return view.once_card_is_stored(note, move |view, note, cx| view.edit_note(note, then, cx), cx);
                 }
                 let note = view.newest_note(note);
                 view.open_in_editor(note, cx);
@@ -663,7 +688,7 @@ impl Workspace {
     }
 
     /// A card, its toolbar or its keys ask for something.
-    pub(super) fn card_asked(&mut self, id: Option<i64>, action: CardAction, cx: &mut Context<Self>) {
+    pub fn card_asked(&mut self, id: Option<i64>, action: CardAction, cx: &mut Context<Self>) {
         let Some(note) = self.notes.data.board.notes.iter().find(|note| note.id == id).cloned() else { return };
         match action {
             CardAction::Open => {

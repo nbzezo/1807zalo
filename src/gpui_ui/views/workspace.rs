@@ -15,6 +15,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::VirtualListScrollHandle;
 
 use crate::account_manager::{account_epoch, AccountStamp};
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::events::{GuiEvent, GuiTx};
 use crate::app_core::model::arrivals::{
     publish_known_threads, watch_new_conversation, watch_vanishing, DeleteMarks, Turn,
@@ -101,9 +102,6 @@ const NAV_SLIDE_SECS: f32 = 0.16;
 const ROOMY_WINDOW: (f32, f32) = (1000.0, 640.0);
 /// Width of the edge that resizes the list.
 const GRIP: f32 = 8.0;
-
-/// Told when something would write while the stored messages are being deleted.
-pub(in crate::gpui_ui) const BEING_WIPED: &str = "Đang xoá dữ liệu cục bộ, vui lòng chờ.";
 
 pub enum WorkspaceEvent {
     /// Call somebody, and what the window of the call says first.
@@ -263,6 +261,8 @@ pub struct Workspace {
     pub(super) typing_ends: Option<Task<()>>,
     /// Hidden conversations opened with the PIN in this session.
     pub(super) unlocked: HashSet<String>,
+    /// The message to show once the PIN opened its conversation, which comes first.
+    pub(super) after_pin: Option<(String, String)>,
     /// Last text checked against that PIN, and the answer.
     pub(super) pin_checked: (String, bool),
     pub(super) filter: ThreadFilter,
@@ -390,6 +390,7 @@ impl Workspace {
             asked_links: HashSet::new(),
             typing_ends: None,
             unlocked: HashSet::new(),
+            after_pin: None,
             pin_checked: Default::default(),
             filter: ThreadFilter::All,
             page: Page::Messages,
@@ -631,6 +632,7 @@ impl Workspace {
     pub(super) fn open_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(thread) = self.data.threads.get(index) else { return };
         let (id, marked_hidden) = (thread.id.clone(), thread.presentation.hidden);
+        self.after_pin = None;
         let settings = self.settings.read(cx);
         if self.list.pin_entered && is_hidden(settings, &id, marked_hidden) {
             self.unlocked.insert(id.clone());
@@ -654,7 +656,18 @@ impl Workspace {
             self.open_thread(index, cx);
             self.reveal_selected();
         }
-        self.data.selected().is_some_and(|open| open.id == id)
+        self.data.selected().is_some_and(|open| open.id == id) && !self.open_is_locked(cx)
+    }
+
+    /// Open a conversation at one of its messages, after its PIN if it is hidden. Whether it is open now.
+    pub(super) fn open_at_message(&mut self, id: &str, message: &str, cx: &mut Context<Self>) -> bool {
+        let is_open = self.open_by_id(id, cx);
+        if is_open {
+            self.open_message(message, None, cx);
+        } else {
+            self.after_pin = Some((id.to_owned(), message.to_owned()));
+        }
+        is_open
     }
 
     pub fn nav_width(&self) -> f32 {
@@ -851,7 +864,13 @@ impl Workspace {
     /// Open a hidden conversation whose PIN was given.
     pub fn unlock_thread(&mut self, id: String, cx: &mut Context<Self>) {
         self.unlocked.insert(id.clone());
-        self.open_by_id(&id, cx);
+        let after = self.after_pin.take().filter(|(thread, _)| *thread == id);
+        if self.open_by_id(&id, cx) {
+            if let Some((_, message)) = after {
+                self.planned.model.looked_at(&id, &message);
+                self.open_message(&message, None, cx);
+            }
+        }
     }
 
     /// Open the conversation above or below the open one.

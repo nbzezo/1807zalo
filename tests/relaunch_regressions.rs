@@ -108,8 +108,42 @@ fn update_starts_the_new_version_only_from_on_exit() {
     let applied = gui
         .split("GuiEvent::UpdateAppliedAndRestarting { version, program } => {")
         .nth(1)
-        .and_then(|rest| rest.split("ViewportCommand::Close").next())
+        .and_then(|rest| rest.split("GuiEvent::").next())
         .unwrap();
     assert!(applied.contains("self.updated_program = Some(program);"));
-    assert!(applied.contains("self.relaunch_on_exit = true;"));
+    assert!(applied.contains("if !in_call {\n                    self.relaunch(ctx);"));
+    let relaunch = part_of(include_str!("../src/gui/release_updates.rs"), "fn relaunch(");
+    assert!(relaunch.contains("self.relaunch_on_exit = true;") && relaunch.contains("ViewportCommand::Close"));
+}
+
+/// The function that starts with `name`, up to the end of its body.
+fn part_of(source: &str, name: &str) -> String {
+    let source = source.replace("\r\n", "\n");
+    source.split(name).nth(1).and_then(|rest| rest.split("\n    }\n").next()).unwrap().to_owned()
+}
+
+#[test]
+fn a_call_puts_off_every_start_of_the_egui_app() {
+    let install = part_of(include_str!("../src/gui/release_updates.rs"), "fn install_update(");
+    let restore = part_of(include_str!("../src/gui/backup_page.rs"), "fn relaunch_to_restore(");
+    for start in [install, restore] {
+        let call = start.find("if self.is_in_call() {").expect("the call is looked for");
+        assert!(call < start.find("self.relaunch(ctx)").unwrap());
+    }
+}
+
+#[test]
+fn egui_writes_no_note_into_data_that_is_being_deleted() {
+    let notes = include_str!("../src/gui/personal_notes.rs");
+    for name in ["fn flush_personal_note(", "fn flush_all_personal_notes("] {
+        let body = part_of(notes, name);
+        let check = body.find("|| self.wipe_holds_notes() { return false; }").expect(name);
+        assert!(check < body.find("flush_note_stickies()").unwrap());
+    }
+    let gui = include_str!("../src/gui.rs");
+    let reset = gui.find("self.reset_account_scoped_state(crate::account_reset::ResetKind::LocalDataWiped);").unwrap();
+    assert!(reset < gui.find("self.keep_typed_notes_of_wipe();").unwrap(), "the reset clears the toast of a failure");
+    let stickies = include_str!("../src/gui/note_stickies.rs");
+    assert!(part_of(stickies, "fn settle_sticky_of(").contains("if self.local_wipe_pending ||"));
+    assert!(part_of(stickies, "fn render_note_stickies(").contains("if !self.local_wipe_pending && stickies.is_due("));
 }

@@ -134,6 +134,12 @@ pub struct PersonalNote {
 }
 
 impl PersonalNote {
+    /// Every stored note was deleted: go on as a new one, which nothing stored belongs to.
+    pub fn begin_anew(&mut self) {
+        (self.id, self.revision, self.parent_id) = (None, 0, None);
+        self.label_ids.clear();
+    }
+
     pub fn new(account: &str) -> Result<Self> {
         validate_account(account)?;
         Ok(Self {

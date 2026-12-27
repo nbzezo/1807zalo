@@ -62,13 +62,13 @@ use super::views::settings_update::{notes_window, update_window, UpdateClicks};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
 use super::views::tasks_capture::{CaptureClosed, TaskCapture};
 use super::views::thread_removal::{RemovalAsk, RemovalWindow, ThreadAsk};
-use super::views::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
+use super::views::workspace::{Workspace, WorkspaceEvent};
 use super::{fonts, main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{
     account_epoch, active_stamp, has_any_saved_credentials, save_current_account_snapshot, set_active_uin, AccountStamp,
 };
-use crate::account_reset::WIPE_NEEDS_LOGIN;
+use crate::account_reset::{BEING_WIPED, WIPE_NEEDS_LOGIN};
 use crate::app_core::attachments::pick_single_file;
 use crate::app_core::desktop::{
     move_storage, pick_native_folder_dialog_result, reveal_in_file_manager, FolderPick, PickPurpose, PICK_BUSY,
@@ -86,7 +86,7 @@ use crate::app_core::model::other_accounts::OtherAccounts;
 use crate::app_core::model::print_work::{self, PrintAsk};
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
-use crate::app_core::model::updates::{Updates, PAGE_NOT_OPENED, VERSION};
+use crate::app_core::model::updates::{Updates, CALL_FIRST, PAGE_NOT_OPENED, VERSION};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
@@ -762,10 +762,10 @@ impl Shell {
     }
 
     /// Whether there is a call, which belongs to the account on screen. The user is told so.
-    fn call_goes_on(&mut self, cx: &mut Context<Self>) -> bool {
+    fn call_goes_on(&mut self, told: &'static str, cx: &mut Context<Self>) -> bool {
         let live = self.calls.read(cx).is_live();
         if live {
-            self.toast(BUSY, ToastKind::Info, cx);
+            self.toast(told, ToastKind::Info, cx);
         } else {
             self.calls.update(cx, |calls, cx| calls.drop_call(cx));
         }
@@ -773,7 +773,7 @@ impl Shell {
     }
 
     fn open_account(&mut self, uin: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.call_goes_on(cx) {
+        if self.call_goes_on(BUSY, cx) {
             return;
         }
         let again = uin.clone();
@@ -893,7 +893,7 @@ impl Shell {
 
     /// Show the login screen for one more account. The current one stays signed in on this device.
     fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.call_goes_on(cx) {
+        if self.call_goes_on(BUSY, cx) {
             return;
         }
         if !self.note_is_stored(Self::add_account, window, cx) {
@@ -1107,10 +1107,13 @@ impl Shell {
                 self.change_updates(cx, |updates| updates.download_progress(downloaded, total));
             }
             GuiEvent::UpdateAppliedAndRestarting { version, program } => {
-                let told = self.change_updates(cx, |updates| updates.installed(&version));
+                let in_call = self.calls.read(cx).is_live();
+                let told = self.change_updates(cx, |updates| updates.installed(&version, in_call));
                 self.toast(told, ToastKind::Info, cx);
                 self.installed = Some(program.clone());
-                self.start_again(Some(program), window, cx);
+                if !in_call {
+                    self.start_again(Some(program), window, cx);
+                }
             }
             GuiEvent::OfferRestore { uin } => {
                 self.offers = Some(uin);
@@ -1300,6 +1303,9 @@ impl Shell {
     /// Download the new release and put it in place, once nothing typed would be lost by the start
     /// that follows. One that is in place already only starts.
     fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.call_goes_on(CALL_FIRST, cx) {
+            return;
+        }
         if !self.may_quit(Self::install_update, window, cx) {
             return self.ask_before_update(window, cx);
         }
@@ -1321,6 +1327,9 @@ impl Shell {
     /// End the app and start it again, once nothing typed would be lost. `program`: what an update
     /// put in place.
     fn start_again(&mut self, program: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.call_goes_on(CALL_FIRST, cx) {
+            return;
+        }
         let again = program.clone();
         if self.may_quit(move |shell, window, cx| shell.start_again(again, window, cx), window, cx) {
             main_window::start_again(program, cx);
@@ -1757,13 +1766,16 @@ impl Shell {
         self.close_overlays(window, cx);
         self.stickers = Some(old.update(cx, |view, _| view.take_stickers()));
         self.task_drafts = old.update(cx, |view, cx| view.take_task_recovery(cx));
-        self.notes = Some(old.update(cx, |view, cx| view.take_notes(cx)));
+        let mut notes = old.update(cx, |view, cx| view.take_notes(cx));
+        let typed = notes.were_wiped(&old.read(cx).account().uin);
+        self.notes = Some(notes);
         let (list, split) = old.update(cx, |view, _| view.emptied());
         self.show_workspace(list.account.clone(), window, cx);
         self.load_list(Box::new(list), window, cx);
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, cx| {
                 workspace.keep_split(split);
+                workspace.store_typed_anew(typed, cx);
                 if self.switching {
                     workspace.begin_switch(cx);
                 }

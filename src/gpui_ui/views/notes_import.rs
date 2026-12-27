@@ -143,6 +143,10 @@ impl Workspace {
     }
 
     fn put_import(&mut self, note: PersonalNote, cx: &mut Context<Self>) {
+        if !self.notes.data.board.is_free(note.id) {
+            return self.once_card_is_stored(note, Self::put_import, cx);
+        }
+        let note = self.newest_note(note);
         let Some(mut pending) = self.notes.data.import.take() else { return };
         // The open note may have been stored since the list was read.
         let open = self.open_draft().filter(|draft| note.id.is_some() && draft.note.id == note.id);

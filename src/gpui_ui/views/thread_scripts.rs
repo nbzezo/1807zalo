@@ -13,9 +13,10 @@ use gpui_component::ActiveTheme;
 use gpui_component::Sizable;
 
 use super::group_workspace::{ends, icon_press, text_press};
-use super::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
+use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::account_epoch;
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::model::thread_scripts::{self as model, ScriptNews, ThreadScripts, Tried, TryOut};
 use crate::chat::ChatMessage;
 use crate::gpui_ui::components::check_box::check_box;

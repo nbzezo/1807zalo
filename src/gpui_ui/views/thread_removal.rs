@@ -9,9 +9,10 @@ use gpui::{
 use super::composer::hand_over;
 use super::incoming::Changed;
 use super::message_windows::WindowClosed;
-use super::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
+use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::composer::DraftWrite;
 use crate::app_core::model::inbox::is_hidden_locked;

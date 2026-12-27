@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::app_core::model::note_stickies::{self, read_stickies, Sticky, StickyInput, MAX_STICKIES};
+use crate::app_core::model::notes::store_anew;
 use crate::personal_notes::{PersonalNote, PersonalNotes, StickyPlacement};
 
 fn with_notes<T>(account: &str, run: impl FnOnce(&PersonalNotes) -> anyhow::Result<T>) -> anyhow::Result<T> {
@@ -55,13 +56,37 @@ impl ZaloGuiApp {
     /// the editor starts from that text.
     pub(super) fn settle_sticky_of(&mut self, ctx: &egui::Context, note: PersonalNote) -> PersonalNote {
         let stickies = &mut self.notes_ui.data.stickies;
-        if !stickies.is_unsaved(note.id) {
+        if self.local_wipe_pending || !stickies.is_unsaved(note.id) {
             return note;
         }
         let now = ctx.input(|input| input.time);
         let saved = with_notes(&self.user_uin, |notes| Ok(stickies.save_now(notes, note.id, now, chrono::Utc::now().timestamp_millis())));
         self.notes_ui.data.board.loaded = false;
         saved.ok().flatten().unwrap_or(note)
+    }
+
+    /// The stored notes were deleted: what was typed meanwhile goes on as new notes.
+    pub(super) fn keep_typed_notes_of_wipe(&mut self) {
+        let typed = self.notes_ui.data.were_wiped(&self.user_uin);
+        if typed.is_empty() {
+            return;
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if let Err(error) = with_notes(&self.user_uin, |notes| store_anew(notes, &typed, now_ms)) {
+            self.show_error_toast(format!("Chưa lưu được ghi chú: {error}"), None);
+        }
+    }
+
+    /// Whether something typed in the notes of this account would go into data that is being
+    /// deleted. The user is told to wait.
+    pub(super) fn wipe_holds_notes(&mut self) -> bool {
+        let notes = &self.notes_ui.data;
+        let typed = notes.editor.draft(&self.user_uin).is_some_and(|draft| draft.dirty) || notes.stickies.unsaved_account().is_some();
+        let holds = self.local_wipe_pending && typed;
+        if holds {
+            self.show_toast(crate::account_reset::BEING_WIPED);
+        }
+        holds
     }
 
     /// Save what was typed in desktop notes a moment ago, before the app closes, the account
@@ -108,7 +133,7 @@ impl ZaloGuiApp {
             return;
         }
         let pointer_down = ctx.input(|input| input.pointer.any_down());
-        if stickies.is_due(now, open_note, pointer_down) {
+        if !self.local_wipe_pending && stickies.is_due(now, open_note, pointer_down) {
             let now_ms = chrono::Utc::now().timestamp_millis();
             match with_notes(&account, |notes| Ok(stickies.settle(notes, now, now_ms, open_note, pointer_down))) {
                 Ok(settled) => {

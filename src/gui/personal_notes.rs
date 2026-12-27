@@ -548,7 +548,7 @@ impl ZaloGuiApp {
 
     pub(super) fn flush_personal_note(&mut self) -> bool {
         if self.guard_pending_note_import() { return false; }
-        if !self.guard_task_editor(false) { return false; }
+        if !self.guard_task_editor(false) || self.wipe_holds_notes() { return false; }
         self.flush_note_stickies();
         let account = self.user_uin.clone();
         let Some(draft) = self.notes_ui.data.editor.draft(&account) else {
@@ -568,7 +568,7 @@ impl ZaloGuiApp {
 
     pub(super) fn flush_all_personal_notes(&mut self) -> bool {
         if self.guard_pending_note_import() { return false; }
-        if !self.guard_task_editor(true) { return false; }
+        if !self.guard_task_editor(true) || self.wipe_holds_notes() { return false; }
         if self.notes_ui.data.import_recovery.has_pending() {
             self.show_toast("Còn nội dung thêm vào ghi chú chưa lưu. Hãy đăng nhập lại đúng tài khoản để lưu hoặc bỏ thay đổi trước khi thoát.");
             return false;
@@ -616,7 +616,9 @@ impl ZaloGuiApp {
         }
         if self.notes_ui.data.import.is_some() || self.tasks_ui.data.detail.editor.is_some() { return; }
         if let Some(draft) = self.notes_ui.data.editor.draft(&self.user_uin) {
-            if draft.due(ui_now_ms(ctx)) {
+            if self.local_wipe_pending {
+                ctx.request_repaint_after(Duration::from_millis(500));
+            } else if draft.due(ui_now_ms(ctx)) {
                 self.flush_personal_note();
             } else if draft.dirty && draft.error.is_none() {
                 ctx.request_repaint_after(Duration::from_millis(

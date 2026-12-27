@@ -3949,6 +3949,7 @@ impl ZaloGuiApp {
                 self.phone_sync = Default::default();
                 set_backup_media_scope(&self.user_uin);
                 self.reset_account_scoped_state(crate::account_reset::ResetKind::LocalDataWiped);
+                self.keep_typed_notes_of_wipe();
                 if let Ok(mut watch) = VANISH_THREADS.lock() {
                     *watch = (String::new(), 0, Vec::new());
                 }
@@ -4835,12 +4836,13 @@ impl ZaloGuiApp {
                 self.updates.download_progress(downloaded, total);
             }
             GuiEvent::UpdateAppliedAndRestarting { version, program } => {
-                let told = self.updates.installed(&version);
+                let in_call = self.is_in_call();
+                let told = self.updates.installed(&version, in_call);
                 self.show_toast(told);
                 self.updated_program = Some(program);
-                self.relaunch_on_exit = true;
-                self.allow_quit = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                if !in_call {
+                    self.relaunch(ctx);
+                }
             }
             GuiEvent::SocialProfileLoaded(permit, uid, res) => {
                 self.with_feed(|feed, reader| feed.profile_came(&permit, &uid, res, reader));

@@ -8,7 +8,7 @@ use zalo_rust::app_core::model::note_board::{read_board, CardAction, CardStep, T
 use zalo_rust::app_core::model::note_editor::{label_named, task_from, EditorAsk, EditorFocus, Viewer};
 use zalo_rust::app_core::model::note_files::{file_detail, FileChooser};
 use zalo_rust::app_core::model::note_stickies::{pin, read_stickies, StickyInput, MAX_STICKIES};
-use zalo_rust::app_core::model::notes::{read_import_targets, Leave, Notes};
+use zalo_rust::app_core::model::notes::{read_import_targets, store_anew, Leave, Notes};
 use zalo_rust::chat::ChatMessage;
 use zalo_rust::labels::Label;
 use zalo_rust::note_blocks::{BlockKind, NoteBlock};
@@ -978,4 +978,44 @@ fn a_note_pinned_or_moved_meanwhile_stays_where_it_is() {
     assert_eq!(notes.stickies.list.len(), 2);
     assert_eq!(notes.stickies.list[0].placement.x, 10.0);
     assert!(notes.stickies.is_due(1.9, None, false), "its place is still to be written");
+}
+
+#[test]
+fn only_what_was_not_stored_yet_outlives_the_stored_notes() {
+    let store = memory();
+    saved(&store, "A", |_| {});
+    let card = board(&store).board.notes[0].clone();
+    let mut notes = editing(card.clone());
+    assert!(notes.were_wiped(ME).is_empty());
+    assert!(notes.editor.draft(ME).is_none(), "nothing was typed: the note is gone");
+
+    let mut notes = editing(card);
+    let draft = notes.editor.drafts.get_mut(ME).unwrap();
+    draft.note.title = "Sửa".into();
+    (draft.note.parent_id, draft.note.label_ids) = (Some(7), vec![3]);
+    draft.changed(0);
+    assert!(notes.were_wiped(ME).is_empty());
+    let empty = memory();
+    assert!(notes.save(ME, Ok(empty), root(), 5), "it is a new note");
+    let note = &notes.editor.draft(ME).unwrap().note;
+    assert_eq!((note.title.as_str(), note.revision, note.parent_id), ("Sửa", 1, None));
+    assert!(note.label_ids.is_empty());
+}
+
+#[test]
+fn what_was_typed_on_the_desktop_outlives_the_stored_notes() {
+    let store = memory();
+    let (mut notes, _) = pinned(&store, "a");
+    notes.stickies.list[0].body = "ab".into();
+    notes.stickies.input(0, EDITED, 1.0);
+    let typed = notes.were_wiped(ME);
+    assert!(notes.stickies.list.is_empty() && notes.stickies.wants_read(ME), "no window keeps an old id");
+    let empty = memory();
+    let db = PersonalNotes::new(&empty.conn, ME).unwrap();
+    store_anew(&db, &typed, 5).unwrap();
+    let kept = db.load(1).unwrap().unwrap();
+    assert_eq!((kept.body.as_str(), kept.revision), ("ab", 1));
+
+    let (mut notes, _) = pinned(&store, "a");
+    assert!(notes.were_wiped(ME).is_empty(), "nothing was typed");
 }

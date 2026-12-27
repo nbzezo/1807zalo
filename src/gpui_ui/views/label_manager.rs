@@ -13,7 +13,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::FocusTrapElement;
 
-use super::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
+use super::workspace::{Workspace, WorkspaceEvent};
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::model::folders;
 use crate::app_core::model::labels::{
     keep_known, load_failed, moved, picked_for_thread, save_failed, LabelAsk, LabelChange, LabelManager, LabelRow,

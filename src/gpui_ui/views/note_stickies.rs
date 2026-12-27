@@ -19,8 +19,10 @@ use super::notes_page::{now_ms, Then, OTHERS_UNSAVED};
 use super::notes_text::note_paper;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::is_safe_uin;
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::app_icon::APP_ICON_PNG;
-use crate::app_core::model::note_stickies::{self, read_stickies, Settled, Sticky, StickyInput};
+use crate::app_core::model::note_stickies::{self, read_stickies, Settled, Stickies, Sticky, StickyInput};
+use crate::app_core::model::notes::store_anew;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::main_window;
 use crate::gpui_ui::scrolling;
@@ -225,6 +227,12 @@ impl Workspace {
 
     /// `all`: also what was typed a moment ago.
     fn write_stickies(&mut self, all: bool, cx: &mut Context<Self>) {
+        if self.wiping {
+            if !std::mem::take(&mut self.notes.windows.waiting).is_empty() {
+                cx.emit(WorkspaceEvent::Told(BEING_WIPED.to_owned()));
+            }
+            return;
+        }
         if self.notes.windows.lent {
             return;
         }
@@ -319,9 +327,11 @@ impl Workspace {
         self.notes.data.stickies.typed_since(note_id) && self.note_in_editor() != note_id
     }
 
-    /// `note` as it was read or written last for its window.
+    /// `note` as it was read or written last, for its window or its card.
     pub(super) fn newest_note(&self, note: PersonalNote) -> PersonalNote {
-        self.notes.data.stickies.newest(note)
+        let note = self.notes.data.stickies.newest(note);
+        let newer = |card: &&PersonalNote| card.id == note.id && card.revision > note.revision;
+        self.notes.data.board.notes.iter().find(newer).cloned().unwrap_or(note)
     }
 
     /// Take the words that input methods are still putting together in the windows.
@@ -356,11 +366,13 @@ impl Workspace {
         self.once_stickies_are_stored(Box::new(end), cx);
     }
 
-    /// Another account is coming, or none: write what was typed and close the windows.
+    /// Another account is coming, or none: write what was typed and close the windows. During a
+    /// wipe it stays, for what comes after that.
     pub(super) fn leave_stickies(&mut self, cx: &mut Context<Self>) {
         let (now, open, uin) = (self.notes.time(cx), self.note_in_editor(), self.account.uin.clone());
-        let mut stickies = std::mem::take(&mut self.notes.data.stickies);
-        if stickies.unsaved_account().is_some() && !self.wiping {
+        let mut stickies =
+            if self.wiping { Stickies::default() } else { std::mem::take(&mut self.notes.data.stickies) };
+        if stickies.unsaved_account().is_some() {
             crate::store_jobs::shared().submit(db_path_for_account(&uin), "gpui::write_stickies", move |store| {
                 stickies.save_all(&PersonalNotes::new(&store.conn, &uin)?, now, now_ms(), open);
                 Ok(())
@@ -370,6 +382,22 @@ impl Workspace {
         for seat in std::mem::replace(&mut self.notes.windows, gone).seats {
             close_window(seat, cx);
         }
+    }
+
+    /// Store what was typed in the windows while the notes behind them were deleted.
+    pub fn store_typed_anew(&mut self, typed: Vec<PersonalNote>, cx: &mut Context<Self>) {
+        if typed.is_empty() {
+            return;
+        }
+        let uin = self.account.uin.clone();
+        let store =
+            move |store: &mut MessageStore| store_anew(&PersonalNotes::new(&store.conn, &uin)?, &typed, now_ms());
+        self.on_store("gpui::store_typed_anew", store, cx, |view, stored, cx| {
+            if let Err(error) = stored {
+                cx.emit(WorkspaceEvent::Failed(format!("Chưa lưu được ghi chú: {error}")));
+            }
+            view.reload_notes(cx);
+        });
     }
 
     fn open_sticky_in_app(&mut self, note: PersonalNote, cx: &mut Context<Self>) {

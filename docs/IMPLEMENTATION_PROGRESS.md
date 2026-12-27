@@ -98,6 +98,8 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S9.3: in ảnh từ trình xem ảnh.
 - [ ] Ở β5: thử in ra máy thật trên Windows (dọc, ngang, nhiều bản, nhiều ảnh một trang, đen trắng, máy in mạng). Lý do: máy tự kiểm chạy Linux, chỉ dùng lệnh in giả.
 - [ ] S10.1: thu xuống khay trên Windows thì GPUI đóng cửa sổ in, còn egui ẩn rồi hiện lại. Lý do: phiên S9.3 không thấy cách ẩn cửa sổ trong GPUI; cần gọi thẳng Windows.
+- [ ] S10.1: giữ chữ chưa lưu trong ghi chú dán màn hình khi phiên hết hạn đúng lúc đang xoá dữ liệu. Lý do: hiếm; xem `docs/log_bug.md`.
+- [ ] Ở β5: thử bộ cài bản mới trên Windows khi đang gọi. Lý do: chỉ mở ở đường dự phòng, máy tự kiểm chạy Linux.
 - [ ] S10.1: chỉnh thanh trượt GPUI bằng phím mũi tên. Lý do: thiếu ở thành phần dùng chung, không riêng cửa sổ in.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
 - [ ] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Lý do hoãn: đụng dữ liệu đã lưu; xem `docs/log_bug.md`.
@@ -142,9 +144,9 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] Ở β5: thử ghi chú dán màn hình trên Windows với hai màn hình khác tỉ lệ, ghim trên cùng, gõ tiếng Việt, khoá rồi mở khoá, thu xuống khay. Lý do: máy tự kiểm chạy Linux.
 - [x] So ảnh các bước còn thiếu của sao lưu, Drive, cập nhật (23 màn hình, hai cỡ cửa sổ, sáng và tối); sửa mật khẩu khôi phục còn nằm trong bộ nhớ sau khi dùng.
 - [ ] Ở β5: thử trên Windows việc cập nhật thật rồi mở lại đúng giao diện, kết nối Google Drive, tải lên và mở tệp, sao lưu rồi khôi phục trên máy khác, hộp chọn tệp và thư mục. Lý do: máy tự kiểm không có tài khoản, mạng thật hay Windows.
-- [ ] Trước β5: khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi, ở cả hai giao diện. Lý do: hành vi có sẵn của egui; xem `docs/log_bug.md`.
+- [x] Trước β5: khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi, ở cả hai giao diện. Xong 27/12/2026: phải kết thúc cuộc gọi trước.
 - [x] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.
-- [ ] Trước β4: test cho trang Ghi chú khi thoát từ khay, khi có bản nháp của tài khoản khác và khi đang chờ lưu. Lý do: phiên S8.2 mới sửa mã, chưa viết test.
+- [x] Trước β4: test cho trang Ghi chú khi thoát, khi có bản nháp của tài khoản khác và khi đang chờ lưu. Xong 27/12/2026; thao tác bấm "Thoát" ở khay thật vẫn thử tay trên Windows.
 - [ ] Trước β4: chạy thử ghi chú và công việc trên Windows, gồm gõ Telex trong trình soạn khối và cửa sổ nhắc hẹn. Lý do: máy tự kiểm chạy Linux, còn cửa sổ nhắc chỉ có trên Windows.
 - [ ] S10: thử Cmd+S ở ghi chú trên macOS. Lý do: chưa có máy macOS để biên dịch thử.
 - [ ] S11: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.

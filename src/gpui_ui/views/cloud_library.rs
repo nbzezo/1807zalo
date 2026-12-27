@@ -16,8 +16,9 @@ use gpui_component::input::InputState;
 use gpui_component::{v_virtual_list, VirtualListScrollHandle};
 
 use super::message_media::video_disc;
-use super::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
+use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::is_safe_uin;
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::cloud_items::{CloudItem, OpenTarget};
 use crate::app_core::desktop::open_external_url;
 use crate::app_core::events::GuiEvent;

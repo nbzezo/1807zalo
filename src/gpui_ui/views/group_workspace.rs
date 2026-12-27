@@ -11,7 +11,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::Sizable;
 
-use super::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
+use super::workspace::{Workspace, WorkspaceEvent};
+use crate::account_reset::BEING_WIPED;
 use crate::app_core::model::group_workspace::{self as model, GroupWorkspace, Match, Watch};
 use crate::gpui_ui::components::check_box::check_box;
 use crate::gpui_ui::components::field::TextField;

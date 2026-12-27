@@ -5711,7 +5711,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                self.install_update();
+                                self.install_update(&ui.ctx().clone());
                             }
                         }
                     }
@@ -9471,7 +9471,7 @@ let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
             if self.history_import_in_flight {
                 self.show_toast("Đang nhập lịch sử; hãy chờ nhập xong rồi xoá dữ liệu cục bộ.");
             } else if self.local_wipe_pending {
-                self.show_toast("Đang xoá dữ liệu cục bộ, vui lòng chờ.");
+                self.show_toast(crate::account_reset::BEING_WIPED);
             } else if self.account_switch_in_flight {
                 self.show_toast("Đang chuyển tài khoản…");
             } else if !self.is_logged_in {

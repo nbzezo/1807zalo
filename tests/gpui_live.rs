@@ -1087,6 +1087,43 @@ fn writing_to_someone_hidden_asks_for_the_pin_with_the_focus(cx: &mut TestAppCon
     assert_eq!(cx.read(|cx| view.read(cx).selected().map(str::to_owned)).as_deref(), Some("An"));
 }
 
+#[gpui::test]
+fn a_message_of_a_hidden_conversation_is_shown_after_the_pin(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+    let settings = serde_json::from_value(serde_json::json!({
+        "hidden_threads": ["101"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    }));
+    let (shell, _events, cx) = open_shell(settings.unwrap(), cx);
+    let view = workspace(&shell, cx);
+    let wanted = |commands: &mut UnboundedReceiver<WorkerCmd>| {
+        sent(commands, |command| match command {
+            WorkerCmd::LoadAroundMessage { request, .. } => Some(request),
+            _ => None,
+        })
+    };
+    view.update(cx, |view, cx| view.open_reminder("101", "9100", cx));
+    cx.run_until_parked();
+    assert!(cx.read(|cx| shell.read(cx).hidden_pin().is_some()));
+    assert!(wanted(&mut commands).is_empty(), "not before the PIN");
+    press(cx, "escape");
+    assert!(cx.read(|cx| shell.read(cx).hidden_pin().is_none()));
+    let unlock = cx.debug_bounds("Mở khoá bằng mã PIN").expect("on the hidden conversation").center();
+    cx.simulate_click(unlock, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_input("1357");
+    press(cx, "enter");
+    assert!(wanted(&mut commands).is_empty(), "the jump was given up with the PIN");
+    view.update(cx, |view, cx| view.lock_hidden(cx));
+    view.update(cx, |view, cx| view.open_reminder("101", "9100", cx));
+    cx.run_until_parked();
+    cx.simulate_input("1357");
+    press(cx, "enter");
+    assert_eq!(cx.read(|cx| view.read(cx).selected().map(str::to_owned)).as_deref(), Some("An"));
+    assert_eq!(wanted(&mut commands).len(), 1, "the message is looked for");
+}
+
 fn feed_permits(commands: &mut UnboundedReceiver<WorkerCmd>) -> (Vec<FeedPermit>, Vec<String>) {
     let (mut posts, mut profiles) = (Vec::new(), Vec::new());
     while let Ok(command) = commands.try_recv() {
