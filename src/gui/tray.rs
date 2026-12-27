@@ -272,7 +272,7 @@ fn blend(px: &mut image::Rgba<u8>, rgb: [u8; 3], alpha: f32) {
 fn to_ksni_icon(img: image::RgbaImage) -> ksni::Icon {
     let (width, height) = img.dimensions();
     let mut data = img.into_raw();
-    for px in data.chunks_exact_mut(4) {
+    for px in data.as_chunks_mut::<4>().0 {
         px.rotate_right(1);
     }
     ksni::Icon {

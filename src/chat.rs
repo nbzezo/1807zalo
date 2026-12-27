@@ -1772,6 +1772,74 @@ pub fn adopt_thread_name(target: &mut Thread, name: String, is_contact_name: boo
     }
 }
 
+/// [`apply_server_group_name`] for every group in `names` (`(bare group id, name)`). Returns
+/// whether a thread changed.
+pub fn apply_server_group_names(threads: &mut [Thread], names: &[(String, String)]) -> bool {
+    let by_id: std::collections::HashMap<&str, &str> = names.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect();
+    let mut changed = false;
+    for thread in threads.iter_mut().filter(|t| t.is_group) {
+        if let Some(name) = by_id.get(canonical_group_id(&thread.id).as_str()) {
+            changed |= apply_server_group_name(thread, name);
+        }
+    }
+    changed
+}
+
+/// Give a group the name the server reports now, so a rename made on another device shows here.
+/// [`adopt_thread_name`] never replaces a real name with another one, because most callers carry
+/// names of unknown age; this is only for names read from the group list or a group control event.
+///
+/// A group with a local alias ("tên gợi nhớ", `contact_name`) keeps it, and a placeholder never
+/// replaces anything. Returns whether the name changed.
+pub fn apply_server_group_name(thread: &mut Thread, name: &str) -> bool {
+    if !thread.is_group || thread.presentation.contact_name {
+        return false;
+    }
+    let Some(name) = server_group_name(&thread.id, name) else {
+        return false;
+    };
+    if thread.name == name {
+        return false;
+    }
+    thread.name = name;
+    true
+}
+
+/// The NFC, trimmed form of a group name sent by the server, or `None` for a placeholder.
+pub fn server_group_name(group_id: &str, name: &str) -> Option<String> {
+    let name = crate::text_norm::nfc(name.trim()).into_owned();
+    (!is_placeholder_thread_name(&name, group_id)).then_some(name)
+}
+
+/// `(group id, name)` of every group in a [`get_groups`] result that has a real name.
+pub fn server_group_names(groups: &[Thread]) -> Vec<(String, String)> {
+    groups
+        .iter()
+        .filter(|g| g.is_group)
+        .filter_map(|g| Some((canonical_group_id(&g.id), server_group_name(&g.id, &g.name)?)))
+        .filter(|(id, _)| !id.is_empty())
+        .collect()
+}
+
+/// Merge a [`get_groups`] result into the conversation list being refreshed.
+pub fn merge_server_groups(list: &mut Vec<Thread>, groups: Vec<Thread>) {
+    for group in groups {
+        let Some(existing) = list.iter_mut().find(|t| t.id == group.id) else {
+            list.push(group);
+            continue;
+        };
+        existing.is_group = true;
+        apply_server_group_name(existing, &group.name);
+        if existing.name.trim().is_empty() {
+            existing.name = group.name;
+        }
+        if should_replace_avatar(existing.avatar.as_deref(), group.avatar.as_deref()) {
+            existing.avatar = group.avatar;
+        }
+        existing.presentation.posting_restricted = group.presentation.posting_restricted;
+    }
+}
+
 /// True when `m` shows that the other side has read the earlier outgoing messages. A system
 /// notice does not: nobody opened the chat to produce it.
 fn implies_earlier_read(m: &ChatMessage) -> bool {
@@ -11861,7 +11929,7 @@ pub async fn reject_friend_request(s: &Session, fid: &str) -> Result<Value> {
     s.call_post_payload(host, "/api/friend/reject", &body).await
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PhoneLookupResult {
     pub user_id: String,
     pub display_name: String,
@@ -11885,6 +11953,66 @@ pub fn normalize_phone_for_lookup(raw: &str) -> String {
     }
 }
 
+/// `error_code` of a phone lookup for a number without a Zalo account, or whose owner hides from
+/// phone search.
+pub const PHONE_NOT_FOUND: i64 = 216;
+
+fn phone_lookup_body(s: &Session, normalized: &str) -> Value {
+    obj(&[
+        ("phone", json!(normalized)),
+        ("avatar_size", json!(240)),
+        ("language", json!("vi")),
+        ("imei", json!(s.imei)),
+        ("reqSrc", json!(40)),
+    ])
+}
+
+/// Read the opened answer of `/api/friend/profile/get` for the address book queue.
+pub fn read_phone_lookup(answer: &Value) -> crate::contact_book::Outcome {
+    use crate::contact_book::Outcome;
+    match answer.get("error_code").and_then(Value::as_i64) {
+        None | Some(0) => {}
+        Some(PHONE_NOT_FOUND) => return Outcome::NotFound,
+        Some(_) => return Outcome::Refused,
+    }
+    let data = answer.get("data").unwrap_or(answer);
+    let Some(user_id) = pick_str(data, &["uid", "userId", "id", "globalId"]) else {
+        return Outcome::NotFound;
+    };
+    let zalo_name = pick_str(data, &["zalo_name", "zaloName", "display_name", "displayName"]);
+    Outcome::Found {
+        user_id,
+        zalo_name: zalo_name.unwrap_or_default(),
+        avatar: pick_str(data, &["avatar", "avt"]).unwrap_or_default(),
+    }
+}
+
+/// [`read_phone_lookup`] for a request that failed. Only a failure to reach the server, or an
+/// expired session, says nothing about the lookup limit; anything else counts as a refusal.
+pub fn read_phone_lookup_error(error: &anyhow::Error) -> crate::contact_book::Outcome {
+    use crate::contact_book::Outcome;
+    let code = error.chain().find_map(|c| c.downcast_ref::<crate::session::SessionError>()).map(|e| e.code);
+    match code {
+        Some(PHONE_NOT_FOUND) => Outcome::NotFound,
+        Some(code) if crate::session::AUTH_ERROR_CODES.contains(&code) => Outcome::Network,
+        Some(_) => Outcome::Refused,
+        None if error.chain().any(|c| {
+            c.downcast_ref::<reqwest::Error>().is_some_and(|e| e.status().is_none())
+        }) => Outcome::Network,
+        None => Outcome::Refused,
+    }
+}
+
+/// Look up one number of the address book. Same request as [`find_user_by_phone`], without the
+/// friendship check after it; errors carry no phone number.
+pub async fn look_up_book_phone(s: &Session, phone: &str) -> crate::contact_book::Outcome {
+    let host = api_host(&s.domains.friend, "https://tt-friend-wpa.chat.zalo.me");
+    match s.call_get_payload(host, "/api/friend/profile/get", &phone_lookup_body(s, phone), "").await {
+        Ok(answer) => read_phone_lookup(&answer),
+        Err(error) => read_phone_lookup_error(&error),
+    }
+}
+
 /// Look up a Zalo user profile by phone number (`getUserByPhone` in `compact-app-pc.js:14306443`, cmd `11420`).
 ///
 /// Endpoint: `GET {domains.friend}/api/friend/profile/get?{common}&params={encodeAES({ phone, avatar_size: 240, language: "vi", imei, reqSrc: 40 })}`
@@ -11896,18 +12024,12 @@ pub async fn find_user_by_phone(s: &Session, raw_phone: &str) -> Result<PhoneLoo
     if normalized.len() < 8 {
         anyhow::bail!("Số điện thoại không hợp lệ (cần ít nhất 9 chữ số)");
     }
-    let body = obj(&[
-        ("phone", json!(normalized)),
-        ("avatar_size", json!(240)),
-        ("language", json!("vi")),
-        ("imei", json!(s.imei)),
-        ("reqSrc", json!(40)),
-    ]);
+    let body = phone_lookup_body(s, &normalized);
     let host = api_host(&s.domains.friend, "https://tt-friend-wpa.chat.zalo.me");
     let dec = s.call_get_payload(host, "/api/friend/profile/get", &body, "").await?;
     if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
-            if code == 216 {
+            if code == PHONE_NOT_FOUND {
                 anyhow::bail!(
                     "Số điện thoại chưa đăng ký Zalo hoặc người dùng đã chặn tìm kiếm qua SĐT (mã 216)"
                 );

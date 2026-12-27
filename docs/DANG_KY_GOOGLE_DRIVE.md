@@ -8,6 +8,7 @@ Dùng một tài khoản Google riêng cho ứng dụng và bật xác minh 2 b�
 
 1. Mở <https://console.cloud.google.com/projectcreate>, đặt tên dự án rồi bấm **Create**.
 2. Mở <https://console.cloud.google.com/apis/library/drive.googleapis.com>, chọn đúng dự án và bấm **Enable**.
+3. Để dùng được **Nhập từ Google** (danh bạ), mở <https://console.cloud.google.com/apis/library/people.googleapis.com> và cũng bấm **Enable**. Không bật thì sao lưu Drive vẫn chạy, chỉ nút nhập danh bạ báo lỗi 403.
 
 ## 2. Khai báo ứng dụng
 
@@ -26,7 +27,7 @@ Sau đó:
   - Application home page: `https://nbzezo.github.io/1807zalo/google-drive.html`
   - Privacy policy link: `https://nbzezo.github.io/1807zalo/privacy.html`
   - Authorized domains: `nbzezo.github.io`
-- **Data Access → Add or remove scopes**: chỉ chọn `https://www.googleapis.com/auth/drive.file`.
+- **Data Access → Add or remove scopes**: chọn `https://www.googleapis.com/auth/drive.file`, và `https://www.googleapis.com/auth/contacts.readonly` nếu bật nhập danh bạ. Hai quyền được xin riêng, ở hai lần đăng nhập khác nhau. Quyền xem danh bạ có thể buộc ứng dụng qua bước xác minh của Google; trước khi được duyệt, người dùng có thể thấy cảnh báo ứng dụng chưa xác minh. Trang chính sách riêng tư cũng phải nêu việc đọc danh bạ.
 - **Audience → Test users**: thêm email Google sẽ dùng để thử.
 
 Nếu đổi tên ứng dụng, sửa tên trong `ctdozlite_landing/google-drive.html` cho khớp trước khi gửi duyệt.

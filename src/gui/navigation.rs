@@ -39,12 +39,19 @@ pub const PAGE_SHORTCUT: Shortcut = Shortcut {
     action: "Chuyển trang: Tin nhắn, Cloud, Danh bạ, Nhật ký, Ghi chú, Công việc",
 };
 
+/// Plain ↑/↓ through the conversation list (see [`bare_arrow_steps_allowed`]).
+pub const BARE_ARROW_SHORTCUT: Shortcut = Shortcut {
+    keys: "↑ / ↓",
+    action: "Hội thoại trước / sau (khi không gõ trong ô nhập)",
+};
+
 /// Every shortcut listed in the Ctrl+/ cheat sheet.
-pub const CHEAT_SHEET: [Shortcut; 15] = [
+pub const CHEAT_SHEET: [Shortcut; 16] = [
     Shortcut { keys: "Ctrl+K", action: "Chuyển nhanh tới hội thoại" },
     PAGE_SHORTCUT,
     Shortcut { keys: "Ctrl+J", action: "Thêm công việc nhanh (gắn hội thoại đang mở)" },
-    Shortcut { keys: "Alt+↑ / Alt+↓", action: "Hội thoại trước / sau" },
+    BARE_ARROW_SHORTCUT,
+    Shortcut { keys: "Alt+↑ / Alt+↓", action: "Hội thoại trước / sau (cả khi đang gõ)" },
     Shortcut { keys: "Alt+Shift+↑ / Alt+Shift+↓", action: "Hội thoại chưa đọc trước / sau" },
     Shortcut { keys: "Ctrl+F", action: "Tìm trong hội thoại" },
     Shortcut { keys: "Enter", action: "Gửi tin nhắn (hoặc Ctrl+Enter, tuỳ Cài đặt)" },
@@ -135,4 +142,17 @@ pub fn page_for_digit(digit: u8, feed_enabled: bool) -> Option<Page> {
 /// and Esc keys; elsewhere the conversation list keeps them as before.
 pub fn thread_steps_allowed(page: Page) -> bool {
     page != Page::Tasks
+}
+
+/// Whether plain ↑/↓ (no modifier) step through the conversation list. Only on the Messages
+/// page with no overlay or popup open, and only while no text field owns the keyboard, so the
+/// caret in the composer, a search box or a rename field keeps its arrow keys. The sidebar
+/// search field is the exception: it is a single line, so ↑/↓ walk its results.
+pub fn bare_arrow_steps_allowed(
+    page: Page,
+    overlay_open: bool,
+    keyboard_owned: bool,
+    sidebar_search_focused: bool,
+) -> bool {
+    page == Page::Messages && !overlay_open && (sidebar_search_focused || !keyboard_owned)
 }

@@ -71,3 +71,20 @@ fn workspace_wiring() {
     let body: String = src[start..].chars().take(200).collect();
     assert!(body.contains("self.page"));
 }
+
+#[test]
+fn plain_arrows_step_conversations_only_when_no_text_field_owns_the_keyboard() {
+    use zalo_rust::gui::navigation::{bare_arrow_steps_allowed, BARE_ARROW_SHORTCUT};
+    assert!(bare_arrow_steps_allowed(Page::Messages, false, false, false));
+    // Composer, rename field or any other focused widget keeps its arrow keys.
+    assert!(!bare_arrow_steps_allowed(Page::Messages, false, true, false));
+    // The single-line sidebar search walks its results.
+    assert!(bare_arrow_steps_allowed(Page::Messages, false, true, true));
+    // An open overlay or popup owns the keys, even with the search field focused.
+    assert!(!bare_arrow_steps_allowed(Page::Messages, true, false, false));
+    assert!(!bare_arrow_steps_allowed(Page::Messages, true, true, true));
+    for page in [Page::Cloud, Page::Contacts, Page::Feed, Page::Notes, Page::Tasks] {
+        assert!(!bare_arrow_steps_allowed(page, false, false, false), "{page:?}");
+    }
+    assert!(CHEAT_SHEET.contains(&BARE_ARROW_SHORTCUT));
+}

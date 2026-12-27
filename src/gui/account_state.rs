@@ -16,6 +16,8 @@ pub(crate) struct AccountState {
     pub(super) drafts: DraftsState,
     /// "Kho" view of the Cloud conversation; cleared with the thread data.
     pub(super) cloud_library: cloud_library::CloudLibraryState,
+    /// Imported address book; cleared with the thread data and read again on demand.
+    pub(super) phone_book: phone_book::PhoneBookState,
 }
 
 /// Composer drafts per conversation.

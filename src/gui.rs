@@ -64,6 +64,7 @@ mod personal_notes;
 mod note_block_editor;
 mod note_stickies;
 mod personal_tasks;
+mod phone_book;
 mod release_updates;
 mod note_board;
 mod history_jump;
@@ -1389,6 +1390,20 @@ pub enum GuiEvent {
         result: Result<UpdateCheckResult, String>,
         silent: bool,
     },
+    /// Progress of the background download (see [`crate::update_flow`]).
+    UpdateStageProgress {
+        version: String,
+        done: u64,
+        total: u64,
+    },
+    UpdateStaged {
+        version: String,
+        result: Result<crate::update_flow::StagedUpdate, String>,
+    },
+    /// The staged package did not restart the app: its installer was opened, or it failed.
+    UpdateInstallEnded {
+        result: Result<(), String>,
+    },
     UpdateDownloadStatus {
         downloading: bool,
         message: String,
@@ -1418,6 +1433,13 @@ pub enum GuiEvent {
         account: String,
         epoch: u64,
         mute_map: HashMap<String, i64>,
+    },
+    /// Current server names of groups (group list or a group control event).
+    GroupNamesSynced {
+        account: String,
+        epoch: u64,
+        /// `(bare group id, name)`, without placeholders.
+        names: Vec<(String, String)>,
     },
     PinnedSnapshotSynced {
         account: String,
@@ -1740,6 +1762,11 @@ pub enum GuiEvent {
     CloudLibrary {
         origin: crate::account_manager::AccountStamp,
         event: cloud_library::CloudLibraryEvent,
+    },
+    /// The imported address book was read, or an import ended.
+    PhoneBook {
+        origin: crate::account_manager::AccountStamp,
+        event: crate::contact_book::PhoneBookEvent,
     },
     /// A personal-note write queued by `queue_note_job`, back from the store writer.
     NoteJobDone {
@@ -2206,6 +2233,7 @@ enum ContactsSubTab {
     Groups,
     FriendRequests,
     GroupInvites,
+    PhoneBook,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2306,6 +2334,8 @@ pub(crate) fn format_simple_tray_notification(unread_total: usize) -> String {
 #[serde(default)]
 pub(crate) struct AppSettings {
     show_all_contacts: bool,
+    /// "Ưu tiên tên danh bạ": show the imported name first instead of the Zalo name.
+    prefer_phone_book_names: bool,
     language: String,
     close_to_tray: bool,
     remember_login: bool,
@@ -2422,6 +2452,9 @@ pub(crate) struct AppSettings {
     auto_check_updates: bool,
     #[serde(default)]
     receive_beta_updates: bool,
+    /// "Tự động cập nhật": download a new version in the background before asking.
+    #[serde(default = "settings_default_true")]
+    auto_download_updates: bool,
     skipped_update_version: String,
     #[serde(default)]
     release_notes_cache: Vec<crate::release_notes::CachedRelease>,
@@ -2461,6 +2494,7 @@ impl Default for AppSettings {
             .unwrap_or_else(|| "Downloads/Zalo Received Files".into());
         Self {
             show_all_contacts: false,
+            prefer_phone_book_names: false,
             language: "Tiếng Việt".into(),
             close_to_tray: true,
             remember_login: true,
@@ -2538,6 +2572,7 @@ impl Default for AppSettings {
             active_chat_folder_by_uin: HashMap::new(),
             auto_check_updates: true,
             receive_beta_updates: false,
+            auto_download_updates: true,
             skipped_update_version: String::new(),
             release_notes_cache: Vec::new(),
             task_column_widths_by_uin: HashMap::new(),
@@ -3517,6 +3552,7 @@ pub struct ZaloGuiApp {
     update_banner_dismissed: bool,
     update_notices: crate::release_notes::UpdateNotices,
     update_modal_deferred: bool,
+    update_flow: crate::update_flow::UpdateFlow,
     current_release_open: bool,
     dev_mode: bool,
     dev_panel_open: bool,
@@ -3968,9 +4004,10 @@ impl ZaloGuiApp {
             update_status: String::new(),
             update_info: None,
             update_modal_open: false,
-            update_banner_dismissed: false,
+            update_banner_dismissed: true,
             update_notices: crate::release_notes::UpdateNotices::default(),
             update_modal_deferred: false,
+            update_flow: Default::default(),
             current_release_open: false,
             dev_mode,
             dev_panel_open: false,
@@ -6134,6 +6171,19 @@ impl ZaloGuiApp {
         self.open_message(thread_id, msg_id.to_string(), None, 5);
     }
 
+    /// Take the current server names of groups into the list and the store. Groups with a local
+    /// alias keep it (see [`crate::chat::apply_server_group_name`]).
+    fn apply_group_names(&mut self, account: &str, names: Vec<(String, String)>) {
+        if crate::chat::apply_server_group_names(&mut self.acct.thread_data.threads, &names) {
+            self.acct.thread_data.thread_list_cache = None;
+            self.publish_known_threads();
+        }
+        let db = crate::store::db_path_for_account(account);
+        crate::store_jobs::shared().submit(db, "gui::group_names", move |st| {
+            st.sync_group_names(&names).map(|_| ())
+        });
+    }
+
     /// Hand the worker's poll timer the thread ids/names it maps incoming messages onto.
     fn publish_known_threads(&self) {
         if let Ok(mut known) = KNOWN_THREADS.lock() {
@@ -6984,6 +7034,7 @@ impl ZaloGuiApp {
         if clears(why, ResetGroup::ThreadData) {
             self.acct.thread_data = account_state::ThreadDataState::default();
             self.acct.cloud_library = cloud_library::CloudLibraryState::default();
+            self.acct.phone_book = phone_book::PhoneBookState::default();
             self.history_jump.cancel();
             self.pin_tracker.clear();
             self.clear_chat_view_caches();
@@ -7408,6 +7459,24 @@ impl ZaloGuiApp {
                         account,
                         epoch,
                         mute_map,
+                    }
+                }
+                GuiEvent::GroupNamesSynced {
+                    account,
+                    epoch,
+                    names,
+                } => {
+                    if !event_matches_active
+                        || self.user_uin != account
+                        || self.active_account_epoch != epoch
+                        || cur_epoch != epoch
+                    {
+                        continue;
+                    }
+                    GuiEvent::GroupNamesSynced {
+                        account,
+                        epoch,
+                        names,
                     }
                 }
                 GuiEvent::PinnedSnapshotSynced {
@@ -9187,7 +9256,8 @@ impl ZaloGuiApp {
                                 info.latest_version, info.current_version
                             );
                             self.update_status = msg.clone();
-                            if self.update_notices.announce(&info.latest_version, silent, &self.settings.skipped_update_version) {
+                            if self.plan_background_update(&info, silent)
+                                && self.update_notices.announce(&info.latest_version, silent, &self.settings.skipped_update_version) {
                                 self.show_toast(msg);
                                 self.update_modal_open = true;
                                 self.update_modal_deferred = silent;
@@ -9197,6 +9267,7 @@ impl ZaloGuiApp {
                                 }
                             }
                         } else {
+                            self.plan_background_update(&info, silent);
                             self.update_status = format!(
                                 "Bạn đang sử dụng phiên bản mới nhất (v{})",
                                 info.current_version
@@ -9216,6 +9287,18 @@ impl ZaloGuiApp {
                     }
                 }
             }
+            GuiEvent::UpdateStageProgress { version, done, total } => {
+                self.update_flow.on_progress(&version, done, total);
+            }
+            GuiEvent::UpdateStaged { version, result } => {
+                self.update_flow.on_staged(&version, result);
+            }
+            GuiEvent::UpdateInstallEnded { result } => {
+                if result.is_ok() {
+                    self.show_toast("Đã mở bộ cài. Cài xong, hãy mở lại ứng dụng.");
+                }
+                self.update_flow.on_install_ended(result);
+            }
             GuiEvent::UpdateDownloadStatus {
                 downloading,
                 message,
@@ -9233,6 +9316,7 @@ impl ZaloGuiApp {
             }
             GuiEvent::UpdateAppliedAndRestarting { version, program } => {
                 self.update_downloading = false;
+                self.update_flow.on_installed(&version);
                 self.show_toast(format!("✅ Đã cập nhật lên v{version} — Đang khởi động lại…"));
                 self.updated_program = Some(program);
                 self.relaunch_on_exit = true;
@@ -9288,6 +9372,9 @@ impl ZaloGuiApp {
                 );
                 self.settings.save();
                 self.persist_threads_async();
+            }
+            GuiEvent::GroupNamesSynced { account, names, .. } => {
+                self.apply_group_names(&account, names);
             }
             GuiEvent::PinnedSnapshotSynced { pinned_ids, .. } => {
                 let sanitized = crate::chat::sanitize_pinned_thread_ids(&pinned_ids);
@@ -9878,6 +9965,7 @@ impl ZaloGuiApp {
                 self.apply_store_write(&origin, kind, result);
             }
             GuiEvent::CloudLibrary { origin, event } => self.apply_cloud_library_event(&origin, event),
+            GuiEvent::PhoneBook { origin, event } => self.apply_phone_book_event(&origin, event),
             GuiEvent::NoteJobDone { origin, done } => {
                 self.apply_note_job(&origin, done);
             }
@@ -11356,6 +11444,7 @@ impl ZaloGuiApp {
 
         // Auto-notification modal for new GitHub Releases (works on both Login & Chat screens)
         if !self.app_locked {
+            self.render_update_card(ctx, &pal);
             self.render_update_notification_modal(ctx, &pal);
         }
 
@@ -12017,7 +12106,9 @@ impl ZaloGuiApp {
                                     compact_title_bar,
                                 ) {
                                     ui.add_space(6.0);
-                                    let badge_txt = if self.update_downloading {
+                                    let badge_txt = if let Some(text) = self.update_flow.pill_text() {
+                                        format!("{} {text}", if self.update_flow.is_busy() { lucide::REFRESH } else { lucide::SPARKLES })
+                                    } else if self.update_downloading {
                                         let (dl, tot) = self.update_progress.unwrap_or((0, 0));
                                         if tot > 0 {
                                             let pct = ((dl as f64 / tot as f64) * 100.0).clamp(0.0, 100.0);
@@ -12045,9 +12136,7 @@ impl ZaloGuiApp {
                                         ));
                                     buttons_left_x = r.rect.left() - 8.0;
                                     if r.clicked() {
-                                        self.update_modal_open = true;
-                                    self.update_modal_deferred = false;
-                                        self.update_banner_dismissed = false;
+                                        self.open_update_from_pill(ctx);
                                     }
                                 }
                             }

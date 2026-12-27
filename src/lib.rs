@@ -32,6 +32,7 @@ pub mod external_media;
 pub mod feed;
 pub mod generation_cell;
 /// Group membership notices built from `act_type: "group"` control events.
+pub mod google_contacts;
 pub mod group_events;
 pub mod gui;
 pub mod history_coverage;
@@ -103,7 +104,9 @@ pub mod outbox;
 pub mod send_queue;
 pub mod socket;
 pub mod connection_state;
+pub mod contact_book;
 pub mod contact_card;
+pub mod contact_import;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;
 pub mod storage_manager;
@@ -155,6 +158,7 @@ pub mod media_resources;
 /// High-ratio Zstd memory compression and bounded cache eviction helpers.
 pub mod mem_compact;
 /// Bounded release downloads and transactional installation.
+pub mod update_flow;
 pub mod updater;
 /// Scheduled message queue backed by SQLite (#38, #24).
 pub mod scheduler;

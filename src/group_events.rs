@@ -5,6 +5,9 @@
 //! builds the centred notice itself. This module parses the membership acts and turns each
 //! into a `MessageKind::System` row with a deterministic id, so the same event received over
 //! both channels, or replayed after a reconnect, merges into one row.
+//!
+//! Group events also carry the group's current name ([`extract_group_name_controls`]);
+//! [`GroupNameBook`] decides when that is a rename.
 
 use serde_json::Value;
 use std::borrow::Cow;
@@ -113,32 +116,50 @@ fn control_items(data_node: &Value) -> Vec<&Value> {
     out
 }
 
+/// Fields every `act_type: "group"` control event shares.
+struct GroupControl {
+    act: String,
+    group_id: String,
+    data: Value,
+    ts_ms: i64,
+    action_id: String,
+}
+
+/// Parse one control item as a group event; `None` for any other kind of control.
+fn group_control(item: &Value) -> Option<GroupControl> {
+    let content = object_or_json(item.get("content").unwrap_or(item))?;
+    if content.get("act_type").and_then(Value::as_str) != Some("group") {
+        return None;
+    }
+    let act = content.get("act").and_then(Value::as_str)?.to_string();
+    let data = content.get("data").and_then(object_or_json)?.into_owned();
+    let group_id = crate::chat::canonical_group_id(&str_field(&data, "groupId"));
+    if group_id.is_empty() {
+        return None;
+    }
+    let raw_ts = str_field(&data, "time").parse::<i64>().unwrap_or(0);
+    let ts_ms = if raw_ts > 0 && raw_ts < 100_000_000_000 {
+        raw_ts.saturating_mul(1000)
+    } else {
+        raw_ts.max(0)
+    };
+    let mut action_id = str_field(item, "actionId");
+    if action_id.is_empty() {
+        action_id = str_field(&content, "actionId");
+    }
+    Some(GroupControl { act, group_id, data, ts_ms, action_id })
+}
+
 /// Extract membership events (`join`, `leave`, `remove_member`, `block_member`) from a control
 /// payload (WebSocket `cmd 601`/`602`/`603` or `lp_control`). Other group acts are ignored.
 pub fn extract_group_member_controls(data_node: &Value) -> Vec<GroupMemberEvent> {
     let mut out = Vec::new();
-    for item in control_items(data_node) {
-        let Some(content) = object_or_json(item.get("content").unwrap_or(item)) else {
+    for control in control_items(data_node).into_iter().filter_map(group_control) {
+        let Some(act) = GroupMemberAct::from_wire(&control.act) else {
             continue;
         };
-        if content.get("act_type").and_then(Value::as_str) != Some("group") {
-            continue;
-        }
-        let Some(act) = content
-            .get("act")
-            .and_then(Value::as_str)
-            .and_then(GroupMemberAct::from_wire)
-        else {
-            continue;
-        };
-        let Some(data) = content.get("data").and_then(object_or_json) else {
-            continue;
-        };
-        let group_id = crate::chat::canonical_group_id(&str_field(&data, "groupId"));
-        if group_id.is_empty() {
-            continue;
-        }
-        let members: Vec<GroupEventMember> = data
+        let members: Vec<GroupEventMember> = control
+            .data
             .get("updateMembers")
             .and_then(Value::as_array)
             .map(|arr| {
@@ -154,27 +175,193 @@ pub fn extract_group_member_controls(data_node: &Value) -> Vec<GroupMemberEvent>
         if members.is_empty() {
             continue;
         }
-        let raw_ts = str_field(&data, "time").parse::<i64>().unwrap_or(0);
-        let ts_ms = if raw_ts > 0 && raw_ts < 100_000_000_000 {
-            raw_ts.saturating_mul(1000)
-        } else {
-            raw_ts.max(0)
-        };
-        let mut action_id = str_field(item, "actionId");
-        if action_id.is_empty() {
-            action_id = str_field(&content, "actionId");
-        }
         out.push(GroupMemberEvent {
             act,
-            group_id,
-            group_name: str_field(&data, "groupName"),
-            actor_id: str_field(&data, "sourceId"),
+            group_name: str_field(&control.data, "groupName"),
+            actor_id: str_field(&control.data, "sourceId"),
+            group_id: control.group_id,
             members,
-            ts_ms,
-            action_id,
+            ts_ms: control.ts_ms,
+            action_id: control.action_id,
         });
     }
     out
+}
+
+/// Name of a group as carried by any `act_type: "group"` control event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupNameEvent {
+    /// Bare group id (no `g` prefix), as used for thread ids.
+    pub group_id: String,
+    pub name: String,
+    /// `act: "update"`: the group's own details (name, avatar) were changed by `actor_id`.
+    pub is_info_update: bool,
+    pub actor_id: String,
+    /// Event time in milliseconds; `0` when the event carries none.
+    pub ts_ms: i64,
+    pub action_id: String,
+}
+
+/// Extract the group name carried by each group control event that has a real one.
+pub fn extract_group_name_controls(data_node: &Value) -> Vec<GroupNameEvent> {
+    control_items(data_node)
+        .into_iter()
+        .filter_map(group_control)
+        .filter_map(|control| {
+            let name = str_field(&control.data, "groupName");
+            Some(GroupNameEvent {
+                name: crate::chat::server_group_name(&control.group_id, &name)?,
+                is_info_update: control.act == "update",
+                actor_id: str_field(&control.data, "sourceId"),
+                group_id: control.group_id,
+                ts_ms: control.ts_ms,
+                action_id: control.action_id,
+            })
+        })
+        .collect()
+}
+
+impl GroupNameEvent {
+    /// Stable id of the rename row, like [`GroupMemberEvent::message_id`].
+    pub fn message_id(&self) -> Option<String> {
+        let stamp = if self.ts_ms > 0 {
+            self.ts_ms.to_string()
+        } else if !self.action_id.is_empty() {
+            format!("a{}", self.action_id)
+        } else {
+            return None;
+        };
+        Some(format!("{NOTICE_ID_PREFIX}rename_{}_{stamp}", self.group_id))
+    }
+
+    /// Vietnamese rename line; passive when the acting member's name is unknown.
+    pub fn notice_text(&self, self_uin: &str, resolve_name: impl Fn(&str) -> Option<String>) -> String {
+        let name = &self.name;
+        if !self_uin.is_empty() && self.actor_id == self_uin {
+            return format!("Bạn đã đổi tên nhóm thành “{name}”");
+        }
+        match resolve_name(&self.actor_id).filter(|actor| !actor.trim().is_empty()) {
+            Some(actor) if !self.actor_id.is_empty() => {
+                format!("{} đã đổi tên nhóm thành “{name}”", actor.trim())
+            }
+            _ => format!("Tên nhóm đã được đổi thành “{name}”"),
+        }
+    }
+}
+
+/// How far the local clock may run ahead of the server before a control event is taken for one
+/// that is older than the group list.
+const CLOCK_TOLERANCE_MS: i64 = 120_000;
+
+#[derive(Debug, Default)]
+struct KnownGroupName {
+    name: String,
+    /// Server time of the last event applied.
+    event_ms: i64,
+    /// Local time that event arrived.
+    received_ms: i64,
+    /// Local time the last group list with this group was requested.
+    listed_ms: i64,
+}
+
+/// What [`GroupNameBook::observe`] found new.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ObservedNames {
+    /// `(group id, name)` to apply to the conversation list.
+    pub names: Vec<(String, String)>,
+    /// Info updates that really changed a known name; each gets a notice line.
+    pub renames: Vec<GroupNameEvent>,
+}
+
+/// Last server name of each group of one account. It tells a rename from an avatar-only update
+/// (also for groups shown under a local alias), and keeps a replayed old event from undoing a
+/// newer name.
+#[derive(Debug, Default)]
+pub struct GroupNameBook {
+    account: String,
+    groups: std::collections::HashMap<String, KnownGroupName>,
+}
+
+impl GroupNameBook {
+    fn select_account(&mut self, account: &str) {
+        if self.account != account {
+            self.account = account.to_string();
+            self.groups.clear();
+        }
+    }
+
+    /// Record a group list requested at `asked_ms` and return the names to apply: a name set by an
+    /// event that arrived while the list was on its way wins over the list.
+    pub fn seed(&mut self, account: &str, names: &[(String, String)], asked_ms: i64) -> Vec<(String, String)> {
+        self.select_account(account);
+        let mut applied = Vec::new();
+        for (id, name) in names {
+            let known = self.groups.entry(id.clone()).or_default();
+            if known.received_ms > asked_ms || known.listed_ms > asked_ms {
+                continue;
+            }
+            known.name.clone_from(name);
+            known.listed_ms = asked_ms;
+            applied.push((id.clone(), name.clone()));
+        }
+        applied
+    }
+
+    /// Record the names carried by control events received at `now_ms`.
+    pub fn observe(&mut self, account: &str, events: &[GroupNameEvent], now_ms: i64) -> ObservedNames {
+        self.select_account(account);
+        let mut out = ObservedNames::default();
+        for event in events {
+            let known = self.groups.entry(event.group_id.clone()).or_default();
+            let stale = event.ts_ms > 0
+                && (event.ts_ms < known.event_ms
+                    || event.ts_ms.saturating_add(CLOCK_TOLERANCE_MS) < known.listed_ms);
+            if stale {
+                continue;
+            }
+            known.event_ms = known.event_ms.max(event.ts_ms);
+            known.received_ms = now_ms;
+            if known.name == event.name {
+                continue;
+            }
+            if event.is_info_update && !known.name.is_empty() {
+                out.renames.push(event.clone());
+            }
+            known.name.clone_from(&event.name);
+            out.names.push((event.group_id.clone(), event.name.clone()));
+        }
+        out
+    }
+}
+
+/// One live thread update per rename, carrying its notice line.
+pub fn rename_threads(
+    events: &[GroupNameEvent],
+    self_uin: &str,
+    now_ms: i64,
+    resolve_name: impl Fn(&str) -> Option<String>,
+) -> Vec<Thread> {
+    events
+        .iter()
+        .filter_map(|event| {
+            let ts = if event.ts_ms > 0 { event.ts_ms } else { now_ms };
+            let message = ChatMessage {
+                kind: crate::message_model::MessageKind::System,
+                id: event.message_id()?,
+                text: event.notice_text(self_uin, &resolve_name),
+                time: crate::clock::message_time(ts),
+                ts,
+                ..Default::default()
+            };
+            Some(Thread {
+                id: event.group_id.clone(),
+                name: event.name.clone(),
+                is_group: true,
+                messages: vec![message],
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 impl GroupMemberEvent {

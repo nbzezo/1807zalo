@@ -1805,6 +1805,7 @@ impl ZaloGuiApp {
                 let query = self.acct.dialogs.search_query.trim().to_lowercase();
                 let query_folded = fold_vn_search(&query);
                 let name_query = crate::vn_search::NameQuery::new(&query);
+                self.ensure_phone_book();
                 let sidebar_stranger_box = crate::chat::summarize_stranger_box(
                     &self.acct.thread_data.threads,
                     &self.acct.thread_data.unread_counts,
@@ -2078,6 +2079,7 @@ impl ZaloGuiApp {
                                 && has_messages
                                 && (query.is_empty()
                                     || name_query.matches(&t.name)
+                                    || self.acct.phone_book.book.search_rank(&t.id, &name_query, &query).is_some()
                                     || t.id.contains(&query))
                         })
                         .map(|(i, _)| i)
@@ -2094,7 +2096,10 @@ impl ZaloGuiApp {
                             let t = &self.acct.thread_data.threads[i];
                             let last_ts =
                                 t.messages.iter().map(|m| normalize_ts_ms(m.ts)).max().unwrap_or(0);
-                            let rank = name_query.rank(&t.name).unwrap_or(u8::MAX);
+                            let rank = name_query
+                                .rank(&t.name)
+                                .or_else(|| self.acct.phone_book.book.search_rank(&t.id, &name_query, &query))
+                                .unwrap_or(u8::MAX);
                             (i, rank, is_pinned(t), last_ts)
                         })
                         .collect();
@@ -2421,7 +2426,12 @@ impl ZaloGuiApp {
                                 );
                                 let avail_name_w = (row_rect.right() - name_x - reserved_right).max(24.0);
                                 let name_font = role_font(TextRole::Body);
-                                let display_name = fit_text_to_width(ui, &t.name, &name_font, avail_name_w);
+                                let (shown_name, _) = self.acct.phone_book.book.names(
+                                    (&t.id, &t.name),
+                                    t.presentation.contact_name,
+                                    self.settings.prefer_phone_book_names,
+                                );
+                                let display_name = fit_text_to_width(ui, &shown_name, &name_font, avail_name_w);
                                 let name_clip = Rect::from_min_max(
                                     Pos2::new(name_x, row_text_top),
                                     Pos2::new((row_rect.right() - reserved_right + 2.0).max(name_x + 1.0), row_rect.bottom()),
@@ -3924,7 +3934,16 @@ impl ZaloGuiApp {
                                     let mut is_renaming: bool =
                                         ui.ctx().data(|d| d.get_temp(rename_open_id)).unwrap_or(false);
 
-                                    let display_name = truncate_chars(d_name, 26);
+                                    let d_contact_name = self
+                                        .acct.thread_data.threads
+                                        .get(self.acct.thread_data.selected_thread_index)
+                                        .is_some_and(|t| t.presentation.contact_name);
+                                    let (d_shown, d_book_name) = self.acct.phone_book.book.names(
+                                        (d_id, d_name),
+                                        d_contact_name,
+                                        self.settings.prefer_phone_book_names,
+                                    );
+                                    let display_name = truncate_chars(&d_shown, 26);
                                     let measured_name_w = ui
                                         .fonts_mut(|f| {
                                             f.layout_no_wrap(
@@ -4100,6 +4119,17 @@ impl ZaloGuiApp {
                                         )
                                         .selectable(false),
                                     );
+                                    if let Some(book_name) = d_book_name {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(book_name)
+                                                    .role(TextRole::Label)
+                                                    .color(pal.text_secondary),
+                                            )
+                                            .truncate()
+                                            .selectable(false),
+                                        );
+                                    }
 
                                     ui.add_space(16.0);
 
@@ -6729,6 +6759,15 @@ impl ZaloGuiApp {
                         });
                     } else {
                     let is_cloud_thread = thread_name.contains("Cloud của tôi");
+                    let is_contact_name = self
+                        .acct.thread_data.threads
+                        .get(self.acct.thread_data.selected_thread_index)
+                        .is_some_and(|t| t.presentation.contact_name);
+                    let (shown_name, book_name) = self.acct.phone_book.book.names(
+                        (&thread_id, &thread_name),
+                        is_contact_name,
+                        self.settings.prefer_phone_book_names,
+                    );
                     let show_cloud_library = self.cloud_library_shown(&thread_id, is_group);
                     let is_system_thread = !is_group
                         && !is_cloud_thread
@@ -6824,7 +6863,7 @@ impl ZaloGuiApp {
                                     .as_ref()
                                     .map_or(0.0, |labels| controls::segmented_width(ui, labels) + hdr_gap + 6.0);
                                 let title_w = ui.fonts_mut(|f| {
-                                    f.layout_no_wrap(thread_name.clone(), role_font(TextRole::Title), Color32::WHITE)
+                                    f.layout_no_wrap(shown_name.clone(), role_font(TextRole::Title), Color32::WHITE)
                                         .size()
                                         .x
                                 });
@@ -6906,7 +6945,7 @@ impl ZaloGuiApp {
                                             ),
                                         }
                                     };
-                                let title_text = RichText::new(crate::text_norm::nfc(&thread_name))
+                                let title_text = RichText::new(crate::text_norm::nfc(&shown_name))
                                     .role(TextRole::Title)
                                     .color(pal.text_primary)
                                     .strong();
@@ -7044,7 +7083,10 @@ impl ZaloGuiApp {
                                             };
                                         let sub_resp = ui.add(
                                             egui::Label::new(
-                                                RichText::new(sub_status_lbl)
+                                                RichText::new(match &book_name {
+                                                    Some(book_name) => format!("{sub_status_lbl} · {book_name}"),
+                                                    None => sub_status_lbl,
+                                                })
                                                     .role(TextRole::Label)
                                                     .color(sub_status_col),
                                             )
@@ -7753,6 +7795,7 @@ impl ZaloGuiApp {
                     if let Some(upd) = self.update_info.clone() {
                         if upd.has_update
                             && !self.update_banner_dismissed
+                            && self.update_flow.pill_text().is_none()
                             && self.settings.skipped_update_version != upd.latest_version
                         {
                             egui::Frame::new()
@@ -14050,7 +14093,7 @@ impl ZaloGuiApp {
 
 /// Keyboard conversation navigation (UI/UX plan, wave 3, PR-7).
 impl ZaloGuiApp {
-    /// Read Ctrl+K, Ctrl+/, Alt(+Shift)+↑/↓ and Esc for the chat workspace. Skipped while an
+    /// Read Ctrl+K, Ctrl+/, Alt(+Shift)+↑/↓, plain ↑/↓ and Esc for the chat workspace. Skipped while an
     /// IME composition is in flight so committing a Vietnamese/CJK word never jumps threads.
     pub(super) fn handle_navigation_shortcuts(&mut self, ctx: &egui::Context) {
         if (self.page == Page::Notes || self.notes_ui.floating) && self.notes_ui.editor_open { return; }
@@ -14078,6 +14121,17 @@ impl ZaloGuiApp {
         let page_keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
         let steps_allowed = super::navigation::thread_steps_allowed(page);
         let digits_allowed = self.overlays.is_empty() && !egui::Popup::is_any_open(ctx);
+        let bare_arrows = !self.quick_switch_open
+            && !self.shortcut_sheet_open
+            && !self.current_release_open
+            && !self.update_modal_open
+            && !self.app_lock_setup_open(ctx)
+            && super::navigation::bare_arrow_steps_allowed(
+                page,
+                !digits_allowed,
+                ctx.egui_wants_keyboard_input(),
+                ctx.memory(|m| m.has_focus(Id::unique("sidebar_search_input"))),
+            );
         let (quick, sheet, step, digit) = ctx.input_mut(|i| {
             let quick = i.consume_key(egui::Modifiers::COMMAND, Key::K);
             let sheet = i.consume_key(egui::Modifiers::COMMAND, Key::Slash);
@@ -14098,6 +14152,10 @@ impl ZaloGuiApp {
             } else if i.consume_key(egui::Modifiers::ALT, Key::ArrowUp) {
                 Some((Direction::Prev, false))
             } else if i.consume_key(egui::Modifiers::ALT, Key::ArrowDown) {
+                Some((Direction::Next, false))
+            } else if bare_arrows && i.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
+                Some((Direction::Prev, false))
+            } else if bare_arrows && i.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
                 Some((Direction::Next, false))
             } else {
                 None

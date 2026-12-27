@@ -192,13 +192,16 @@ impl ZaloGuiApp {
                     info.current_version, info.latest_version
                 ));
                 ui.horizontal_wrapped(|ui| {
+                    let staged = self.update_flow.ready(&info.latest_version);
+                    let install_label = staged.map_or("Cập nhật ngay", |s| crate::update_flow::card_text(s, false).2);
                     if ui
                         .add_enabled(
                             !self.update_downloading
+                                && !self.update_flow.is_busy()
                                 && info.download_url.is_some()
                                 && info.asset_name.is_some()
                                 && info.expected_sha256.is_some(),
-                            egui::Button::new("Cập nhật ngay"),
+                            egui::Button::new(install_label),
                         )
                         .clicked()
                     {
@@ -252,7 +255,9 @@ impl ZaloGuiApp {
         if let Some(card) = &card {
             super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
         }
-        if download {
+        if download && self.install_ready_update(&info.latest_version) {
+            self.update_modal_open = false;
+        } else if download {
             if !self.flush_all_personal_notes() {
                 return;
             }
@@ -285,10 +290,173 @@ impl ZaloGuiApp {
             self.settings.skipped_update_version = info.latest_version;
             self.settings.save_global();
             self.update_banner_dismissed = true;
+            self.cancel_background_update();
         }
         let escape = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape));
         if !self.update_downloading && (!open || later || skip || escape) {
             self.update_modal_open = false;
+        }
+    }
+
+    /// Hand a finished check to the background update. Returns whether the update must still be
+    /// announced the manual way.
+    pub(super) fn plan_background_update(&mut self, info: &UpdateCheckResult, silent: bool) -> bool {
+        use crate::update_flow::{CheckFacts, CheckPlan};
+        let package = info.download_url.clone().zip(info.asset_name.clone()).zip(info.expected_sha256.clone());
+        let plan = self.update_flow.on_check(&CheckFacts {
+            version: &info.latest_version,
+            has_update: info.has_update,
+            downloadable: package.is_some(),
+            silent,
+            auto: self.settings.auto_download_updates && !self.update_downloading,
+            skipped: &self.settings.skipped_update_version,
+        });
+        if plan == CheckPlan::Download {
+            self.update_modal_open = false;
+            let sent = package.is_some_and(|((download_url, asset_name), expected_sha256)| {
+                let command = WorkerCmd::StageUpdate {
+                    version: info.latest_version.clone(),
+                    download_url,
+                    asset_name,
+                    expected_sha256,
+                };
+                WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok())
+            });
+            if !sent {
+                self.update_flow.cancel();
+            }
+        }
+        plan == CheckPlan::Announce
+    }
+
+    /// The "Tự động cập nhật" switch changed: start with the version already known, or stop.
+    pub(super) fn on_auto_update_toggled(&mut self) {
+        if !self.settings.auto_download_updates {
+            self.cancel_background_update();
+        } else if let Some(info) = self.update_info.clone().filter(|info| info.has_update) {
+            self.plan_background_update(&info, true);
+        }
+    }
+
+    fn cancel_background_update(&mut self) {
+        self.update_flow.cancel();
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::CancelStageUpdate);
+        }
+    }
+
+    /// The title bar pill: the card when a package is ready, the restart when only that is left,
+    /// otherwise the release details.
+    pub(super) fn open_update_from_pill(&mut self, ctx: &egui::Context) {
+        use crate::update_flow::Stage;
+        match self.update_flow.stage() {
+            Stage::Ready(_) => self.update_flow.open_card(),
+            Stage::Installing(_) => {}
+            Stage::Installed { .. } => {
+                if self.flush_all_personal_notes() {
+                    self.relaunch_on_exit = true;
+                    self.allow_quit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            Stage::Idle | Stage::Downloading { .. } => {
+                self.update_modal_open = true;
+                self.update_modal_deferred = false;
+                self.update_banner_dismissed = false;
+            }
+        }
+    }
+
+    /// Install the package that is ready, after saving the notes. Returns false when `version` is
+    /// not the one that is ready, so the caller falls back to the manual download.
+    pub(super) fn install_ready_update(&mut self, version: &str) -> bool {
+        if self.update_flow.ready(version).is_none() {
+            return false;
+        }
+        if !self.flush_all_personal_notes() {
+            return true;
+        }
+        if let Some(info) = self.update_info.clone().filter(|info| info.latest_version == version) {
+            self.cache_release_notes(&info);
+        }
+        let release_notes = self.settings.release_notes_cache.iter().find(|r| r.version == version).cloned();
+        let release_notes = release_notes.unwrap_or_else(|| crate::release_notes::CachedRelease {
+            version: version.to_owned(),
+            body: String::new(),
+            url: String::new(),
+        });
+        if let Some(staged) = self.update_flow.begin_install() {
+            let command = WorkerCmd::InstallStagedUpdate { staged, release_notes };
+            if !WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+                self.update_flow.on_install_ended(Err("Chưa gửi được yêu cầu cập nhật. Hãy thử lại.".into()));
+            }
+        }
+        true
+    }
+
+    /// The card at the bottom right for a downloaded update. It has no scrim, never takes the
+    /// keyboard focus, and sits above the composer so the send button stays reachable.
+    pub(super) fn render_update_card(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        use crate::update_flow::{card_text, Stage};
+        if !self.update_flow.card_visible() || self.account_switch_in_flight {
+            return;
+        }
+        let (staged, installing) = match self.update_flow.stage() {
+            Stage::Ready(staged) => (staged, false),
+            Stage::Installing(staged) => (staged, true),
+            _ => return,
+        };
+        let (title, body, install_label) = card_text(staged, installing);
+        let version = staged.version.clone();
+        let error = self.update_flow.error().to_owned();
+        let (mut later, mut install, mut notes) = (false, false, false);
+        let width = 340.0_f32.min((ctx.content_rect().width() - 64.0).max(160.0));
+        egui::Area::new(Id::unique("update_ready_card"))
+            .order(egui::Order::Middle)
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -96.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                        ui.label(
+                            RichText::new(title)
+                                .role(TextRole::Title)
+                                .family(font_family_semibold())
+                                .color(pal.text_primary),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(body).role(TextRole::Body).color(pal.text_secondary));
+                        if !error.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(&error).role(TextRole::Label).color(pal.danger_text));
+                        }
+                        ui.add_space(8.0);
+                        if installing {
+                            ui.spinner();
+                            return;
+                        }
+                        notes = controls::text_button(ui, pal, None, "Xem có gì mới", true).clicked();
+                        ui.add_space(8.0);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            install = controls::primary_button(ui, pal, install_label, true).clicked();
+                            later = controls::secondary_button(ui, pal, "Để sau", true).clicked();
+                        });
+                    });
+            });
+        if notes {
+            self.update_modal_open = true;
+            self.update_modal_deferred = false;
+        }
+        if later {
+            self.update_flow.close_card();
+        }
+        if install {
+            self.install_ready_update(&version);
         }
     }
 }

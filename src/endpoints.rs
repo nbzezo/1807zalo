@@ -71,6 +71,9 @@ pub const OSM_VIEW_BASE: &str = "https://www.openstreetmap.org";
 /// Base URL for Google Maps web viewer links.
 pub const GOOGLE_MAPS_BASE: &str = "https://www.google.com/maps";
 
+/// Google People API, read once per address book import.
+pub const PEOPLE_API: &str = "https://people.googleapis.com/v1";
+
 /// Look up a service domain by key.
 pub fn service(key: &str) -> Option<&'static str> {
     SERVICE_MAP_V3

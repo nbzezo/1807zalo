@@ -2643,77 +2643,84 @@ impl ZaloGuiApp {
         }
 
         if let Some(prof) = open_chat_user {
-            let old_tid = self.selected_thread_id();
-            if self.acct.thread_data.threads.iter().any(|t| t.id == prof.user_id) {
-                self.switch_to_thread_id(&old_tid, &prof.user_id);
-            } else {
-                let opened = Thread {
-                    presentation: Default::default(),
-                    unread: Default::default(),
-                    id: prof.user_id.clone(),
-                    name: prof.display_name.clone(),
-                    preview: format!("SĐT: {}", prof.phone),
-                    time: crate::ui::clock(),
-                    avatar: if prof.avatar.is_empty() {
-                        None
-                    } else {
-                        Some(prof.avatar)
-                    },
-                    is_group: false,
-                    messages: Vec::new(),
-                    // Khôi phục vanish đã lưu TRƯỚC khi persist: thread mới
-                    // `vanish: None` + persist ngay sẽ ghi đè policy trong
-                    // SQLite thành tắt → tin cũ ngừng tự xoá (#1260).
-                    vanish: {
-                        let db = crate::store::db_path_for_account(&self.user_uin);
-                        crate::store::MessageStore::open(&db)
-                            .ok()
-                            .and_then(|st| st.load_thread_vanish(&prof.user_id))
-                            .filter(|(d, _)| *d > 0)
-                            .map(|(duration_sec, started_at_sec)| {
-                                crate::chat::VanishSetting {
-                                    duration_sec,
-                                    started_at_sec,
-                                }
-                            })
-                    },
-                };
-                // Đăng ký watch trước persist để sweep tick 2s không bỏ lỡ (#1260).
-                if opened.vanish.as_ref().is_some_and(|v| v.enabled()) {
-                    if let Ok(mut watch) = VANISH_THREADS.lock() {
-                        if watch.0 == self.user_uin
-                            && watch.1 == self.active_account_epoch
-                            && !watch.2.contains(&opened.id)
-                        {
-                            watch.2.push(opened.id.clone());
-                        }
-                    }
-                }
-                let opened_id = opened.id.clone();
-                self.acct.thread_data.threads.insert(0, opened);
-                self.switch_to_thread_id(&old_tid, &opened_id);
-                self.persist_threads_async();
-            }
-            self.acct.dialogs.search_query.clear();
-            self.acct.dialogs.phone_modal_open = false;
-            self.show_toast(format!("Đã mở cuộc trò chuyện với {}", prof.display_name));
+            self.open_chat_with_profile(prof);
         }
 
         if let Some((uid, uname)) = add_friend_user {
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::AddFriend {
-                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                    user_id: uid,
-                    user_name: uname.clone(),
-                });
-            }
-            self.show_toast(format!("Đang gửi lời mời kết bạn tới {uname}…"));
+            self.send_friend_request(uid, uname);
         }
 
         if !open {
             self.acct.dialogs.phone_modal_open = false;
         }
     }
+
+    /// Open the conversation with a looked-up person, creating it when there is none.
+    pub(super) fn open_chat_with_profile(&mut self, prof: crate::chat::PhoneLookupResult) {
+        let old_tid = self.selected_thread_id();
+        if self.acct.thread_data.threads.iter().any(|t| t.id == prof.user_id) {
+            self.switch_to_thread_id(&old_tid, &prof.user_id);
+        } else {
+            let opened = Thread {
+                presentation: Default::default(),
+                unread: Default::default(),
+                id: prof.user_id.clone(),
+                name: prof.display_name.clone(),
+                preview: format!("SĐT: {}", prof.phone),
+                time: crate::ui::clock(),
+                avatar: if prof.avatar.is_empty() {
+                    None
+                } else {
+                    Some(prof.avatar)
+                },
+                is_group: false,
+                messages: Vec::new(),
+                // Khôi phục vanish đã lưu TRƯỚC khi persist: thread mới
+                // `vanish: None` + persist ngay sẽ ghi đè policy trong
+                // SQLite thành tắt → tin cũ ngừng tự xoá (#1260).
+                vanish: {
+                    let db = crate::store::db_path_for_account(&self.user_uin);
+                    crate::store::MessageStore::open(&db)
+                        .ok()
+                        .and_then(|st| st.load_thread_vanish(&prof.user_id))
+                        .filter(|(d, _)| *d > 0)
+                        .map(|(duration_sec, started_at_sec)| {
+                            crate::chat::VanishSetting {
+                                duration_sec,
+                                started_at_sec,
+                            }
+                        })
+                },
+            };
+            // Đăng ký watch trước persist để sweep tick 2s không bỏ lỡ (#1260).
+            if opened.vanish.as_ref().is_some_and(|v| v.enabled()) {
+                if let Ok(mut watch) = VANISH_THREADS.lock() {
+                    if watch.0 == self.user_uin
+                        && watch.1 == self.active_account_epoch
+                        && !watch.2.contains(&opened.id)
+                    {
+                        watch.2.push(opened.id.clone());
+                    }
+                }
+            }
+            let opened_id = opened.id.clone();
+            self.acct.thread_data.threads.insert(0, opened);
+            self.switch_to_thread_id(&old_tid, &opened_id);
+            self.persist_threads_async();
+        }
+        self.acct.dialogs.search_query.clear();
+        self.acct.dialogs.phone_modal_open = false;
+        self.show_toast(format!("Đã mở cuộc trò chuyện với {}", prof.display_name));
+    }
+
+    /// Send a friend request the user asked for.
+    pub(super) fn send_friend_request(&mut self, user_id: String, user_name: String) {
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::AddFriend { origin: self.stamp(), user_id, user_name: user_name.clone() });
+        }
+        self.show_toast(format!("Đang gửi lời mời kết bạn tới {user_name}…"));
+    }
+
     /// Apply a background Settings picker result to the active session.
     ///
     /// Callers must verify `(uin, account_epoch)` via `matches_account_activation` before
@@ -3479,6 +3486,15 @@ impl ZaloGuiApp {
             ) {
                 self.settings.show_all_contacts = false;
             }
+            settings_row_divider(ui, card_w, pal);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Ưu tiên tên danh bạ",
+                Some("Hiện tên trong danh bạ đã nhập trước, tên Zalo bên cạnh. Tên gợi nhớ bạn tự đặt luôn đứng đầu"),
+                &mut self.settings.prefer_phone_book_names,
+                pal,
+            );
         });
 
         ui.add_space(16.0);
@@ -6916,8 +6932,13 @@ impl ZaloGuiApp {
                             info.asset_name.clone(),
                         ) {
                             primary_shown = true;
-                            let upd_lbl = if self.update_downloading {
+                            let staged = self.update_flow.ready(&info.latest_version).cloned();
+                            let upd_lbl = if let Some(text) = self.update_flow.pill_text().filter(|_| staged.is_none()) {
+                                text
+                            } else if self.update_downloading {
                                 "Đang cập nhật…".to_string()
+                            } else if let Some(staged) = &staged {
+                                crate::update_flow::card_text(staged, false).2.to_string()
                             } else {
                                 format!("{} Cập nhật v{}", lucide::DOWNLOAD, info.latest_version)
                             };
@@ -6933,9 +6954,10 @@ impl ZaloGuiApp {
                             .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(132.0, 30.0));
                             if ui
-                                .add_enabled(!self.update_downloading, upd_btn)
+                                .add_enabled(!self.update_downloading && !self.update_flow.is_busy(), upd_btn)
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
+                                && !self.install_ready_update(&info.latest_version)
                                 && self.flush_all_personal_notes()
                             {
                                 self.update_downloading = true;
@@ -7108,6 +7130,20 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Tự động cập nhật",
+                Some("Tải sẵn bản mới trong nền. Ứng dụng chỉ cài khi bạn bấm Cập nhật và mở lại"),
+                &mut self.settings.auto_download_updates,
+                pal,
+            )
+            .changed()
+            {
+                self.save_settings_soon(ui.ctx());
+                self.on_auto_update_toggled();
+            }
+            ui.separator();
             if settings_toggle_row(
                 ui,
                 card_w,
@@ -14711,6 +14747,7 @@ impl ZaloGuiApp {
                         lucide::USERS,
                         "Lời mời vào nhóm và cộng đồng",
                     ),
+                    (ContactsSubTab::PhoneBook, lucide::PHONE, "Danh bạ của bạn"),
                 ] {
                     let active = self.contacts_sub_tab == tab;
                     let (row_r, row_resp) = ui
@@ -14766,6 +14803,7 @@ impl ZaloGuiApp {
                     ContactsSubTab::GroupInvites => {
                         (lucide::USERS, "Lời mời vào nhóm và cộng đồng")
                     }
+                    ContactsSubTab::PhoneBook => (lucide::PHONE, "Danh bạ của bạn"),
                 };
 
                 // Full-width Top Header Bar (stretches 100% across CentralPanel)
@@ -14850,12 +14888,24 @@ impl ZaloGuiApp {
                                                 .filter(|t| {
                                                     t.is_group == want_group
                                                         && !t.name.contains("Cloud của tôi")
-                                                        && name_query.matches(&t.name)
+                                                        && (name_query.matches(&t.name)
+                                                            || self
+                                                                .acct
+                                                                .phone_book.book
+                                                                .search_rank(&t.id, &name_query, &self.contacts_search_query)
+                                                                .is_some())
                                                 })
                                                 .map(|t| {
                                                     (
                                                         t.id.clone(),
-                                                        t.name.clone(),
+                                                        self.acct
+                                                            .phone_book.book
+                                                            .names(
+                                                                (&t.id, &t.name),
+                                                                t.presentation.contact_name,
+                                                                self.settings.prefer_phone_book_names,
+                                                            )
+                                                            .0,
                                                         t.avatar.clone(),
                                                         t.is_group,
                                                     )
@@ -15057,6 +15107,7 @@ impl ZaloGuiApp {
                                                 }
                                             });
                                     }
+                                    ContactsSubTab::PhoneBook => self.render_phone_book(ui, pal),
                                     ContactsSubTab::FriendRequests
                                     | ContactsSubTab::GroupInvites => {
                                         ui.vertical_centered(|ui| {
