@@ -66,7 +66,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S11.2 | Tài liệu theo một giao diện; một bộ chọn tệp hội thoại; gộp các lô tin tới dồn dập (`fold_live_batch`) | Xong 27/12/2026 |
 | β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đã phát hành [v0.29.0-beta.4](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.4) ngày 27/12/2026 từ `00efe8c`, chờ người dùng dùng thử |
 | β6 | Bản beta mở giao diện mới theo mặc định, `--egui` là đường lùi. Cổng: có lần nào phải dùng `--egui` không, và đồng ý gỡ egui | v0.29.0-beta.5 và v0.29.0-beta.6 (sửa biểu tượng trên Windows), 27/12/2026; người dùng đồng ý gỡ egui |
-| β7 | Bản beta cuối của kế hoạch, chỉ còn một giao diện. Cổng: người dùng thấy sẵn sàng cho bản chính thức chưa | v0.29.0-beta.7, chuẩn bị 27/12/2026 |
+| β7 | Bản beta cuối của kế hoạch, chỉ còn một giao diện. Cổng: người dùng thấy sẵn sàng cho bản chính thức chưa | [v0.29.0-beta.7](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.7), phát hành 27/12/2026, chờ phản hồi |
+| Sau β7 | Ghi chú và công việc nổi trên mọi trang; ghi chú mới tự có màu và tiêu đề; "Đi đến tin nhắn" từ bảng thông tin hội thoại (phiên riêng, nhánh `claude/notes-float-media-jump`). Chưa thử trên Windows thật: gõ Telex trong cửa sổ nổi, kéo cửa sổ ở tỉ lệ 125–150% | Xong 27/12/2026, vào bản beta sau |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
