@@ -19,7 +19,9 @@ use zalo_rust::note_jobs::{run, NoteJob, NoteJobDone};
 use zalo_rust::note_message::MessageImport;
 use zalo_rust::note_reminder_work::{ReminderJob, ReminderPreview};
 use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
-use zalo_rust::personal_notes::{NoteAttachment, NoteView, PersonalNote, PersonalNotes, StickyPlacement};
+use zalo_rust::personal_notes::{
+    ChecklistItem, NoteAttachment, NoteView, PersonalNote, PersonalNotes, StickyPlacement,
+};
 use zalo_rust::store::MessageStore;
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::task_board::Snooze;
@@ -892,4 +894,88 @@ fn only_so_many_notes_fit_on_the_desktop() {
     }
     assert!(notes.stickies.place_for(99, None).unwrap_err().contains("tối đa 8"));
     assert!(notes.stickies.wants_read(OTHER) && notes.stickies.list.is_empty());
+}
+
+#[test]
+fn what_is_typed_while_a_sticky_is_being_stored_stays() {
+    let store = memory();
+    let (mut notes, note) = pinned(&store, "a");
+    let db = PersonalNotes::new(&store.conn, ME).unwrap();
+    notes.stickies.list[0].body = "ab".into();
+    notes.stickies.input(0, EDITED, 1.0);
+    let mut copy = notes.stickies.lend();
+    notes.stickies.list[0].body = "abc".into();
+    notes.stickies.input(0, EDITED, 1.9);
+    copy.settle(&db, 2.0, 500, None, false);
+    notes.stickies.adopt(copy);
+    assert_eq!(reload(&store, note.id).body, "ab");
+    assert!(notes.stickies.list[0].body == "abc" && notes.stickies.list[0].is_unsaved());
+    let mut copy = notes.stickies.lend();
+    copy.settle(&db, 3.0, 600, None, false);
+    notes.stickies.adopt(copy);
+    let written = reload(&store, note.id);
+    assert_eq!(written.body, "abc");
+    assert!(notes.stickies.list[0].error.is_empty() && !notes.stickies.typed_since(note.id));
+    assert_eq!(notes.stickies.newest(note.clone()), written, "the caller had read it before");
+
+    notes.stickies.input(0, EDITED, 4.0);
+    assert!(notes.stickies.waits(None) && !notes.stickies.waits(note.id), "one open in the app is stored there");
+}
+
+#[test]
+fn a_tick_meanwhile_goes_onto_the_text_the_app_wrote() {
+    let store = memory();
+    let (mut notes, note) = pinned(&store, "cũ");
+    let db = PersonalNotes::new(&store.conn, ME).unwrap();
+    let mut changed = reload(&store, note.id);
+    changed.body = "từ ứng dụng".into();
+    changed.checklist = vec![ChecklistItem { text: "mua sữa".into(), checked: false }];
+    db.save(&changed, 200).unwrap();
+    notes.stickies.settle(&db, 2.0, 200, None, false);
+    changed = reload(&store, note.id);
+    changed.body = "mới nhất".into();
+    db.save(&changed, 300).unwrap();
+    let mut copy = notes.stickies.lend();
+    notes.stickies.list[0].checklist[0].checked = true;
+    notes.stickies.input(0, EDITED, 4.0);
+    copy.settle(&db, 4.0, 400, None, false);
+    notes.stickies.adopt(copy);
+    let sticky = &notes.stickies.list[0];
+    assert!(sticky.body == "mới nhất" && sticky.checklist[0].checked);
+}
+
+#[test]
+fn a_sticky_typed_in_while_it_closes_is_stored_before_it_goes() {
+    let store = memory();
+    let (mut notes, note) = pinned(&store, "a");
+    let db = PersonalNotes::new(&store.conn, ME).unwrap();
+    notes.stickies.input(0, CLOSED, 1.0);
+    let mut copy = notes.stickies.lend();
+    notes.stickies.list[0].body = "ab".into();
+    notes.stickies.input(0, EDITED, 1.1);
+    copy.settle(&db, 1.0, 200, None, false);
+    notes.stickies.adopt(copy);
+    assert!(notes.stickies.is_due(1.2, None, false));
+    let mut copy = notes.stickies.lend();
+    copy.settle(&db, 1.2, 300, None, false);
+    notes.stickies.adopt(copy);
+    assert!(notes.stickies.list.is_empty() && db.stickies().unwrap().is_empty());
+    assert_eq!(reload(&store, note.id).body, "ab");
+}
+
+#[test]
+fn a_note_pinned_or_moved_meanwhile_stays_where_it_is() {
+    let store = memory();
+    let (mut notes, _) = pinned(&store, "a");
+    let db = PersonalNotes::new(&store.conn, ME).unwrap();
+    let mut copy = notes.stickies.lend();
+    let place = notes.stickies.place_for(99, None).unwrap();
+    notes.stickies.pinned(place, PersonalNote { id: Some(99), ..blank() }, 1.0);
+    let moved = StickyInput { edited: false, place: Some([10.0, 20.0, 300.0, 310.0]), ..EDITED };
+    notes.stickies.input(0, moved, 1.0);
+    copy.settle(&db, 1.0, 200, None, false);
+    notes.stickies.adopt(copy);
+    assert_eq!(notes.stickies.list.len(), 2);
+    assert_eq!(notes.stickies.list[0].placement.x, 10.0);
+    assert!(notes.stickies.is_due(1.9, None, false), "its place is still to be written");
 }

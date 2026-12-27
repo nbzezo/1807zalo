@@ -24,12 +24,13 @@ use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::QUIT_KEYS;
 use zalo_rust::gpui_ui::theme::Palette;
+use zalo_rust::gpui_ui::views::note_stickies::StickyView;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::login::unix_now;
 use zalo_rust::note_blocks::{BlockKind, NoteBlock};
 use zalo_rust::note_reminder_work::{ReminderJob, ReminderPreview, ReminderReply, ReminderRequest, ReminderWork};
 use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
-use zalo_rust::personal_notes::{NoteAttachment, NoteColor, NoteView, PersonalNote, PersonalNotes};
+use zalo_rust::personal_notes::{NoteAttachment, NoteColor, NoteView, PersonalNote, PersonalNotes, StickyPlacement};
 use zalo_rust::personal_tasks::{PersonalTask, TaskKind};
 use zalo_rust::store::{db_path_for_account, MessageStore};
 use zalo_rust::store_jobs;
@@ -395,7 +396,11 @@ fn a_reminder_is_set_from_its_menu(cx: &mut TestAppContext) {
     put(uin, "Gọi điện", "Cho An", |_| {});
     let mut screen = open(uin, cx);
     screen.open_card();
-    assert_eq!(screen.notes(|notes| notes.editor.reminder_text().map(str::to_owned)).as_deref(), Some("+15m"), "the form is filled in");
+    assert_eq!(
+        screen.notes(|notes| notes.editor.reminder_text().map(str::to_owned)).as_deref(),
+        Some("+15m"),
+        "the form is filled in"
+    );
     screen.click(REMINDER, BUTTONS);
     screen.click_down(REMINDER + 180.0, (650.0, 696.0), |screen| screen.note().unwrap().reminder.is_some());
     screen.keys("escape");
@@ -513,7 +518,8 @@ fn a_due_reminder_has_a_window_of_its_own_until_the_app_is_locked(cx: &mut TestA
     };
     let work = ReminderWork::default();
     let request = |account| work.request(account, account_epoch());
-    let preview = ReminderPreview { claim, title: "Uống thuốc".into(), body: "Sau bữa trưa".into(), due_at_ms: Some(NOW) };
+    let preview =
+        ReminderPreview { claim, title: "Uống thuốc".into(), body: "Sau bữa trưa".into(), due_at_ms: Some(NOW) };
     let due = |request: ReminderRequest| GuiEvent::NoteReminder {
         request,
         job: ReminderJob::Poll,
@@ -546,7 +552,9 @@ fn the_window_closes_after_the_note_was_stored(cx: &mut TestAppContext) {
     let view = screen.workspace();
     let left = std::rc::Rc::new(std::cell::Cell::new(false));
     let then = left.clone();
-    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.before_quitting(Box::new(move |_, _| then.set(true)), cx)));
+    screen
+        .cx
+        .update(|_, cx| view.update(cx, |view, cx| view.before_quitting(Box::new(move |_, _| then.set(true)), cx)));
     assert!(!left.get(), "not before the store answered");
     screen.settle();
     assert!(left.get());
@@ -833,4 +841,212 @@ fn a_task_takes_the_place_of_a_floating_note(cx: &mut TestAppContext) {
     open_new_task(&mut screen);
     assert!(screen.note().is_none(), "the note is put away");
     assert_eq!(titles(&stored(uin, NoteView::All)), ["ghi nhanh"]);
+}
+
+/// Pin the note `id` as when the app was used before.
+fn pin(uin: &str, id: i64) {
+    let store = MessageStore::open(&db_path_for_account(uin)).unwrap();
+    let place = StickyPlacement { note_id: id, x: 100.0, y: 80.0, width: 280.0, height: 300.0, on_top: true };
+    PersonalNotes::new(&store.conn, uin).unwrap().save_sticky(place).unwrap();
+}
+
+fn pinned(uin: &str) -> Vec<StickyPlacement> {
+    let store = MessageStore::open(&db_path_for_account(uin)).unwrap();
+    PersonalNotes::new(&store.conn, uin).unwrap().stickies().unwrap()
+}
+
+impl Screen<'_> {
+    /// The windows of the notes on the desktop.
+    fn desktop(&mut self) -> Vec<(VisualTestContext, Entity<StickyView>)> {
+        let view = self.workspace();
+        let windows = self.cx.read(|cx| view.read(cx).sticky_windows());
+        windows.into_iter().map(|(window, view)| (VisualTestContext::from_window(window, self.cx), view)).collect()
+    }
+
+    fn press_there(&mut self, name: &'static str) {
+        let (mut window, _) = self.desktop().remove(0);
+        let place = window.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn")).center();
+        window.simulate_click(place, Modifiers::none());
+        self.settle();
+    }
+
+    fn type_there(&mut self, text: &str) {
+        let (mut window, view) = self.desktop().remove(0);
+        window.update(|window, cx| {
+            window.activate_window();
+            let body = view.read(cx).body().clone();
+            body.update(cx, |body, cx| body.focus(window, cx));
+        });
+        window.run_until_parked();
+        window.simulate_input(text);
+        window.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_note_goes_on_the_desktop_and_is_written_there(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000191";
+    let id = put(uin, "Đi chợ", "", |_| {});
+    let mut screen = open(uin, cx);
+    assert!(screen.desktop().is_empty());
+    screen.open_card();
+    screen.click(MORE, BUTTONS);
+    let place = screen.cx.debug_bounds("Dán lên màn hình").unwrap().center();
+    screen.cx.simulate_click(place, Modifiers::none());
+    screen.settle();
+    assert_eq!(screen.desktop().len(), 1);
+    assert!(pinned(uin)[0].note_id == id && pinned(uin)[0].on_top);
+
+    let (_, view) = screen.desktop().remove(0);
+    assert!(screen.cx.read(|cx| view.read(cx).is_read_only()), "the note is open in the app");
+}
+
+#[gpui::test]
+fn notes_on_the_desktop_come_back_and_hide_with_the_lock(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000192";
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    assert_eq!(screen.desktop().len(), 1);
+    screen.type_there("Cá ");
+    screen.wait(Duration::from_secs(2));
+    assert_eq!(stored(uin, NoteView::All)[0].body, "Cá Rau");
+    screen.press_there("Bỏ luôn ở trên cùng");
+    assert!(!pinned(uin)[0].on_top);
+
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.set_notes_locked(true, cx)));
+    screen.settle();
+    assert!(screen.desktop().is_empty());
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.set_notes_locked(false, cx)));
+    screen.settle();
+    assert_eq!(screen.desktop().len(), 1);
+
+    screen.type_there("Trứng ");
+    screen.press_there("Gỡ khỏi màn hình");
+    assert!(screen.desktop().is_empty() && pinned(uin).is_empty());
+    assert_eq!(stored(uin, NoteView::All)[0].body, "Trứng Cá Rau", "stored before the window goes");
+}
+
+#[gpui::test]
+fn a_note_on_the_desktop_opens_in_the_app_with_what_was_just_typed(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000193";
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-1");
+    screen.type_there("Cá ");
+    screen.press_there("Mở trong ứng dụng");
+    assert_eq!(screen.page(), Page::Notes);
+    assert_eq!(screen.note().unwrap().body, "Cá Rau");
+    assert_eq!(screen.desktop().len(), 1);
+}
+
+#[gpui::test]
+fn a_card_opens_with_what_was_just_typed_on_the_desktop(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000194";
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    screen.type_there("Cá ");
+    screen.open_card();
+    assert_eq!(screen.note().unwrap().body, "Cá Rau");
+}
+
+#[gpui::test]
+fn what_was_just_typed_on_the_desktop_is_stored_before_the_app_ends(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000195";
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    screen.type_there("Cá ");
+    let view = screen.workspace();
+    assert!(screen.cx.read(|cx| view.read(cx).notes_hold_app()));
+    let ended = std::rc::Rc::new(std::cell::Cell::new(false));
+    let then = ended.clone();
+    screen
+        .cx
+        .update(|_, cx| view.update(cx, |view, cx| view.before_quitting(Box::new(move |_, _| then.set(true)), cx)));
+    screen.settle();
+    assert!(ended.get());
+    assert_eq!(stored(uin, NoteView::All)[0].body, "Cá Rau");
+}
+
+#[gpui::test]
+fn an_item_is_ticked_on_the_desktop(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000196";
+    let id = put(uin, "Đi chợ", "Rau", |note| {
+        note.set_blocks(vec![NoteBlock::new(BlockKind::Todo, "Mua sữa")]);
+    });
+    pin(uin, id);
+    let mut screen = open(uin, cx);
+    screen.press_there("Mua sữa");
+    screen.wait(Duration::from_secs(2));
+    assert!(stored(uin, NoteView::All)[0].checklist[0].checked);
+}
+
+/// Give the desktop note a word that its input method is still putting together.
+fn compose_there(screen: &mut Screen<'_>, text: &str) {
+    use gpui::EntityInputHandler;
+    let (mut window, view) = screen.desktop().remove(0);
+    window.update(|window, cx| {
+        window.activate_window();
+        let body = view.read(cx).body().clone();
+        body.update(cx, |body, cx| {
+            body.focus(window, cx);
+            body.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    });
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn a_word_still_being_composed_on_the_desktop_is_kept_when_its_window_goes(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000197";
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    compose_there(&mut screen, "Cá ");
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, cx| view.begin_switch(cx)));
+    screen.wait(Duration::from_secs(2));
+    assert!(screen.desktop().is_empty(), "hidden while the account changes");
+    assert_eq!(stored(uin, NoteView::All)[0].body, "Cá Rau");
+}
+
+#[gpui::test]
+fn typing_on_the_desktop_while_its_note_is_on_its_way_to_the_app_is_not_lost(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000198";
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    screen.type_there("Cá ");
+    let (mut window, view) = screen.desktop().remove(0);
+    let pencil = window.debug_bounds("Mở trong ứng dụng").unwrap().center();
+    window.update(|window, cx| {
+        let press = |button| {
+            let (position, modifiers) = (pencil, Modifiers::none());
+            [
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, modifiers, click_count: 1 }),
+            ]
+        };
+        for event in press(gpui::MouseButton::Left) {
+            window.dispatch_event(event, cx);
+        }
+        let body = view.read(cx).body().clone();
+        body.update(cx, |body, cx| body.insert("Trứng ", window, cx));
+    });
+    screen.settle();
+    screen.wait(Duration::from_secs(2));
+    assert_eq!(screen.note().unwrap().body, "Cá Trứng Rau");
+    assert_eq!(stored(uin, NoteView::All)[0].body, "Cá Trứng Rau");
 }

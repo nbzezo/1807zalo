@@ -98,8 +98,11 @@ impl ZaloGuiApp {
         for index in 0..stickies.list.len().min(MAX_STICKIES) {
             let sticky = &mut stickies.list[index];
             let read_only = open_note == sticky.note.id;
-            let input = show_sticky(ctx, pal, animations, &account, sticky, read_only);
+            let (input, is_used) = show_sticky(ctx, pal, animations, &account, sticky, read_only);
             stickies.input(index, input, now);
+            if is_used {
+                self.lock.note_activity(now);
+            }
         }
         if stickies.list.is_empty() {
             return;
@@ -141,8 +144,8 @@ fn show_sticky(
     account: &str,
     sticky: &mut Sticky,
     read_only: bool,
-) -> StickyInput {
-    let mut outcome = StickyInput::default();
+) -> (StickyInput, bool) {
+    let (mut outcome, mut is_used) = (StickyInput::default(), false);
     let title = note_board::preview(&note_board::title_or_untitled(&sticky.note), 60);
     let opened = sticky.opened_at;
     let mut builder = egui::ViewportBuilder::default()
@@ -205,9 +208,10 @@ fn show_sticky(
                     });
                 });
             });
+        is_used = vp_ctx.input(has_user_input);
         outcome.close |= vp_ctx.input(|input| input.viewport().close_requested());
         let (outer, inner) = vp_ctx.input(|input| (input.viewport().outer_rect, input.viewport().inner_rect));
         outcome.place = outer.zip(inner).map(|(outer, inner)| [outer.left(), outer.top(), inner.width(), inner.height()]);
     });
-    outcome
+    (outcome, is_used)
 }

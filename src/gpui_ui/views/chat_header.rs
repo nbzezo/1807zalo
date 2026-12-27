@@ -227,18 +227,10 @@ impl Workspace {
         let vanish = thread.vanish.as_ref().is_some_and(|vanish| vanish.enabled());
         let group = thread.is_group;
         let shows = |action| fit.visible.contains(&action);
-        let tool = |id, hint, glyph, glyph_size, on, cx: &Context<Self>| Tool {
-            id,
-            hint,
-            glyph,
-            glyph_size,
-            side,
-            on,
-            on_click: Self::missing(cx),
-        };
+        let tool = |id, hint, glyph, glyph_size, on, on_click| Tool { id, hint, glyph, glyph_size, side, on, on_click };
         let calls_with = |id, hint, glyph, is_video, cx: &Context<Self>| {
             let click = Self::calls(is_video, dialing_label, cx);
-            Tool { on_click: click, ..tool(id, hint, glyph, 17.5, false, cx) }
+            tool(id, hint, glyph, 17.5, false, click)
         };
         let mut buttons = div().flex().flex_none().items_center().gap(pt(gap));
         if let Some(views) = views {
@@ -259,8 +251,8 @@ impl Workspace {
         if shows(HeaderAction::Search) {
             let hint = "Tìm kiếm tin nhắn trong hội thoại này (Ctrl+F)";
             let toggle = Self::on_click(cx, |view, window, cx| view.toggle_chat_search(window, cx));
-            let button = tool("chat-search", hint, lucide::SEARCH, 16.5, self.chat_search.is_open(), cx);
-            buttons = buttons.child(Tool { on_click: toggle, ..button }.render(window, cx));
+            let button = tool("chat-search", hint, lucide::SEARCH, 16.5, self.chat_search.is_open(), toggle);
+            buttons = buttons.child(button.render(window, cx));
         }
         if shows(HeaderAction::Vanish) {
             let hint = if vanish {
@@ -269,9 +261,8 @@ impl Workspace {
                 "Bật tin nhắn tự xoá (chỉ ẩn phía bạn)"
             };
             let picks = vanish || self.picks_vanish();
-            let button = tool("chat-vanish", hint, lucide::TIMER, 16.5, picks, cx);
             let toggle = Self::on_click(cx, |view, _, cx| view.toggle_vanish(cx));
-            let button = Tool { on_click: toggle, ..button }.render(window, cx);
+            let button = tool("chat-vanish", hint, lucide::TIMER, 16.5, picks, toggle).render(window, cx);
             let button = button.when(vanish, |el| el.child(dot_at(side - 7.0, 7.0, 2.8, pal.primary)));
             let picker = self.vanish_picker(thread, side, window, cx);
             buttons = buttons.child(div().relative().child(button).children(picker));
@@ -316,9 +307,8 @@ impl Workspace {
             buttons = buttons.child(div().flex().flex_none().w(pt(8.0)).justify_center().child(line));
         }
         let shown = self.shows_info();
-        let drawer = tool("chat-info", "Thông tin hội thoại", lucide::INFO, 17.0 * 1.15, shown, cx);
         let toggle = Self::on_click(cx, move |view, _, cx| view.show_info(!shown, cx));
-        let drawer = Tool { on_click: toggle, ..drawer };
+        let drawer = tool("chat-info", "Thông tin hội thoại", lucide::INFO, 17.0 * 1.15, shown, toggle);
         buttons = buttons.child(drawer.render(window, cx));
 
         div()

@@ -326,6 +326,10 @@ impl CornerPopup {
         }
     }
 
+    pub(super) fn lock(&self) -> &Entity<LockView> {
+        &self.lock
+    }
+
     pub(super) fn main(&self) -> AnyWindowHandle {
         self.main
     }

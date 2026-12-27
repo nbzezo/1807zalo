@@ -58,6 +58,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S9.2 | Popup tin nhắn ở góc màn hình (Windows): trả lời nhanh, mở hội thoại, che nội dung khi khoá hoặc hội thoại ẩn; chấm chưa đọc trên khay Linux. Quy tắc dùng chung ở `app_core/model/corner_popup.rs` và `ui_core/corner_popup.rs`. Chưa chạy trên Windows thật | Xong 26/12/2026 |
 | S9.3 | Cửa sổ in ảnh trên GPUI, mở từ trình xem ảnh, menu tin nhắn và ảnh bìa thẻ OA. Trạng thái dùng chung ở `app_core/model/print_work.rs`, câu chữ và bố cục ở `ui_core/print_window.rs`. Chưa in ra máy thật trên Windows | Xong 26/12/2026 |
 | S9.4 | Trang Sao lưu, Cập nhật, tệp trên Drive và lời mời khôi phục trên GPUI; bật lại tự sao lưu, tìm bản mới và tải tệp lên Drive trong worker. Trạng thái dùng chung ở `app_core/model/{backup_page,drive_files,drive_storage,updates}.rs`. Chưa thử với Google Drive và bản cập nhật thật | Xong 26/12/2026 |
+| S9.5 | Ghi chú dán lên màn hình trên GPUI: sửa tại chỗ, ghim trên cùng, nhớ vị trí, ẩn khi khoá. Đọc ghi SQLite ngoài luồng giao diện (`Stickies::lend`, `adopt`). Chưa chạy trên Windows thật | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -137,8 +138,9 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.1b: danh sách chọn và bảng chọn màu mở ngược lên khi gần mép dưới; bảng chọn màu có dòng số R G B. Khác egui có chủ ý: bỏ độ trong suốt (A), "Blending" và nút U8 của thư viện egui, vì màu giao diện luôn đục.
 - [ ] S10.1: chế độ "Hệ thống" trên Linux không báo giao diện sáng/tối: egui chọn Tối, GPUI chọn Sáng.
 - [x] S9.4: trang Sao lưu và Cập nhật trong Cài đặt, lời mời khôi phục sau khi đăng nhập.
-- [ ] Trước β5 (S9.5): ghi chú dán lên màn hình ("Dán lên màn hình") trên GPUI. Lý do: phần trạng thái đã có (`app_core/model/note_stickies.rs`), nhưng cửa sổ chưa được giao cho phiên nào; phát hiện khi gộp S9.4. Mục trong menu ghi chú còn báo chưa có.
-- [ ] Trước β5: so ảnh các bước của sao lưu, Drive, cập nhật còn thiếu (đang tải bản mới, đang sao lưu, các bước sau của lời mời khôi phục, câu hỏi xoá tháng). Lý do: S9.4 chỉ so các màn hình chính.
+- [x] S9.5: ghi chú dán lên màn hình trên GPUI; bỏ câu báo "Màn hình này chưa có trên giao diện mới" vì không còn nút nào dẫn tới.
+- [ ] Ở β5: thử ghi chú dán màn hình trên Windows với hai màn hình khác tỉ lệ, ghim trên cùng, gõ tiếng Việt, khoá rồi mở khoá, thu xuống khay. Lý do: máy tự kiểm chạy Linux.
+- [x] So ảnh các bước còn thiếu của sao lưu, Drive, cập nhật (23 màn hình, hai cỡ cửa sổ, sáng và tối); sửa mật khẩu khôi phục còn nằm trong bộ nhớ sau khi dùng.
 - [ ] Ở β5: thử trên Windows việc cập nhật thật rồi mở lại đúng giao diện, kết nối Google Drive, tải lên và mở tệp, sao lưu rồi khôi phục trên máy khác, hộp chọn tệp và thư mục. Lý do: máy tự kiểm không có tài khoản, mạng thật hay Windows.
 - [ ] Trước β5: khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi, ở cả hai giao diện. Lý do: hành vi có sẵn của egui; xem `docs/log_bug.md`.
 - [x] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.

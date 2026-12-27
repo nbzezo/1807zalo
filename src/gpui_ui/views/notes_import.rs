@@ -133,11 +133,12 @@ impl Workspace {
     /// The dialog keeps the text until the note open before is stored.
     fn import_into(&mut self, note: PersonalNote, cx: &mut Context<Self>) {
         let Some(nonce) = self.notes.data.import.as_ref().map(|import| import.nonce) else { return };
-        let put = move |view: &mut Self, cx: &mut Context<Self>| {
+        let put = move |view: &mut Self, note, cx: &mut Context<Self>| {
             if view.notes.data.import.as_ref().is_some_and(|import| import.nonce == nonce) {
                 view.put_import(note, cx);
             }
         };
+        let put = move |view: &mut Self, cx: &mut Context<Self>| view.with_sticky_text(note, put, cx);
         self.once_note_is_stored(Box::new(put), cx);
     }
 

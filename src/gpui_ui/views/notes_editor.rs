@@ -20,6 +20,7 @@ use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::attachments::PickMode;
 use crate::app_core::model::labels::LabelChange;
 use crate::app_core::model::note_editor::{label_named, task_from, EditorAsk};
+use crate::app_core::model::note_stickies::NOTHING_YET;
 use crate::gpui_ui::components::button::{Button, IconButton, TextButton};
 use crate::gpui_ui::components::check_box::check_box;
 use crate::gpui_ui::components::chip::Chip;
@@ -550,6 +551,7 @@ impl Workspace {
 
     /// Take the word an input method is still putting together in the open note.
     pub fn take_marked_text(&mut self, cx: &mut Context<Self>) {
+        self.take_sticky_words(cx);
         self.take_marked_fields(cx);
         let nonce = self.notes.data.editor.nonce;
         let Some((made, content, _)) = &self.notes.content else { return };
@@ -900,8 +902,8 @@ impl Workspace {
             }
             let task =
                 row("note-to-task", lucide::SQUARE_CHECK, "Tạo công việc từ ghi chú").on_click(act(Self::note_to_task));
-            let desktop = row("note-to-desktop", lucide::PIN, "Dán lên màn hình")
-                .on_click(act(|_, cx| cx.emit(WorkspaceEvent::Missing)));
+            let desktop =
+                row("note-to-desktop", lucide::PIN, "Dán lên màn hình").on_click(act(Self::put_note_on_desktop));
             let choose = row("note-from-chat", lucide::FOLDER_OPEN, "Tệp trong hội thoại…").enabled(can_pick);
             let choose = choose.on_click(act(|view, cx| view.choose_conversation_file(cx)));
             let unlink = has_source.then(|| {
@@ -922,6 +924,15 @@ impl Workspace {
             rows.push(trash.into_any_element());
             spaced(rows)
         })
+    }
+
+    /// The window of a new note needs it to be stored first.
+    fn put_note_on_desktop(&mut self, cx: &mut Context<Self>) {
+        let pin = |view: &mut Self, cx: &mut Context<Self>| match view.open_draft().and_then(|draft| draft.note.id) {
+            Some(id) => view.pin_note_to_desktop(id, cx),
+            None => cx.emit(WorkspaceEvent::Told(NOTHING_YET.to_owned())),
+        };
+        self.once_note_is_stored(Box::new(pin), cx);
     }
 
     /// "Tạo công việc từ ghi chú": once the note is stored, open a new task with what it says.

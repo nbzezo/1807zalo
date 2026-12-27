@@ -2283,7 +2283,7 @@ impl ZaloGuiApp {
         if pin_desktop && self.flush_personal_note() {
             match self.notes_ui.data.editor.draft(&account).and_then(|draft| draft.note.id) {
                 Some(id) => self.pin_note_to_desktop(ctx, id),
-                None => self.show_toast("Hãy nhập nội dung rồi dán ghi chú lên màn hình."),
+                None => self.show_toast(crate::app_core::model::note_stickies::NOTHING_YET),
             }
         }
         if discard {

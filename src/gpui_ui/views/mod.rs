@@ -47,6 +47,7 @@ pub mod note_block_marks;
 mod note_block_menus;
 mod note_block_row;
 pub mod note_blocks;
+pub mod note_stickies;
 mod notes_card;
 mod notes_editor;
 mod notes_fields;

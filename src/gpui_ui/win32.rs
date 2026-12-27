@@ -6,8 +6,8 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIcon, DestroyIcon, FlashWindowEx, IsIconic, SendMessageW, SetWindowPos, ShowWindow, FLASHWINFO,
-    FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, ICON_BIG, ICON_SMALL, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-    SW_RESTORE, WM_SETICON,
+    FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WM_SETICON,
 };
 
 /// Bring a maximized or minimized window back to what it was before.
@@ -24,6 +24,15 @@ pub(super) fn place(window: usize, [x, y, width, height]: [i32; 4]) {
     unsafe {
         let how = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
         SetWindowPos(window as HWND, std::ptr::null_mut(), x, y, width.max(1), height.max(1), how);
+    }
+}
+
+/// Keep a window above those of other apps, or no longer, without activating it.
+pub(super) fn set_on_top(window: usize, on_top: bool) {
+    let after = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    // SAFETY: A handle that is no longer a window makes the call fail without effect.
+    unsafe {
+        SetWindowPos(window as HWND, after, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
     }
 }
 

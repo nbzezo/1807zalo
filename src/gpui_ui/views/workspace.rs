@@ -106,8 +106,6 @@ const GRIP: f32 = 8.0;
 pub(in crate::gpui_ui) const BEING_WIPED: &str = "Đang xoá dữ liệu cục bộ, vui lòng chờ.";
 
 pub enum WorkspaceEvent {
-    /// The user asked for something that only the egui frontend has.
-    Missing,
     /// Call somebody, and what the window of the call says first.
     Call(Callee, &'static str),
     /// The button of the settings was clicked.

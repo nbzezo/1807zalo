@@ -3,7 +3,8 @@
 use crate::app_core::app_icon::WindowIcon;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConfigureWindowAux, ConnectionExt as _, EventMask, PropMode, UnmapNotifyEvent, UNMAP_NOTIFY_EVENT,
+    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask, PropMode, UnmapNotifyEvent,
+    UNMAP_NOTIFY_EVENT,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -14,6 +15,18 @@ pub(super) fn place(window: usize, area: [i32; 4]) -> anyhow::Result<()> {
     let (connection, _) = x11rb::connect(None)?;
     let change = ConfigureWindowAux::new().x(x).y(y).width(width).height(height);
     connection.configure_window(u32::try_from(window)?, &change)?.check()?;
+    Ok(())
+}
+
+/// Keep a window above the others, or no longer. The window manager does it, asked as EWMH says: 1
+/// adds the state, 0 takes it away, and the last 1 tells that an application asks.
+pub(super) fn set_on_top(window: usize, on_top: bool) -> anyhow::Result<()> {
+    let (connection, screen) = x11rb::connect(None)?;
+    let atom = |name: &[u8]| anyhow::Ok(connection.intern_atom(false, name)?.reply()?.atom);
+    let (state, above) = (atom(b"_NET_WM_STATE")?, atom(b"_NET_WM_STATE_ABOVE")?);
+    let ask = ClientMessageEvent::new(32, u32::try_from(window)?, state, [u32::from(on_top), above, 0, 1, 0]);
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    connection.send_event(false, connection.setup().roots[screen].root, mask, ask)?.check()?;
     Ok(())
 }
 

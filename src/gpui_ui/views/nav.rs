@@ -150,10 +150,6 @@ impl Workspace {
         self.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.name.clone())
     }
 
-    pub(super) fn missing(cx: &Context<Self>) -> ClickHandler {
-        Self::ask_for(cx, || WorkspaceEvent::Missing)
-    }
-
     fn ask_for(cx: &Context<Self>, event: impl Fn() -> WorkspaceEvent + 'static) -> ClickHandler {
         Self::on_click(cx, move |_, _, cx| cx.emit(event()))
     }

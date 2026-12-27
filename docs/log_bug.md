@@ -712,3 +712,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: chưa sửa. Lý do: thử sửa thì khung thông tin bị rộng quá nên đã hoàn tác; GPUI không bị.
 - [ ] **Khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi** (ghi 26/12/2026, S9.4)
   - Trạng thái: chưa sửa, có ở cả hai giao diện. Lý do: tìm ra khi gộp S9.4; cần thêm một câu hỏi mới. Dự kiến trước β5.
+- [x] **Gõ trong ghi chú dán màn hình không tính là đang dùng ứng dụng, nên có thể bị tự khoá** (ghi 26/12/2026, S9.5)
+  - Trạng thái: **đã sửa** 26/12/2026 ở cả hai giao diện. Chữ đang gõ không mất vì vẫn được lưu. Bản egui chưa có test riêng.
+- [x] **Ghi chú phiên bản bị cắt trong cửa sổ "Đã có phiên bản mới" và "Có gì mới" khi đang tải** (ghi 26/12/2026, S9.4)
+  - Trạng thái: **đã sửa** 26/12/2026 ở egui (`src/gui/release_updates.rs`). Chưa có test riêng, chỉ so bằng ảnh.

@@ -157,7 +157,6 @@ impl Workspace {
         let options = MdOptions { enabled: settings.render_markdown, zalo_bold: settings.zalo_single_star_bold };
         let (pad_x, pad_y) = density.bubble_padding();
         let widest = (max_width(shape.width) - 24.0).max(90.0);
-        let missing = Self::missing(cx);
         let asked = msg.clone();
         let who = Self::on_click(cx, move |view, _, cx| view.ask_reactors(&asked, cx));
 
@@ -333,7 +332,6 @@ impl Workspace {
         let paint = Ink {
             pal: &pal,
             text: ink,
-            missing: missing.clone(),
             ask,
             saved,
             video,

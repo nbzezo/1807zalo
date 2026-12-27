@@ -100,7 +100,6 @@ pub(super) struct Ink<'a> {
     pub pal: &'a Palette,
     pub text: Hsla,
     /// Said about what cannot be done yet.
-    pub missing: ClickHandler,
     pub ask: AskHandler,
     /// Where the file of the message was saved.
     pub saved: Option<PathBuf>,
@@ -791,7 +790,7 @@ impl<'a> FileCard<'a> {
     fn image(self, size: (f32, f32), ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
         const ZOOM: &str = "Phóng to ảnh";
         let view = self.picture_url.as_ref().map_or_else(
-            || ink.missing.clone(),
+            || -> ClickHandler { Rc::new(|_, _, _| {}) },
             |url| {
                 let msg = self.msg;
                 let full = [msg.backup_media_ref.as_deref(), msg.link_url.as_deref()].into_iter().flatten().next();

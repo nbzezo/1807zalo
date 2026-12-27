@@ -214,6 +214,34 @@ pub(super) fn place(bounds: Bounds<Pixels>, scale: f32, window: &mut Window, cx:
     window.resize(bounds.size);
 }
 
+/// Whether the window is on the taskbar only. Windows moves it far off the screen for that.
+pub(super) fn is_minimized(window: &Window) -> bool {
+    #[cfg(windows)]
+    return native_id(window).is_some_and(super::win32::is_minimized);
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+/// Keep a window above those of other apps, or no longer.
+pub(super) fn set_on_top(on_top: bool, window: &Window, cx: &App) {
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(id) = native_id(window) {
+        cx.spawn(async move |_| {
+            #[cfg(windows)]
+            super::win32::set_on_top(id, on_top);
+            #[cfg(target_os = "linux")]
+            if let Err(e) = super::x11::set_on_top(id, on_top) {
+                crate::logger::log_error("gpui::main_window", &format!("cannot keep the window on top: {e:#}"));
+            }
+        })
+        .detach();
+    }
+    let _ = (on_top, window, cx);
+}
+
 /// Give a window without a frame the round corners of the system.
 pub(super) fn round_corners(window: &Window, cx: &App) {
     #[cfg(windows)]

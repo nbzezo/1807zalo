@@ -142,7 +142,9 @@ impl Workspace {
     /// Another account is being opened: hold back conversations that come until that worked or failed.
     pub fn begin_switch(&mut self, cx: &mut Context<Self>) {
         self.flush_group_notes(cx);
+        self.take_sticky_words(cx);
         self.switching = true;
+        self.follow_stickies(cx);
         self.interrupt_note_history("Đã dừng tìm tệp khi chuyển tài khoản. Hãy thử lại nếu còn ở tài khoản này.");
         self.stop_note_media();
         self.clear_feed(cx);
@@ -151,6 +153,7 @@ impl Workspace {
     /// The other account could not be opened: take what came meanwhile.
     pub fn end_switch(&mut self, seat: Seat, window: &mut Window, cx: &mut Context<Self>) {
         self.switching = false;
+        self.follow_stickies(cx);
         let (held, dropped) = self.data.switch_held.take();
         if dropped > 0 {
             crate::logger::log_error("gpui::account_switch", &format!("{dropped} held batches dropped for space"));

@@ -13,11 +13,23 @@ const REFRESH: f64 = 2.0;
 pub const MAX_STICKIES: usize = 8;
 pub const ALREADY_THERE: &str = "Ghi chú này đã có trên màn hình.";
 pub const PINNED: &str = "Đã dán ghi chú lên màn hình. Kéo để đặt chỗ, đóng cửa sổ để gỡ.";
+pub const NOTHING_YET: &str = "Hãy nhập nội dung rồi dán ghi chú lên màn hình.";
 /// What a sticky says while its note is open in the app, where it is edited instead.
 pub const READ_ONLY: &str = "Đang mở trong cửa sổ soạn của ứng dụng; sửa ở đó.";
 /// Space between two stickies pinned one after the other.
 const CASCADE: f32 = 28.0;
 
+/// What the user had typed, ticked and moved in a sticky when a copy of it was lent.
+#[derive(Clone, PartialEq)]
+struct Lent {
+    text: String,
+    checklist: Vec<ChecklistItem>,
+    /// Counts what the user did, also what ends up as before.
+    edits: u32,
+    moves: u32,
+}
+
+#[derive(Clone)]
 pub struct Sticky {
     pub placement: StickyPlacement,
     /// Where the window was created; a frontend keeps asking for this place, or the window would
@@ -32,6 +44,9 @@ pub struct Sticky {
     pub checklist: Vec<ChecklistItem>,
     edited_at: Option<f64>,
     refreshed_at: f64,
+    edits: u32,
+    moves: u32,
+    lent: Option<Lent>,
     pub error: String,
 }
 
@@ -58,6 +73,9 @@ impl Sticky {
             note,
             edited_at: None,
             refreshed_at: now,
+            edits: 0,
+            moves: 0,
+            lent: None,
             error: String::new(),
         }
     }
@@ -74,19 +92,38 @@ impl Sticky {
 
     /// The note changed elsewhere to `current`: put on top of it what was typed and ticked here.
     fn rebase(&mut self, current: PersonalNote) {
-        if self.body == self.note.body {
-            self.body.clone_from(&current.body);
+        let typed = (std::mem::take(&mut self.body), std::mem::take(&mut self.checklist));
+        let before = (std::mem::take(&mut self.note.body), std::mem::take(&mut self.note.checklist));
+        self.show(current);
+        self.put_over((&typed.0, &typed.1), (&before.0, &before.1));
+    }
+
+    /// Put on top of the text and checklist here what differs in `typed` from `before`.
+    fn put_over(&mut self, typed: (&str, &[ChecklistItem]), before: (&str, &[ChecklistItem])) {
+        if typed.0 != before.0 {
+            typed.0.clone_into(&mut self.body);
         }
-        let mut checklist = current.checklist.clone();
-        for (item, before) in self.checklist.iter().zip(&self.note.checklist) {
+        for (item, before) in typed.1.iter().zip(before.1) {
             if item.checked != before.checked {
-                if let Some(found) = checklist.iter_mut().find(|other| other.text == item.text) {
+                if let Some(found) = self.checklist.iter_mut().find(|other| other.text == item.text) {
                     found.checked = item.checked;
                 }
             }
         }
-        self.checklist = checklist;
-        self.note = current;
+    }
+
+    /// Take over what a copy of this sticky came to, under what the user did since `lent`.
+    fn adopt(&mut self, mut done: Self, lent: &Lent) {
+        if self.edits != lent.edits {
+            done.put_over((&self.body, &self.checklist), (&lent.text, &lent.checklist));
+            (done.edits, done.edited_at) = (self.edits, self.edited_at);
+        }
+        if self.moves != lent.moves {
+            (done.moves, done.placement) = (self.moves, self.placement);
+            done.place_changed_at = self.place_changed_at;
+        }
+        done.lent = None;
+        *self = done;
     }
 
     /// Write what was typed here. A failure keeps it for the next try, unless the note is gone.
@@ -144,7 +181,7 @@ impl Sticky {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Stickies {
     account: String,
     loaded: bool,
@@ -252,6 +289,7 @@ impl Stickies {
         };
         if input.edited {
             sticky.edited_at = Some(now);
+            sticky.edits += 1;
         }
         if input.close {
             self.closing.push(sticky.placement.note_id);
@@ -263,12 +301,14 @@ impl Stickies {
         if input.toggle_on_top {
             sticky.placement.on_top = !sticky.placement.on_top;
             sticky.place_changed_at = Some(now - SAVE_DELAY);
+            sticky.moves += 1;
         }
         if let Some([x, y, width, height]) = input.place {
             let seen = StickyPlacement { x, y, width, height, ..sticky.placement };
             if seen != sticky.placement {
                 sticky.placement = seen;
                 sticky.place_changed_at = Some(now);
+                sticky.moves += 1;
             }
         }
     }
@@ -342,12 +382,53 @@ impl Stickies {
         settled
     }
 
+    /// A copy to write and read on another thread, which takes what the user asked for with it. Hand
+    /// it back with [`Self::adopt`], or tell [`Self::postpone`], before the next one.
+    #[must_use]
+    pub fn lend(&mut self) -> Self {
+        let copy = self.clone();
+        self.closing.clear();
+        self.opening = None;
+        for sticky in &mut self.list {
+            sticky.lent = Some(Lent {
+                text: sticky.body.clone(),
+                checklist: sticky.checklist.clone(),
+                edits: sticky.edits,
+                moves: sticky.moves,
+            });
+        }
+        copy
+    }
+
+    /// The copy of [`Self::lend`] is back. What the user did meanwhile stays; a sticky that was typed
+    /// in while it was being closed closes with the next copy.
+    pub fn adopt(&mut self, mut copy: Self) {
+        if copy.account != self.account {
+            return;
+        }
+        let closing = &mut self.closing;
+        self.list.retain_mut(|sticky| {
+            let Some(lent) = sticky.lent.take() else { return true };
+            let id = sticky.placement.note_id;
+            if let Some(at) = copy.list.iter().position(|done| done.placement.note_id == id) {
+                sticky.adopt(copy.list.swap_remove(at), &lent);
+                return true;
+            }
+            let typed = sticky.edits != lent.edits;
+            if typed {
+                closing.push(id);
+            }
+            typed
+        });
+    }
+
     /// The database could not be opened for [`Self::settle`]: keep every window, and try again
     /// after the usual wait.
     pub fn postpone(&mut self, error: anyhow::Error, now: f64) {
         self.closing.clear();
         self.opening = None;
         for sticky in &mut self.list {
+            sticky.lent = None;
             sticky.refreshed_at = now;
             sticky.place_changed_at = sticky.place_changed_at.map(|_| now);
             if sticky.is_unsaved() {
@@ -360,6 +441,23 @@ impl Stickies {
     /// Whether the sticky of `note_id` has text that is not saved yet.
     pub fn is_unsaved(&self, note_id: Option<i64>) -> bool {
         self.list.iter().any(|sticky| sticky.note.id == note_id && sticky.is_unsaved())
+    }
+
+    /// Whether that text came after the last write, instead of being refused by it.
+    pub fn typed_since(&self, note_id: Option<i64>) -> bool {
+        self.list.iter().any(|sticky| sticky.note.id == note_id && sticky.is_unsaved() && sticky.error.is_empty())
+    }
+
+    /// `note` as its sticky read or wrote it last, when that is newer.
+    #[must_use]
+    pub fn newest(&self, note: PersonalNote) -> PersonalNote {
+        let newer = |sticky: &&Sticky| sticky.note.id == note.id && sticky.note.revision > note.revision;
+        self.list.iter().find(newer).map(|sticky| sticky.note.clone()).unwrap_or(note)
+    }
+
+    /// Whether text waits to be written, other than that of the note `open` in the app.
+    pub fn waits(&self, open: Option<i64>) -> bool {
+        self.list.iter().any(|sticky| sticky.is_unsaved() && sticky.note.id != open)
     }
 
     /// The account whose stickies have text that is not saved yet.

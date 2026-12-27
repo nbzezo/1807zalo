@@ -18,6 +18,7 @@ use gpui::{
 };
 
 use super::note_blocks::NoteBlocks;
+use super::note_stickies::StickyWindows;
 use super::notes_editor::PaneLayer;
 use super::notes_fields::{Field, NoteFields};
 use super::notes_reminder::ReminderSeat;
@@ -127,6 +128,8 @@ pub(super) struct NotesPage {
     discards: bool,
     autosave: Option<Task<()>>,
     pub seat: ReminderSeat,
+    /// The notes on the desktop.
+    pub windows: StickyWindows,
     since: Instant,
     _pane_changed: Subscription,
 }
@@ -164,6 +167,7 @@ impl NotesPage {
             discards: false,
             autosave: None,
             seat: ReminderSeat::default(),
+            windows: StickyWindows::default(),
             since: cx.background_executor().now(),
             _pane_changed: pane_changed,
         }
@@ -439,12 +443,14 @@ impl Workspace {
             || !self.notes.data.unsaved_accounts().is_empty()
             || self.notes.data.import_recovery.has_pending()
             || self.notes.data.editor.picking.is_some()
+            || self.stickies_wait()
     }
 
     /// The same as [`Self::after_saving_note`] before the app ends, when files that are being
     /// copied also have to be waited for.
     pub fn before_quitting(&mut self, then: Then, cx: &mut Context<Self>) {
         self.take_marked_text(cx);
+        let then: Then = Box::new(move |view, cx| view.quit_after_stickies(then, cx));
         let stay = |text: &str, cx: &mut Context<Self>| cx.emit(WorkspaceEvent::Told(text.to_owned()));
         if self.notes.data.import_recovery.has_pending() {
             return stay(MESSAGE_FIRST, cx);
@@ -508,6 +514,7 @@ impl Workspace {
     /// Give the notes to the next screen, with what is not stored yet.
     pub fn take_notes(&mut self, cx: &mut Context<Self>) -> Notes {
         self.take_marked_text(cx);
+        self.leave_stickies(cx);
         self.forget_note_pictures(cx);
         if !self.wiping && self.notes.data.save_state(&self.account.uin) == SaveState::Unsaved {
             if let Some(job) = self.notes.data.save_job(&self.account.uin) {
@@ -544,13 +551,20 @@ impl Workspace {
 
     /// Open `note` in the editor in place of the one open now, then do `then`.
     pub(super) fn edit_note(&mut self, note: PersonalNote, then: Option<Then>, cx: &mut Context<Self>) {
-        let open = move |view: &mut Self, cx: &mut Context<Self>| {
-            view.open_in_editor(note, cx);
-            if let Some(then) = then {
-                then(view, cx);
-            }
+        let edit = |view: &mut Self, note: PersonalNote, cx: &mut Context<Self>| {
+            let open = move |view: &mut Self, cx: &mut Context<Self>| {
+                if view.sticky_goes_on(note.id) {
+                    return view.edit_note(note, then, cx);
+                }
+                let note = view.newest_note(note);
+                view.open_in_editor(note, cx);
+                if let Some(then) = then {
+                    then(view, cx);
+                }
+            };
+            view.after_saving_note(Box::new(open), cx);
         };
-        self.after_saving_note(Box::new(open), cx);
+        self.with_sticky_text(note, edit, cx);
     }
 
     /// Show `note` in the editor. The one open before is stored.
@@ -1020,14 +1034,16 @@ impl Workspace {
         self.notes.seat.locked = true;
         self.notes.data.reminders.suspend(true);
         self.follow_reminder(cx);
+        self.follow_stickies(cx);
         if self.notes.data.save_state(&self.account.uin) == SaveState::Unsaved {
             self.store_note(cx);
         }
     }
 
-    /// Whether the app is locked, and shows no reminders.
-    pub fn set_notes_locked(&mut self, locked: bool) {
+    /// Whether the app is locked, and shows neither reminders nor notes on the desktop.
+    pub fn set_notes_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
         self.notes.seat.locked = locked;
+        self.follow_stickies(cx);
     }
 
     /// The window of the open note, with everything the fields need for this frame.

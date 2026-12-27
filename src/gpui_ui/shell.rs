@@ -137,9 +137,6 @@ fn end_call_on_quit(shell: WeakEntity<Shell>, ended: Rc<Cell<bool>>, cx: &App) {
     .detach();
 }
 
-/// Said instead of doing what only the egui frontend can.
-const MISSING: &str = "Màn hình này chưa có trên giao diện mới";
-
 /// What the app knows when its window opens.
 pub struct Start {
     pub settings: AppSettings,
@@ -412,7 +409,6 @@ impl Shell {
             WorkspaceEvent::Call(callee, label) => {
                 shell.calls.update(cx, |calls, cx| calls.start(callee.clone(), label, cx));
             }
-            WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(text.clone(), ToastKind::Warning, cx),
             WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
@@ -445,7 +441,7 @@ impl Shell {
             workspace.update(cx, |workspace, cx| workspace.keep_notes(notes, cx));
         }
         let locked = self.is_locked(cx);
-        workspace.update(cx, |workspace, _| workspace.set_notes_locked(locked));
+        workspace.update(cx, |workspace, cx| workspace.set_notes_locked(locked, cx));
         if let Some(tx) = WORKER_TX.get().filter(|_| !stored_only) {
             // Sends that a closed app left behind.
             let origin = AccountStamp::new(workspace.read(cx).account().uin.clone(), account_epoch());
@@ -1558,7 +1554,7 @@ impl Shell {
         self.came_back(cx);
         self.calls.update(cx, |calls, cx| calls.set_locked(false, cx));
         if let Some(workspace) = &self.workspace {
-            workspace.update(cx, |workspace, _| workspace.set_notes_locked(false));
+            workspace.update(cx, |workspace, cx| workspace.set_notes_locked(false, cx));
         }
         cx.notify();
     }
