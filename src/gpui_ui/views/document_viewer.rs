@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, img, list, px, uniform_list, AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Div,
-    Entity, EventEmitter, FocusHandle, HitboxBehavior, Hsla, InteractiveElement, IntoElement, ListAlignment,
+    ElementId, Entity, EventEmitter, FocusHandle, HitboxBehavior, Hsla, InteractiveElement, IntoElement, ListAlignment,
     ListHorizontalSizingBehavior, ListState, ObjectFit, ParentElement, Pixels, Render, RenderImage, ScrollHandle,
     ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledImage, Subscription, TextRun,
     UniformListScrollHandle, Window,
@@ -19,7 +19,7 @@ use super::selected_text::{SelectsText, Texts};
 use super::settings_rows::pill;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::gpui_ui::components::field::TextField;
-use crate::gpui_ui::components::floating_window::{FloatingWindow, ROOMY_PAD};
+use crate::gpui_ui::components::floating_window::{chosen_size, FloatingWindow, LEAST, ROOMY_PAD};
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::paint::{spinner, SPINNER};
 use crate::gpui_ui::components::press::Press;
@@ -664,10 +664,13 @@ impl Render for DocumentViewer {
                 let _ = view.update(cx, |view, cx| view.watch_texts(&texts, window, cx));
             },
         );
+        let title = window_title(&self.document.file_name);
+        let id = ElementId::from(SharedString::from(format!("document-viewer {title}")));
         let (width, height) = window_size(view_size(window));
+        let shown = chosen_size(&id, window, cx).map_or(width, |(width, _)| width);
         let header = self.header(window, cx);
         let tabs = self.sheet_tabs(window, cx);
-        let body = self.body(width - 2.0 * ROOMY_PAD, window, cx).child(watch.absolute().top_0().left_0().size_full());
+        let body = self.body(shown - 2.0 * ROOMY_PAD, window, cx).child(watch.absolute().top_0().left_0().size_full());
         let close = cx.listener(|_, _, _, cx| cx.emit(ViewerClosed));
         let close = FormButton::plain("document-close", "Đóng").role(TextRole::Label).on_click(close);
         let close = close.ink(palette(cx).text_secondary).width(92.0).height(30.0);
@@ -680,9 +683,8 @@ impl Render for DocumentViewer {
             .children(tabs)
             .child(body)
             .child(div().flex().flex_none().justify_end().child(close));
-        let title = window_title(&self.document.file_name);
         let close = cx.listener(|_, _, _, cx| cx.emit(ViewerClosed));
-        let card = FloatingWindow::new("document-viewer", title, content, close).led_by(lucide::FILE_TEXT);
-        card.holding(width, height).track_focus(&self.focus)
+        let card = FloatingWindow::new(id, title, content, close).led_by(lucide::FILE_TEXT);
+        card.holding(width, height).resizable(LEAST).track_focus(&self.focus)
     }
 }

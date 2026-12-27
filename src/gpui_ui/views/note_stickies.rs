@@ -107,6 +107,26 @@ pub struct StickyView {
     _subscriptions: [Subscription; 3],
 }
 
+/// Write what was typed in the windows of `stickies`, other than in the note `open` in the app.
+pub fn store_stickies(mut stickies: Stickies, open: Option<i64>, now: f64) {
+    let Some(uin) = stickies.unsaved_account().map(str::to_owned) else { return };
+    crate::store_jobs::shared().submit(db_path_for_account(&uin), "gpui::write_stickies", move |store| {
+        stickies.save_all(&PersonalNotes::new(&store.conn, &uin)?, now, now_ms(), open);
+        Ok(())
+    });
+}
+
+/// Store as new notes of `account` what was typed while its login ended and its notes were deleted.
+pub fn store_typed(typed: Vec<PersonalNote>, account: &str) {
+    if typed.is_empty() {
+        return;
+    }
+    let uin = account.to_owned();
+    crate::store_jobs::shared().submit(db_path_for_account(account), "gpui::store_typed_anew", move |store| {
+        store_anew(&PersonalNotes::new(&store.conn, &uin)?, &typed, now_ms())
+    });
+}
+
 impl Workspace {
     /// The open windows of the pinned notes, for tests.
     pub fn sticky_windows(&self) -> Vec<(AnyWindowHandle, Entity<StickyView>)> {
@@ -372,14 +392,8 @@ impl Workspace {
     /// Another account is coming, or none: write what was typed and close the windows. During a
     /// wipe it stays, for what comes after that.
     pub(super) fn leave_stickies(&mut self, cx: &mut Context<Self>) {
-        let (now, open, uin) = (self.notes.time(cx), self.note_in_editor(), self.account.uin.clone());
-        let mut stickies =
-            if self.wiping { Stickies::default() } else { std::mem::take(&mut self.notes.data.stickies) };
-        if stickies.unsaved_account().is_some() {
-            crate::store_jobs::shared().submit(db_path_for_account(&uin), "gpui::write_stickies", move |store| {
-                stickies.save_all(&PersonalNotes::new(&store.conn, &uin)?, now, now_ms(), open);
-                Ok(())
-            });
+        if !self.wiping {
+            store_stickies(std::mem::take(&mut self.notes.data.stickies), self.note_in_editor(), self.notes.time(cx));
         }
         let gone = StickyWindows { left: true, ..StickyWindows::default() };
         for seat in std::mem::replace(&mut self.notes.windows, gone).seats {

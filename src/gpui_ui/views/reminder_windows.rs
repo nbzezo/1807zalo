@@ -23,6 +23,7 @@ use crate::ui_core::type_scale::TextRole;
 const PICKER_WIDTH: f32 = 328.0;
 const LIST_WIDTH: f32 = 392.0;
 const LIST_HEIGHT: f32 = 320.0;
+const LEAST_LIST: (f32, f32) = (380.0, 200.0);
 
 /// Asks when to remind the user of a message.
 pub struct ReminderWindow {
@@ -164,13 +165,13 @@ impl Render for RemindersWindow {
         });
         let rows: Vec<_> = rows.collect();
         let height = LIST_HEIGHT.min(view_size(window).1 - 140.0);
-        let list = div().id("reminders").flex().flex_col().gap(pt(8.0)).max_h(pt(height)).overflow_y_scroll();
+        let list = div().id("reminders").flex().flex_col().gap(pt(8.0)).max_h(pt(height)).min_h_0().overflow_y_scroll();
         let close = FormButton::raised("reminders-close", "Đóng").height(27.0);
         let close = close.on_click(cx.listener(|_, _, _, cx| cx.emit(WindowClosed)));
-        let content = div().flex().flex_col().gap(pt(10.0)).children(none).child(list.children(rows));
+        let content = div().flex().flex_col().min_h_0().gap(pt(10.0)).children(none).child(list.children(rows));
         let content = content.child(div().flex().child(close));
         let shut = cx.listener(|_, _, _, cx| cx.emit(WindowClosed));
         let card = FloatingWindow::new("reminders-window", schedule::reminders_title(items.len()), content, shut);
-        card.as_wide_as(LIST_WIDTH).without_cross().track_focus(&self.focus)
+        card.as_wide_as(LIST_WIDTH).resizable(LEAST_LIST).without_cross().track_focus(&self.focus)
     }
 }

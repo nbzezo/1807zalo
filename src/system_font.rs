@@ -192,32 +192,54 @@ const PRIVATE_USE_AREA: std::ops::RangeInclusive<u32> = 0xE000..=0xF8FF;
 /// other mapping, or `None` when the face has no PUA mappings (use the original bytes) or
 /// cannot be parsed.
 pub fn without_private_use_glyphs(data: &[u8], index: u32) -> Option<Vec<u8>> {
+    let mut mapping = unicode_mapping(data, index)?;
+    let all = mapping.len();
+    mapping.retain(|cp, _| !PRIVATE_USE_AREA.contains(cp));
+    if mapping.len() == all || mapping.is_empty() {
+        return None;
+    }
+    rebuild_with_cmap(data, index, &mapping)
+}
+
+/// Glyph of every code point the face can show.
+fn unicode_mapping(data: &[u8], index: u32) -> Option<std::collections::BTreeMap<u32, u16>> {
     let face = ttf_parser::Face::parse(data, index).ok()?;
-    let cmap = face.tables().cmap?;
     let mut mapping = std::collections::BTreeMap::<u32, u16>::new();
-    let mut has_private_use = false;
-    for subtable in cmap.subtables {
+    for subtable in face.tables().cmap?.subtables {
         if !subtable.is_unicode() {
             continue;
         }
         subtable.codepoints(|cp| {
-            let Some(glyph) = subtable.glyph_index(cp) else {
-                return;
-            };
-            if glyph.0 == 0 {
-                return;
-            }
-            if PRIVATE_USE_AREA.contains(&cp) {
-                has_private_use = true;
-            } else {
+            if let Some(glyph) = subtable.glyph_index(cp).filter(|glyph| glyph.0 != 0) {
                 mapping.entry(cp).or_insert(glyph.0);
             }
         });
     }
-    if !has_private_use || mapping.is_empty() {
+    Some(mapping)
+}
+
+/// The color emoji font in `data`, able to be asked for by name.
+///
+/// The Linux text system of GPUI turns down a font without the letter "m", which emoji fonts
+/// lack. The copy maps "m" to a glyph it has; no text with that letter is given to the font.
+/// `None` for a font GPUI cannot draw in color: it knows bitmap glyphs and version 0 of `COLR`.
+pub fn emoji_font_by_name(data: &[u8], index: u32) -> Option<Vec<u8>> {
+    let face = ttf_parser::RawFace::parse(data, index).ok()?;
+    let table = |tag: &[u8; 4]| face.table(ttf_parser::Tag::from_bytes(tag));
+    let layers = table(b"COLR").is_some_and(|colr| colr.starts_with(&[0, 0]));
+    if !layers && table(b"CBDT").is_none() && table(b"sbix").is_none() {
         return None;
     }
+    let mut mapping = unicode_mapping(data, index)?;
+    let stand_in = *mapping.values().next()?;
+    mapping.entry(u32::from('m')).or_insert(stand_in);
     rebuild_with_cmap(data, index, &mapping)
+}
+
+/// File of the color emoji font of a Linux desktop.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn emoji_font_file() -> Option<PathBuf> {
+    platform::fc_match("emoji")
 }
 
 /// Copy face `index` of `data` into a standalone font whose `cmap` is exactly `mapping`
@@ -492,7 +514,7 @@ mod platform {
         String::from_utf8(out.stdout).ok()
     }
 
-    fn fc_match(pattern: &str) -> Option<PathBuf> {
+    pub(super) fn fc_match(pattern: &str) -> Option<PathBuf> {
         run("fc-match", &["-f", "%{file}", pattern]).and_then(|raw| parse_fc_match_file(&raw))
     }
 

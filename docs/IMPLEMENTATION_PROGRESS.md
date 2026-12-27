@@ -59,7 +59,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S9.3 | Cửa sổ in ảnh trên GPUI, mở từ trình xem ảnh, menu tin nhắn và ảnh bìa thẻ OA. Trạng thái dùng chung ở `app_core/model/print_work.rs`, câu chữ và bố cục ở `ui_core/print_window.rs`. Chưa in ra máy thật trên Windows | Xong 26/12/2026 |
 | S9.4 | Trang Sao lưu, Cập nhật, tệp trên Drive và lời mời khôi phục trên GPUI; bật lại tự sao lưu, tìm bản mới và tải tệp lên Drive trong worker. Trạng thái dùng chung ở `app_core/model/{backup_page,drive_files,drive_storage,updates}.rs`. Chưa thử với Google Drive và bản cập nhật thật | Xong 26/12/2026 |
 | S9.5 | Ghi chú dán lên màn hình trên GPUI: sửa tại chỗ, ghim trên cùng, nhớ vị trí, ẩn khi khoá. Đọc ghi SQLite ngoài luồng giao diện (`Stickies::lend`, `adopt`). Chưa chạy trên Windows thật | Xong 26/12/2026 |
-| β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đang phát hành v0.29.0-beta.4 |
+| S10.1 | Linux: emoji màu, chế độ "Hệ thống", kích thước cửa sổ, gói deb/rpm/AppImage kèm GPUI và bước kiểm gói. Cả GPUI: thanh trượt bằng phím, hai cửa sổ đổi cỡ được. Windows: cửa sổ in ẩn theo khay, mở rộng không tràn màn hình. Còn chờ người dùng quyết định: đổi mã liên hệ, danh bạ sau khi xoá hội thoại, số đếm nhãn, công việc nhiều nguồn | 27/12/2026 |
+| β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đã phát hành [v0.29.0-beta.4](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.4) ngày 27/12/2026 từ `00efe8c`, chờ người dùng dùng thử |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -98,17 +99,17 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S9.1: gọi lại từ tin cuộc gọi.
 - [x] S9.3: in ảnh từ trình xem ảnh.
 - [ ] Ở β5: thử in ra máy thật trên Windows (dọc, ngang, nhiều bản, nhiều ảnh một trang, đen trắng, máy in mạng). Lý do: máy tự kiểm chạy Linux, chỉ dùng lệnh in giả.
-- [ ] S10.1: thu xuống khay trên Windows thì GPUI đóng cửa sổ in, còn egui ẩn rồi hiện lại. Lý do: phiên S9.3 không thấy cách ẩn cửa sổ trong GPUI; cần gọi thẳng Windows.
-- [ ] S10.1: giữ chữ chưa lưu trong ghi chú dán màn hình khi phiên hết hạn đúng lúc đang xoá dữ liệu. Lý do: hiếm; xem `docs/log_bug.md`.
+- [x] S10.1: thu xuống khay trên Windows thì cửa sổ in ẩn theo và hiện lại cùng cửa sổ chính (`win32::set_visible`); khi có bật khoá ứng dụng thì cửa sổ in đóng, vì ứng dụng khoá. Xong 27/12/2026. Chưa thử trên Windows thật. Lý do: máy tự kiểm chạy Linux.
+- [x] S10.1: giữ chữ chưa lưu trong ghi chú dán màn hình khi phiên hết hạn đúng lúc đang xoá dữ liệu. Xong 27/12/2026. Test: `tests/gpui_notes.rs`.
 - [ ] Ở β5: thử bộ cài bản mới trên Windows khi đang gọi. Lý do: chỉ mở ở đường dự phòng, máy tự kiểm chạy Linux.
-- [ ] S10.1: chỉnh thanh trượt GPUI bằng phím mũi tên. Lý do: thiếu ở thành phần dùng chung, không riêng cửa sổ in.
+- [x] S10.1: chỉnh thanh trượt GPUI bằng phím mũi tên, Home, End. Xong 27/12/2026. Test: `tests/gpui_print.rs`.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
 - [x] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Xong 27/12/2026 ở cả hai giao diện.
 - [ ] S10.1: tin cũ trên máy, ghi chú, công việc và quy tắc trả lời tự động còn gắn mã cũ của người đổi mã; người đó có thể hiện thành hai hội thoại, và hội thoại mới không tự ẩn theo. Lý do: gộp nhầm người thì không tách lại được; cần một trường hợp thật, xem `docs/log_bug.md`.
 - [x] Trước β4: tên đặt trong ứng dụng được ưu tiên hơn tên từ Zalo, có nút "Dùng lại tên từ Zalo", ở cả hai giao diện. Xong 27/12/2026.
 - [x] Trước β4: ghi chú và công việc lấy từ hội thoại đang ẩn được giấu hẳn cho tới khi nhập PIN, ở cả hai giao diện (người dùng chọn 27/12/2026). Bộ lọc ở `app_core/model/withheld.rs`; bản nháp chưa lưu chờ ở `ui_core/put_aside.rs`. Xong 27/12/2026.
 - [ ] S10.1: số đếm trong bảng quản lý nhãn vẫn tính cả ghi chú và công việc đang giấu. Lý do: chỉ lộ con số, không lộ nội dung; sửa phải đọc nguồn của từng mục khi đếm.
-- [ ] S10.1: dòng đang gõ dở trong ô thêm nhanh công việc (Ctrl+J) của một hội thoại bị bỏ khi hội thoại đó bị ẩn lại. Lý do: khoá ứng dụng trên GPUI vốn cũng bỏ dòng này; giữ lại cần đổi cả hai trường hợp.
+- [x] S10.1: dòng đang gõ dở trong ô thêm nhanh công việc (Ctrl+J) được giữ khi khoá ứng dụng hoặc hội thoại bị ẩn lại, ở cả hai giao diện; mở lại ô thì dòng hiện lại (`QuickAdd::put_capture_aside`). Xong 27/12/2026.
 - [ ] S10.1: công việc tạo từ ghi chú trích tin của nhiều hội thoại chỉ giữ một nguồn, nên không ẩn theo các hội thoại còn lại. Lý do: định dạng lưu công việc chỉ có một nguồn.
 - [ ] Sau khi có bản ghi lệnh: gửi tên gợi nhớ lên Zalo. Lý do: chưa có bản ghi của Zalo Web, và AGENTS.md không cho đoán giao thức.
 - [ ] Sau S11: liên kết liên hệ Google theo cách chọn tay, nếu người dùng vẫn cần. Lý do: cần thêm quyền nhạy cảm của Google và không khớp tự động đúng người được.
@@ -142,14 +143,14 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5d3: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa.
 - [x] S7.5d3: chuyển tin đã lưu nhầm nhóm về đúng nhóm khi máy chủ gửi lại tin kèm mã nhóm, ở cả hai giao diện.
 - [x] S7: số tin chưa đọc và thông báo của tài khoản khác trên GPUI (S7.5d3). Trên Windows dùng bóng báo của khay; popup góc làm ở S9.2.
-- [ ] S10.1: cửa sổ "Danh sách nhắc hẹn" và xem trước tài liệu trên GPUI chưa đổi cỡ được như bản egui. Lý do: hai cửa sổ này neo giữa màn hình, cần cách đổi cỡ khác với ba cửa sổ đã làm.
+- [x] S10.1: cửa sổ "Danh sách nhắc hẹn" và xem trước tài liệu trên GPUI đổi cỡ được và vẫn nằm giữa màn hình (`FloatingWindow::resizable`). Xong 27/12/2026. Test: `tests/gpui_windows.rs`.
 - [x] S9.4: "Kiểm tra cập nhật" trong menu tài khoản, nút cập nhật trên thanh tiêu đề.
 - [x] S7: nút sắp xếp, nút lọc và dấu "•••" ở trang Danh bạ hoạt động ở cả hai giao diện; bỏ hai mục lời mời luôn trống (người dùng chọn 27/12/2026).
 - [ ] Sau kế hoạch: đưa lại hai mục "Lời mời kết bạn" và "Lời mời vào nhóm và cộng đồng". Lý do: ứng dụng chưa biết cách tải lời mời; cần bản ghi giao tiếp thật của Zalo trong `docs/re-notes/` trước.
 - [ ] S10.1: xoá hội thoại của một người bạn thì người đó cũng rời trang Danh bạ cho tới lần đồng bộ sau; xem `docs/log_bug.md`. Lý do: danh bạ lấy từ danh sách hội thoại, tách ra phải đổi cách lưu.
 - [x] S7.1b: phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; nút Đăng xuất.
 - [x] S7.1b: danh sách chọn và bảng chọn màu mở ngược lên khi gần mép dưới; bảng chọn màu có dòng số R G B. Khác egui có chủ ý: bỏ độ trong suốt (A), "Blending" và nút U8 của thư viện egui, vì màu giao diện luôn đục.
-- [ ] S10.1: chế độ "Hệ thống" trên Linux không báo giao diện sáng/tối: egui chọn Tối, GPUI chọn Sáng.
+- [x] S10.1: chế độ "Hệ thống" trên Linux: khi máy không khai báo sáng/tối thì GPUI chọn Tối như egui. GPUI luôn báo Sáng lúc đó, nên ứng dụng hỏi thẳng máy bằng `gdbus` (`declares_color_scheme` trong `gpui_ui/launch.rs`). Xong 27/12/2026.
 - [x] S9.4: trang Sao lưu và Cập nhật trong Cài đặt, lời mời khôi phục sau khi đăng nhập.
 - [x] S9.5: ghi chú dán lên màn hình trên GPUI; bỏ câu báo "Màn hình này chưa có trên giao diện mới" vì không còn nút nào dẫn tới.
 - [ ] Ở β5: thử ghi chú dán màn hình trên Windows với hai màn hình khác tỉ lệ, ghim trên cùng, gõ tiếng Việt, khoá rồi mở khoá, thu xuống khay. Lý do: máy tự kiểm chạy Linux.
@@ -159,10 +160,11 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.
 - [x] Trước β4: test cho trang Ghi chú khi thoát, khi có bản nháp của tài khoản khác và khi đang chờ lưu. Xong 27/12/2026; thao tác bấm "Thoát" ở khay thật vẫn thử tay trên Windows.
 - [ ] Trước β4: chạy thử ghi chú và công việc trên Windows, gồm gõ Telex trong trình soạn khối và cửa sổ nhắc hẹn. Lý do: máy tự kiểm chạy Linux, còn cửa sổ nhắc chỉ có trên Windows.
+- [ ] S10.3: chạy thật các bước kiểm gói Linux (`linux-check` trong `ci-release.yml`: Ubuntu 22.04, Debian 11, Fedora, AppImage trên Debian 12). Lý do: máy tự kiểm không có Docker; chỉ chạy được khi đóng gói trên GitHub.
 - [ ] S10: thử Cmd+S ở ghi chú trên macOS. Lý do: chưa có máy macOS để biên dịch thử.
 - [ ] S11: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
-- [ ] S10: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows.
+- [x] S10.1: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows (`win32::pull_onto_screen`). Xong 27/12/2026. Chưa thử trên Windows thật. Lý do: máy tự kiểm chạy Linux.
 
 Ghi nhớ cho phiên sau:
 
@@ -180,14 +182,14 @@ Ghi nhớ cho phiên sau:
 - S7: lọc tin đánh dấu sao và dải "Đang lọc tin nhắn đã đánh dấu sao" làm cùng khung thông tin hội thoại, vì nút "Đánh dấu" bật nó nằm trong khung đó. `in_chat_filter` và `SearchKey` đã nhận sẵn cờ lọc sao.
 - Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
 - S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gọi lại. Các nút đã vẽ mới báo chưa có.
-- S10.1: trên Linux, GPUI 0.3.0 không nạp được phông emoji khi gọi đích danh (phông không có chữ "m"), nên ❤ ☀ ✅ trong chữ hiện một màu. Windows và macOS gọi phông emoji của hệ thống (`written`, `color_emoji` trong `gpui_ui/text.rs`). Hướng xử lý: vẽ ảnh Twemoji có sẵn.
+- S10.1: GPUI 0.3.0 trên Linux từ chối phông không có chữ "m", nên phông emoji của máy được vá thêm chữ đó khi nạp (`system_font::emoji_font_by_name`, `gpui_ui/fonts.rs`). Máy chỉ có phông emoji kiểu COLRv1 vẫn hiện ❤ ☀ ✅ một màu. Lý do: GPUI không vẽ được kiểu đó. Hình emoji là của máy, còn egui dùng Twemoji.
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
 - S5.12: hai dải và bong bóng đang gõ ở `views/chat_strips.rs`; mọi thứ trong khung chat tự đổi theo giờ dùng chung một hẹn giờ (`wake_chat`). Các nút trên đầu trang, trừ tìm kiếm, mới báo chưa có. Chưa thử với tài khoản thật.
 - S6.2: trạng thái và việc gửi của ô soạn tin GPUI ở `views/composer.rs`, phần vẽ ở `views/composer_view.rs`, bố cục và chữ dùng chung ở `ui_core/composer_bar.rs`. Chữ trong ô (`TextareaState`) và `input_message` chỉ đồng bộ qua `sync_field`; không so với `field.value()`, vì chữ bộ gõ đang ghép chưa báo thay đổi và sẽ bị xoá mất. Phím Enter mà ô nhập không xử lý phải dừng ở khung quanh ô, nếu không sẽ thành dấu xuống dòng.
 - S6.3: trạng thái bộ nhãn, tìm và gợi ý ở `app_core/model/stickers.rs` (`Stickers`), bộ nhãn có sẵn ở `app_core/sticker_packs.rs`, kích thước và chữ ở `ui_core/sticker_panel.rs`; GPUI xử lý ở `views/stickers.rs`, vẽ ở `views/sticker_panel.rs`. GPUI không tự tạo bản thu nhỏ của ảnh, nên ảnh lớn hơn chỗ hiện phải lấy qua `pictures::fitted`, nếu không viền bị răng cưa.
 - Test GPUI gửi sự kiện phải gọi `take_events` sau đó: máy chậm nghỉ 1 ms giữa hai lượt nhận và đồng hồ của test không tự chạy.
 - S7.1: nội dung và cách lưu của mọi hàng Cài đặt ở `app_core/model/settings_page.rs`, tìm kiếm ở `ui_core/settings_search.rs`; GPUI vẽ ở `views/settings.rs` (khung), `settings_pages.rs`, `settings_look.rs`, `settings_rows.rs` (thẻ, hàng). Hàng mới phải gọi `anchor(tiêu đề)` thì ô tìm mới cuộn tới được. Trong egui, `.strong()` chỉ đổi màu chữ chứ không in đậm. Cài đặt phải áp vào tiến trình khi mở máy qua `AppSettings::apply_to_process`.
-- S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
+- S10.1: cửa sổ GPUI trên Linux mở lớn hơn 1020×700 một khoảng cho bóng đổ, rồi thu lại nếu máy tự vẽ viền (`launch.rs`), nên các cột rộng bằng egui.
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
 
 - Mọi phiên màn hình: phím tắt cả cửa sổ khai báo ở `gpui_ui/shortcuts.rs`; lớp nổi thêm vào `Shell::overlay` (Esc và thứ tự vẽ theo `OverlayStack`); thông báo đi qua `gpui_ui/toasts.rs`. Phím ghi sai làm ứng dụng sập khi mở, `tests/gpui_shell.rs` bắt được lỗi này.
@@ -200,7 +202,6 @@ Ghi nhớ cho phiên sau:
 - Chụp ảnh thử cuộn trên Xvfb: `xdotool` làm egui nhận mỗi nấc hai lần, GPUI một lần; đừng dùng để so quãng cuộn.
 - S7: từ màn hình chính còn thiếu menu tài khoản, đồng bộ, cài đặt, tra số điện thoại, quản lý thư mục và phân loại (`WorkspaceEvent::Missing`).
 - `InputState::set_value` không phát `InputEvent::Change`; muốn theo dõi chữ trong ô nhập thì `observe` rồi so chữ, như `Workspace`.
-- S10: khi mở rộng từ khung hẹp, egui trên Windows kéo cửa sổ vào trong màn hình nếu tràn mép; GPUI mới chỉ đổi kích thước.
 - S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Lọc gói tin, tin đã xoá, hội thoại đang chờ xoá và ghi xuống máy ở `app_core/model/arrivals.rs` (`admit`, `DeleteMarks`, `hold_deleting`, `save_threads`).
 - S7.1b: biểu mẫu mật mã dùng chung ở `LockForm` (`app_core/model/lock.rs`), mã PIN ở `model/hidden_pin.rs`, đồng bộ điện thoại ở `model/phone_sync.rs`, câu báo nhập lịch sử ở `model/imports.rs`. GPUI: việc đồng bộ và nhập bản sao lưu của tài khoản nằm trong `Workspace::sync` (`views/sync_work.rs`), chạy tiếp khi đóng Cài đặt. Trong lúc chuyển tài khoản, gói tin được giữ (`begin_switch`, `end_switch`) và không gửi được gì.
 - S7.2: danh bạ ở `app_core/model/contacts.rs`, tìm số ở `model/phone_lookup.rs`; kết quả tìm số (`PhoneLookupFinished`) mang theo tài khoản và số đã hỏi. GPUI: trong lúc xoá dữ liệu cục bộ `Workspace::wiping` chặn mọi lần ghi; xoá xong thì dựng màn hình mới mà không cất bản nháp. Mục Dev Inspector của menu egui (chỉ hiện với `--dev`) không làm lại.
@@ -212,7 +213,6 @@ Ghi nhớ cho phiên sau:
 - S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước. Đã làm, chưa thử trên Windows vì máy dựng chỉ có Linux.
 - S10.1: GPUI trên Linux thêm bóng đổ quanh cửa sổ; khi màn hình không có bộ ghép hình thì dùng thanh tiêu đề của hệ thống.
 - S10.2: nút cửa sổ kiểu macOS (và biến `CTDOZLITE_WINDOW_CONTROLS`).
-- S10.1: khi chọn giao diện "Hệ thống" trên Linux mà máy không khai báo sáng/tối, GPUI dùng nền sáng còn egui dùng nền tối.
 
 Nợ tạm:
 

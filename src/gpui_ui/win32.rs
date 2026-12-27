@@ -2,38 +2,80 @@
 //! run them outside GPUI updates.
 
 use crate::app_core::app_icon::WindowIcon;
-use windows_sys::Win32::Foundation::HWND;
+use crate::ui_core::window_place::Area;
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIcon, DestroyIcon, FlashWindowEx, IsIconic, SendMessageW, SetWindowPos, ShowWindow, FLASHWINFO,
-    FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WM_SETICON,
+    CreateIcon, DestroyIcon, FlashWindowEx, GetWindowRect, IsIconic, SendMessageW, SetWindowPos, ShowWindow,
+    FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SW_HIDE, SW_RESTORE, SW_SHOWNA, WM_SETICON,
 };
 
 /// Bring a maximized or minimized window back to what it was before.
 pub(super) fn restore(window: usize) {
+    show(window, SW_RESTORE);
+}
+
+/// Hide a window, also from the taskbar, or show it as it was without activating it.
+pub(super) fn set_visible(window: usize, visible: bool) {
+    show(window, if visible { SW_SHOWNA } else { SW_HIDE });
+}
+
+fn show(window: usize, how: SHOW_WINDOW_CMD) {
     // SAFETY: A handle that is no longer a window makes the call fail without effect.
     unsafe {
-        ShowWindow(window as HWND, SW_RESTORE);
+        ShowWindow(window as HWND, how);
     }
 }
 
 /// Move and resize a window without activating it. `area`: left, top, width and height in pixels.
 pub(super) fn place(window: usize, [x, y, width, height]: [i32; 4]) {
+    let how = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
+    put(window, std::ptr::null_mut(), [x, y, width.max(1), height.max(1)], how);
+}
+
+fn put(window: usize, after: HWND, [x, y, width, height]: [i32; 4], how: SET_WINDOW_POS_FLAGS) {
     // SAFETY: A handle that is no longer a window makes the call fail without effect.
     unsafe {
-        let how = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
-        SetWindowPos(window as HWND, std::ptr::null_mut(), x, y, width.max(1), height.max(1), how);
+        SetWindowPos(window as HWND, after, x, y, width, height, how);
+    }
+}
+
+/// Move a window that goes over the edge of its screen back onto it, beside the taskbar.
+pub(super) fn pull_onto_screen(window: usize) {
+    let hwnd = window as HWND;
+    let mut now = RECT::default();
+    let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: Both structs live through the calls, and a stale handle makes them fail.
+    let known = unsafe {
+        GetWindowRect(hwnd, &raw mut now) != 0
+            && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &raw mut screen) != 0
+    };
+    if !known {
+        return;
+    }
+    let room = screen.rcWork;
+    let side = |from: i32, to: i32| (to - from) as f32;
+    let area = Area {
+        x: side(room.left, now.left),
+        y: side(room.top, now.top),
+        width: side(now.left, now.right),
+        height: side(now.top, now.bottom),
+    };
+    let to = area.inside((side(room.left, room.right), side(room.top, room.bottom)));
+    let (x, y) = (room.left + to.x as i32, room.top + to.y as i32);
+    if (x, y) != (now.left, now.top) {
+        let how = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER;
+        put(window, std::ptr::null_mut(), [x, y, 0, 0], how);
     }
 }
 
 /// Keep a window above those of other apps, or no longer, without activating it.
 pub(super) fn set_on_top(window: usize, on_top: bool) {
     let after = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
-    // SAFETY: A handle that is no longer a window makes the call fail without effect.
-    unsafe {
-        SetWindowPos(window as HWND, after, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-    }
+    put(window, after, [0; 4], SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
 }
 
 /// Round the corners of a window on Windows 11. Windows 10 leaves them square.

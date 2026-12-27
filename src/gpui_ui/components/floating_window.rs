@@ -30,7 +30,7 @@ const CLOSE: f32 = 21.0;
 const CLOSE_HINT: &str = "Đóng";
 /// How far from its edge a window is pulled at, and the least it is pulled to.
 const GRIP: f32 = 6.0;
-const LEAST: (f32, f32) = (260.0, 160.0);
+pub const LEAST: (f32, f32) = (260.0, 160.0);
 
 /// Where the user put the windows that can be moved, until the program ends.
 #[derive(Default)]
@@ -89,6 +89,14 @@ impl Place {
     }
 }
 
+/// Width and height the user gave the window `id`, in points.
+pub fn chosen_size(id: &ElementId, window: &Window, cx: &App) -> Option<(f32, f32)> {
+    let place = place_of(id, cx);
+    let (area, _) = place.put?;
+    let area = area.inside(place.room_size(window));
+    Some((area.width, area.height))
+}
+
 /// Where the window `id` that can be moved is, as drawn last.
 pub fn card_bounds(id: &'static str, cx: &App) -> Bounds<Pixels> {
     place_of(&id.into(), cx).card
@@ -142,8 +150,9 @@ fn corner_mark(color: Hsla) -> impl IntoElement {
     div().absolute().right(pt(3.0)).bottom(pt(3.0)).size(pt(11.0)).child(canvas(|_, _, _| (), paint).size_full())
 }
 
-/// What the card of a window that can be moved stands in.
-fn room(id: &ElementId) -> Div {
+/// What the card of a window that can be moved stands in. With a `least` size the window stays in
+/// the middle.
+fn room(id: &ElementId, least: Option<(f32, f32)>) -> Div {
     let (moved, pulled, drawn) = (id.clone(), id.clone(), id.clone());
     div()
         .on_drag_move(move |event: &DragMoveEvent<Moving>, window, cx| {
@@ -163,7 +172,11 @@ fn room(id: &ElementId) -> Div {
             }
             let (edge, place) = (*edge, place_of(&pulled, cx));
             let at = place.inside(event.event.position, window);
-            let area = place.area(window).pulled_to(edge, at, LEAST, place.room_size(window));
+            let (area, room) = (place.area(window), place.room_size(window));
+            let area = match least {
+                Some(least) => area.pulled_around_middle(edge, at, least, room),
+                None => area.pulled_to(edge, at, LEAST, room),
+            };
             change_place(&pulled, cx, |place| place.put = Some((area, true)));
             window.refresh();
         })
@@ -198,6 +211,8 @@ pub struct FloatingWindow {
     focus: Option<FocusHandle>,
     /// The user can move it and change its size. Until then it is at most this high.
     free: Option<f32>,
+    /// The user can change its size, not below this one, but it stays in the middle.
+    least: Option<(f32, f32)>,
     /// Drawn without a cross, like a window whose content has a button to close it.
     plain: bool,
     /// The title stands on the color of the card.
@@ -241,6 +256,7 @@ impl FloatingWindow {
             wide: None,
             focus: None,
             free: None,
+            least: None,
             plain: false,
             bare: false,
             on_close: None,
@@ -261,6 +277,12 @@ impl FloatingWindow {
     /// its content, but at most `height`. The content gets the height that is left, and may scroll.
     pub fn movable(mut self, height: f32) -> Self {
         self.free = Some(height);
+        self
+    }
+
+    /// The user can change its size at its edges, not below `least`. It stays in the middle.
+    pub fn resizable(mut self, least: (f32, f32)) -> Self {
+        self.least = Some(least);
         self
     }
 
@@ -339,7 +361,7 @@ impl RenderOnce for FloatingWindow {
         let glyph = self.glyph.map(|glyph| icon(glyph, type_scale::size(TextRole::Heading)));
         let title =
             div().flex().flex_1().min_w_0().items_center().justify_center().gap(pt(5.0)).children(glyph).child(title);
-        let place = self.free.map(|_| place_of(&self.id, cx));
+        let place = self.free.map(|_| ()).or(self.least.map(|_| ())).map(|()| place_of(&self.id, cx));
         let header = div()
             .id((self.id.clone(), "title"))
             .flex()
@@ -364,7 +386,7 @@ impl RenderOnce for FloatingWindow {
         let content = div().p(pt(pad)).when(self.roomy, |el| el.py(pt(PAD)).flex_1().min_h_0()).child(self.content);
         let content = content.when(self.framed.is_some(), |el| el.pt(pt(17.0)).pb(pt(15.0)));
         let content = content.when(is_asking, |el| el.pt(pt(19.0)));
-        let content = content.when(self.free.is_some(), |el| el.flex().flex_col().flex_1().min_h_0());
+        let content = content.when(place.is_some(), |el| el.flex().flex_col().flex_1().min_h_0());
         let id = self.id.clone();
         let card = div()
             .id(self.id)
@@ -385,7 +407,7 @@ impl RenderOnce for FloatingWindow {
             .when_some(self.framed.or(self.corner).or(self.wide), |el, width| el.w(pt(width)))
             .child(header)
             .child(content);
-        let (Some(height), Some(place)) = (self.free, place) else {
+        let Some(place) = place else {
             let place = div().absolute().inset_0().flex();
             return match (self.corner, self.lower) {
                 (Some(_), _) => place.items_start().p(pt(16.0)).child(card),
@@ -396,13 +418,15 @@ impl RenderOnce for FloatingWindow {
             };
         };
         let card = card.child(corner_mark(pal.border)).children(grips(&id));
-        let around = room(&id).absolute().inset_0().flex();
+        let around = room(&id, self.least).absolute().inset_0().flex();
+        let height = self.free.unwrap_or(f32::MAX);
         let card = match place.put.map(|(area, sized)| (area.inside(place.room_size(window)), sized)) {
+            Some((area, true)) if self.least.is_some() => card.w(pt(area.width)).h(pt(area.height)),
             Some((area, true)) => card.w(pt(area.width)).h(pt(area.height)).absolute().left(pt(area.x)).top(pt(area.y)),
             Some((area, false)) => card.max_h(pt(height)).absolute().left(pt(area.x)).top(pt(area.y)),
-            None => card.max_h(pt(height)),
+            None => card.when(self.free.is_some(), |el| el.max_h(pt(height))),
         };
-        let around = match (place.put, self.corner) {
+        let around = match (place.put.filter(|_| self.least.is_none()), self.corner) {
             (Some(_), _) => around,
             (None, Some(_)) => around.items_start().p(pt(16.0)),
             (None, None) => around.items_center().justify_center(),

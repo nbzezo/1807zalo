@@ -297,7 +297,10 @@ impl PrintView {
             });
         });
         let head = div().flex().items_center().min_h(pt(ROW)).gap(pt(8.0)).child(name).children(whole).child(now);
-        div().flex_none().child(head).child(div().mt(pt(10.0)).child(slider.plain(width - 8.0)))
+        div()
+            .flex_none()
+            .child(head)
+            .child(div().mt(pt(10.0)).child(slider.step(words::scale_step()).plain(width - 8.0)))
     }
 
     fn advanced(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {

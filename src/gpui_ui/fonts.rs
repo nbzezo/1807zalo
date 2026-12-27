@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 use gpui::{font, px, App, SharedString};
 use gpui_component::Theme;
@@ -31,7 +32,42 @@ pub fn load(cx: &App) -> anyhow::Result<()> {
         include_bytes!("../assets/fonts/OpenSans-SemiBold.ttf"),
         include_bytes!("../assets/fonts/lucide.ttf"),
     ];
-    cx.text_system().add_fonts(files.into_iter().map(Cow::Borrowed).collect())
+    let emoji = emoji_font().map(|font| font.file.as_slice());
+    cx.text_system().add_fonts(files.into_iter().chain(emoji).map(Cow::Borrowed).collect())
+}
+
+/// Color emoji font of a Linux desktop, changed so that GPUI takes it.
+struct EmojiFont {
+    family: SharedString,
+    file: Vec<u8>,
+}
+
+fn emoji_font() -> Option<&'static EmojiFont> {
+    static FONT: OnceLock<Option<EmojiFont>> = OnceLock::new();
+    FONT.get_or_init(find_emoji_font).as_ref()
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn find_emoji_font() -> Option<EmojiFont> {
+    None
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn find_emoji_font() -> Option<EmojiFont> {
+    let file = std::fs::read(crate::system_font::emoji_font_file()?).ok()?;
+    let file = crate::system_font::emoji_font_by_name(&file, 0)?;
+    Some(EmojiFont { family: family_name(&file, 0)?.into(), file })
+}
+
+/// Font that emoji are asked from by name. `None` leaves the choice to the text system.
+pub fn emoji() -> Option<SharedString> {
+    if cfg!(target_os = "windows") {
+        Some("Segoe UI Emoji".into())
+    } else if cfg!(target_os = "macos") {
+        Some("Apple Color Emoji".into())
+    } else {
+        emoji_font().map(|font| font.family.clone())
+    }
 }
 
 /// Show the interface in the font behind a stored font choice.

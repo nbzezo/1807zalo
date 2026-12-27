@@ -5392,6 +5392,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             }
         }
         WorkerCmd::WipeLocalData => {
+            let cur_uin = session.lock().await.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
             let drained = tokio::task::spawn_blocking(|| {
                 crate::store_jobs::shared().flush(std::time::Duration::from_secs(5))
             })
@@ -5405,6 +5406,8 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let _ = gui_tx.send(GuiEvent::LocalDataWipeFailed(
                     "store writer did not drain before the wipe".into(),
                 ));
+            } else if cur_uin.is_empty() {
+                let _ = gui_tx.send(GuiEvent::LocalDataWipeFailed("the login ended before the wipe".into()));
             } else {
                 if let Some(operation) = backup_operation.take() {
                     operation.cancel();
@@ -5449,10 +5452,6 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         "store writer did not drain right before deleting files",
                     );
                 }
-                let cur_uin = {
-                    let s = session.lock().await;
-                    s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
-                };
                 {
                     let _wipe_lock = history_wipe_gate
                         .lock()

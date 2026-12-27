@@ -1010,7 +1010,7 @@ impl Workspace {
             let mut size = window.viewport_size();
             size.width += grow(width, ROOMY_WINDOW.0);
             size.height += grow(height, ROOMY_WINDOW.1);
-            window.resize(size);
+            main_window::grow(size, window, cx);
         }
     }
 

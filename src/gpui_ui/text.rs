@@ -32,20 +32,13 @@ pub trait TextRoleExt: Styled {
 
 impl<T: Styled> TextRoleExt for T {}
 
-/// Font that emoji are asked from by name. On Linux GPUI turns down fonts without Latin letters,
-/// so there the choice stays with its own fallback.
-const EMOJI: Option<&str> = if cfg!(target_os = "windows") {
-    Some("Segoe UI Emoji")
-} else if cfg!(target_os = "macos") {
-    Some("Apple Color Emoji")
-} else {
-    None
-};
-
 /// Parts of `text` that need a font of their own: emoji and the icons of the Lucide font. The text
 /// font has other signs in the place of some icons.
 fn own_fonts(text: &str) -> Vec<(Range<usize>, SharedString)> {
-    let emoji = EMOJI.map(|family| emoji_ranges(text).into_iter().map(move |range| (range, family.into())));
+    let emoji = Some(emoji_ranges(text)).filter(|found| !found.is_empty()).and_then(|found| {
+        let family = fonts::emoji()?;
+        Some(found.into_iter().map(move |range| (range, family.clone())))
+    });
     let icons = text.char_indices().filter(|(_, letter)| is_icon(*letter));
     let icons = icons.map(|(at, letter)| (at..at + letter.len_utf8(), fonts::ICONS.into()));
     let mut parts: Vec<_> = emoji.into_iter().flatten().chain(icons).collect();

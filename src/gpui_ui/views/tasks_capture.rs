@@ -54,13 +54,19 @@ impl Workspace {
                 id: thread.id.clone(),
                 display_name: thread.name.clone(),
             });
-        self.tasks.data.quick.capture = Some(Capture::new(thread));
+        self.tasks.data.open_capture(thread);
         cx.notify();
         true
     }
 
     pub fn end_capture(&mut self, cx: &mut Context<Self>) {
         self.tasks.data.quick.capture = None;
+        cx.notify();
+    }
+
+    /// The app is being locked: keep the line for when the box opens again.
+    pub fn put_capture_aside(&mut self, cx: &mut Context<Self>) {
+        self.tasks.data.quick.put_capture_aside();
         cx.notify();
     }
 

@@ -29,5 +29,11 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 fi
 
+missing="$(ldd "$BIN_DIR/1807zalo" 2>/dev/null | awk '/not found/ { print $1 }' | sort -u | paste -sd' ' -)" || true
+if [ -n "$missing" ]; then
+    echo "Máy còn thiếu thư viện: $missing"
+    echo "Hãy cài bằng trình quản lý gói của máy rồi mở lại ứng dụng."
+fi
+
 echo "Đã cài đặt thành công 1807zalo tại $BIN_DIR/1807zalo"
 echo "Chạy ứng dụng bằng lệnh: 1807zalo (hoặc mở từ menu ứng dụng)."

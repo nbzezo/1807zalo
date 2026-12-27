@@ -23,6 +23,13 @@ pub(in crate::gpui_ui) fn is_drag(moved: Point<Pixels>, window: &Window) -> bool
     moved.x.as_f32().hypot(moved.y.as_f32()) > pt_px(CLICK_SLOP, window).as_f32()
 }
 
+/// Ring around a focused control with corners of `radius`, drawn `margin` inside its element.
+pub(super) fn focus_ring(radius: f32, margin: (f32, f32), cx: &App) -> Div {
+    let (x, y) = (pt(margin.0 - FOCUS_RING_OFFSET), pt(margin.1 - FOCUS_RING_OFFSET));
+    let ring = div().absolute().left(x).right(x).top(y).bottom(y).rounded(pt(radius + FOCUS_RING_OFFSET));
+    ring.border(pt(FOCUS_RING_WIDTH)).border_color(palette(cx).primary_hover)
+}
+
 /// Strength of a control inside a disabled block.
 const DISABLED_OPACITY: f32 = 0.5;
 
@@ -119,13 +126,11 @@ impl Press {
 
     /// The control's outer element, a centered row for the caller to size, color and fill.
     pub fn render(self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        let pal = palette(cx);
         let key = (self.id.clone(), "focus");
         let focus = window.use_keyed_state(key, cx, |_, cx| cx.focus_handle()).read(cx).clone();
         // A disabled control keeps the focus it has, so that keys still reach the dialog around it.
         let focus = focus.tab_stop(self.enabled);
         let ring = should_show_focus_ring(focus.is_focused(window), window.last_input_was_keyboard());
-        let (ring_x, ring_y) = (pt(self.margin.0 - FOCUS_RING_OFFSET), pt(self.margin.1 - FOCUS_RING_OFFSET));
         let toggled = self.toggled.map(|on| if on { Toggled::True } else { Toggled::False });
         let element = div()
             .id(self.id.clone())
@@ -162,19 +167,7 @@ impl Press {
                     })
                 })
             })
-            .when(ring, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .left(ring_x)
-                        .right(ring_x)
-                        .top(ring_y)
-                        .bottom(ring_y)
-                        .rounded(pt(self.radius + FOCUS_RING_OFFSET))
-                        .border(pt(FOCUS_RING_WIDTH))
-                        .border_color(pal.primary_hover),
-                )
-            });
+            .children(ring.then(|| focus_ring(self.radius, self.margin, cx)));
         match self.tooltip {
             Some(text) => tooltip::attach(element, self.id, text, window, cx),
             None => element,

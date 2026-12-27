@@ -1,6 +1,8 @@
 //! Personal tasks shared by both frontends: the one job at a time and its answers, the detail
 //! pane, quick adds, rows, saved views and files.
 
+use std::collections::HashSet;
+
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone};
 use image::RgbaImage;
 use zalo_rust::app_core::model::task_detail::{after_choices, task_from_message, TaskDetail};
@@ -886,4 +888,48 @@ fn an_unsent_comment_stays_with_its_task() {
     assert_eq!(tasks.detail.comment_text, "Cho A", "the same task again");
     tasks.open_editor(TaskEditor::new(named(2, "B")));
     assert!(tasks.detail.comment_text.is_empty() && tasks.quick.subtask_text.is_empty());
+}
+
+#[test]
+fn a_line_in_the_capture_box_waits_for_the_lock_and_the_pin() {
+    let thread = RelatedParty { kind: RelatedKind::Person, id: "p".into(), display_name: "An".into() };
+    let hidden = HashSet::from(["p".to_owned()]);
+    let line = |tasks: &Tasks| tasks.quick.capture.as_ref().map(|capture| capture.text.clone());
+    let mut tasks = showing(Vec::new());
+    tasks.open_capture(Some(thread.clone()));
+    tasks.quick.put_capture_aside();
+    tasks.open_capture(None);
+    assert_eq!(tasks.quick.capture, Some(Capture::new(None)), "an empty box is not kept");
+
+    tasks.quick.capture = Some(Capture { text: "Gọi An".into(), link: false, ..Capture::new(Some(thread)) });
+    tasks.quick.put_capture_aside();
+    assert_eq!(line(&tasks), None);
+    tasks.open_capture(None);
+    let back = tasks.quick.capture.clone().unwrap();
+    assert!(back.text == "Gọi An" && back.refocus && !back.link);
+
+    tasks.set_hidden(&hidden);
+    assert_eq!(line(&tasks), None, "it is about a conversation that was hidden again");
+    tasks.open_capture(None);
+    assert_eq!(line(&tasks).as_deref(), Some(""), "nothing of it is shown");
+    tasks.quick.capture = None;
+    tasks.set_hidden(&HashSet::new());
+    tasks.open_capture(None);
+    assert_eq!(line(&tasks).as_deref(), Some("Gọi An"));
+
+    quick(&mut tasks, &self::line("Gọi An"));
+    tasks.quick.capture_pending = Some(false);
+    tasks.quick.put_capture_aside();
+    tasks.came(ME, Ok(TaskReply::Saved(named(7, "Gọi An"))), true, None);
+    tasks.open_capture(None);
+    assert_eq!(line(&tasks).as_deref(), Some(""), "it was stored meanwhile");
+
+    tasks.quick.capture = Some(Capture { text: "Gọi An".into(), ..Capture::new(None) });
+    quick(&mut tasks, &self::line("Gọi An"));
+    tasks.quick.capture_pending = Some(true);
+    tasks.quick.put_capture_aside();
+    tasks.stop();
+    tasks.open_capture(None);
+    assert_eq!(line(&tasks).as_deref(), Some("Gọi An"));
+    assert!(!tasks.quick.capture.as_ref().unwrap().error.is_empty(), "the user learns that it may be stored");
 }

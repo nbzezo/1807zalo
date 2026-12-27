@@ -46,6 +46,7 @@ use super::views::login::{LoginEvent, LoginView};
 use super::views::logout;
 use super::views::message_ops::MessageAsk;
 use super::views::message_windows::{HistoryWindow, ReactorWindow, WindowClosed};
+use super::views::note_stickies::{store_stickies, store_typed};
 use super::views::notes_files::files_too_late;
 use super::views::notes_page::{store_drafts, FILES_FIRST, MESSAGE_FIRST, OTHERS_UNSAVED};
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
@@ -213,6 +214,10 @@ pub struct Shell {
     print: Option<Entity<PrintView>>,
     /// The font choice in use.
     font: String,
+    /// Light or dark, as the system declares it.
+    system: Option<WindowAppearance>,
+    /// Whether light means that the system said so.
+    system_answers: bool,
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
     _tasks: [Task<()>; 2],
@@ -223,9 +228,10 @@ impl Shell {
     pub fn new(start: Start, source: EventSource, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Start { settings, account, expired, lock, has_accounts } = start;
         let appearance = cx.observe_window_appearance(window, |shell, window, cx| {
-            shell.apply_theme(window.appearance(), cx);
+            shell.follow_system(window, cx);
         });
-        apply_theme(&settings, window.appearance(), cx);
+        let system = declared(window.appearance());
+        apply_theme(&settings, system, cx);
         let slide = toast_slide(&settings);
         let font = settings.font_family.clone();
         let focus = cx.focus_handle();
@@ -315,6 +321,8 @@ impl Shell {
             document_viewer: None,
             print: None,
             font,
+            system,
+            system_answers: false,
             focus,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
             _subscriptions: [appearance, focus_lost, unlocked, lock_changed, clicked, told, called, asked, released],
@@ -724,7 +732,11 @@ impl Shell {
     ) -> bool {
         let Some(notes) = &mut self.notes else { return true };
         notes.settle_saves();
-        let first = [(notes.holds_unseen(), MESSAGE_FIRST), (notes.editor.picking.is_some(), FILES_FIRST)];
+        let first = [
+            (notes.holds_unseen(), MESSAGE_FIRST),
+            (notes.editor.picking.is_some(), FILES_FIRST),
+            (notes.stickies.unsaved_account().is_some(), BEING_WIPED),
+        ];
         if let Some((_, text)) = first.into_iter().find(|(holds, _)| *holds) {
             self.toast(text, ToastKind::Info, cx);
             return false;
@@ -892,6 +904,9 @@ impl Shell {
 
     /// Show the login screen for one more account. The current one stays signed in on this device.
     fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.as_ref().is_some_and(|view| view.read(cx).is_wiping()) {
+            return self.toast(BEING_WIPED, ToastKind::Info, cx);
+        }
         if self.call_goes_on(BUSY, cx) {
             return;
         }
@@ -1068,6 +1083,9 @@ impl Shell {
             GuiEvent::LocalDataWipeFailed(reason) => {
                 crate::logger::log_error("gpui::wipe_local_data", &reason);
                 self.on_loaded(cx, |view, _| view.set_wiping(false));
+                if let Some(notes) = self.notes.as_mut().filter(|_| self.workspace.is_none()) {
+                    store_stickies(std::mem::take(&mut notes.stickies), None, 0.0);
+                }
                 let told = "Chưa xoá được dữ liệu cục bộ vì còn thao tác ghi đang chạy. Vui lòng thử lại.";
                 self.toast(told, ToastKind::Error, cx);
             }
@@ -1482,8 +1500,7 @@ impl Shell {
         }
     }
 
-    /// Lock when closing the window only hides it. On Windows, where egui hides the photo to print too,
-    /// its window closes.
+    /// Lock when closing the window only hides it. On Windows the photo to print hides too.
     pub(super) fn lock_before_hiding(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Closing {
         let in_call = self.calls.read(cx).active().is_some();
         let close_to_tray = self.settings.read(cx).close_to_tray;
@@ -1491,8 +1508,8 @@ impl Shell {
             self.close_lock(window, cx);
             if !in_call {
                 self.corner.update(cx, |corner, cx| corner.put_away(cx));
-                if cfg!(windows) {
-                    self.close_print(cx);
+                if let Some(print) = self.print.as_ref().filter(|_| cfg!(windows)) {
+                    print.update(cx, |print, cx| print.show_window(false, cx));
                 }
             }
         }
@@ -1537,6 +1554,7 @@ impl Shell {
         if !self.lock.read(cx).model().may_close(self.has_accounts) {
             return;
         }
+        self.on_loaded(cx, |view, cx| view.put_capture_aside(cx));
         self.close_overlays(window, cx);
         self.close_print(cx);
         self.change_updates(cx, |updates| updates.open = false);
@@ -1553,6 +1571,9 @@ impl Shell {
     /// The window is shown again or the app was unlocked.
     pub(super) fn came_back(&mut self, cx: &mut Context<Self>) {
         self.corner.update(cx, |corner, cx| corner.bring_back(cx));
+        if let Some(print) = self.print.as_ref().filter(|_| cfg!(windows)) {
+            print.update(cx, |print, cx| print.show_window(true, cx));
+        }
     }
 
     /// The passcode field had the focus.
@@ -1650,7 +1671,7 @@ impl Shell {
                     self.toast("Đang làm mới danh sách hội thoại…", ToastKind::Info, cx);
                 }
             }
-            AccountMenuEvent::Theme => self.toggle_theme(window, cx),
+            AccountMenuEvent::Theme => self.toggle_theme(cx),
             AccountMenuEvent::Wipe => {
                 self.overlays.open(Overlay::WipeConfirm);
                 cx.notify();
@@ -1761,8 +1782,16 @@ impl Shell {
         let Some(old) = self.workspace.take() else {
             // The login ended meanwhile, and the list kept for reading is what was deleted.
             self.early_list = None;
+            let uin = self.expired.clone();
+            let typed_for = |notes: &Notes| notes.stickies.unsaved_account().map(str::to_owned);
+            if let Some(uin) = uin.or_else(|| self.notes.as_ref().and_then(typed_for)) {
+                if let Some(notes) = &mut self.notes {
+                    store_typed(notes.were_wiped(&uin), &uin);
+                }
+            }
             return cx.notify();
         };
+        old.update(cx, |view, _| view.set_wiping(true));
         self.close_overlays(window, cx);
         self.stickers = Some(old.update(cx, |view, _| view.take_stickers()));
         self.task_drafts = old.update(cx, |view, cx| view.take_task_recovery(cx));
@@ -2196,10 +2225,10 @@ impl Shell {
     ) {
         match event {
             SettingsEvent::Closed => self.close_overlay(Overlay::Settings, window, cx),
-            SettingsEvent::Look => self.follow_look(window, cx),
+            SettingsEvent::Look => self.follow_look(cx),
             SettingsEvent::Mode => {
-                self.follow_look(window, cx);
-                let dark = is_dark(self.settings.read(cx), window.appearance());
+                self.follow_look(cx);
+                let dark = is_dark(self.settings.read(cx), self.system);
                 let told =
                     if dark { "Đã chuyển sang giao diện Tối" } else { "Đã chuyển sang giao diện Sáng" };
                 self.toast(told, ToastKind::Info, cx);
@@ -2336,8 +2365,8 @@ impl Shell {
     }
 
     /// Draw everything in the colors, typeface, size and speed now set.
-    fn follow_look(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.apply_theme(window.appearance(), cx);
+    fn follow_look(&mut self, cx: &mut Context<Self>) {
+        self.apply_theme(cx);
         let settings = self.settings.read(cx);
         let (zoom, font, slide) =
             (settings.normalized_font_scale(), settings.font_family.clone(), toast_slide(settings));
@@ -2607,18 +2636,31 @@ impl Shell {
         }
     }
 
-    fn toggle_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn follow_system(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let look = window.appearance();
+        self.system = if self.system_answers { Some(look) } else { declared(look) };
+        self.apply_theme(cx);
+    }
+
+    /// The desktop declares whether it is light or dark.
+    pub fn system_answers(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.system_answers = true;
+        self.follow_system(window, cx);
+    }
+
+    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        let system = self.system;
         self.settings.update(cx, |settings, _| {
-            let dark = is_dark(settings, window.appearance());
+            let dark = is_dark(settings, system);
             settings.theme_mode = if dark { "light" } else { "dark" }.to_owned();
             settings.save();
         });
-        self.apply_theme(window.appearance(), cx);
+        self.apply_theme(cx);
     }
 
-    fn apply_theme(&self, system: WindowAppearance, cx: &mut Context<Self>) {
+    fn apply_theme(&self, cx: &mut Context<Self>) {
         let settings = self.settings.read(cx);
-        let palette = settings.palette(is_dark(settings, system)).convert();
+        let palette = settings.palette(is_dark(settings, self.system)).convert();
         theme::apply(palette, cx);
     }
 
@@ -2688,15 +2730,21 @@ pub(super) fn watch_pointer(lock: Entity<LockView>) -> impl IntoElement {
     canvas(|_, _, _| (), listen).absolute().size_0()
 }
 
-fn apply_theme(settings: &AppSettings, system: WindowAppearance, cx: &mut App) {
+fn apply_theme(settings: &AppSettings, system: Option<WindowAppearance>, cx: &mut App) {
     theme::apply(settings.palette(is_dark(settings, system)).convert(), cx);
 }
 
-/// Whether the stored theme choice means the dark palette.
-pub(super) fn is_dark(settings: &AppSettings, system: WindowAppearance) -> bool {
+/// What a new window's `appearance` says about the system. On Linux GPUI reports light until the
+/// desktop answers, which not every desktop does.
+pub fn declared(appearance: WindowAppearance) -> Option<WindowAppearance> {
+    Some(appearance).filter(|look| !cfg!(target_os = "linux") || *look != WindowAppearance::Light)
+}
+
+/// Whether the stored theme choice means the dark palette, also when the system declares nothing.
+pub fn is_dark(settings: &AppSettings, system: Option<WindowAppearance>) -> bool {
     match settings.theme_mode.as_str() {
         "light" => false,
-        "system" => matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        "system" => !matches!(system, Some(WindowAppearance::Light | WindowAppearance::VibrantLight)),
         _ => true,
     }
 }
@@ -2727,7 +2775,7 @@ impl Render for Shell {
         let bar = TitleBar {
             account,
             to_tray: hides && !in_call,
-            on_theme: Rc::new(cx.listener(|shell, _, window, cx| shell.toggle_theme(window, cx))),
+            on_theme: Rc::new(cx.listener(|shell, _, _, cx| shell.toggle_theme(cx))),
             lock: lock_button,
             on_history: (!locked && self.has_history()).then(|| {
                 let show: ClickHandler = Rc::new(cx.listener(|shell, _, window, cx| shell.show_history(window, cx)));

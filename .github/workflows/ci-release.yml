@@ -200,14 +200,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config nasm \
             libasound2-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libssl-dev \
-            libgtk-3-dev rpm file desktop-file-utils libfuse2
+            libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev \
+            libgtk-3-dev rpm file desktop-file-utils libfuse2 patchelf
       - name: Build release binary (static libopus & sqlite3)
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
-          cargo build --release --locked --bin 1807zalo
+          cargo build --release --locked --features ui-gpui --bin 1807zalo
           strip target/release/1807zalo
           chmod +x packaging/linux/install.sh packaging/linux/uninstall.sh
       - name: Package .deb (Debian / Ubuntu 22.04+ / Linux Mint / Kali / Pop!_OS / Zorin)
@@ -222,8 +222,8 @@ jobs:
           Section: net
           Priority: optional
           Architecture: amd64
-          Depends: libc6, libasound2 | libasound2t64, libx11-6, libxcb1, libxkbcommon0, libgl1
-          Recommends: ffmpeg, zenity, xclip, wl-clipboard, fonts-noto-core
+          Depends: libc6, libstdc++6, libasound2 | libasound2t64, libx11-6, libxcursor1, libxi6, libxcb1, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1
+          Recommends: ffmpeg, zenity, xclip, wl-clipboard, fonts-noto-core, fonts-noto-color-emoji, mesa-vulkan-drivers
           Maintainer: TIPC1110 <tienichpc1110@gmail.com>
           Description: Lightweight native Zalo PC client written in Rust
           EOF
@@ -240,10 +240,12 @@ jobs:
           URL:            https://github.com/nbzezo/1807zalo
           BuildArch:      x86_64
           AutoReqProv:    no
-          Requires:       alsa-lib, libX11, libxcb, libxkbcommon
+          Requires:       libasound.so.2()(64bit), libX11.so.6()(64bit), libXcursor.so.1()(64bit), libXi.so.6()(64bit), libxcb.so.1()(64bit), libxcb-xkb.so.1()(64bit)
+          Requires:       libxkbcommon.so.0()(64bit), libxkbcommon-x11.so.0()(64bit), libstdc++.so.6()(64bit)
+          Requires:       libGL.so.1()(64bit), libEGL.so.1()(64bit)
 
           %description
-          Lightweight native Zalo Desktop Client written in Rust (eframe/egui + ratatui).
+          Lightweight native Zalo Desktop Client written in Rust.
 
           %install
           mkdir -p %{buildroot}/usr/bin
@@ -265,6 +267,13 @@ jobs:
         run: |
           mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
           cp target/release/1807zalo AppDir/usr/bin/1807zalo
+          # Not every distro installs the X11 half of xkbcommon, and the program is linked to it.
+          mkdir -p AppDir/usr/lib
+          for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+            cp -L "/usr/lib/x86_64-linux-gnu/$lib" AppDir/usr/lib/
+          done
+          patchelf --set-rpath '$ORIGIN/../lib' AppDir/usr/bin/1807zalo
+          patchelf --set-rpath '$ORIGIN' AppDir/usr/lib/libxkbcommon-x11.so.0
           cp packaging/linux/1807zalo.desktop AppDir/1807zalo.desktop
           cp packaging/linux/1807zalo.desktop AppDir/usr/share/applications/1807zalo.desktop
           cp src/assets/app_icon.png AppDir/1807zalo.png
@@ -321,7 +330,7 @@ jobs:
           apt-get update
           apt-get install -y --no-upgrade build-essential cmake pkg-config nasm \
             libasound2-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libssl-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev \
             libgtk-3-dev
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -333,7 +342,7 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
-          cargo build --release --locked --bin 1807zalo
+          cargo build --release --locked --features ui-gpui --bin 1807zalo
           strip target/release/1807zalo
           chmod +x packaging/linux/install.sh packaging/linux/uninstall.sh
           mkdir -p dist pkg_deb/DEBIAN pkg_deb/usr/bin pkg_deb/usr/share/applications pkg_deb/usr/share/icons/hicolor/256x256/apps
@@ -346,8 +355,8 @@ jobs:
           Section: net
           Priority: optional
           Architecture: amd64
-          Depends: libc6 (>= 2.31), libasound2 | libasound2t64
-          Recommends: ffmpeg, zenity, xclip, wl-clipboard, fonts-noto-core
+          Depends: libc6 (>= 2.31), libstdc++6, libasound2 | libasound2t64, libx11-6, libxcursor1, libxi6, libxcb1, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1
+          Recommends: ffmpeg, zenity, xclip, wl-clipboard, fonts-noto-core, fonts-noto-color-emoji, mesa-vulkan-drivers
           Maintainer: TIPC1110 <tienichpc1110@gmail.com>
           Description: Lightweight native Zalo PC client written in Rust (glibc 2.31+ compatible)
           EOF
@@ -367,6 +376,36 @@ jobs:
         with:
           name: 1807zalo-linux-legacy
           path: dist/*
+
+  # 3. Install every Linux package on a clean system and open both frontends there
+  linux-check:
+    name: Linux packages start (${{ matrix.image }})
+    needs: [prepare, linux-packages, linux-legacy-glibc231]
+    if: needs.prepare.outputs.build_linux == 'true'
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", package: "1807zalo_*_amd64.deb" }
+          - { image: "debian:11", package: "1807zalo_*_legacy_glibc2.31_amd64.deb" }
+          - { image: "fedora:latest", package: "1807zalo-*.x86_64.rpm" }
+          - { image: "debian:12", package: "1807zalo-*-x86_64.AppImage" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 1807zalo-linux-*
+          path: dist
+          merge-multiple: true
+      - name: Install and start
+        env:
+          IMAGE: ${{ matrix.image }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          file="$(find dist -name "$PACKAGE" ! -name '*legacy*' -print -quit)"
+          case "$PACKAGE" in *legacy*) file="$(find dist -name "$PACKAGE" -print -quit)" ;; esac
+          docker run --rm --network bridge -v "$PWD:/work:ro" "$IMAGE" bash /work/packaging/linux/check-package.sh "/work/$file"
 
   windows-exe:
     name: Windows (MSVC x86_64 + .exe)
@@ -529,12 +568,12 @@ jobs:
           path: dist/*.dmg
   release:
     name: Publish GitHub Release
-    needs: [prepare, test, linux-packages, linux-legacy-glibc231, windows-exe, macos-dmg]
+    needs: [prepare, test, linux-packages, linux-legacy-glibc231, linux-check, windows-exe, macos-dmg]
     # Windows must succeed; Linux and macOS must succeed when they were requested (skipped otherwise).
     if: >-
       always() && needs.prepare.outputs.publish == 'true' && needs.prepare.result == 'success' &&
       needs.test.result == 'success' && needs.windows-exe.result == 'success' &&
-      (needs.prepare.outputs.build_linux != 'true' || (needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success')) &&
+      (needs.prepare.outputs.build_linux != 'true' || (needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.linux-check.result == 'success')) &&
       (needs.prepare.outputs.build_macos != 'true' || needs.macos-dmg.result == 'success')
     runs-on: ubuntu-latest
     # Add yourself as a required reviewer of this environment (Settings -> Environments ->

@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use tokio::sync::mpsc::UnboundedReceiver;
-use zalo_rust::account_manager::account_epoch;
+use zalo_rust::account_manager::{account_epoch, AccountStamp};
 use zalo_rust::account_reset::BEING_WIPED;
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::lock::LockModel;
@@ -1332,4 +1332,40 @@ fn a_reminder_of_a_hidden_conversation_asks_for_the_pin(cx: &mut TestAppContext)
     screen.event(open(request));
     assert!(screen.note().is_none());
     assert!(screen.notes(|notes| notes.reminders.error.contains("mã PIN") && notes.reminders.popup.is_some()));
+}
+
+/// The login ends while the stored data is being deleted and a note on the desktop has new text.
+fn sign_out_while_wiping<'a>(uin: &'static str, cx: &'a mut TestAppContext) -> Screen<'a> {
+    pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
+    let mut screen = open(uin, cx);
+    let view = screen.workspace();
+    screen.cx.update(|_, cx| view.update(cx, |view, _| view.set_wiping(true)));
+    screen.type_there("Cá ");
+    let origin = AccountStamp::new(uin.to_owned(), account_epoch());
+    screen.event(GuiEvent::SessionExpired { origin, reason: "Phiên đã hết hạn".into() });
+    assert!(screen.cx.read(|cx| screen.shell.read(cx).workspace().is_none()));
+    assert_eq!(stored(uin, NoteView::All)[0].body, "Rau", "nothing goes into what is being deleted");
+    screen
+}
+
+#[gpui::test]
+fn text_on_the_desktop_outlives_a_login_that_ends_during_the_deletion(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000231";
+    let mut screen = sign_out_while_wiping(uin, cx);
+    let store = rusqlite::Connection::open(db_path_for_account(uin)).unwrap();
+    store.execute_batch("DELETE FROM personal_note_stickies; DELETE FROM personal_notes").unwrap();
+    screen.event(GuiEvent::LocalDataWiped);
+    let notes = stored(uin, NoteView::All);
+    assert_eq!((notes.len(), notes[0].body.as_str()), (1, "Cá Rau"));
+}
+
+#[gpui::test]
+fn text_on_the_desktop_is_stored_when_that_deletion_failed(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000232";
+    let mut screen = sign_out_while_wiping(uin, cx);
+    screen.event(GuiEvent::LocalDataWipeFailed("bận".into()));
+    let notes = stored(uin, NoteView::All);
+    assert_eq!((notes.len(), notes[0].body.as_str()), (1, "Cá Rau"));
 }

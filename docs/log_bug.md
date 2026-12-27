@@ -727,8 +727,15 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [x] **GPUI: mở một tin của hội thoại ẩn đang được chọn nhưng còn khoá thì ứng dụng tìm tin trước khi nhập PIN** (ghi 27/12/2026, sửa nợ trước β4)
   - Hiện tượng: nội dung vẫn bị che, nhưng việc nhảy tới tin chạy sớm và không chạy lại sau khi nhập PIN. Test mới phát hiện.
   - Trạng thái: **đã sửa** 27/12/2026. Có test.
-- [ ] **GPUI: phiên đăng nhập hết hạn đúng lúc đang xoá dữ liệu cục bộ thì chữ chưa lưu trong ghi chú dán màn hình có thể mất** (ghi 27/12/2026, sửa nợ trước β4)
-  - Trạng thái: chưa sửa. Lý do: cần hai việc hiếm xảy ra cùng lúc trong vài giây; phải thêm cách giữ chữ này ở màn hình đăng nhập. Dự kiến S10.1.
+- [x] **GPUI: phiên đăng nhập hết hạn đúng lúc đang xoá dữ liệu cục bộ thì chữ chưa lưu trong ghi chú dán màn hình có thể mất** (ghi 27/12/2026, sửa nợ trước β4)
+  - Trạng thái: **đã sửa** 27/12/2026 (S10.1). Chữ được giữ ở màn hình đăng nhập rồi lưu khi việc xoá kết thúc, kể cả khi xoá không thành. Có test.
+- [x] **Dòng đang gõ trong ô thêm nhanh công việc (Ctrl+J) mất khi khoá ứng dụng** (ghi 27/12/2026, S10.1)
+  - Hiện tượng: khoá ứng dụng chỉ làm mất dòng ở GPUI; hội thoại của dòng đó bị ẩn lại thì mất ở cả hai giao diện.
+  - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện; mở lại ô thì dòng hiện lại. Có test.
+- [x] **Phiên đăng nhập hết hạn trong lúc chờ xoá dữ liệu cục bộ thì ứng dụng báo đã xoá nhưng không xoá gì** (ghi 27/12/2026, S10.1)
+  - Hiện tượng: phát hiện khi soát mã. Ứng dụng chỉ đọc mã tài khoản sau vài giây chờ, lúc đó phiên đã mất. Có ở cả hai giao diện.
+  - Vị trí: `WorkerCmd::WipeLocalData` trong `src/app_core/worker.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026: mã tài khoản được đọc ngay khi nhận lệnh; phiên đã hết từ trước thì báo chưa xoá được. Có test đọc mã nguồn; chưa thử với tài khoản thật.
 - [ ] **Windows: khi không thay được tệp chương trình, bộ cài bản mới vẫn mở ra dù đang gọi** (ghi 27/12/2026, sửa nợ trước β5)
   - Trạng thái: chưa sửa. Lý do: chỉ xảy ra ở đường dự phòng, và chưa thử được bộ cài Windows ở máy tự kiểm Linux. Dự kiến kiểm khi thử cập nhật thật ở β5.
 - [x] **Khởi động lại để cập nhật khi đang gọi thì cuộc gọi kết thúc mà không hỏi** (ghi 26/12/2026, S9.4)

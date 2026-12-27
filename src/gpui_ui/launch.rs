@@ -4,10 +4,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use anyhow::anyhow;
-use gpui::{px, size, App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
+use gpui::{
+    px, size, App, AppContext, Bounds, Decorations, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
+};
 use gpui_component::Root;
 
-use super::shell::{is_dark, Shell, Start};
+use super::shell::{declared, is_dark, Shell, Start};
 use super::{bridge, main_window, theme};
 use crate::account_manager::{has_any_saved_credentials, set_active_uin};
 use crate::app_core::events::GuiEvent;
@@ -23,6 +25,11 @@ use crate::session::{Session, PROXY_BLOCKED_NOTICE};
 use crate::single_instance::InstanceGuard;
 
 const APP_NAME: &str = "1807zalo";
+/// Size the main window opens with, and the smallest one it takes.
+const SIZE: (f32, f32) = (1020.0, 700.0);
+const LEAST_SIZE: (f32, f32) = (480.0, 360.0);
+/// Room for the shadow that a Linux window draws itself, on both sides together.
+const SHADOWS: f32 = if cfg!(target_os = "linux") { 40.0 } else { 0.0 };
 
 /// `instance` brings this window to the front when the app is launched a second time.
 pub fn run(session: Session, instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
@@ -61,13 +68,14 @@ fn start(
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let mut settings = AppSettings::load();
-    let dark = is_dark(&settings, cx.window_appearance());
+    let dark = is_dark(&settings, declared(cx.window_appearance()));
     super::init(settings.palette(dark).convert(), &settings.font_family, cx)?;
     theme::set_zoom(settings.normalized_font_scale(), cx);
 
     main_window::init(wake, again, cx);
     crate::updater::remove_previous();
 
+    let with_shadow = size(px(SIZE.0 + SHADOWS), px(SIZE.1 + SHADOWS));
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
@@ -75,8 +83,8 @@ fn start(
             traffic_light_position: None,
         }),
         window_decorations: Some(WindowDecorations::Client),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1020.0), px(700.0)), cx))),
-        window_min_size: Some(size(px(480.0), px(360.0))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, with_shadow, cx))),
+        window_min_size: Some(size(px(LEAST_SIZE.0 + SHADOWS), px(LEAST_SIZE.1 + SHADOWS))),
         app_id: Some(APP_NAME.into()),
         ..WindowOptions::default()
     };
@@ -100,9 +108,14 @@ fn start(
         send_request_qr();
     }
     let opened = cx.open_window(options, move |window, cx| {
+        if SHADOWS > 0.0 && matches!(window.window_decorations(), Decorations::Server) {
+            window.resize(size(px(SIZE.0), px(SIZE.1)));
+        }
         let shell = cx.new(|cx| Shell::new(start, source, window, cx));
         main_window::attach(shell.downgrade(), window, cx);
         shell.update(cx, |shell, cx| shell.opened(cx));
+        #[cfg(target_os = "linux")]
+        ask_desktop(&shell, window, cx);
         cx.new(|cx| Root::new(shell, window, cx))
     });
     let main = Rc::new(Cell::new(None));
@@ -126,4 +139,27 @@ fn start(
     })
     .detach();
     Ok(())
+}
+
+/// Find out whether the desktop declares light or dark, which GPUI does not tell.
+#[cfg(target_os = "linux")]
+fn ask_desktop(shell: &gpui::Entity<Shell>, window: &gpui::Window, cx: &App) {
+    let shell = shell.downgrade();
+    let asked = cx.background_spawn(async { declares_color_scheme() });
+    let told = window.spawn(cx, async move |cx| {
+        if asked.await {
+            let _ = shell.update_in(cx, |shell, window, cx| shell.system_answers(window, cx));
+        }
+    });
+    told.detach();
+}
+
+/// Whether the desktop answers which colors it prefers. Waits for the answer.
+#[cfg(target_os = "linux")]
+fn declares_color_scheme() -> bool {
+    let mut ask = std::process::Command::new("gdbus");
+    ask.args(["call", "--session", "--timeout", "5", "--dest", "org.freedesktop.portal.Desktop"]);
+    ask.args(["--object-path", "/org/freedesktop/portal/desktop"]);
+    ask.args(["--method", "org.freedesktop.portal.Settings.Read", "org.freedesktop.appearance", "color-scheme"]);
+    ask.output().is_ok_and(|answer| answer.status.success())
 }

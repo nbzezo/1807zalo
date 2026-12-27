@@ -35,3 +35,14 @@ fn it_does_not_get_smaller_than_it_may_or_leave_the_main_window() {
     assert_eq!(pull(-1, -1, (700.0, 700.0)), Area { x: 300.0, y: 200.0, width: 200.0, height: 150.0 });
     assert_eq!(pull(1, 0, (5000.0, 0.0)), Area { width: 700.0, ..START });
 }
+
+#[test]
+fn a_window_in_the_middle_grows_and_shrinks_on_both_sides() {
+    let middle = Area { x: 200.0, y: 150.0, width: 400.0, height: 300.0 };
+    let pull = |across, down, at| middle.pulled_around_middle(Edge { across, down }, at, LEAST, ROOM);
+    assert_eq!(pull(1, 0, (650.0, 0.0)), Area { x: 150.0, width: 500.0, ..middle });
+    assert_eq!(pull(-1, 0, (150.0, 0.0)), Area { x: 150.0, width: 500.0, ..middle });
+    assert_eq!(pull(0, 1, (0.0, 500.0)), Area { y: 100.0, height: 400.0, ..middle });
+    assert_eq!(pull(1, 1, (0.0, 0.0)), Area { x: 300.0, y: 225.0, width: 200.0, height: 150.0 });
+    assert_eq!(pull(1, 1, (5000.0, 5000.0)), Area { x: 0.0, y: 0.0, width: 800.0, height: 600.0 });
+}

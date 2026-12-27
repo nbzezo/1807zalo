@@ -276,8 +276,9 @@ impl SettingsWindow {
     pub(super) fn slider(&self, slider: SliderRow, enabled: bool, cx: &Context<Self>) -> AnyElement {
         let pal = palette(cx);
         let settings = self.settings.read(cx);
-        let (low, high, _) = slider.range();
-        let part = (slider.value(settings) - low) / (high - low).max(f32::EPSILON);
+        let (low, high, step) = slider.range();
+        let whole = (high - low).max(f32::EPSILON);
+        let part = (slider.value(settings) - low) / whole;
         let ink = if enabled { pal.text_secondary } else { pal.text_muted };
         let value = label(slider.text(settings)).text_color(ink);
         let value = div()
@@ -292,7 +293,8 @@ impl SettingsWindow {
             .rounded(pt(6.0))
             .child(value);
         let slide = act(cx, move |view, part, window, cx| view.slide(slider, part, window, cx));
-        let control = Slider::new(slider.title(), slider.title(), part, slide).enabled(enabled).room(self.card - 66.0);
+        let control = Slider::new(slider.title(), slider.title(), part, slide).step(step / whole);
+        let control = control.enabled(enabled).room(self.card - 66.0);
         let end = div().flex().items_center().gap(pt(10.0)).child(control).child(value);
         line(label(slider.title()), end).relative().child(self.anchor(slider.title())).into_any_element()
     }

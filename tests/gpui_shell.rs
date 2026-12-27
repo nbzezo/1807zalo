@@ -3,14 +3,14 @@
 
 use std::time::Duration;
 
-use gpui::{point, px, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{point, px, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, WindowAppearance};
 use gpui_component::Root;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::Account;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::AppLockConfig;
 use zalo_rust::gpui_ui::bridge::event_channel;
-use zalo_rust::gpui_ui::shell::{Shell, Start};
+use zalo_rust::gpui_ui::shell::{declared, is_dark, Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{LOCK_KEYS, QUICK_SWITCH_KEYS, QUIT_KEYS, SHORTCUT_SHEET_KEYS};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::toasts::Toasts;
@@ -108,4 +108,20 @@ fn window_shortcuts_match_the_cheat_sheet() {
         let listed = CHEAT_SHEET.iter().find(|shortcut| shortcut.action == action).unwrap();
         assert_eq!(listed.keys.to_lowercase(), shown);
     }
+}
+
+#[test]
+fn the_theme_of_the_system_is_dark_unless_the_system_says_light() {
+    let settings = |mode: &str| -> AppSettings {
+        let mut stored = serde_json::to_value(AppSettings::default()).unwrap();
+        stored["theme_mode"] = mode.into();
+        serde_json::from_value(stored).unwrap()
+    };
+    let (light, dark) = (Some(WindowAppearance::Light), Some(WindowAppearance::Dark));
+    assert!(!is_dark(&settings("system"), light) && is_dark(&settings("system"), dark));
+    assert!(is_dark(&settings("system"), None), "like the egui frontend when nothing is declared");
+    assert!(!is_dark(&settings("light"), dark) && is_dark(&settings("dark"), light));
+    assert_eq!(declared(WindowAppearance::Dark), dark);
+    let known = if cfg!(target_os = "linux") { None } else { light };
+    assert_eq!(declared(WindowAppearance::Light), known, "GPUI says light on Linux when it does not know");
 }

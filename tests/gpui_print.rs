@@ -21,7 +21,7 @@ use zalo_rust::app_lock::AppLockConfig;
 use zalo_rust::chat::{ChatMessage, OaRichCard, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
-use zalo_rust::gpui_ui::shortcuts::{LOCK_KEYS, QUIT_KEYS};
+use zalo_rust::gpui_ui::shortcuts::{LOCK_KEYS, QUIT_KEYS, TASK_CAPTURE_KEYS};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::workspace::WorkspaceEvent;
 use zalo_rust::image_print::{
@@ -333,6 +333,23 @@ fn the_page_is_saved_and_a_failure_is_said(cx: &mut TestAppContext) {
     app.photo_comes();
     press(&mut window, "Thu phóng");
     assert!(matches!(app.options().scale_percent, 110 | 115), "the middle of the slider");
+    let scale = app.options().scale_percent;
+    key(&mut window, "tab");
+    for _ in 0..40 {
+        key(&mut window, "end");
+        if app.options().scale_percent != scale {
+            break;
+        }
+        key(&mut window, "tab");
+    }
+    let most = app.options().scale_percent;
+    assert!(most > scale, "the slider takes the keys");
+    key(&mut window, "left");
+    assert_eq!(app.options().scale_percent, most - 5);
+    key(&mut window, "right");
+    assert_eq!(app.options().scale_percent, most);
+    key(&mut window, "home");
+    assert!(app.options().scale_percent < scale);
 
     press(&mut window, "Lưu PNG");
     let saves = |command| match command {
@@ -372,12 +389,23 @@ fn another_photo_takes_the_window_and_the_lock_closes_it(cx: &mut TestAppContext
     assert!(app.work(|work| work.loading && work.request_id() != before));
     assert_eq!(app.main.windows().len(), 2, "one window for both");
 
+    app.main.simulate_keystrokes(TASK_CAPTURE_KEYS);
+    app.main.run_until_parked();
+    app.main.simulate_input("Gọi An");
     std::fs::write("session.json", "{}").unwrap();
     app.main.simulate_keystrokes(LOCK_KEYS);
     app.settle();
     std::fs::remove_file("session.json").unwrap();
     assert!(app.main.read(|cx| app.shell.read(cx).lock().read(cx).model().locked));
     assert!(!app.is_open());
+    let page = app.main.read(|cx| app.shell.read(cx).workspace().cloned()).unwrap();
+    let left = app.main.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            assert!(page.capture().is_none() && page.start_capture(cx));
+            page.capture().map(|capture| capture.text.clone())
+        })
+    });
+    assert_eq!(left.as_deref(), Some("Gọi An"), "the line of the box that the lock closed comes back");
 }
 
 #[gpui::test]

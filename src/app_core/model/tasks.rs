@@ -3,14 +3,14 @@
 
 use super::task_detail::{Autosave, TaskDetail};
 use super::task_files::TaskFiles;
-use super::task_quick::{Capture, QuickAdd, QuickLine};
+use super::task_quick::{QuickAdd, QuickLine};
 use super::task_rows::{shown_tasks, tasks_in_view, ListRows};
 use super::task_view::TasksView;
 use super::withheld::{FromConversation, Withheld};
 use crate::chat::Thread;
 use crate::labels::Label;
 use crate::personal_notes::{MessageSource, NoteAttachment};
-use crate::personal_tasks::{PersonalTask, TaskRepeat, TaskState};
+use crate::personal_tasks::{PersonalTask, RelatedParty, TaskRepeat, TaskState};
 use crate::task_editor::TaskEditor;
 use crate::task_lists::{TaskList, TaskSection, TaskView, LIST_COLORS};
 use crate::task_work::{duplicate_task, ListOp, TaskJob, TaskPatch, TaskReply, TaskRequest, TaskWork};
@@ -434,9 +434,9 @@ impl Tasks {
                 self.answer_follow_up(FollowChoice::Neither);
             }
             (self.confirm_delete, self.view.send) = (None, None);
-            let is_covered =
-                |capture: &mut Capture| capture.thread.as_ref().is_some_and(|thread| threads.contains(&thread.id));
-            self.quick.capture.take_if(is_covered);
+            if self.quick.capture.as_ref().is_some_and(|capture| capture.is_about(threads)) {
+                self.quick.put_capture_aside();
+            }
         }
         let covered = |editor: &&TaskEditor| self.withheld.covers(&editor.task);
         let Some(editor) = self.detail.editor.as_ref().filter(covered) else { return false };
@@ -462,6 +462,11 @@ impl Tasks {
         }
         let withheld = &self.withheld;
         self.detail.recovery.take_shown(account, on_page, |editor| withheld.covers(&editor.task))
+    }
+
+    /// Open the Ctrl+J box, about `thread` unless a line was left there.
+    pub fn open_capture(&mut self, thread: Option<RelatedParty>) {
+        self.quick.open_capture(thread, self.withheld.threads());
     }
 
     /// Whether `task` must not be shown before the PIN is entered.

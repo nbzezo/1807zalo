@@ -8,7 +8,7 @@ mod files;
 mod views;
 use super::*;
 use super::task_board::{self as board, GroupKey, QuickView, TaskColumn, TaskColumns, TaskGroup, TaskGrouping, TaskSort};
-use crate::app_core::model::task_quick::{Capture, QuickLine, QuickRead, QuickSlot, TaskPlace};
+use crate::app_core::model::task_quick::{QuickLine, QuickRead, QuickSlot, TaskPlace};
 use crate::app_core::model::task_rows::{self, completion_job, ListRows, Shown, TaskRow};
 use crate::app_core::model::task_view::{PageView, RowKey};
 use crate::app_core::model::tasks::{DeleteAsk, Effect, FollowAsk, FollowChoice, Leave, PaneInput, Tasks, BUSY};
@@ -250,7 +250,7 @@ impl ZaloGuiApp {
         }
         self.render_delete_list_confirm(ctx, pal);
         if actions.capture && self.tasks_ui.data.quick.capture.is_none() {
-            self.tasks_ui.data.quick.capture = Some(Capture::new(None));
+            self.tasks_ui.data.open_capture(None);
         }
         if actions.cleanup {
             self.start_task_file_cleanup();
@@ -1241,7 +1241,7 @@ impl ZaloGuiApp {
                 id: thread.id.clone(),
                 display_name: thread.name.clone(),
             });
-        self.tasks_ui.data.quick.capture = Some(Capture::new(thread));
+        self.tasks_ui.data.open_capture(thread);
     }
 
     /// The Ctrl+J box: one line read the same way as the list's composer. Enter adds and

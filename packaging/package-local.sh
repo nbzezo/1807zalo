@@ -65,7 +65,7 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   hdiutil create -volname "1807zalo" -srcfolder "$STAGE_DIR" -ov -fs HFS+ -format UDZO "$DMG_OUT"
   echo "=== Built $DMG_OUT ==="
 else
-  cargo build --release --locked --bin 1807zalo
+  cargo build --release --locked --features ui-gpui --bin 1807zalo
   strip target/release/1807zalo || true
   STAGE="1807zalo-${VER}-linux-x86_64"
   STAGE_DIR="$(mktemp -d)"

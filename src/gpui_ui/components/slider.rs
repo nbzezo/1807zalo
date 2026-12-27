@@ -6,16 +6,19 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, App, AppContext, Bounds, DragMoveEvent, ElementId, Empty, InteractiveElement, IntoElement,
+    canvas, div, App, AppContext, Bounds, DragMoveEvent, ElementId, Empty, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
 
+use super::press::focus_ring;
 use crate::gpui_ui::theme::{palette, pt, pt_px, white};
+use crate::ui_core::focus::should_show_focus_ring;
 
 type ChangeHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 const WIDTH: f32 = 164.0;
+const STEP: f32 = 0.05;
 /// Measures of a slider: its height, the room beside the track for the knob at its ends, the
 /// height of the track, and width and height of the knob, also while the pointer is on it.
 struct Shape {
@@ -45,6 +48,7 @@ pub struct Slider {
     id: ElementId,
     name: SharedString,
     part: f32,
+    step: f32,
     width: f32,
     plain: bool,
     enabled: bool,
@@ -59,7 +63,14 @@ impl Slider {
         part: f32,
         on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), part, width: WIDTH, plain: false, enabled: true, on_change: Rc::new(on_change) }
+        let (id, name, on_change) = (id.into(), name.into(), Rc::new(on_change));
+        Self { id, name, part, step: STEP, width: WIDTH, plain: false, enabled: true, on_change }
+    }
+
+    /// How much of the way an arrow key moves the knob.
+    pub fn step(mut self, step: f32) -> Self {
+        self.step = step;
+        self
     }
 
     /// Narrower when there is less `room`.
@@ -83,7 +94,7 @@ impl Slider {
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        let Self { id, name, part, width, plain, enabled, on_change } = self;
+        let Self { id, name, part, step, width, plain, enabled, on_change } = self;
         let Shape { height, end, track: thick, knob: usual, knob_hovered } = if plain { PLAIN } else { COLORED };
         let place = window.use_keyed_state((id.clone(), "place"), cx, |_, _| Rc::new(Cell::new(Bounds::default())));
         let place: Rc<Cell<Bounds<Pixels>>> = place.read(cx).clone();
@@ -91,9 +102,24 @@ impl RenderOnce for Slider {
             let end = pt_px(end, window);
             ((at.x - bounds.left() - end) / (bounds.size.width - end * 2.0)).clamp(0.0, 1.0)
         };
+        let focus = window.use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let focus = focus.tab_stop(enabled);
+        let ring_shown = should_show_focus_ring(focus.is_focused(window), window.last_input_was_keyboard());
         let measured = place.clone();
         let measure = canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| ()).absolute().size_full();
-        let (pressed, dragged, dragged_id) = (on_change.clone(), on_change, id.clone());
+        let (pressed, dragged, dragged_id) = (on_change.clone(), on_change.clone(), id.clone());
+        let on_key = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+            let to = match event.keystroke.key.as_str() {
+                _ if event.keystroke.modifiers.modified() => return,
+                "right" | "up" => part + step,
+                "left" | "down" => part - step,
+                "home" => 0.0,
+                "end" => 1.0,
+                _ => return,
+            };
+            cx.stop_propagation();
+            on_change(to.clamp(0.0, 1.0), window, cx);
+        };
         let fill = (width - 2.0 * end) * part.clamp(0.0, 1.0);
         let (track, ring) = if enabled { (pal.primary, pal.primary) } else { (pal.border, pal.border) };
         let knob = |(across, down): (f32, f32)| {
@@ -121,6 +147,11 @@ impl RenderOnce for Slider {
             .role(Role::Slider)
             .debug_selector(|| name.to_string())
             .aria_label(name)
+            .aria_numeric_value(f64::from(part * 100.0).round())
+            .aria_numeric_value_step(f64::from(step * 100.0))
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(100.0)
+            .track_focus(&focus)
             .relative()
             .flex_none()
             .w(pt(width))
@@ -129,8 +160,10 @@ impl RenderOnce for Slider {
             .child(track_line)
             .children(done)
             .child(knob(usual))
+            .children(ring_shown.then(|| focus_ring(6.0, (0.0, 0.0), cx)))
             .when(enabled, |el| {
                 el.cursor_pointer()
+                    .on_key_down(on_key)
                     .child(hovered.invisible().group_hover(GROUP, |style| style.visible()))
                     .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
                         window.prevent_default();

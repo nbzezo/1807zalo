@@ -68,6 +68,9 @@ fn switch_logout_forget_and_wipe_supersede_pending_logins() {
     assert!(forget.contains("abort_pending_login_tasks("), "credential wipe supersedes logins");
     let wipe = arm(&w, "WorkerCmd::WipeLocalData => {", "GuiEvent::LocalDataWiped");
     assert!(wipe.contains("LOGIN_ATTEMPTS.invalidate();"), "local-data wipe supersedes logins");
+    let account = wipe.find("let cur_uin = session.lock().await").expect("the account to wipe is read");
+    assert!(account < wipe.find("flush(").expect("waits"), "before waiting, during which the login may end");
+    assert_eq!(wipe.matches("let cur_uin").count(), 1);
 }
 
 #[test]

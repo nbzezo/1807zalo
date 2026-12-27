@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Global, Pixels, WeakEntity, Window};
+use gpui::{AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Global, Pixels, Size, WeakEntity, Window};
 use raw_window_handle::RawWindowHandle;
 use tokio::sync::Notify;
 
@@ -212,6 +212,27 @@ pub(super) fn place(bounds: Bounds<Pixels>, scale: f32, window: &mut Window, cx:
     }
     let _ = (scale, cx);
     window.resize(bounds.size);
+}
+
+/// Hide a window that goes to the tray with the main one, or show it again without the focus. Only on
+/// Windows: elsewhere it stays.
+pub(super) fn show_beside(visible: bool, window: &Window, cx: &mut App) {
+    #[cfg(windows)]
+    if let Some(id) = native_id(window) {
+        cx.spawn(async move |_| super::win32::set_visible(id, visible)).detach();
+    }
+    let _ = (visible, window, cx);
+}
+
+/// Make the window larger. On Windows it moves when it would go over the edge of the screen; other
+/// systems place it themselves. GPUI resizes in a task of this thread, which runs before this one.
+pub(super) fn grow(size: Size<Pixels>, window: &mut Window, cx: &mut App) {
+    window.resize(size);
+    #[cfg(windows)]
+    if let Some(id) = native_id(window) {
+        cx.spawn(async move |_| super::win32::pull_onto_screen(id)).detach();
+    }
+    let _ = cx;
 }
 
 /// Whether the window is on the taskbar only. Windows moves it far off the screen for that.

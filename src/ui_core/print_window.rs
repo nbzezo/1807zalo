@@ -97,6 +97,11 @@ pub fn scale_part(percent: u16) -> f32 {
     f32::from(percent.saturating_sub(*SCALES.start())) / f32::from(SCALES.end() - SCALES.start())
 }
 
+/// How much of the way one step is.
+pub fn scale_step() -> f32 {
+    f32::from(SCALE_STEP) / f32::from(SCALES.end() - SCALES.start())
+}
+
 /// The scale at that place, in whole steps.
 pub fn scale_at(part: f32) -> u16 {
     let percent = f32::from(*SCALES.start()) + part * f32::from(SCALES.end() - SCALES.start());

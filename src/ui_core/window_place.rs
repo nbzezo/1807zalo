@@ -63,4 +63,15 @@ impl Area {
         let (y, height) = pulled((self.y, self.height), edge.down, at.1, least.1, room.1);
         Self { x, y, width, height }.inside(room)
     }
+
+    /// The same for a window that stays in the middle of `room`: the other side follows.
+    pub fn pulled_around_middle(self, edge: Edge, at: (f32, f32), least: (f32, f32), room: (f32, f32)) -> Self {
+        let length = |now: f32, side: i8, at: f32, least: f32, room: f32| match side {
+            0 => now,
+            side => (f32::from(side.signum()) * (2.0 * at - room)).max(least).min(room),
+        };
+        let width = length(self.width, edge.across, at.0, least.0, room.0);
+        let height = length(self.height, edge.down, at.1, least.1, room.1);
+        Self { x: 0.5 * (room.0 - width), y: 0.5 * (room.1 - height), width, height }
+    }
 }

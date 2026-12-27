@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use zalo_rust::legacy_shortcuts::{
     empty_legacy_group_dir, encode_moves, plan_legacy_shortcut_moves, ShortcutMove, ShortcutRoots,
 };
-use zalo_rust::system_font::{rebuild_with_cmap, without_private_use_glyphs};
+use zalo_rust::system_font::{emoji_font_by_name, rebuild_with_cmap, without_private_use_glyphs};
 
 const BE_VIETNAM: &[u8] = include_bytes!("../src/assets/fonts/BeVietnamPro-Regular.ttf");
 const REFRESH_ICON: u32 = 0xE145;
@@ -211,4 +211,19 @@ mod conversation_navigation {
             assert!(!c.action.contains("Open") && !c.action.contains("Close"));
         }
     }
+}
+
+#[test]
+fn a_color_emoji_font_gets_the_letter_it_is_asked_for_by_name_with() {
+    assert!(emoji_font_by_name(BE_VIETNAM, 0).is_none(), "no color in it");
+    assert!(emoji_font_by_name(b"no font", 0).is_none());
+    let smile = u32::from('A');
+    let shown = glyph(BE_VIETNAM, smile).unwrap();
+    let mut emoji = rebuild_with_cmap(BE_VIETNAM, 0, &BTreeMap::from([(smile, shown)])).unwrap();
+    assert_eq!(glyph(&emoji, u32::from('m')), None);
+    // Name the first table like one with color pictures.
+    emoji[12..16].copy_from_slice(b"CBDT");
+    let named = emoji_font_by_name(&emoji, 0).expect("it has color");
+    assert_eq!(glyph(&named, smile), Some(shown), "what it showed stays");
+    assert!(glyph(&named, u32::from('m')).is_some());
 }

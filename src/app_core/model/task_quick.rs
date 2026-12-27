@@ -1,15 +1,21 @@
 //! Adding a task from one line: the "Thêm công việc" boxes of the list, the Ctrl+J box and the
 //! "Thêm việc con" box.
 
+use std::collections::HashSet;
+
 use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::labels::Label;
 use crate::personal_tasks::{PersonalTask, RelatedParty, TaskKind};
 use crate::task_editor::TaskEditor;
 use crate::ui_core::date_pick::format_field;
+use crate::ui_core::put_aside::PutAside;
 use crate::ui_core::task_board::TaskGroup;
 use crate::ui_core::task_quick_add::{parse_at, QuickTask};
 use crate::ui_core::task_words::quick_due;
+
+/// Told of a line that was put aside while its task was being stored.
+const MAY_BE_STORED: &str = "Công việc này có thể đã được lưu. Hãy xem danh sách trước khi thêm lại.";
 
 /// Where a quick-added task goes: list, section and parent task.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,6 +141,11 @@ impl Capture {
         Self { link: thread.is_some(), thread, refocus: true, ..Self::default() }
     }
 
+    /// Whether the conversation it is about is one of `threads`.
+    pub fn is_about(&self, threads: &HashSet<String>) -> bool {
+        self.thread.as_ref().is_some_and(|thread| threads.contains(&thread.id))
+    }
+
     pub fn line(&self) -> QuickLine {
         QuickLine {
             text: self.text.trim().to_owned(),
@@ -159,6 +170,8 @@ pub struct QuickAdd {
     pub capture: Option<Capture>,
     /// A save of the Ctrl+J box is on its way; `true` keeps the box open after it.
     pub capture_pending: Option<bool>,
+    /// Lines of the Ctrl+J box that the lock or a hidden conversation closed.
+    captures_aside: PutAside<Capture>,
     pub subtask_text: String,
     pub subtask_refocus: bool,
 }
@@ -169,6 +182,22 @@ impl QuickAdd {
         self.close();
         self.slot = Some(slot);
         self.refocus = true;
+    }
+
+    /// Open the Ctrl+J box with a line that was put aside, unless its conversation is one of `hidden`,
+    /// or empty and about `thread`.
+    pub(super) fn open_capture(&mut self, thread: Option<RelatedParty>, hidden: &HashSet<String>) {
+        let back = self.captures_aside.take(true, |_| true, |capture| capture.is_about(hidden));
+        self.capture = Some(back.unwrap_or_else(|| Capture::new(thread)));
+    }
+
+    /// Close the Ctrl+J box. The line comes back when it is opened again.
+    pub fn put_capture_aside(&mut self) {
+        if let Some(capture) = self.capture.take().filter(|capture| !capture.text.trim().is_empty()) {
+            let on_its_way = self.capture_pending.is_some() && capture.text.trim() == self.sent;
+            let error = if on_its_way { MAY_BE_STORED.to_owned() } else { capture.error };
+            self.captures_aside.push(Capture { refocus: true, error, ..capture });
+        }
     }
 
     pub fn close(&mut self) {
@@ -205,6 +234,9 @@ impl QuickAdd {
             }
             self.subtask_refocus = true;
             return;
+        }
+        if capture.is_some() {
+            self.captures_aside.drop_if(|capture| is_sent(&capture.text));
         }
         match capture {
             Some(keep) if keep || self.capture.as_ref().is_some_and(|capture| !is_sent(&capture.text)) => {

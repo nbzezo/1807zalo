@@ -111,7 +111,7 @@ Linux (Ubuntu/Debian), chưa được kiểm thử thường xuyên:
 
 ```bash
 sudo apt install -y build-essential cmake pkg-config libasound2-dev libxcb-render0-dev \
-  libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard
+  libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard
 CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 

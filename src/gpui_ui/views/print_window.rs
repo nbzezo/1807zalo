@@ -21,6 +21,7 @@ use crate::app_core::worker::send_command;
 use crate::gpui_ui::components::paint::{spinner, SPINNER};
 use crate::gpui_ui::components::popup::menu_has_focus;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
+use crate::gpui_ui::main_window;
 use crate::gpui_ui::pictures::drawable;
 use crate::gpui_ui::scrolling::{self, Scrolling};
 use crate::gpui_ui::shell::watch_pointer;
@@ -130,6 +131,15 @@ impl PrintView {
             });
         }
         cx.emit(PrintEvent::Closed);
+    }
+
+    /// Hide the window with the main one, or show it again. One that is still opening stays.
+    pub fn show_window(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if let Some(window) = self.window {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| main_window::show_beside(visible, window, cx));
+            });
+        }
     }
 
     /// Something the user did to the state.
