@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.4] - 2026-12-27
+
+Bản thử nghiệm thứ tư của đợt thay nền giao diện. Giao diện mới nay có đủ các màn hình chính để dùng hằng ngày trên Windows. Mở như bình thường thì vẫn là giao diện cũ.
+
 ### Thêm mới
 
 - **Cuộc gọi trên giao diện mới** (`--gpui`): Gọi và nhận cuộc gọi thoại, video, nhóm; trả lời nhanh, mời thêm người, chọn micro và camera.
@@ -17,6 +21,30 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Dùng lại tên từ Zalo**: Bấm bút chì cạnh tên trong khung thông tin hội thoại để bỏ tên bạn đã đặt.
 - **Dán ghi chú lên màn hình trên giao diện mới**: Sửa ngay trên ghi chú, ghim trên cùng, nhớ vị trí và ẩn khi khoá ứng dụng.
 - **In ảnh trên giao diện mới**: Chọn máy in, khổ giấy, hướng, số bản, xoay, lật, màu, hoặc lưu trang in thành PNG.
+
+**Cách dùng thử**
+
+1. Nên tạo một bản sao lưu trước. Hai giao diện dùng chung dữ liệu và phiên đăng nhập, nên quay lại lúc nào cũng được.
+2. Thoát hẳn ứng dụng: bấm chuột phải vào biểu tượng ở khay, chọn thoát.
+3. Bấm chuột phải vào lối tắt 1807zalo, chọn **Properties**, thêm một dấu cách và `--gpui` vào cuối ô **Target**, rồi mở lại. Với bản portable, tạo lối tắt cho tệp `.exe` trước.
+4. Muốn về giao diện cũ thì thoát hẳn rồi xoá `--gpui` khỏi lối tắt.
+
+**Nên thử trên giao diện mới**
+
+- Ghi chú và công việc: gõ tiếng Việt trong ô soạn, đặt nhắc hẹn gần giờ rồi chờ cửa sổ nhắc hiện ra.
+- Cuộc gọi: gọi đi, nhận cuộc gọi thoại và video, đổi micro và camera, thu xuống khay khi đang gọi.
+- Popup tin nhắn ở góc: trả lời nhanh, gõ dở rồi khoá bằng Ctrl+L, và thử với hai màn hình nếu có.
+- Dán ghi chú lên màn hình, kéo sang chỗ khác, khoá rồi mở khoá.
+- In một ảnh ra máy in thật, dọc và ngang.
+- Sao lưu, kết nối Google Drive, tải một tệp lên rồi mở lại.
+- Số tin chưa đọc trên thanh tác vụ, cả sau khi thu xuống khay rồi mở lại.
+
+**Lỗi và giới hạn đã biết của giao diện mới**
+
+- Thu xuống khay khi đang mở cửa sổ in thì cửa sổ in bị đóng.
+- Thanh trượt chưa chỉnh được bằng phím mũi tên.
+- Cửa sổ "Danh sách nhắc hẹn" và xem trước tài liệu chưa đổi cỡ được.
+- Cuộc gọi, popup góc, ghi chú dán, in ảnh, Google Drive và cập nhật mới được kiểm tra tự động, chưa thử trên máy Windows thật.
 
 ### Thay đổi
 

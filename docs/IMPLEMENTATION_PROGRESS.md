@@ -59,6 +59,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S9.3 | Cửa sổ in ảnh trên GPUI, mở từ trình xem ảnh, menu tin nhắn và ảnh bìa thẻ OA. Trạng thái dùng chung ở `app_core/model/print_work.rs`, câu chữ và bố cục ở `ui_core/print_window.rs`. Chưa in ra máy thật trên Windows | Xong 26/12/2026 |
 | S9.4 | Trang Sao lưu, Cập nhật, tệp trên Drive và lời mời khôi phục trên GPUI; bật lại tự sao lưu, tìm bản mới và tải tệp lên Drive trong worker. Trạng thái dùng chung ở `app_core/model/{backup_page,drive_files,drive_storage,updates}.rs`. Chưa thử với Google Drive và bản cập nhật thật | Xong 26/12/2026 |
 | S9.5 | Ghi chú dán lên màn hình trên GPUI: sửa tại chỗ, ghim trên cùng, nhớ vị trí, ẩn khi khoá. Đọc ghi SQLite ngoài luồng giao diện (`Stickies::lend`, `adopt`). Chưa chạy trên Windows thật | Xong 26/12/2026 |
+| β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đang phát hành v0.29.0-beta.4 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
