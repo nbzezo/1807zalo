@@ -9,7 +9,7 @@ use gpui::{
 
 use super::press::Press;
 use crate::gpui_ui::text::{spoken, written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, transparent};
+use crate::gpui_ui::theme::{elevation, palette, pt, transparent};
 use crate::ui_core::control_metrics::{COMPACT_HEIGHT, SEGMENT_PAD_X, SEGMENT_TRACK_PAD};
 use crate::ui_core::type_scale::TextRole;
 
@@ -66,6 +66,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
                 .child(written(label));
             track = track.child(if selected {
                 let fill = if pal.is_dark { pal.bg_hover } else { pal.bg_elevated };
+                let segment = if pal.is_deep { segment.shadow(elevation(1, &pal, window)) } else { segment };
                 segment.bg(fill).border_color(pal.border).text_color(pal.text_primary).strong()
             } else {
                 segment

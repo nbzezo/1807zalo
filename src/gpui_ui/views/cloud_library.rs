@@ -41,7 +41,7 @@ use crate::gpui_ui::files::FileAsk;
 use crate::gpui_ui::pictures::{fitted, Shown};
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px, see_through, solid, transparent, white};
+use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px, see_through, solid, through, transparent, white};
 use crate::text_norm::truncate_chars;
 use crate::thread_version::fingerprint;
 use crate::ui_core::cloud_library::{
@@ -52,6 +52,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::tokens::fixed;
 use crate::ui_core::type_scale::TextRole;
+use crate::ui_core::workspace_layout::SHEET_RADIUS;
 
 const FIND: &str = "Tìm trong kho";
 /// Room a check mark or "⋯" takes clicks in.
@@ -418,7 +419,7 @@ impl Workspace {
             .child(div().relative().flex().flex_col().flex_1().min_h_0().mt(pt(8.0)).child(list))
             .children(bar);
         let menu = self.open_library_menu(window, cx);
-        let page = div().flex().flex_1().min_h_0().w_full().bg(pal.bg_chat_canvas);
+        let page = div().flex().flex_1().min_h_0().w_full().bg(through(&pal, pal.bg_chat_canvas));
         page.children(side).child(content).children(menu)
     }
 
@@ -449,6 +450,7 @@ impl Workspace {
             .px(pt(8.0))
             .py(pt(12.0))
             .bg(pal.bg_sidebar)
+            .when(pal.is_deep, |el| el.rounded_bl(pt(SHEET_RADIUS)))
             .border_r(pt(1.0))
             .border_color(pal.border)
             .overflow_y_scroll()

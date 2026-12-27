@@ -24,6 +24,7 @@ use crate::ui_core::hover_bar::Area;
 use crate::ui_core::lucide;
 use crate::ui_core::title_bar;
 use crate::ui_core::type_scale::TextRole;
+use crate::ui_core::workspace_layout::SHEET_RADIUS;
 
 /// How far in from an edge of the window the pointer takes hold of it.
 const EDGE: f32 = 6.0;
@@ -316,6 +317,7 @@ impl RenderOnce for DetailPane {
             PanePlace::Column => {
                 let column = div().flex().flex_col().flex_none().h_full().w(pt(DOCK_WIDTH));
                 let column = column.bg(self.fill(cx)).border(pt(1.0)).border_color(pal.border);
+                let column = if pal.is_deep { column.rounded_r(pt(SHEET_RADIUS)) } else { column };
                 let column = column.text_color(pal.text_primary).children(self.contents(DOCK_WIDTH, window, cx));
                 named(column, window_id, title).into_any_element()
             }

@@ -16,7 +16,7 @@ use crate::gpui_ui::components::popup::popover;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::segmented::Segmented;
 use crate::gpui_ui::text::{icon, spoken, text_width, written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint};
+use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint, through};
 use crate::text_norm::nfc;
 use crate::ui_core::chat_header::{
     header_actions_fit, header_title_fit, HeaderAction, Members, Peer, HEADER_TITLE_MIN_W,
@@ -148,7 +148,8 @@ impl Workspace {
             .child(photo(&thread.name, thread.is_group, thread.avatar.as_deref(), AVATAR, cx))
             .when(!thread.is_group && online.is_some_and(|(online, _)| *online), |el| {
                 let at = AVATAR - 4.0;
-                el.child(dot_at(at, at, 6.2, pal.bg_sidebar)).child(dot_at(at, at, 4.2, pal.accent_online))
+                let around = if pal.is_deep { pal.bg_chat_canvas } else { pal.bg_sidebar };
+                el.child(dot_at(at, at, 6.2, around)).child(dot_at(at, at, 4.2, pal.accent_online))
             });
         let (tag_fill, tag_line) = tone
             .tint(&pal)
@@ -317,9 +318,13 @@ impl Workspace {
             .items_center()
             .h(pt(62.0))
             .px(pt(pad))
-            .bg(pal.bg_sidebar)
+            .relative()
+            .bg(through(&pal, pal.bg_sidebar))
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
+            .when(pal.is_deep, |el| {
+                el.child(div().absolute().bottom_0().left_0().right_0().h(pt(1.0)).bg(pal.border))
+            })
             .child(picture)
             .child(div().flex_1().min_w_0().h(pt(40.0)).ml(pt(GAP + 6.0)).child(info))
             .child(buttons)

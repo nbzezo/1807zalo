@@ -46,7 +46,7 @@ use crate::gpui_ui::components::segmented::Segmented;
 use crate::gpui_ui::components::split_button::SplitButton;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::TextRoleExt;
-use crate::gpui_ui::theme::{palette, pt, solid, view_size};
+use crate::gpui_ui::theme::{palette, pt, sheet, solid, through, view_size};
 use crate::gpui_ui::toasts::ToastAction;
 use crate::note_draft::AUTOSAVE_DELAY_MS;
 use crate::note_filter::NoteFlag;
@@ -784,8 +784,9 @@ impl Workspace {
         self.follow_board(cx);
         let tree = self.notes.data.editor.full_page.then(|| self.note_tree(window, cx));
         let taken = columns.nav_width + pane.taken() + if tree.is_some() { super::notes_tree::WIDTH } else { 0.0 };
-        let width = view_size(window).0 - taken - 2.0 * PAD.0;
+        let width = view_size(window).0 - taken - columns.gap - 2.0 * PAD.0;
         let board = self.note_board(width, window, cx);
+        let pal = palette(cx);
         let asleep = self.notes.data.import.is_some() || self.switching;
         let board = div()
             .relative()
@@ -794,14 +795,15 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .h_full()
-            .bg(palette(cx).bg_app)
+            .bg(through(&pal, pal.bg_app))
             .on_drop(cx.listener(|view, files: &gpui::ExternalPaths, _, cx| {
                 view.add_note_files(files.paths().to_vec(), cx);
             }))
             .child(board.when(asleep, |board| board.opacity(0.5)))
             .when(asleep, |el| el.child(div().absolute().inset_0().occlude()));
-        let row = div().flex().flex_1().min_w_0().h_full().children(tree).child(board);
-        row.children(pane.take_column()).into_any_element()
+        let contents = div().flex().flex_1().min_w_0().h_full().child(board).children(pane.take_column());
+        let row = div().flex().flex_1().min_w_0().h_full().children(tree);
+        row.child(sheet(contents, columns.gap, &pal, window)).into_any_element()
     }
 
     fn note_board(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {

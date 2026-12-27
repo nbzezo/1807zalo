@@ -78,6 +78,82 @@ colors:
   light-bubble-in-border: "#C4CAD3"
   light-bubble-in-text: "#1D1D1F"
   light-bubble-in-meta: "#5C6470"
+  depth-dark-bg-app: "#1D2532"
+  depth-dark-bg-sidebar: "#1D2532"
+  depth-dark-bg-chat-canvas: "#17191E"
+  depth-dark-bg-elevated: "#2F343E"
+  depth-dark-bg-hover: "#333B49"
+  depth-dark-bg-selected: "#1C3D6B"
+  depth-dark-bg-input: "#292D35"
+  depth-dark-bg-input-track: "#2B313C"
+  depth-dark-bg-popover: "#272B33"
+  depth-dark-scrim: "#060910B2"
+  depth-dark-border: "#475060"
+  depth-dark-text-primary: "#F1F3F6"
+  depth-dark-text-secondary: "#C3C9D3"
+  depth-dark-text-muted: "#A4ACB9"
+  depth-dark-text-on-selected-muted: "#C3C9D3"
+  depth-dark-primary: "#0068FF"
+  depth-dark-primary-text: "#7AB7FF"
+  depth-dark-primary-hover: "#60A5FA"
+  depth-dark-online: "#4ADE80"
+  depth-dark-danger: "#DC2626"
+  depth-dark-danger-text: "#FC8585"
+  depth-dark-warning: "#FBBF24"
+  depth-dark-warning-bg: "#342916"
+  depth-dark-warning-border: "#F59E0B"
+  depth-dark-warning-fg: "#FEF3C7"
+  depth-dark-success: "#15803D"
+  depth-dark-reaction-star: "#FBBF24"
+  depth-dark-code-bg: "#12151A"
+  depth-dark-link-text: "#6AAEFC"
+  depth-dark-primary-fg: "#FFFFFF"
+  depth-dark-bubble-out-bg: "#005FE8"
+  depth-dark-bubble-out-text: "#FFFFFF"
+  depth-dark-bubble-out-meta: "#E3EEFF"
+  depth-dark-bubble-out-read: "#8FF0FF"
+  depth-dark-bubble-in-bg: "#292D35"
+  depth-dark-bubble-in-border: "#292D35"
+  depth-dark-bubble-in-text: "#F1F3F6"
+  depth-dark-bubble-in-meta: "#AEB5C1"
+  depth-light-bg-app: "#E0E7F2"
+  depth-light-bg-sidebar: "#E0E7F2"
+  depth-light-bg-chat-canvas: "#FFFFFF"
+  depth-light-bg-elevated: "#FFFFFF"
+  depth-light-bg-hover: "#D3DDEB"
+  depth-light-bg-selected: "#CFE0FB"
+  depth-light-bg-input: "#EDF0F5"
+  depth-light-bg-input-track: "#D9E1EC"
+  depth-light-bg-popover: "#FDFDFE"
+  depth-light-scrim: "#0F172A84"
+  depth-light-border: "#C9D3E1"
+  depth-light-text-primary: "#1B1D22"
+  depth-light-text-secondary: "#474E5C"
+  depth-light-text-muted: "#565E6D"
+  depth-light-text-on-selected-muted: "#474E5C"
+  depth-light-primary: "#0068FF"
+  depth-light-primary-text: "#004FC6"
+  depth-light-primary-hover: "#0055D4"
+  depth-light-online: "#07603E"
+  depth-light-danger: "#C31818"
+  depth-light-danger-text: "#B01414"
+  depth-light-warning: "#7F4A00"
+  depth-light-warning-bg: "#FFFBEB"
+  depth-light-warning-border: "#D97706"
+  depth-light-warning-fg: "#92400E"
+  depth-light-success: "#15803D"
+  depth-light-reaction-star: "#7F4A00"
+  depth-light-code-bg: "#F1F4F8"
+  depth-light-link-text: "#0050C8"
+  depth-light-primary-fg: "#FFFFFF"
+  depth-light-bubble-out-bg: "#005FE8"
+  depth-light-bubble-out-text: "#FFFFFF"
+  depth-light-bubble-out-meta: "#E3EEFF"
+  depth-light-bubble-out-read: "#8FF0FF"
+  depth-light-bubble-in-bg: "#EDF0F5"
+  depth-light-bubble-in-border: "#C4CDD9"
+  depth-light-bubble-in-text: "#1B1D22"
+  depth-light-bubble-in-meta: "#566070"
 typography:
   caption:
     fontFamily: "Be Vietnam Pro"
@@ -261,7 +337,16 @@ Hệ thống **phẳng, phân tầng bằng tông nền**. Thứ tự từ sâu 
 - **Nút cuộn xuống** (lệch 0×2, mờ 8, đen alpha 80 / 35): nút tròn 36px ở góc dưới vùng chat.
 
 ### Named Rules
-**The Flat-By-Default Rule.** Bề mặt phẳng khi nghỉ. Không thêm bóng cho thẻ, pill, hàng danh sách.
+**The Flat-By-Default Rule.** Bề mặt phẳng khi nghỉ; ngoại lệ duy nhất là tấm nội dung, ô soạn tin và nút đang chọn ở kiểu "Chiều sâu". Không thêm bóng cho thẻ, pill, hàng danh sách.
+
+### Kiểu "Chiều sâu"
+
+Người dùng chọn ở Cài đặt → Giao diện (`theme_style`), dùng với cả hai chế độ sáng tối; "Tiêu chuẩn" là mặc định. Màu lấy từ `depth-dark-*` / `depth-light-*`; bố cục, cỡ chữ và khoảng cách giữ nguyên. Mã vẽ nhận biết qua `ThemePalette::is_deep`.
+
+- **Nền:** ba màu `DEPTH_*_BACKDROP` chạy từ góc trên trái xuống góc dưới phải (`theme::backdrop`), ghép từ hình chữ nhật đặc để máy không có card đồ họa vẫn vẽ nhanh. Thanh tiêu đề, điều hướng và các danh sách để nền hiện qua (`theme::through`), không có viền. Khi `theme.json` đổi `bg_app` của kiểu này thì nền là màu đặc đó.
+- **Tấm nội dung** (`theme::sheet`): nền `bg-chat-canvas`, bo 12px, viền 1px, cách mép phải và mép dưới 8px. Cửa sổ hẹp dưới 620px thì tấm sát mép, góc vuông. GPUI không cắt theo góc bo: thứ gì lấp góc của tấm phải tự bo.
+- **Ô soạn tin:** bo 18px, có bóng mức 2.
+- **Bóng** (`theme::elevation`): mức 1 cho nút đang chọn trong nhóm nút, mức 2 cho tấm, ô soạn tin, menu và cửa sổ chi tiết nổi, mức 3 cho Cài đặt và các cửa sổ lớn.
 
 **The Floating-Owns-Hover Rule.** Phần tử nổi phía trên nội dung (thanh hover, popup) phải tự giữ trạng thái hover của nó (nhớ vùng của chính nó). Nếu không, bong bóng bên dưới sẽ cướp hover và phần tử biến mất đúng lúc người dùng chạm vào. (Lỗi thật đã gặp với thanh cảm xúc.)
 

@@ -5,6 +5,8 @@ use zalo_rust::app_core::model::settings_page::{
     CustomColor, Slider, Switch, MAX_QUICK_REPLIES, MAX_QUICK_REPLY_CHARS,
 };
 use zalo_rust::app_core::settings::AppSettings;
+use zalo_rust::ui_core::appearance::ThemeStyle;
+use zalo_rust::ui_core::palette::ThemePalette;
 
 fn changed(before: &AppSettings, after: &AppSettings) -> Vec<String> {
     let map = |settings| match serde_json::to_value(settings).unwrap() {
@@ -100,6 +102,22 @@ fn colors_are_kept_as_hex_and_reset_with_the_typeface() {
     assert!(changed(&AppSettings::default(), &settings).is_empty());
     assert_eq!(font_choice(&settings), "system");
     assert_ne!(sample_inks([255, 255, 255, 255], true), sample_inks([0, 0, 0, 255], true));
+}
+
+#[test]
+fn the_style_is_kept_apart_from_the_mode() {
+    let older = r#"{"theme_mode": "light"}"#;
+    let mut settings: AppSettings = serde_json::from_str(older).unwrap();
+    assert_eq!(settings.palette(false), ThemePalette::built_in(false), "settings without a style keep the look");
+    let mut stored = serde_json::to_value(&settings).unwrap();
+    assert_eq!(stored["theme_style"], "classic");
+    stored["theme_style"] = "depth".into();
+    settings = serde_json::from_value(stored).unwrap();
+    for dark in [true, false] {
+        assert_eq!(settings.palette(dark), ThemePalette::built_in_styled(dark, ThemeStyle::Depth));
+    }
+    CustomColor::Primary.set(Some([5, 150, 105, 255]), &mut settings);
+    assert_eq!(settings.palette(true).primary, [5, 150, 105, 255], "own colors work in every style");
 }
 
 #[test]

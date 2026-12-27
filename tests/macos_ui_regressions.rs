@@ -1,17 +1,20 @@
 //! Regression suite for the macOS-style UI refresh: palette contrast, bubble cluster
 //! corners, navigation breakpoints and window-control placement. Pure functions only.
 
+use zalo_rust::ui_core::appearance::ThemeStyle;
 use zalo_rust::ui_core::title_bar::window_controls_on_left_for;
 use zalo_rust::ui_core::navigation::{animated_left_nav_width, left_nav_width};
 
 #[test]
 fn macos_palettes_keep_aa_text_contrast_in_both_modes() {
-    for dark in [false, true] {
-        for (pair, ratio) in zalo_rust::ui_core::palette::ThemePalette::built_in_text_contrasts(dark) {
-            assert!(
-                ratio >= 4.5,
-                "{pair} contrast {ratio:.2}:1 below 4.5:1 (dark={dark})"
-            );
+    for style in ThemeStyle::ALL {
+        for dark in [false, true] {
+            for (pair, ratio) in zalo_rust::ui_core::palette::ThemePalette::built_in_text_contrasts(dark, style) {
+                assert!(
+                    ratio >= 4.5,
+                    "{pair} contrast {ratio:.2}:1 below 4.5:1 (dark={dark}, {style:?})"
+                );
+            }
         }
     }
 }

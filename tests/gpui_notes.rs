@@ -39,6 +39,7 @@ use zalo_rust::personal_notes::{NoteAttachment, NoteColor, NoteView, PersonalNot
 use zalo_rust::personal_tasks::{PersonalTask, TaskKind};
 use zalo_rust::store::{db_path_for_account, MessageStore};
 use zalo_rust::store_jobs;
+use zalo_rust::ui_core::appearance::ThemeStyle;
 use zalo_rust::ui_core::navigation::Page;
 
 const NOW: i64 = 1_700_000_000_000;
@@ -1443,6 +1444,27 @@ fn looking_at_an_old_note_does_not_change_it(cx: &mut TestAppContext) {
     screen.keys("escape");
     assert_eq!(stored(uin, NoteView::All), before);
     assert_eq!(before[0].color, NoteColor::Default);
+}
+
+#[gpui::test]
+fn in_the_depth_style_the_note_floats_inside_the_sheet(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let settings = serde_json::from_value(serde_json::json!({ "theme_style": "depth" })).unwrap();
+    let mut screen = open_with("1000000000162", settings, cx);
+    screen.cx.update(|_, cx| zalo_rust::gpui_ui::theme::apply(Palette::built_in_styled(true, ThemeStyle::Depth), cx));
+    screen.keys("ctrl-n");
+    screen.typed("nổi");
+    for page in ["ctrl-1", "ctrl-3", "ctrl-6"] {
+        screen.keys(page);
+        for small in [false, true] {
+            assert_eq!(note_is_small(&screen), small);
+            let sheet = screen.cx.debug_bounds("sheet").expect("a sheet").bottom_right();
+            let close = screen.cx.debug_bounds("Đóng").expect("drawn").bottom_right();
+            assert!(close.x < sheet.x && close.y < sheet.y, "{page} small={small}: {close:?} in {sheet:?}");
+            let button = screen.cx.debug_bounds(if small { "Mở lại cửa sổ" } else { "Thu nhỏ" }).expect("drawn").center();
+            screen.click(button.x.into(), button.y.into());
+        }
+    }
 }
 
 #[gpui::test]

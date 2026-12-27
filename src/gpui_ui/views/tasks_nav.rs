@@ -13,7 +13,7 @@ use crate::gpui_ui::components::button::IconButton;
 use crate::gpui_ui::components::context_menu::{Close, MenuRow, SubMenu};
 use crate::gpui_ui::components::menu::{menu_divider, MenuItem, NavItem, NavMark};
 use crate::gpui_ui::text::{written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, solid};
+use crate::gpui_ui::theme::{palette, pt, solid, through};
 use crate::task_lists::{TaskList, TaskView, LIST_COLORS};
 use crate::task_work::{ListOp, TaskJob};
 use crate::ui_core::lucide;
@@ -119,9 +119,9 @@ impl Workspace {
             .h_full()
             .px(pt(PAD.0 - 1.0))
             .py(pt(PAD.1 - 1.0))
-            .bg(pal.bg_sidebar)
+            .bg(through(&pal, pal.bg_sidebar))
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
             .child(head)
             .child(div().flex_none().h(pt(13.0)))
             .child(rows)

@@ -28,7 +28,8 @@ use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::pictures::{gave_up, picture, Shown};
 use crate::gpui_ui::text::{icon, line_width, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{
-    link_card_shadow, mention_shadow, palette, pt, pt_px, soft_stroke, soft_tint, transparent, white, Palette,
+    elevation, link_card_shadow, mention_shadow, palette, pt, pt_px, soft_stroke, soft_tint, through, transparent,
+    white, Palette,
 };
 use crate::media::mic_level_permille;
 use crate::text_norm::truncate_chars;
@@ -172,9 +173,9 @@ impl Workspace {
                 .justify_center()
                 .px(pt(13.0))
                 .py(pt(17.0))
-                .bg(pal.bg_sidebar)
+                .bg(through(&pal, pal.bg_sidebar))
                 .border(pt(1.0))
-                .border_color(pal.border)
+                .border_color(through(&pal, pal.border))
                 .role_text(TextRole::Body)
                 .text_color(pal.text_secondary)
                 .child(restricted_notice(&self.settings.read(cx).language));
@@ -313,8 +314,9 @@ impl Workspace {
             .gap(pt(6.0))
             .px(pt(layout.row_pad_x - 1.0))
             .py(pt(5.0))
-            .rounded(pt(12.0))
-            .bg(pal.bg_input)
+            .rounded(pt(if pal.is_deep { 18.0 } else { 12.0 }))
+            .bg(if pal.is_deep && !pal.is_dark { pal.bg_elevated } else { pal.bg_input })
+            .when(pal.is_deep, |el| el.shadow(elevation(2, &pal, window)))
             .border(pt(1.0))
             .border_color(if focused { pal.primary } else { pal.border })
             .children(self.waiting_files(layout.row_inner_w, window, cx))
@@ -324,9 +326,9 @@ impl Workspace {
             .flex_none()
             .px(pt(layout.frame_pad_x - 1.0))
             .py(pt(9.0))
-            .bg(pal.bg_chat_canvas)
+            .bg(through(&pal, pal.bg_chat_canvas))
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
             .child(inner)
             .children(self.paste_menu(window, cx))
     }

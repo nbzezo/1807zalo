@@ -1,26 +1,25 @@
 //! Regression suite for the built-in color tokens (UI/UX plan, wave 1, PR-1): every text/surface
 //! pair the palette promises must stay at WCAG 2.1 AA, and the contrast math must be exact.
 
-use zalo_rust::ui_core::tokens::{contrast_ratio, palette, PaletteTokens, Rgb, DARK, LIGHT};
+use zalo_rust::ui_core::appearance::ThemeStyle;
+use zalo_rust::ui_core::tokens::{
+    contrast_ratio, fixed, palette, styled, PaletteTokens, Rgb, DARK, DEPTH_DARK, DEPTH_LIGHT, LIGHT,
+};
 
 const AA_TEXT: f32 = 4.5;
 const AA_NON_TEXT: f32 = 3.0;
 
-fn mode_name(dark: bool) -> &'static str {
-    if dark {
-        "dark"
-    } else {
-        "light"
-    }
-}
+/// Every built-in palette by its name.
+const PALETTES: [(&str, &PaletteTokens); 4] =
+    [("dark", &DARK), ("light", &LIGHT), ("depth_dark", &DEPTH_DARK), ("depth_light", &DEPTH_LIGHT)];
 
-fn assert_pairs(dark: bool, min: f32, pairs: &[(&str, Rgb, &str, Rgb)]) {
+fn assert_pairs(palette: &str, min: f32, pairs: &[(&str, Rgb, &str, Rgb)]) {
     for (fg_name, fg, bg_name, bg) in pairs {
         let ratio = contrast_ratio(*fg, *bg);
         assert!(
             ratio >= min,
             "{}: {fg_name} on {bg_name} is {ratio:.2}:1, needs >= {min}:1",
-            mode_name(dark)
+            palette
         );
     }
 }
@@ -61,28 +60,55 @@ fn contrast_ratio_matches_wcag_reference_values() {
 fn palette_selector_returns_matching_tables() {
     assert_eq!(palette(true), &DARK);
     assert_eq!(palette(false), &LIGHT);
+    let of = |style| [styled(true, style), styled(false, style)];
+    assert_eq!(of(ThemeStyle::Classic), [&DARK, &LIGHT]);
+    assert_eq!(of(ThemeStyle::Depth), [&DEPTH_DARK, &DEPTH_LIGHT]);
+}
+
+/// The backdrop runs behind the navigation and the conversation list.
+#[test]
+fn text_reads_everywhere_on_the_backdrop_of_the_depth_style() {
+    let backdrops = [
+        ("depth_dark", &DEPTH_DARK, fixed::DEPTH_DARK_BACKDROP),
+        ("depth_light", &DEPTH_LIGHT, fixed::DEPTH_LIGHT_BACKDROP),
+    ];
+    for (name, t, stops) in backdrops {
+        assert_eq!(stops[1], t.bg_app, "{name}: bg_app stands in for the backdrop");
+        for stop in stops {
+            let inks = [
+                ("text_primary", t.text_primary),
+                ("text_secondary", t.text_secondary),
+                ("text_muted", t.text_muted),
+                ("primary_text", t.primary_text),
+                ("link_text", t.link_text),
+                ("danger_text", t.danger_text),
+                ("accent_online", t.accent_online),
+                ("warning", t.warning),
+            ];
+            assert_pairs(name, AA_TEXT, &inks.map(|(ink, color)| (ink, color, "backdrop", stop)));
+        }
+    }
 }
 
 #[test]
 fn accent_text_reads_on_every_surface_in_both_modes() {
-    for dark in [true, false] {
-        assert_pairs(dark, AA_TEXT, &accent_text_pairs(palette(dark)));
+    for (name, t) in PALETTES {
+        assert_pairs(name, AA_TEXT, &accent_text_pairs(t));
     }
 }
 
 #[test]
 fn secondary_text_on_selected_and_hovered_rows_meets_aa() {
-    for dark in [true, false] {
-        assert_pairs(dark, AA_TEXT, &highlighted_row_pairs(palette(dark)));
+    for (name, t) in PALETTES {
+        assert_pairs(name, AA_TEXT, &highlighted_row_pairs(t));
     }
 }
 
 #[test]
 fn muted_text_meets_aa_on_resting_surfaces() {
-    for dark in [true, false] {
-        let t = palette(dark);
+    for (name, t) in PALETTES {
         assert_pairs(
-            dark,
+            name,
             AA_TEXT,
             &[
                 ("text_muted", t.text_muted, "bg_app", t.bg_app),
@@ -98,10 +124,9 @@ fn muted_text_meets_aa_on_resting_surfaces() {
 
 #[test]
 fn focus_ring_is_visible_on_inputs() {
-    for dark in [true, false] {
-        let t = palette(dark);
+    for (name, t) in PALETTES {
         assert_pairs(
-            dark,
+            name,
             AA_NON_TEXT,
             &[("primary_hover", t.primary_hover, "bg_input", t.bg_input)],
         );
@@ -110,26 +135,25 @@ fn focus_ring_is_visible_on_inputs() {
 
 #[test]
 fn light_incoming_bubble_has_a_visible_edge_on_the_canvas() {
-    let t = &LIGHT;
-    assert_ne!(t.bubble_in_border, t.bubble_in_bg);
-    let ratio = contrast_ratio(t.bubble_in_border, t.bg_chat_canvas);
-    assert!(ratio >= 1.5, "light bubble_in_border on canvas is {ratio:.2}:1, needs >= 1.5:1");
+    for t in [&LIGHT, &DEPTH_LIGHT] {
+        assert_ne!(t.bubble_in_border, t.bubble_in_bg);
+        let ratio = contrast_ratio(t.bubble_in_border, t.bg_chat_canvas);
+        assert!(ratio >= 1.5, "light bubble_in_border on canvas is {ratio:.2}:1, needs >= 1.5:1");
+    }
 }
 
 #[test]
 fn accent_fill_is_not_reused_as_text_color() {
-    for dark in [true, false] {
-        let t = palette(dark);
-        assert_ne!(t.primary_text, t.primary, "{}: primary_text must differ from primary", mode_name(dark));
+    for (name, t) in PALETTES {
+        assert_ne!(t.primary_text, t.primary, "{}: primary_text must differ from primary", name);
     }
 }
 
 #[test]
 fn wave4_status_tokens_meet_aa() {
-    for dark in [true, false] {
-        let t = palette(dark);
+    for (name, t) in PALETTES {
         assert_pairs(
-            dark,
+            name,
             AA_TEXT,
             &[
                 ("warning_fg", t.warning_fg, "warning_bg", t.warning_bg),
@@ -139,11 +163,11 @@ fn wave4_status_tokens_meet_aa() {
             ],
         );
         assert_pairs(
-            dark,
+            name,
             AA_NON_TEXT,
             &[("warning_border", t.warning_border, "warning_bg", t.warning_bg)],
         );
-        assert!(t.scrim[3] > 0x60, "{}: scrim must actually dim the app", mode_name(dark));
+        assert!(t.scrim[3] > 0x60, "{}: scrim must actually dim the app", name);
     }
 }
 
@@ -175,7 +199,7 @@ fn exported_theme_template_lists_every_palette_key() {
         "bubble_out_bg", "bubble_out_text", "bubble_out_meta", "bubble_out_read", "bubble_in_bg",
         "bubble_in_border", "bubble_in_text", "bubble_in_meta",
     ];
-    for mode in ["dark", "light"] {
+    for mode in ["dark", "light", "depth_dark", "depth_light"] {
         let map = doc.get(mode).and_then(|v| v.as_object()).expect("mode map");
         for key in keys {
             let hex = map.get(key).and_then(|v| v.as_str()).unwrap_or_default();
@@ -204,4 +228,28 @@ fn custom_colors_pick_readable_text() {
     pal.apply_custom_colors(Some("#0055D4"), Some("đỏ"), Some("#12345600"), Some("#GGGGGG"));
     assert_eq!(pal.primary_fg, WHITE);
     assert_eq!((pal.accent_online, pal.bubble_out_bg, pal.bubble_in_bg), (built_in.accent_online, built_in.bubble_out_bg, built_in.bubble_in_bg), "unreadable and invisible colors are ignored");
+}
+
+/// A `theme.json` made for the classic style must not recolor the depth style.
+#[test]
+fn a_theme_file_changes_only_the_style_it_names() {
+    use zalo_rust::ui_core::palette::ThemePalette;
+    let read = |json: &str, dark: bool, style: ThemeStyle| {
+        let mut pal = ThemePalette::<[u8; 4]>::built_in_styled(dark, style);
+        pal.apply_json_overrides(json, style);
+        pal.bg_app
+    };
+    let built_in = |dark, style| ThemePalette::<[u8; 4]>::built_in_styled(dark, style).bg_app;
+    let red = [255, 0, 0, 255];
+    let older = r##"{"dark": {"bg_app": "#FF0000"}}"##;
+    assert_eq!(read(older, true, ThemeStyle::Classic), red);
+    assert_eq!(read(older, false, ThemeStyle::Classic), built_in(false, ThemeStyle::Classic));
+    assert_eq!(read(older, true, ThemeStyle::Depth), built_in(true, ThemeStyle::Depth));
+    let flat = r##"{"bg_app": "#FF0000"}"##;
+    assert_eq!(read(flat, false, ThemeStyle::Classic), red);
+    assert_eq!(read(flat, false, ThemeStyle::Depth), built_in(false, ThemeStyle::Depth));
+    let depth = r##"{"depth_light": {"bg_app": "#FF0000"}}"##;
+    assert_eq!(read(depth, false, ThemeStyle::Depth), red);
+    assert_eq!(read(depth, true, ThemeStyle::Depth), built_in(true, ThemeStyle::Depth));
+    assert_eq!(read(depth, false, ThemeStyle::Classic), built_in(false, ThemeStyle::Classic));
 }

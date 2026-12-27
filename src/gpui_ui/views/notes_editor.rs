@@ -335,8 +335,8 @@ impl Workspace {
         let screen = screen(window);
         let tree = if full_page { super::notes_tree::WIDTH } else { 0.0 };
         let taken = if self.task_docks(screen, cx) { DOCK_WIDTH } else { 0.0 };
-        let right = screen.0 - taken;
-        let page = Area { left: columns.nav_width + tree, top: 0.0, right, bottom: columns.height };
+        let (right, bottom) = (screen.0 - columns.gap - taken, columns.height - columns.gap);
+        let page = Area { left: columns.nav_width + tree, top: 0.0, right, bottom };
         let mut state = self.notes.pane.read(cx).state;
         state.pinned &= taken == 0.0 && (on_page || self.in_chat());
         if !on_page {
@@ -368,7 +368,7 @@ impl Workspace {
         )
         .tint(tint)
         .action(action)
-        .bar_off(taken, self.bar_rise())
+        .bar_off(taken + columns.gap, self.bar_rise() + columns.gap)
         .on_press(Self::brings_forward(false, cx));
         PaneLayer::new((place, pane.into_any_element()))
     }

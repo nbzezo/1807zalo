@@ -31,7 +31,7 @@ use crate::gpui_ui::fonts;
 use crate::gpui_ui::pictures::{has_content, picture, pixels, Shown};
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, sign, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, view_size, white};
+use crate::gpui_ui::theme::{palette, pt, pt_px, sheet, through, view_size, white};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::feed::{
     column_margin, is_narrow_column, photo_columns, photo_tile, single_photo_size, COLUMN_WIDTH, COVER_HEIGHT,
@@ -329,7 +329,7 @@ impl Workspace {
                 field.clone().update(cx, |field, cx| field.set_value("", window, cx));
             }
         }
-        let width = view_size(window).0 - columns.nav_width;
+        let width = view_size(window).0 - columns.nav_width - columns.gap;
         let pane = list_pane_for_width(width, FRIENDS_WIDTH);
         let collapsed = pane == ListPane::Collapsed;
         self.feed.side_open &= collapsed;
@@ -343,9 +343,11 @@ impl Workspace {
             return area.into_any_element();
         }
         let width = width - side.unwrap_or_default();
-        let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(palette(cx).bg_chat_canvas);
+        let pal = palette(cx);
+        let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(through(&pal, pal.bg_chat_canvas));
         let header = self.feed_header(collapsed, width, cx);
-        area.child(main.child(header).child(self.feed_column(width, window, cx))).into_any_element()
+        let main = main.child(header).child(self.feed_column(width, window, cx));
+        area.child(sheet(main, columns.gap, &pal, window)).into_any_element()
     }
 
     fn feed_header(&self, collapsed: bool, width: f32, cx: &mut Context<Self>) -> Div {
@@ -375,7 +377,8 @@ impl Workspace {
             }
         });
         let header = div().flex().flex_none().items_center().gap(pt(8.0)).h(pt(HEADER)).px(pt(pad));
-        header.bg(pal.bg_sidebar).border_b(pt(1.0)).border_color(pal.border).children(friends).child(tabs)
+        let header = header.bg(through(&pal, pal.bg_sidebar)).border_b(pt(1.0)).border_color(pal.border);
+        header.children(friends).child(tabs)
     }
 
     fn feed_side(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -415,9 +418,9 @@ impl Workspace {
             .h_full()
             .w(pt(width))
             .p(pt(13.0))
-            .bg(pal.bg_sidebar)
+            .bg(through(&pal, pal.bg_sidebar))
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
             .child(head)
             .child(div().mt(pt(16.0)).child(self.feed_search(cx)))
             .child(div().mt(pt(16.0)).child(everyone))

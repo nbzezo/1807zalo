@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarThumbStyle};
 
-use super::theme::{palette, pt_px};
+use super::theme::{palette, pt_px, through};
 use crate::app_core::settings::AppSettings;
 use crate::ui_core::scroll_motion::{
     system_wheel_chars, system_wheel_lines, ScrollMotion, ScrollSource, ScrollUnit, DEFAULT_LINES,
@@ -140,13 +140,18 @@ pub(super) fn bar_below<H: ScrollbarHandle + Clone>(handle: &H, window: &Window,
 fn dressed(bar: Scrollbar, window: &Window, cx: &App) -> Scrollbar {
     let pal = palette(cx);
     let width = pt_px(BAR_WIDTH, window);
+    let [still, hovered, held] = if pal.is_deep {
+        [0.35, 0.5, 0.65].map(|strength| pal.text_muted.opacity(strength))
+    } else {
+        [pal.bg_elevated, pal.bg_hover, pal.bg_selected]
+    };
     bar.mode(ScrollbarMode::Always).styles(|styles| {
         let thumb =
             |ink| move |thumb: ScrollbarThumbStyle| thumb.bg(ink).width(width).radius(width * 0.5).inset(px(0.0));
         styles
-            .track(|track| track.width(width).bg(pal.bg_input))
-            .thumb(thumb(pal.bg_elevated))
-            .thumb_hover(thumb(pal.bg_hover))
-            .thumb_active(thumb(pal.bg_selected))
+            .track(|track| track.width(width).bg(through(&pal, pal.bg_input)))
+            .thumb(thumb(still))
+            .thumb_hover(thumb(hovered))
+            .thumb_active(thumb(held))
     })
 }

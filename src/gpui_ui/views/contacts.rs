@@ -24,7 +24,7 @@ use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::text::{icon, sign, written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, solid, view_size};
+use crate::gpui_ui::theme::{palette, pt, pt_px, sheet, solid, through, view_size};
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::type_scale::{self, TextRole};
@@ -185,7 +185,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = view_size(window).0 - columns.nav_width;
+        let width = view_size(window).0 - columns.nav_width - columns.gap;
         let pane = list_pane_for_width(width, SIDE_WIDTH);
         let collapsed = pane == ListPane::Collapsed;
         self.contacts.side_open &= collapsed;
@@ -201,8 +201,10 @@ impl Workspace {
         let margin = if collapsed { 12.0 } else { 24.0 };
         let main_width = width - side.unwrap_or_default();
         let body = self.contacts_list(margin, main_width - 2.0 * margin, window, cx);
-        let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(palette(cx).bg_chat_canvas);
-        area.child(main.child(self.contacts_header(collapsed, window, cx)).child(body)).into_any_element()
+        let pal = palette(cx);
+        let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(through(&pal, pal.bg_chat_canvas));
+        let main = main.child(self.contacts_header(collapsed, window, cx)).child(body);
+        area.child(sheet(main, columns.gap, &pal, window)).into_any_element()
     }
 
     fn contacts_header(&self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -240,7 +242,7 @@ impl Workspace {
             .h(pt(HEADER))
             .pl(pt(start + 30.0 - 9.25))
             .pr(pt(12.0))
-            .bg(pal.bg_sidebar)
+            .bg(through(&pal, pal.bg_sidebar))
             .border_b(pt(1.0))
             .border_color(pal.border)
             .text_color(pal.text_primary)
@@ -324,9 +326,9 @@ impl Workspace {
             .w(pt(width))
             .px(pt(12.0 - 1.0))
             .py(pt(14.0 - 2.0))
-            .bg(pal.bg_sidebar)
+            .bg(through(&pal, pal.bg_sidebar))
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
             .child(head)
             .children(tabs)
     }
@@ -365,7 +367,8 @@ impl Workspace {
     ) -> AnyElement {
         let pal = palette(cx);
         let (inner, wraps) = (width - 2.0 * CARD_PAD.0, !has_room_for_pills(width));
-        let card = div().w_full().h_full().px(pt(CARD_PAD.0 - 1.0)).bg(pal.bg_sidebar).border_color(pal.border);
+        let fill = if pal.is_deep { pal.bg_elevated } else { pal.bg_sidebar };
+        let card = div().w_full().h_full().px(pt(CARD_PAD.0 - 1.0)).bg(fill).border_color(pal.border);
         let card = card.border_l(pt(1.0)).border_r(pt(1.0));
         let drawn = match piece {
             Piece::Heading => {

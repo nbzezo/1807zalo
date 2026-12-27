@@ -133,6 +133,7 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::DataStorage, "Tổng quan dung lượng", "bộ nhớ ổ đĩa storage"),
     entry(T::DataStorage, "Chi tiết dữ liệu lưu trên máy", "xoá dọn bộ nhớ"),
     entry(T::Appearance, "Chế độ hiển thị", "sáng tối dark light theme"),
+    entry(T::Appearance, "Kiểu giao diện", "theme style chiều sâu tiêu chuẩn"),
     entry(T::Appearance, "Phông chữ & Kích thước hiển thị", "font cỡ chữ"),
     entry(T::Appearance, "Tỷ lệ tùy chỉnh", "font cỡ chữ zoom"),
     entry(T::Appearance, "Hiệu ứng chuyển động", "animation"),

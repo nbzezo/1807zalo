@@ -84,8 +84,8 @@ impl Workspace {
             return PaneLayer::default();
         }
         let screen = screen(window);
-        let page =
-            Area { left: columns.nav_width, top: 0.0, right: screen.0 - note.taken(), bottom: columns.height };
+        let (right, bottom) = (screen.0 - columns.gap - note.taken(), columns.height - columns.gap);
+        let page = Area { left: columns.nav_width, top: 0.0, right, bottom };
         self.render_task_pane(columns, (screen, page), note, window, cx).map_or_else(PaneLayer::default, PaneLayer::new)
     }
 

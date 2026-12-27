@@ -2925,7 +2925,10 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .size_full()
-            .bg(palette(cx).bg_app)
+            .map(|el| match theme::backdrop(&palette(cx)) {
+                Some(backdrop) => el.child(backdrop),
+                None => el.bg(palette(cx).bg_app),
+            })
             .child(scrolling::follow(self.scrolling.clone()))
             .child(announce("new-message", self.corner.read(cx).announcement(cx), false))
             .child(bar)

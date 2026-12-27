@@ -16,7 +16,7 @@ use super::components::paint::line;
 use super::components::press::{ClickHandler, Press};
 use super::main_window;
 use super::text::{icon, TextRoleExt};
-use super::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, view_size, white, Palette};
+use super::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, through, view_size, white, Palette};
 use crate::app_core::app_icon::APP_ICON_SMALL_PNG;
 use crate::text_norm::truncate_chars;
 use crate::ui_core::lucide;
@@ -56,7 +56,7 @@ pub(super) struct TitleBar {
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        let edge = div().absolute().inset_0().border_1().border_color(pal.border);
+        let edge = div().absolute().inset_0().border_1().border_color(through(&pal, pal.border));
         let theme_glyph = if pal.is_dark { lucide::SUN } else { lucide::MOON };
         let theme = tool("title-theme", THEME_HINT, self.on_theme, window, cx)
             .text_color(pal.text_muted)
@@ -117,7 +117,7 @@ impl RenderOnce for TitleBar {
             .items_center()
             .w_full()
             .h(pt(HEIGHT))
-            .bg(pal.bg_app)
+            .bg(through(&pal, pal.bg_app))
             .child(edge)
             .children(lights)
             .child(drag_area(self.account.as_deref(), on_left, &pal, window, cx))

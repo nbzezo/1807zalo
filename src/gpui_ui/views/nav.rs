@@ -15,7 +15,7 @@ use crate::gpui_ui::components::avatar::{corner_pill, dot_at, photo};
 use crate::gpui_ui::components::paint::{feed_icon, progress_ring, sidebar_icon, task_icon};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt};
+use crate::gpui_ui::theme::{palette, pt, through};
 use crate::ui_core::count_pill::badge_count_label;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
@@ -79,9 +79,9 @@ impl Workspace {
             .h_full()
             .w(pt(columns.nav_width))
             .overflow_hidden()
-            .bg(pal.bg_app)
+            .bg(through(&pal, pal.bg_app))
             .border(pt(1.0))
-            .border_color(pal.border)
+            .border_color(through(&pal, pal.border))
             .px(pt(pad_x - 1.0))
             .pt(pt(pad_y - 1.0))
             .pb(pt(foot))

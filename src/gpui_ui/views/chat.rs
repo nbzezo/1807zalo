@@ -33,7 +33,7 @@ use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, raised_shadow, soft_tint, white};
+use crate::gpui_ui::theme::{palette, pt, pt_px, raised_shadow, soft_tint, through, white};
 use crate::history_coverage;
 use crate::history_jump::{
     anchor_ids, too_far_message, JumpOutcome, JumpRequest, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, LOOKING,
@@ -536,7 +536,7 @@ impl Workspace {
         let pal = palette(cx);
         let link = self.link_state();
         self.wake_chat(&link, cx);
-        let column = div().flex().flex_col().flex_1().min_w_0().h_full().bg(pal.bg_chat_canvas);
+        let column = div().flex().flex_col().flex_1().min_w_0().h_full().bg(through(&pal, pal.bg_chat_canvas));
         let column = column.children(self.link_strip(&link, window, cx)).children(self.download_strip(cx));
         if self.data.selected().is_none() {
             let hint = div().role_text(TextRole::Title).text_color(pal.text_muted);

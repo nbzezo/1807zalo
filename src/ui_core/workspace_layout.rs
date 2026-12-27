@@ -51,6 +51,19 @@ pub fn workspace_breakpoints(screen_w: f32, sidebar_collapsed: bool, nav_collaps
     }
 }
 
+/// Corner radius of the sheet that holds the contents in the depth style.
+pub const SHEET_RADIUS: f32 = 12.0;
+
+/// Room between that sheet and the right and bottom edges of the window. A narrow window has none
+/// to spare, and the sheet then fills it with square corners.
+pub fn sheet_gap(is_deep: bool, breakpoints: WorkspaceBreakpoints) -> f32 {
+    if is_deep && !breakpoints.is_narrow_w {
+        8.0
+    } else {
+        0.0
+    }
+}
+
 /// Panel id and width limits of the conversation list.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ConversationSidebarWidths {

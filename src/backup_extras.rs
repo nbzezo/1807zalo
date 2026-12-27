@@ -39,6 +39,7 @@ pub const SHARED_KEYS: &[&str] = &[
     "friend_src_group",
     "friend_src_card",
     "theme_mode",
+    "theme_style",
     "use_avatar_as_wallpaper",
     "font_family",
     "font_default_migrated",

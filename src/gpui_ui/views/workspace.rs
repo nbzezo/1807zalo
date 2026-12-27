@@ -48,7 +48,7 @@ use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::files::Files;
 use crate::gpui_ui::main_window;
 use crate::gpui_ui::pictures;
-use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
+use crate::gpui_ui::theme::{palette, pt, pt_px, sheet, view_size};
 use crate::gpui_ui::toasts::ToastAction;
 use crate::history_jump::JumpState;
 use crate::labels::LabelSet;
@@ -62,7 +62,9 @@ use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thr
 use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::thread_row::window_title;
 use crate::ui_core::toast::ToastKind;
-use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_breakpoints, WorkspaceBreakpoints};
+use crate::ui_core::workspace_layout::{
+    conversation_sidebar_widths, sheet_gap, workspace_breakpoints, WorkspaceBreakpoints,
+};
 use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
 
 use super::backup_work::BackupWork;
@@ -200,6 +202,9 @@ pub(super) struct Columns {
     pub list_width: f32,
     /// Height below the title bar.
     pub height: f32,
+    /// Room the depth style leaves right of and below the contents. A page with a list of its own
+    /// beside its contents places the sheet itself.
+    pub gap: f32,
 }
 
 pub struct Workspace {
@@ -1057,7 +1062,8 @@ impl Workspace {
             window.request_animation_frame();
         }
         let nav_width = animated_left_nav_width(progress, breakpoints.is_narrow_w);
-        let widths = conversation_sidebar_widths(width, breakpoints.sidebar_is_rail, nav_width);
+        let gap = sheet_gap(palette(cx).is_deep, breakpoints);
+        let widths = conversation_sidebar_widths(width - gap, breakpoints.sidebar_is_rail, nav_width);
         let wanted = self.list_width.filter(|_| !breakpoints.sidebar_is_rail).unwrap_or(widths.default_w);
         let list_width = wanted.min(widths.max_w).max(widths.min_w);
         if !breakpoints.sidebar_is_rail {
@@ -1069,6 +1075,7 @@ impl Workspace {
             nav_width,
             list_width,
             height: height - crate::ui_core::title_bar::HEIGHT,
+            gap,
         }
     }
 
@@ -1116,7 +1123,7 @@ impl Render for Workspace {
         let page = match self.page {
             Page::Messages | Page::Cloud => {
                 let taken = info.map_or(0.0, Placed::taken) + note.taken() + task.taken();
-                let width = view_size(window).0 - columns.nav_width - columns.list_width - taken;
+                let width = view_size(window).0 - columns.nav_width - columns.list_width - columns.gap - taken;
                 self.render_chat(width, window, cx).into_any_element()
             }
             Page::Contacts => self.render_contacts(columns, window, cx),
@@ -1124,6 +1131,12 @@ impl Render for Workspace {
             Page::Tasks => self.render_tasks(columns, &note, window, cx),
             Page::Notes => self.render_notes(columns, &mut note, window, cx),
         };
+        let info_docks = info.is_some_and(|placed| placed.taken() > 0.0);
+        let info = info.map(|placed| self.render_info(placed, window, cx)).unwrap_or_default();
+        let (docked, over) = if info_docks { (info, Vec::new()) } else { (Vec::new(), info) };
+        let row = div().flex().flex_1().min_w_0().h_full().child(page).children(docked);
+        let row = row.children(note.take_column()).children(task.take_column());
+        let page = if with_list { sheet(row, columns.gap, &palette(cx), window) } else { row };
         let size = (view_size(window).0, columns.height);
         let drop_places = self.drop_places(size, cx);
         self.takes_files(div(), columns.height, window, cx)
@@ -1133,9 +1146,7 @@ impl Render for Workspace {
             .child(self.render_nav(columns, window, cx))
             .when(with_list, |el| el.child(self.render_list(columns, window, cx)))
             .child(page)
-            .children(info.map(|placed| self.render_info(placed, window, cx)).unwrap_or_default())
-            .children(note.take_column())
-            .children(task.take_column())
+            .children(over)
             .when(with_list && !columns.breakpoints.sidebar_is_rail, |el| el.child(self.list_edge(columns, cx)))
             .children(drop_places)
             .children(self.note_layers(note, task, columns, window, cx))

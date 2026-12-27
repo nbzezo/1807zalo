@@ -10,6 +10,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Vừa chat vừa ghi**: Ghi chú và công việc đang mở nổi trên mọi trang, đi theo khi bạn chuyển sang Tin nhắn, Danh bạ hay trang khác. Kéo để dời chỗ, "–" để thu thành thanh nhỏ, ghim để đứng cạnh đoạn chat. Tạo công việc từ một tin nhắn không còn rời khỏi đoạn chat.
 - **Ghi chú tự có màu và tiêu đề**: Mỗi ghi chú mới tự nhận một màu, đổi lại được ở nút bảng màu. Tiêu đề lấy từ dòng đầu của nội dung, ngay trên máy; khi bạn đã sửa thì ứng dụng không đổi nữa.
 - **Đi đến tin nhắn**: Bấm chuột phải vào ảnh, video, tệp hoặc liên kết trong bảng thông tin hội thoại để cuộn tới đúng tin nhắn đó.
+- **Kiểu giao diện "Chiều sâu"**: Chọn ở Cài đặt → Giao diện → Kiểu giao diện. Nền cửa sổ có màu chuyển nhẹ, nội dung mỗi trang nằm trong một tấm nổi bo góc, dùng được với cả Sáng và Tối. "Tiêu chuẩn" vẫn là mặc định và không đổi.
 
 ## [0.29.0-beta.7] - 2026-12-27
 

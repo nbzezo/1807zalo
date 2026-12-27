@@ -40,6 +40,7 @@ use zalo_rust::reactions::ReactionEvent;
 use zalo_rust::store::{db_path_for_account, MessageStore};
 use zalo_rust::store_jobs;
 use zalo_rust::thread_draft::LoadedDrafts;
+use zalo_rust::ui_core::appearance::ThemeStyle;
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::overlay::Overlay;
 use zalo_rust::ui_core::settings_search::SettingsTab;
@@ -2019,6 +2020,41 @@ fn the_settings_window_changes_and_stores_what_is_clicked(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_depth_style_holds_every_page_in_a_sheet_inside_the_window(cx: &mut TestAppContext) {
+    let mut app = open_with_list(settings(serde_json::json!({ "theme_style": "depth" })), cx);
+    let workspace = app.workspace().unwrap();
+    for page in [Page::Messages, Page::Cloud, Page::Contacts, Page::Feed, Page::Notes, Page::Tasks] {
+        app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.open_page(page, cx)));
+        for width in [1400.0, 1020.0, 640.0] {
+            resize(&mut app, width);
+            let sheet = app.cx.debug_bounds("sheet").unwrap_or_else(|| panic!("{page:?} at {width}: no sheet"));
+            let corner = sheet.bottom_right();
+            assert_eq!((f32::from(corner.x), f32::from(corner.y)), (width - 8.0, 692.0), "{page:?} at {width}");
+            assert!(f32::from(sheet.size.width) >= 200.0, "{page:?} at {width}: {sheet:?}");
+        }
+        resize(&mut app, 480.0);
+        assert!(app.cx.debug_bounds("sheet").is_none(), "{page:?} fills a narrow window");
+    }
+}
+
+#[gpui::test]
+fn the_style_changes_the_colors_at_once_and_keeps_the_mode(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let colors = |app: &App| app.cx.read(zalo_rust::gpui_ui::theme::palette);
+    let built_in = |dark, style| Palette::built_in_styled(dark, style);
+    assert_eq!(colors(&app), built_in(true, ThemeStyle::Classic));
+    app.click(24.0, 680.0);
+    app.click(150.0, 275.0);
+    app.press("Chiều sâu");
+    assert_eq!((app.setting("theme_style"), app.setting("theme_mode")), ("depth".into(), "dark".into()));
+    assert_eq!(colors(&app), built_in(true, ThemeStyle::Depth));
+    assert_eq!(app.toasts(), ["Đã chuyển sang kiểu Chiều sâu"]);
+    app.click(449.0, 305.0);
+    assert_eq!((app.setting("theme_style"), app.setting("theme_mode")), ("depth".into(), "light".into()));
+    assert_eq!(colors(&app), built_in(false, ThemeStyle::Depth));
+}
+
+#[gpui::test]
 fn a_setting_is_found_by_its_name(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
     app.keys(PRIVACY_KEYS);
@@ -2192,7 +2228,7 @@ fn a_color_low_in_the_window_opens_above_and_its_numbers_can_be_dragged(cx: &mut
     let mut app = open_with_list(AppSettings::default(), cx);
     app.click(24.0, 680.0);
     app.click(150.0, 275.0);
-    app.scroll_messages(-400.0);
+    app.scroll_messages(-600.0);
     let settings = |app: &App| app.read(|view, cx| serde_json::to_value(view.settings().read(cx)).unwrap());
     let before = settings(&app);
     let changed = (70..108).map(|step| step as f32 * 6.0).any(|y| {
