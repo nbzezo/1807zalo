@@ -768,3 +768,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: Danh bạ lấy người từ danh sách hội thoại, nên xoá cuộc trò chuyện thì người đó mất theo, cho tới lần làm mới danh bạ.
   - Vị trí: `left_contact`, `storable` trong `src/thread_delete.rs`; `keep_contact` trong `src/app_core/model/threads.rs`; `ingest_startup_snapshot` trong `src/store.rs`.
   - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện: tin nhắn vẫn bị xoá, chỉ giữ tên và ảnh của người bạn trong tệp danh sách. Không đổi cấu trúc cơ sở dữ liệu. Có test, gồm cả sau khi mở lại ứng dụng.
+- [ ] **Biểu tượng ở nút, menu và danh sách không hiện trên Windows** (ghi 27/12/2026, giao diện mới, người dùng báo ở v0.29.0-beta.5)
+  - Hiện tượng: chỗ có biểu tượng là ô trống; biểu tượng do ứng dụng tự vẽ (Công việc, bút chì, đồng hồ) và emoji vẫn hiện. Không phải do màu.
+  - Nguyên nhân: GPUI trên Windows tính bước tab từ bề rộng dấu cách của phông. Phông biểu tượng không có dấu cách, ký tự thay thế của nó rộng 0, nên DirectWrite từ chối (`E_INVALIDARG`) và cả dòng bị bỏ.
+  - Vị trí: `src/assets/fonts/lucide.ttf` (bề rộng ký tự 0); `layout_line` trong `gpui_platform_windows`.
+  - Trạng thái: **đã sửa** 27/12/2026, chờ người dùng xác nhận trên máy thật. Ký tự thay thế rộng một ô. Trước đó không phát hiện được vì test cửa sổ dùng bộ chữ giả và ảnh so sánh chụp trên Linux; `tests/bundled_fonts.rs` nay xếp chữ bằng DirectWrite thật trên Windows.

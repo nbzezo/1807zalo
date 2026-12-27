@@ -7,6 +7,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Sửa lỗi
 
+- **Biểu tượng trên Windows**: Các biểu tượng ở nút, menu và danh sách hiện lại đầy đủ; trước đó chỉ thấy ô trống.
 - **Danh bạ**: Xoá cuộc trò chuyện với một người bạn không còn làm người đó biến mất khỏi Danh bạ.
 
 ## [0.29.0-beta.5] - 2026-12-27
