@@ -16,11 +16,11 @@ use zalo_rust::reactions::ReactionEvent;
 
 const UIN: &str = "1000000000001";
 const LIVE: Delivery =
-    Delivery { startup: false, live: true, history: false, user_initiated: false, window_edge: None };
+    Delivery { live: true, history: false, user_initiated: false, window_edge: None };
 const HISTORY: Delivery =
-    Delivery { startup: false, live: false, history: true, user_initiated: false, window_edge: None };
+    Delivery { live: false, history: true, user_initiated: false, window_edge: None };
 const REFRESH: Delivery =
-    Delivery { startup: false, live: false, history: false, user_initiated: false, window_edge: None };
+    Delivery { live: false, history: false, user_initiated: false, window_edge: None };
 
 /// The watched words of groups are looked up next to the running program: keep that out of the
 /// repository.
@@ -297,12 +297,6 @@ fn the_open_conversation_stays_open_when_the_list_changes() {
     f.data.selected_thread_index = 1;
     f.merge(REFRESH, vec![thread("3", "Bình", vec![message("9", "x", 9)]), thread("4", "Chi", vec![])]);
     assert_eq!(f.data.selected().unwrap().id, "2", "another contact with the same name is not taken for it");
-
-    let mut empty = Fixture::new();
-    empty.data = ThreadDataState::default();
-    let stored = vec![thread("1", "An", vec![message("1", "a", 5)]), thread("2", "Bình", vec![message("2", "b", 9)])];
-    empty.merge(Delivery { startup: true, ..REFRESH }, stored);
-    assert_eq!(empty.data.selected().unwrap().id, "2", "the newest conversation opens at startup");
 }
 
 #[test]

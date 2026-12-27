@@ -133,39 +133,6 @@ fn after<'a>(s: &'a str, start: &str, len: usize) -> &'a str {
 }
 
 #[test]
-fn the_gui_no_longer_deletes_in_a_detached_thread() {
-    let ws = src("src/gui/workspace.rs");
-    assert!(!ws.contains("store.delete_thread("), "no direct delete_thread from the GUI");
-    assert!(ws.contains("self.clear_history(&asked.thread_id);") && ws.contains("self.leave_group(&asked);"));
-    let removal = src("src/gui/removal.rs");
-    assert_eq!(removal.matches("self.send_clear_job(").count(), 2, "history clear and leave group");
-    let ask = after(&removal, "pub(super) fn leave_group(", 5000);
-    let ask = &ask[..ask.find("\n    }\n").expect("end of fn")];
-    assert!(ask.contains("WorkerCmd::LeaveGroup {") && !ask.contains("drop_left_group"));
-    let answer = after(&removal, "pub(super) fn group_left(", 300);
-    assert!(answer.contains("if success {\n            self.drop_left_group(group_id);"), "deleted once the server agreed");
-}
-
-#[test]
-fn results_are_filtered_reported_and_restored() {
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::LocalThreadCleared { ref origin, .. } if !crate::account_bind::result_applies("));
-    let event = after(&gui, "GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {", 250);
-    assert!(event.contains("self.finish_clear(op_id, result)"));
-    let removal = src("src/gui/removal.rs");
-    let send = after(&removal, "fn send_clear_job(", 600);
-    assert!(send.contains("WorkerCmd::ClearThreadLocal("));
-    assert!(send.contains("is_some_and(|tx| tx.send("), "a job that cannot reach the worker fails at once");
-    let reset = after(&gui, "fn reset_account_scoped_state(", 12000);
-    let reset = &reset[..reset.find("\n    }\n").expect("end of fn")];
-    // P8: pending clears belong to the dialogs group, reset as a whole by its Default.
-    assert!(reset.contains("self.acct.dialogs = account_state::OpenDialogsState::default();"));
-    let state = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/account_state.rs")).expect("account_state.rs");
-    let dialogs = &state[state.find("pub(crate) struct OpenDialogsState {").expect("dialogs group")..];
-    assert!(dialogs[..dialogs.find("\n}").expect("end")].contains(" removals: Removals,"));
-}
-
-#[test]
 fn the_persist_thread_checks_the_account_and_reports_every_clear() {
     let w = src("src/app_core/worker.rs");
     let arm = after(&w, "crate::persist_queue::PersistJob::Clear(job) => {", 1700);

@@ -37,6 +37,11 @@ use crate::ui_core::mention_draft::step_mention_selection;
 
 /// Lines of text the box shows before it scrolls.
 const MAX_LINES: usize = 5;
+
+const DRAFT_IN_THE_WAY: &str =
+    "Hội thoại đã có bản nháp nên tin chưa gửi được chưa được đưa lại; ứng dụng giữ tin này và đưa lại ở lần mở sau.";
+const DRAFT_NOT_KEPT: &str =
+    "Không lưu được tin chưa gửi thành bản nháp; ứng dụng giữ tin này và đưa lại ở lần mở sau.";
 /// The page behind a link is asked for once typing paused this long.
 const LINK_PAUSE: Duration = Duration::from_millis(200);
 /// How often the length and loudness of a voice message are drawn.
@@ -859,6 +864,9 @@ impl Workspace {
         });
         if !kept {
             // Its outbox row stays, and the text is offered again at the next start.
+            if !is_free {
+                cx.emit(WorkspaceEvent::Warned(DRAFT_IN_THE_WAY.to_owned()));
+            }
             return;
         }
         cx.spawn(async move |view, cx| {
@@ -880,8 +888,13 @@ impl Workspace {
         let restored = matches!(result, Ok(Recovery::Restored));
         let compose = &mut self.compose;
         compose.recovery.finish(client_id, restored);
-        if let Err(e) = result {
-            crate::logger::log_error("gpui::outbox_recover", &e);
+        match result {
+            Ok(Recovery::Occupied) => cx.emit(WorkspaceEvent::Warned(DRAFT_IN_THE_WAY.to_owned())),
+            Ok(_) => {}
+            Err(e) => {
+                crate::logger::log_error("gpui::outbox_recover", &e);
+                cx.emit(WorkspaceEvent::Warned(DRAFT_NOT_KEPT.to_owned()));
+            }
         }
         if restored {
             let row = compose.model.show_recovered(&self.data, &mut compose.drafts, thread_id, text);

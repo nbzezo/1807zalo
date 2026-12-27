@@ -249,12 +249,6 @@ impl Inbox<'_> {
         self.threads.iter().position(|t| self.in_groups_tab(t) && !self.hidden(t))
     }
 
-    /// Whether the "Nhóm" tab has nothing to show. Without the priority inbox hidden groups count.
-    pub fn has_no_group(&self) -> bool {
-        let split = self.settings.split_priority_inbox;
-        !self.threads.iter().any(|t| self.in_groups_tab(t) && !(split && self.hidden(t)))
-    }
-
     fn label_ids(&self, thread_id: &str) -> &[i64] {
         self.labels.threads.get(thread_id).map_or(&[], Vec::as_slice)
     }

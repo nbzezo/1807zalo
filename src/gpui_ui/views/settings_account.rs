@@ -56,7 +56,7 @@ impl SettingsWindow {
 
     fn open_window(&mut self, cx: &mut Context<Self>) {
         self.take_marked(cx);
-        match crate::app_core::desktop::open_second_window("--gui", self.settings.read(cx)) {
+        match crate::app_core::desktop::open_second_window(self.settings.read(cx)) {
             Ok(told) => {
                 self.save(cx);
                 self.told(told, cx);

@@ -227,11 +227,6 @@ impl NoteBoard {
         self.withheld.take_out(&mut self.notes);
     }
 
-    pub fn show_view(&mut self, view: NoteView) {
-        self.narrow.view = view;
-        self.loaded = false;
-    }
-
     /// Cards of every page, in order. A subpage stays inside its parent until something narrows
     /// the board.
     pub fn cards(&self) -> Vec<&PersonalNote> {

@@ -3,8 +3,6 @@
 use std::{cell::Cell, io, mem::size_of, ptr::null_mut, rc::Rc};
 
 use super::UiWaker;
-use super::model::delivery::ParkedAlerts;
-use crate::chat::ChatMessage;
 use windows_sys::{
     core::w,
     Win32::{
@@ -44,7 +42,6 @@ pub struct Tray {
     icon: HICON,
     callbacks: Rc<Callbacks>,
     parked_window: ParkedWindow,
-    message_alerts: ParkedAlerts,
 }
 
 /// The main window stays iconic for repaint events, with an empty region to hide its minimized bar.
@@ -191,7 +188,6 @@ impl Tray {
                 icon,
                 callbacks,
                 parked_window,
-                message_alerts: ParkedAlerts::since(crate::login::unix_now()),
             };
             if tray.register() {
                 tray.parked_window.park()?;
@@ -208,17 +204,6 @@ impl Tray {
     /// Return the main window to its normal taskbar style and placement.
     pub fn restore_window(self) {
         self.parked_window.restore();
-    }
-
-    /// Record eligible live delivery separately from the unread and message stores.
-    pub fn record_message_alerts(
-        &mut self,
-        account: &str,
-        thread: &str,
-        messages: &[ChatMessage],
-        seen: &str,
-    ) -> bool {
-        self.message_alerts.record(account, thread, messages, seen)
     }
 
     /// Reinstall the icon after Explorer has discarded its notification area.
@@ -397,14 +382,6 @@ fn tray_menu(hwnd: HWND, anchor: WPARAM) -> Option<Action> {
         };
         DestroyMenu(menu);
         result
-    }
-}
-
-pub fn tray_notification_body(mask_notifications: bool, body: &str) -> &str {
-    if mask_notifications {
-        "Bạn có thông báo mới"
-    } else {
-        body
     }
 }
 

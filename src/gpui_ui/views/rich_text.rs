@@ -207,7 +207,7 @@ impl RichText<'_> {
         let beside = last + note.unwrap_or(0.0) <= width;
         let links = line.spots.iter().filter(|(_, spot)| matches!(spot, Spot::Link(_))).count();
         let shares_row = note.is_some() || links > 1 || links < line.spots.len();
-        // egui makes the whole line a link when nothing else is in it.
+        // The whole line is a link when nothing else is in it.
         let whole = !shares_row && links == 1;
         let row = self.show(line, id, size, whole, window, cx);
         let row = row.when(shares_row, |el| el.pt(pt(ROW_PAD)));

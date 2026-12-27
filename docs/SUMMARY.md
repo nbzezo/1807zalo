@@ -8,4 +8,4 @@
 - [Tính năng & giới hạn](TINH_NANG.md)
 - [Xử lý sự cố](KHAC_PHUC_SU_CO.md)
 - [Đã biết](DA_BIET.md)
-- [Lỗi bản egui cần sửa sau](log_bug.md)
+- [Nhật ký lỗi khi thay nền giao diện](log_bug.md)

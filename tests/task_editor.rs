@@ -171,40 +171,6 @@ fn time_parser_and_recurring_terminal_guard_are_explicit() -> Result<()> {
 }
 
 #[test]
-fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
-    let board = include_str!("../src/gui/personal_tasks.rs");
-    let popup = include_str!("../src/gui/personal_task_editor.rs");
-    let notes = include_str!("../src/gui/personal_notes.rs");
-    let workspace = include_str!("../src/gui/workspace.rs");
-    assert!(board.contains("self.send_task_job(TaskJob::Open { id })"));
-    assert!(board.contains("self.tasks_ui.data.recovered(&self.user_uin, self.page == Page::Tasks)"));
-    assert!(popup.contains("self.tasks_ui.data.detail.recovery.retain(editor)"));
-    assert!(popup.contains("self.tasks_ui.data.settle_pane("));
-    assert!(popup.contains("egui::Modifiers::COMMAND, egui::Key::S"));
-    assert!(popup.contains("egui::Key::Escape"));
-    assert!(popup.contains("close |= pane.closed;"));
-    assert!(include_str!("../src/gui/controls.rs").contains("pal.scrim"));
-    // Lưu and Hủy sit in a footer under the scrolling body, as in the approved design.
-    let scroll = popup.find("egui::ScrollArea::vertical()").unwrap_or(usize::MAX);
-    let cancel = popup.find("controls::secondary_button(ui, pal, \"Hủy\", true)").unwrap_or(0);
-    assert!(scroll < cancel);
-    assert!(!popup.contains("MessageStore::"));
-    assert!(notes.contains("guard_task_editor(false)"));
-    assert!(notes.contains("guard_task_editor(true)"));
-    let modal = workspace
-        .split("if self.tasks_ui.data.detail.editor.is_some() {")
-        .nth(1)
-        .unwrap_or_default()
-        .split("return")
-        .next()
-        .unwrap_or_default();
-    assert!(modal.contains("self.render_toast_overlay(ctx, pal);"));
-    assert!(modal.contains("self.render_call_overlay(ctx, pal);"));
-    assert!(!modal.contains("self.render_settings_modal"));
-    assert!(workspace.contains("BubbleAction::CreateTask(kind)"));
-}
-
-#[test]
 fn forced_expiry_recovers_raw_input_and_operation_only_for_its_owner() -> Result<()> {
     let mut recovery = zalo_rust::task_editor::TaskRecovery::default();
     let mut first = TaskEditor::new_import(draft()?);
@@ -252,63 +218,4 @@ fn worker_vetoes_terminal_recurring_edit_and_preserves_unedited_time_precision()
     assert!(matches!(reply, TaskReply::SaveRejected(_)));
     assert_eq!(tasks.load(original.id.context("id")?)?, Some(original));
     Ok(())
-}
-#[test]
-fn task_modal_boundaries_cancel_late_open_and_preserve_note_drafts() {
-    let notes = include_str!("../src/gui/personal_notes.rs");
-    let editor = include_str!("../src/gui/personal_task_editor.rs");
-    let tasks = include_str!("../src/gui/personal_tasks.rs");
-    let tick = notes
-        .split("fn tick_personal_notes(")
-        .nth(1)
-        .unwrap_or_default()
-        .split("fn suspend_note_editor_for_task(")
-        .next()
-        .unwrap_or_default();
-    assert!(tick
-        .find("self.tasks_ui.data.detail.editor.is_some()")
-        .zip(tick.find("draft.due(ui_now_ms(ctx))"))
-        .is_some_and(|(guard, save)| guard < save));
-    let suspend = notes
-        .split("fn suspend_note_editor_for_task(")
-        .nth(1)
-        .unwrap_or_default()
-        .split("fn nav_open_notes(")
-        .next()
-        .unwrap_or_default();
-    assert!(suspend.contains("self.notes_ui.data.suspend_editor()"));
-    let mut open = zalo_rust::app_core::model::notes::Notes::default();
-    open.edit("1001", zalo_rust::personal_notes::PersonalNote::new("1001").unwrap());
-    let history = open.history_work.begin("1001", open.editor.nonce);
-    open.suspend_editor();
-    assert!(!open.editor.open && history.permit.is_cancelled());
-    assert!(open.editor.draft("1001").is_some(), "the draft waits for the task editor to close");
-    assert!(editor.contains("self.suspend_note_editor_for_task()"));
-    assert!(editor.contains("self.tasks_ui.data.may_leave("));
-    // A task that opens after the page was left stays closed.
-    assert!(tasks.contains("self.page == Page::Tasks"));
-    let mut late = zalo_rust::app_core::model::tasks::Tasks::default();
-    for on_page in [false, true] {
-        assert!(late.begin("1001", 1).is_some());
-        late.started(TaskJob::Open { id: 1 }, true);
-        let task = PersonalTask::new("1001", TaskKind::Work).unwrap();
-        let effects = late.came("1001", Ok(TaskReply::Opened(task)), on_page, None);
-        assert_eq!(effects.len(), usize::from(on_page));
-    }
-}
-
-#[test]
-fn escape_closes_an_open_menu_before_the_editor() {
-    let task = include_str!("../src/gui/personal_task_editor.rs").replace("\r\n", "\n");
-    let notes = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    // Popovers report whether they were open at the start or end of the frame, so the Escape
-    // that closes one is not also taken as closing the editor.
-    assert!(include_str!("../src/gui/controls.rs").contains("open: was_open ||"));
-    assert!(task.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);"));
-    assert!(task.contains("menu_open |= more.open;"));
-    assert!(task.contains("if escape && menu_was_open {\n            egui::Popup::close_all(ctx);\n        } else if escape {\n            close = true;"));
-    for popover in ["reminder", "labels", "colors", "more"] {
-        assert!(notes.contains(&format!("menu_open |= {popover}.open;")), "{popover}");
-    }
-    assert!(notes.contains("let escape = pressed && !menu_was_open;"));
 }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::threads::ThreadDataState;
 use crate::account_manager::AccountStamp;
 use crate::app_core::worker::WorkerCmd;
-use crate::chat::{is_clear_reaction, is_placeholder_thread_name, ChatMessage, Thread};
+use crate::chat::{is_placeholder_thread_name, ChatMessage, Thread};
 use crate::clock::normalize_ts_ms;
 use crate::labels::{matches_any, Label};
 use crate::message_model::MessageKind;
@@ -292,23 +292,6 @@ fn pin_command(thread: &Thread, msg: &ChatMessage, send: PinSend, origin: &Accou
         pin: send.pin,
         topic_id: send.topic_id,
         seq: send.seq,
-    }
-}
-
-/// Told when a reaction is sent or taken back.
-pub fn reaction_told(reaction: &str) -> String {
-    if is_clear_reaction(reaction) {
-        "Đang bỏ thả cảm xúc…".to_owned()
-    } else {
-        format!("Đã gửi cảm xúc {reaction}")
-    }
-}
-
-pub fn star_told(starred: bool) -> &'static str {
-    if starred {
-        "Đã lưu tin nhắn"
-    } else {
-        "Đã bỏ lưu tin nhắn"
     }
 }
 

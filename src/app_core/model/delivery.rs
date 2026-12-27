@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::corner_popup::counting_popup;
-use super::inbox::{is_hidden_locked, startup_selected_thread_index};
+use super::inbox::is_hidden_locked;
 use super::moved_contacts::Moved;
 use super::own_names;
 use super::threads::ThreadDataState;
@@ -26,8 +26,6 @@ type Popup = Option<IncomingPopupState>;
 /// How a batch reached the frontend.
 #[derive(Clone, Copy, Default)]
 pub struct Delivery {
-    /// The stored list, shown at startup.
-    pub startup: bool,
     /// Messages pushed while online.
     pub live: bool,
     /// An older page of a conversation.
@@ -500,10 +498,7 @@ impl ThreadDataState {
             crate::chat::deduplicate_touched(&mut self.threads, &pass.merged.touched, Some(&live_ids));
         let Pass { open, mut merged, .. } = pass;
         self.keep_open(was_open.map(|t| Thread { id: open.clone(), ..t }));
-        if how.startup && open.is_empty() {
-            self.selected_thread_index =
-                startup_selected_thread_index(&self.threads, &reader.settings.hidden_threads).unwrap_or(0);
-        } else if self.selected_thread_index >= self.threads.len() {
+        if self.selected_thread_index >= self.threads.len() {
             self.selected_thread_index = self.threads.len().saturating_sub(1);
         }
         // A merge may bring a stale history total; the event ledger is authoritative.

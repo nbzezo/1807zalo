@@ -110,63 +110,6 @@ fn src(path: &str) -> String {
     std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
 }
 
-fn after<'a>(s: &'a str, start: &str, len: usize) -> &'a str {
-    let i = s.find(start).unwrap_or_else(|| panic!("missing {start}"));
-    &s[i..(i + len).min(s.len())]
-}
-
-#[test]
-fn the_gui_routes_pin_answers_through_the_tracker() {
-    let gui = src("src/gui.rs");
-    let handler = after(&gui, "GuiEvent::MessagePinResult {\n                origin: _,", 1500);
-    assert!(handler.contains("self.pin_tracker.settle("), "answers settle through the tracker");
-    assert!(!handler.contains("m.is_pinned = !pin;"), "no blind flip-back");
-    assert!(handler.contains("error.filter(|_| !stale)"), "an ignored answer shows no error");
-    assert!(!handler.contains("board_topic_id.clone()"), "a pin answer without topic never reuses the old one");
-    let reset = after(&gui, "fn reset_account_scoped_state(", 3000);
-    assert!(reset.contains("self.pin_tracker.clear();"));
-    let ws = src("src/gui/workspace.rs");
-    let toggle = after(&ws, "BubbleAction::TogglePin | BubbleAction::ToggleStar => {", 4000);
-    // `ThreadDataState::toggle_pin` asks the tracker (tests/message_actions_model.rs).
-    assert!(toggle.contains("toggle_pin(&mut self.pin_tracker"), "a toggle asks the tracker before sending");
-    assert!(toggle.contains("self.send_pin_call("), "sending goes through the helper that settles a failed send");
-    let bar = after(&ws, "if let Some(uidx) = unpin_idx {", 800);
-    assert!(bar.contains("self.pin_tracker.want_unpinned("), "the pin bar unpin joins a running call");
-    assert!(!bar.contains("self.pin_tracker.forget("), "forgetting a running call lets a second one start");
-}
-
-#[test]
-fn the_pin_bar_unpin_during_a_running_pin_never_starts_a_second_call() {
-    let mut t = PinTracker::default();
-    let pin = t.toggle("g1", "m1", st(false, "")).expect("first toggle sends");
-    t.want_unpinned("g1", "m1");
-    assert_eq!(t.desired("g1", "m1"), Some(false), "the bubble shows the unpin at once");
-    assert_eq!(t.toggle("g1", "m1", st(false, "")), None, "a toggle while the pin runs only queues");
-    t.want_unpinned("g1", "m1");
-    let Settle::Next(PinSend { pin: false, topic_id, seq }) = t.settle("g1", "m1", pin.seq, ok(true, "Z")) else {
-        panic!("the server pinned it, so the queued unpin follows");
-    };
-    assert_eq!(topic_id, "Z");
-    assert_eq!(t.settle("g1", "m1", seq, ok(false, "")), Settle::Apply(st(false, "")));
-}
-
-#[test]
-fn the_pin_bar_unpin_during_a_running_pin_that_ended_unpinned_sends_nothing_more() {
-    let mut t = PinTracker::default();
-    let pin = t.toggle("g1", "m1", st(false, "")).unwrap();
-    t.want_unpinned("g1", "m1");
-    assert_eq!(t.settle("g1", "m1", pin.seq, Err(())), Settle::Apply(st(false, "")));
-    assert_eq!(t.desired("g1", "m1"), None);
-}
-
-#[test]
-fn the_pin_bar_unpin_with_nothing_running_tracks_nothing() {
-    let mut t = PinTracker::default();
-    t.want_unpinned("g1", "m1");
-    assert_eq!(t.desired("g1", "m1"), None);
-    assert!(t.toggle("g1", "m1", st(false, "")).is_some(), "the next toggle sends normally");
-}
-
 #[test]
 fn every_pin_answer_carries_the_call_number() {
     let worker = src("src/app_core/worker.rs");

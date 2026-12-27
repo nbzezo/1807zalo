@@ -62,6 +62,70 @@ impl PhoneSync {
     }
 }
 
+/// What the button of the sync in the navigation shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SyncMark {
+    pub label: String,
+    pub hint: String,
+    /// Color of the dot, which is there while a sync runs and after one with an issue.
+    pub dot: Option<SyncTone>,
+    /// Percent of the ring while the phone sends its messages.
+    pub percent: Option<u8>,
+}
+
+/// What the button shows while `phone` or `chats` are read over, or after the `last` sync.
+pub fn sync_mark(phone: bool, chats: bool, last: &PhoneSync, snapshot: Option<&SyncProgressSnapshot>) -> SyncMark {
+    const CENTER: &str = "Trung tâm đồng bộ";
+    let status = last.status.trim();
+    if phone {
+        let done = if last.progress.is_finite() { last.progress.clamp(0.0, 1.0) } else { 0.0 };
+        let percent = (done * 100.0).round() as u8;
+        let hint = match snapshot {
+            Some(snapshot) => format!("{CENTER} · {percent}% · {}", short_step(snapshot)),
+            None if status.is_empty() => format!("{CENTER} · Đang đồng bộ điện thoại ({percent}%)"),
+            None => format!("{CENTER} · {percent}% · {status}"),
+        };
+        let label = format!("Đang đồng bộ {percent}%");
+        return SyncMark { label, hint, dot: Some(SyncTone::Good), percent: Some(percent) };
+    }
+    if chats {
+        let hint = format!("{CENTER} · Đang đồng bộ lịch sử Nhóm & Cloud…");
+        return SyncMark { label: "Đang đồng bộ…".into(), hint, dot: Some(SyncTone::Good), percent: None };
+    }
+    let dot = Some(last.tone()).filter(|tone| matches!(tone, SyncTone::Failed | SyncTone::Warning));
+    let about = match dot {
+        Some(SyncTone::Failed) => "Đồng bộ gần nhất gặp lỗi",
+        Some(_) => "Đồng bộ gần nhất có cảnh báo",
+        None => CENTER,
+    };
+    let hint = if status.is_empty() {
+        format!("{CENTER} (Điện thoại, Nhóm & Cloud)")
+    } else {
+        format!("{about} · {status} (Bấm để mở)")
+    };
+    SyncMark { label: "Đồng bộ".into(), hint, dot, percent: None }
+}
+
+fn short_step(snapshot: &SyncProgressSnapshot) -> String {
+    let step = match &snapshot.step {
+        SyncSessionStep::WaitingConfirm => "Đang chờ xác nhận trên điện thoại",
+        SyncSessionStep::Preparing => "Điện thoại đang chuẩn bị dữ liệu",
+        SyncSessionStep::ReceivingBackup => "Đang nhận dữ liệu",
+        SyncSessionStep::Fulfilled => "Đang lưu vào cơ sở dữ liệu",
+        SyncSessionStep::FallbackV1 => "Đang dùng Sync V1 dự phòng",
+        _ => "Đang đồng bộ từ điện thoại",
+    };
+    let packages = match snapshot.total_batches {
+        Some(total) if total > 0 => format!("Gói {}/{total}", snapshot.received_batches),
+        _ if snapshot.received_batches > 0 => format!("{} gói", snapshot.received_batches),
+        _ => "Đang chờ gói".to_owned(),
+    };
+    match snapshot.imported_messages {
+        0 => format!("{step} ({packages})"),
+        messages => format!("{step} ({packages} · +{messages} tin)"),
+    }
+}
+
 /// The step of the running sync, as the phone tells it.
 pub fn live_snapshot() -> Option<SyncProgressSnapshot> {
     let registry = SyncSessionRegistry::global();

@@ -22,24 +22,6 @@ pub fn filter_indices(messages: &[ChatMessage], query: &mut VnQuery, starred_onl
         .collect()
 }
 
-/// The filter the way the chat view ran it before the cache: two new strings per text.
-/// Debug builds compare the cached list with it now and then.
-pub fn filter_indices_reference(messages: &[ChatMessage], raw_query: &str, starred_only: bool) -> Vec<usize> {
-    let lower = raw_query.trim().to_lowercase();
-    let folded = crate::vn_search::fold_vn_search(&lower);
-    messages
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| {
-            (!starred_only || m.is_starred)
-                && (lower.is_empty()
-                    || crate::vn_search::matches_vn_query(&m.text, &lower, &folded)
-                    || crate::vn_search::matches_vn_query(&m.sender, &lower, &folded))
-        })
-        .map(|(i, _)| i)
-        .collect()
-}
-
 /// Whether the view shows a filtered list rather than the newest messages.
 pub fn is_filtering(raw_query: &str, starred_only: bool) -> bool {
     starred_only || !raw_query.trim().is_empty()

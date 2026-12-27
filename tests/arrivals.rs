@@ -9,7 +9,7 @@ use zalo_rust::tombstone::{MessageKey, TombstoneRecord, Tombstones};
 const ME: &str = "100000001";
 
 fn turn() -> Turn<'static> {
-    Turn { uin: ME, epoch: 3, worker_epoch: 3, switching: false, signed_in: true }
+    Turn { uin: ME, epoch: 3, worker_epoch: 3, switching: false }
 }
 
 fn thread(id: &str, messages: &[&str]) -> Thread {
@@ -20,10 +20,6 @@ fn thread(id: &str, messages: &[&str]) -> Thread {
         ..ChatMessage::default()
     });
     Thread { id: id.into(), name: id.into(), messages: messages.collect(), ..Thread::default() }
-}
-
-fn startup(account: &str, epoch: u64) -> GuiEvent {
-    GuiEvent::StartupThreadsLoaded { account: account.into(), epoch, threads: vec![thread("1", &["a"])] }
 }
 
 fn sync(account: &str, epoch: u64) -> GuiEvent {
@@ -74,7 +70,7 @@ fn pins(account: &str, epoch: u64) -> GuiEvent {
 
 type Made = fn(&str, u64) -> GuiEvent;
 
-const BATCHES: [Made; 5] = [startup, sync, live, history, plain];
+const BATCHES: [Made; 4] = [sync, live, history, plain];
 const OTHERS: [Made; 4] = [friends, mutes, mute_changes, pins];
 
 #[test]
@@ -87,14 +83,6 @@ fn only_events_of_the_turn_on_screen_are_taken() {
         assert_eq!(outcome(event("", 3), &Turn { uin: "", ..turn() }), "drop", "nobody is on screen");
     }
     assert_eq!(outcome(GuiEvent::LoggedOut, &Turn { worker_epoch: 4, ..turn() }), "take");
-}
-
-#[test]
-fn the_stored_list_of_an_expired_account_stays_when_a_login_starts_a_new_turn() {
-    let expired = Turn { worker_epoch: 4, signed_in: false, ..turn() };
-    assert_eq!(outcome(startup(ME, 3), &expired), "take");
-    assert_eq!(outcome(startup("100000002", 3), &expired), "drop");
-    assert_eq!(outcome(sync(ME, 3), &expired), "drop");
 }
 
 #[test]
@@ -111,10 +99,10 @@ fn batches_wait_while_another_account_is_being_opened() {
 }
 
 #[test]
-fn a_stored_or_synced_list_becomes_a_plain_batch_and_keeps_how_it_came() {
-    let event = startup(ME, 3);
+fn a_synced_list_becomes_a_plain_batch_and_keeps_how_it_came() {
+    let event = sync(ME, 3);
     let delivery = Delivery::of(&event);
-    assert!(delivery.startup && !delivery.live && !delivery.history);
+    assert!(!delivery.live && !delivery.history);
     let Admitted::Take(mut event) = admit(event, &turn()) else { panic!("taken") };
     assert!(matches!(event, GuiEvent::ThreadsUpdated { .. }));
     assert_eq!(batch_mut(&mut event).map(|batch| batch.len()), Some(1));

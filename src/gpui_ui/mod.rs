@@ -1,5 +1,5 @@
-//! GPUI frontend, built next to the egui one until it replaces it (docs/adr/0005-gpui-frontend.md).
-//! It must look and behave like `src/gui`: sizes, colors and wording come from `ui_core`.
+//! The window, drawn with GPUI (docs/adr/0005-gpui-frontend.md). Sizes, colors and wording come from
+//! `ui_core`.
 
 #[cfg(target_os = "macos")]
 mod appkit;

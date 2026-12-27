@@ -78,35 +78,3 @@ fn spawn_reports_a_failed_import_in_vietnamese() {
     let err = rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap_err();
     assert!(err.contains("không tồn tại"), "{err}");
 }
-
-#[test]
-fn the_settings_handler_does_not_import_on_the_ui_thread() {
-    let modals = include_str!("../src/gui/modals.rs").replace("\r\n", "\n");
-    let gui = include_str!("../src/gui.rs").replace("\r\n", "\n");
-    for (name, source) in [("src/gui/modals.rs", &modals), ("src/gui.rs", &gui)] {
-        assert!(
-            !source.contains("store::import_history_from_path"),
-            "{name} must start the import through history_import::spawn"
-        );
-    }
-    assert!(modals.contains("crate::history_import::spawn("));
-    assert!(
-        modals.contains("PickPurpose::MigrateDir | PickPurpose::MigrateFile => self.start_history_import(dir_path)"),
-        "both pickers go through the background start"
-    );
-}
-
-#[test]
-fn a_local_wipe_and_a_history_import_never_overlap() {
-    let modals = include_str!("../src/gui/modals.rs").replace("\r\n", "\n");
-    assert!(
-        modals.contains("if self.history_import_in_flight {\n                self.show_toast(\"Đang nhập lịch sử; hãy chờ nhập xong rồi xoá dữ liệu cục bộ.\");"),
-        "the wipe is refused while an import writes the database"
-    );
-    let start = modals
-        .split("fn start_history_import(")
-        .nth(1)
-        .and_then(|body| body.split("crate::history_import::spawn(").next())
-        .unwrap();
-    assert!(start.contains("if self.local_wipe_pending {"), "the import is refused during a wipe");
-}

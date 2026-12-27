@@ -124,24 +124,6 @@ fn results_apply_only_to_the_turn_that_asked() {
 }
 
 #[test]
-fn the_display_refreshes_go_through_the_store_writer() {
-    // Supplementary source check: the four refreshes no longer open SQLite on the UI thread.
-    let gui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap().replace("\r\n", "\n");
-    let labels = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/shared_labels.rs")).unwrap().replace("\r\n", "\n");
-    for (text, name) in [
-        (&gui, "fn refresh_scheduled_items(&mut self)"),
-        (&gui, "fn refresh_saved_items(&mut self)"),
-        (&gui, "fn toast_due_saved(&mut self)"),
-        (&labels, "fn refresh_label_usage(&mut self)"),
-    ] {
-        let start = text.find(name).unwrap_or_else(|| panic!("{name}"));
-        let body = &text[start..start + text[start..].find("\n    }\n").unwrap()];
-        assert!(!body.contains("MessageStore::open") && !body.contains("list_pending_scheduled("), "{body}");
-        assert!(body.contains("request_store_read("), "{body}");
-    }
-}
-
-#[test]
 fn only_the_worker_refresh_announces_an_auto_send() {
     use zalo_rust::store_reads::announces_auto_send;
     let worker = StoreReadKind::Scheduled { announce_sent: true };
@@ -151,14 +133,4 @@ fn only_the_worker_refresh_announces_an_auto_send() {
     assert!(!announces_auto_send(&worker, 2, 3), "an item was added");
     assert!(!announces_auto_send(&ui, 3, 2), "a cancel from the UI is not an auto send");
     assert!(!announces_auto_send(&StoreReadKind::Saved, 3, 2));
-}
-
-#[test]
-fn the_worker_refresh_asks_for_the_announcement() {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap_or_default().replace("\r\n", "\n");
-    let at = src.find("GuiEvent::ScheduledListUpdated { .. } => {").unwrap_or(0);
-    assert!(at > 0, "handler not found");
-    let body = &src[at..at + 400.min(src.len() - at)];
-    assert!(body.contains("StoreReadKind::Scheduled { announce_sent: true }"), "{body}");
-    assert!(!body.contains("scheduled_items.len()"), "the length is only known when the reply arrives");
 }

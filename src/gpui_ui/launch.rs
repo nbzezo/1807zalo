@@ -18,7 +18,7 @@ use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{is_signed_in, send_request_qr};
 use crate::app_core::model::stored_list::Account;
 use crate::app_core::settings::AppSettings;
-use crate::app_core::worker::spawn_list_worker;
+use crate::app_core::worker::spawn_worker;
 use crate::logger;
 use crate::login::unix_now;
 use crate::session::{Session, PROXY_BLOCKED_NOTICE};
@@ -48,23 +48,14 @@ fn finish(again: &main_window::Again, result: anyhow::Result<()>) -> anyhow::Res
     }
     result.map_err(|e| {
         logger::append_crash_log(&format!("GPUI_EXIT_ERR: {e:#}\n"));
-        if cfg!(feature = "ui-egui") && super::has_screen() {
-            open_former_window();
+        if super::has_screen() {
+            exit::warn(
+                "Không mở được cửa sổ 1807zalo",
+                "Máy có thể thiếu trình điều khiển đồ hoạ phù hợp. Hãy cập nhật trình điều khiển rồi mở lại. Dữ liệu của bạn vẫn còn nguyên.",
+            );
         }
         anyhow!("Không thể khởi chạy GUI: {e:#}")
     })
-}
-
-/// The new window cannot open here, for example without a graphics driver for it: tell the user and
-/// open the former one.
-fn open_former_window() {
-    exit::warn(
-        "Chưa mở được giao diện mới",
-        "1807zalo sẽ mở bằng giao diện cũ. Muốn luôn dùng giao diện cũ, thêm --egui khi mở.",
-    );
-    if let Err(e) = crate::single_instance::relaunch_in_former_window() {
-        logger::log_error("gui::former_window", &e.to_string());
-    }
 }
 
 fn run_window(session: Session, instance: Option<&mut InstanceGuard>, again: main_window::Again) -> anyhow::Result<()> {
@@ -143,7 +134,7 @@ fn start(
     if session.proxy_blocked() {
         let _ = events.send(GuiEvent::ProxyUpdated(Err(PROXY_BLOCKED_NOTICE.to_owned())));
     }
-    spawn_list_worker(session, events);
+    spawn_worker(session, events);
     if !signed_in {
         send_request_qr();
     }

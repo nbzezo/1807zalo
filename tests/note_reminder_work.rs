@@ -298,8 +298,6 @@ fn activation_read_is_invalid_after_new_dirty_save_and_retry_vetoes_trash() -> R
 #[test]
 fn popup_wiring_keeps_owner_bound_worker_receipt_and_parked_window_paths() {
     let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
-    let gui = include_str!("../src/gui.rs").replace("\r\n", "\n");
-    let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
     let job = worker
         .split("WorkerCmd::NoteReminder { request, job } =>")
         .nth(1)
@@ -307,27 +305,4 @@ fn popup_wiring_keeps_owner_bound_worker_receipt_and_parked_window_paths() {
         .unwrap_or_default();
     assert!(job.contains("open_for_backup_account(&read_request.account)"));
     assert!(job.contains("request.permit.run"));
-    assert!(gui.contains("if parked && !self.allow_quit"));
-    assert!(ui.contains(".with_active(false)"));
-    assert!(
-        ui.contains("rendered = class == egui::ViewportClass::Immediate && !vp_ctx.will_discard()")
-    );
-    assert!(ui.contains("if rendered && self.notes_ui.data.reminders.work.needs_display"));
-    assert!(ui.contains("self.restore_windows_tray(ctx)"));
-    assert!(ui.contains("!self.is_parked_in_windows_tray() && self.acct.thread_data.incoming_popup.is_some()"));
-    assert!(ui.contains("self.flush_personal_note()"));
-    assert!(ui.contains("|| self.notes_ui.data.reminders.is_over(&popup, ctx.input(|i| i.time))"));
-    assert!(ui.contains("popup_window_visible(TITLE)"));
-    assert!(gui.contains("get_window_rect(hwnd).is_some_and"));
-    let activation = ui
-        .split("ReminderReply::Opened(Some(note)) =>")
-        .nth(1)
-        .and_then(|s| s.split("ReminderReply::Opened(None)").next())
-        .unwrap_or_default();
-    let guard = activation.find("self.notes_ui.data.editor.picking.is_some()");
-    let flush = activation.find("if !self.flush_personal_note()");
-    let recheck = activation.find("if !self.note_reminder_request_current(&request)");
-    let edit = activation.find("self.edit_personal_note(ctx, note)");
-    assert!(guard < flush && flush < recheck && recheck < edit);
-    assert!(guard.is_some() && flush.is_some() && recheck.is_some() && edit.is_some());
 }

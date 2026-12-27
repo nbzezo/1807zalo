@@ -119,7 +119,7 @@ fn the_theme_of_the_system_is_dark_unless_the_system_says_light() {
     };
     let (light, dark) = (Some(WindowAppearance::Light), Some(WindowAppearance::Dark));
     assert!(!is_dark(&settings("system"), light) && is_dark(&settings("system"), dark));
-    assert!(is_dark(&settings("system"), None), "like the egui frontend when nothing is declared");
+    assert!(is_dark(&settings("system"), None), "when nothing is declared");
     assert!(!is_dark(&settings("light"), dark) && is_dark(&settings("dark"), light));
     assert_eq!(declared(WindowAppearance::Dark), dark);
     let known = if cfg!(target_os = "linux") { None } else { light };

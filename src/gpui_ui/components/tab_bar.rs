@@ -13,7 +13,7 @@ use crate::gpui_ui::text::{icon, line_width, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, white};
 use crate::ui_core::tab_bar::{tab_label_mode, TabLabelMode, TAB_GAP, TAB_HEIGHT, TAB_ICON_W, TAB_PAD_X, TAB_TEXT};
 
-/// Space between the icon and the label, as wide as the two spaces egui draws there.
+/// Space between the icon and the label.
 const LABEL_GAP: f32 = 7.0;
 
 type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;

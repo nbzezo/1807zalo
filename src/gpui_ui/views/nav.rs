@@ -7,10 +7,12 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 
+use super::settings_sync::tone_color;
+use super::sync_work::is_syncing;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::model::calls::Callee;
 use crate::gpui_ui::components::avatar::{corner_pill, dot_at, photo};
-use crate::gpui_ui::components::paint::{feed_icon, sidebar_icon, task_icon};
+use crate::gpui_ui::components::paint::{feed_icon, progress_ring, sidebar_icon, task_icon};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt};
@@ -25,7 +27,6 @@ const CALL_NEEDS_LOGIN: &str = "Phiên đăng nhập đã hết hạn. Hãy đă
 const RAIL_NEEDS: f32 = 500.0;
 const LIST_NEEDS: f32 = 400.0;
 
-const SYNC_HINT: &str = "Trung tâm đồng bộ (Điện thoại, Nhóm & Cloud)";
 const FEED_HINT: &str = "Tường nhà / Nhật ký bạn bè";
 
 /// A page in the navigation.
@@ -209,10 +210,23 @@ impl Workspace {
                 .child(sidebar_icon(17.0));
             rows.push(button.into_any_element());
         }
-        let sync =
-            Self::nav_tool("nav-sync", SYNC_HINT, 11.0, Self::ask_for(cx, || WorkspaceEvent::SyncSettings), window, cx)
-                .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
-                .child(icon(lucide::REFRESH, 17.0));
+        let mark = self.sync().mark();
+        let ask = Self::ask_for(cx, || WorkspaceEvent::SyncMenu);
+        let sync = Self::nav_tool("nav-sync", mark.hint, 11.0, ask, window, cx)
+            .relative()
+            .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
+            .when(is_syncing(), |el| el.text_color(pal.primary_hover))
+            .when(self.sync_open, |el| {
+                let bar = div().absolute().left(pt(-6.0)).top(pt(10.0)).w(pt(3.5)).h(pt(20.0));
+                let bar = bar.rounded(pt(2.0)).bg(pal.primary);
+                el.bg(pal.primary.opacity(0.18)).text_color(pal.primary_hover).child(bar)
+            })
+            .children(mark.percent.map(|percent| {
+                let place = div().absolute().left(pt(2.0)).top(pt(2.0)).size(pt(36.0));
+                place.child(progress_ring(percent.max(5), 36.0, pal.primary, pal.border))
+            }))
+            .child(icon(lucide::REFRESH, 17.0))
+            .children(mark.dot.map(|tone| dot_at(31.5, 8.5, 3.5, tone_color(tone, cx))));
         let updates = self.updates.read(cx);
         let (newer, hint) = (updates.newer().is_some(), updates.settings_hint(false));
         let settings = Self::nav_tool(
@@ -318,15 +332,19 @@ impl Workspace {
         let line = div().flex_none().h(pt(1.0)).my(pt(4.0)).bg(pal.border);
         rows.push(div().flex_1().min_h(pt(8.0)).into_any_element());
         rows.push(line.into_any_element());
+        let mark = self.sync().mark();
         let sync = Self::source_row(
             "nav-sync",
-            SYNC_HINT.into(),
-            None,
-            Self::ask_for(cx, || WorkspaceEvent::SyncSettings),
+            mark.hint.into(),
+            Some(self.sync_open),
+            Self::ask_for(cx, || WorkspaceEvent::SyncMenu),
             window,
             cx,
         );
-        rows.push(Self::fill_row(sync, icon(lucide::REFRESH, 16.0), "Đồng bộ", "", cx).into_any_element());
+        let dot =
+            mark.dot.map(|tone| div().flex_none().mr(pt(0.5)).size(pt(7.0)).rounded(pt(3.5)).bg(tone_color(tone, cx)));
+        let sync = Self::fill_row(sync, icon(lucide::REFRESH, 16.0), mark.label, "", cx).children(dot);
+        rows.push(sync.into_any_element());
         let updates = self.updates.read(cx);
         let (newer, hint) = (updates.newer().is_some(), updates.settings_hint(true));
         let settings = Self::source_row(
@@ -426,10 +444,16 @@ impl Workspace {
         })
     }
 
-    fn fill_row(row: Stateful<Div>, icon: Div, label: &'static str, count: &str, cx: &Context<Self>) -> Stateful<Div> {
+    fn fill_row(
+        row: Stateful<Div>,
+        icon: Div,
+        label: impl Into<SharedString>,
+        count: &str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let pal = palette(cx);
         let text = div().flex_1().min_w_0().ml(pt(9.0)).truncate().role_text(TextRole::Body);
-        row.child(icon).child(text.text_color(pal.text_primary).child(label)).when(!count.is_empty(), |el| {
+        row.child(icon).child(text.text_color(pal.text_primary).child(label.into())).when(!count.is_empty(), |el| {
             let count = div().flex_none().ml(pt(8.0)).role_text(TextRole::Caption).child(count.to_owned());
             el.child(count.text_color(pal.text_muted))
         })

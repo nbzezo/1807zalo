@@ -443,20 +443,6 @@ pub fn mask_notification_content(
     }
 }
 
-/// Mask transient toast text when locked and content hiding is active.
-pub fn mask_toast_text(
-    app_locked: bool,
-    hide_content: bool,
-    fallback: &str,
-    text: String,
-) -> String {
-    if app_locked && hide_content {
-        fallback.to_string()
-    } else {
-        text
-    }
-}
-
 /// Return whether notification popups permit interactive actions (`!app_locked`).
 pub fn popup_allows_interaction(app_locked: bool) -> bool {
     !app_locked

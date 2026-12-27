@@ -15360,9 +15360,6 @@ pub struct SplitPriorityOptimisticState {
 }
 
 impl SplitPriorityOptimisticState {
-    pub fn has_in_flight(&self) -> bool {
-        self.confirmed_baseline.is_some()
-    }
 
     /// Record a new optimistic toggle from `previous`, returning `(rollback_target, op_seq)`.
     pub fn begin_toggle(&mut self, previous: bool) -> (bool, u64) {

@@ -24,18 +24,11 @@ fn the_warning_is_vietnamese() {
 
 #[test]
 fn on_exit_checks_both_queues_and_warns() {
-    let gui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui.rs"))
-        .unwrap()
-        .replace("\r\n", "\n");
-    let start = gui.find("    fn on_exit(").unwrap();
-    let end = start + gui[start..].find("std::process::exit(0);").unwrap();
-    assert!(gui[start..end].contains("exit::settle_writes();"));
     let exit = include_str!("../src/app_core/exit.rs").replace("\r\n", "\n");
     let settled = exit.find("let threads_settled = persist_queue::wait_settled(").unwrap();
     let flushed = exit.find("let jobs_flushed = store_jobs::shared().flush(").unwrap();
     assert!(settled < flushed, "thread writes settle first: they may submit store jobs");
     assert!(exit.contains("if let Some(line) = store_jobs::exit_report(threads_settled, jobs_flushed) {"));
-    assert!(exit.contains("crate::logger::log_error(\"gui::exit\", line);"));
     assert!(exit.contains("warn(store_jobs::EXIT_UNSAVED_TITLE, store_jobs::EXIT_UNSAVED_TEXT);"));
     let warn = &exit[exit.find("pub fn warn(").unwrap()..];
     let warn = &warn[..warn.find("\n}\n").unwrap()];

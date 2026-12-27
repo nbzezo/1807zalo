@@ -335,50 +335,6 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
     }
 }
 
-/// What the taking out and putting back do is tested in `tests/removal.rs`.
-#[test]
-fn gui_deletes_locally_first_and_never_by_stale_index() {
-    let ws = src("src/gui/workspace.rs");
-    let confirm = between(&ws, "fn render_pending_delete_thread_confirm(", "\n    }\n");
-    assert!(confirm.contains("removal::DELETE_TITLE") && confirm.contains("asked.about()"), "the confirmation counts the scheduled messages");
-    assert!(confirm.contains("if agreed {\n            self.delete_thread(&asked);\n        }"));
-
-    let removal = src("src/gui/removal.rs");
-    let delete = between(&removal, "pub(super) fn delete_thread(", "\n    }\n");
-    assert!(delete.contains("WorkerCmd::DeleteThreadLocal("));
-    assert!(!delete.contains("WorkerCmd::DeleteThread {"), "the server is asked only after the local delete");
-    assert!(!delete.contains("std::thread::spawn"), "the delete goes through the persistence queue");
-    assert!(!delete.contains("show_toast("), "no success toast before the result");
-    let restore = between(&removal, "fn restore_deleted_thread(", "\n    }\n");
-    assert!(restore.contains("self.persist_threads_async();"), "the thread-list file is corrected after a rollback");
-    let ended = between(&removal, "pub(super) fn finish_delete(", "\n    }\n");
-    let failure = between(ended, "DeleteEnd::Failed { held, why }", "\n            }");
-    assert!(failure.contains("self.restore_deleted_thread(*held);") && failure.contains("self.show_error_toast(why, None);"));
-    let done = between(ended, "DeleteEnd::Done {", "DeleteEnd::Failed");
-    assert!(
-        done.contains("tx.send(*command).is_ok()") && done.contains("show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT"),
-        "a request that was never sent is not reported as success"
-    );
-
-    // P8: only the account reset drops pending deletes, by resetting the dialogs group.
-    let gui = src("src/gui.rs");
-    let reset = between(&gui, "pub(super) fn reset_account_scoped_state(", "\n    }\n");
-    assert!(reset.contains("self.acct.dialogs = account_state::OpenDialogsState::default();"));
-    let dialogs = src("src/gui/account_state.rs");
-    assert!(between(&dialogs, "pub(crate) struct OpenDialogsState {", "\n}").contains(" removals: Removals,"));
-    assert!(!between(&gui, "fn lock_now(", "\n    }\n").contains("removals"), "locking the app keeps in-flight deletes");
-    let server_failed = between(&gui, "GuiEvent::ThreadServerDeleteFailed { .. } => {", "\n            }");
-    assert!(server_failed.contains("show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT"), "the server-failure event shows the warning");
-    for event in ["LocalThreadDeleted", "ThreadServerDeleteFailed"] {
-        assert!(
-            gui.contains(&format!("GuiEvent::{event} {{ ref origin, .. }} if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {{}}")),
-            "{event} from another account is dropped"
-        );
-    }
-    let hold = between(&gui, "fn admit_batch(", "\n    }\n");
-    assert!(hold.contains("self.acct.dialogs.removals.hold(batch);"), "incoming copies of a deleting conversation are held");
-}
-
 #[test]
 fn worker_reports_local_and_server_results() {
     let w = src("src/app_core/worker.rs");

@@ -9,7 +9,7 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../../LICENSE-MIT)
 
-**Rust**로 작성한 Zalo 데스크톱 클라이언트입니다(`eframe`/`egui`, 터미널 UI는 `ratatui`). Zalo Web/PC의 API와 WebSocket에 직접 연결하며 **Electron, Chromium, Node.js를 쓰지 않습니다**. 메시지 외에도 대화와 연결되는 **메모**와 **할 일** 기능이 있습니다.
+**Rust**로 작성한 Zalo 데스크톱 클라이언트입니다(GPUI, 터미널 UI는 `ratatui`). Zalo Web/PC의 API와 WebSocket에 직접 연결하며 **Electron, Chromium, Node.js를 쓰지 않습니다**. 메시지 외에도 대화와 연결되는 **메모**와 **할 일** 기능이 있습니다.
 
 `1807zalo`는 [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite)에서 독립한 포크입니다(이전 이름 `ctdozlite`, `v0.3.0`에서 이름 변경). 앱 화면과 링크된 문서는 베트남어입니다.
 

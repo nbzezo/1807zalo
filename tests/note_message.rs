@@ -60,17 +60,6 @@ fn unchanged_or_reverted_import_does_not_block_exit_after_expiry() -> Result<()>
 }
 
 #[test]
-fn gui_import_guard_precedes_save_and_retains_forced_identity_edits() {
-    let ui = include_str!("../src/gui/personal_notes.rs");
-    for method in ["pub(super) fn flush_personal_note(&mut self) -> bool {", "pub(super) fn flush_all_personal_notes(&mut self) -> bool {"] {
-        assert!(ui.split(method).nth(1).unwrap_or_default().trim_start().starts_with("if self.guard_pending_note_import()"));
-    }
-    assert!(ui.contains("self.notes_ui.data.import_recovery.retain(pending.import, pending.initial_text)"));
-    assert!(ui.contains("self.notes_ui.data.recovered_import(&self.user_uin, self.page == Page::Notes)"));
-    assert!(ui.contains("if self.notes_ui.data.import.is_some() || self.tasks_ui.data.detail.editor.is_some() { return; }"));
-}
-
-#[test]
 fn edited_text_round_trip_and_multiple_sources_preserve_existing_content() -> Result<()> {
     let db = MessageStore::open(":memory:")?;
     let notes = PersonalNotes::new(&db.conn, "1001")?;

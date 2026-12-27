@@ -1,6 +1,6 @@
-# Lỗi của bản egui
+# Nhật ký lỗi khi thay nền giao diện
 
-Các lỗi có sẵn của bản egui, phát hiện trong lúc chuyển giao diện sang GPUI. Lỗi nào sửa được thì sửa ngay, và vẫn giữ lại ở đây kèm trạng thái. `[x]` là đã sửa, `[ ]` là chưa sửa hết.
+Các lỗi phát hiện trong lúc chuyển giao diện từ egui sang GPUI, gồm cả lỗi có sẵn của bản egui. Bản egui đã được gỡ ngày 27/12/2026 (S11.1), nên các vị trí trong `src/gui` chỉ còn trong lịch sử git. Lỗi nào sửa được thì sửa ngay, và vẫn giữ lại ở đây kèm trạng thái. `[x]` là đã sửa, `[ ]` là chưa sửa hết.
 
 Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo chữ trên màn hình hoặc tên hàm.
 
@@ -768,8 +768,24 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: Danh bạ lấy người từ danh sách hội thoại, nên xoá cuộc trò chuyện thì người đó mất theo, cho tới lần làm mới danh bạ.
   - Vị trí: `left_contact`, `storable` trong `src/thread_delete.rs`; `keep_contact` trong `src/app_core/model/threads.rs`; `ingest_startup_snapshot` trong `src/store.rs`.
   - Trạng thái: **đã sửa** 27/12/2026 ở cả hai giao diện: tin nhắn vẫn bị xoá, chỉ giữ tên và ảnh của người bạn trong tệp danh sách. Không đổi cấu trúc cơ sở dữ liệu. Có test, gồm cả sau khi mở lại ứng dụng.
-- [ ] **Biểu tượng ở nút, menu và danh sách không hiện trên Windows** (ghi 27/12/2026, giao diện mới, người dùng báo ở v0.29.0-beta.5)
+- [x] **Biểu tượng ở nút, menu và danh sách không hiện trên Windows** (ghi 27/12/2026, giao diện mới, người dùng báo ở v0.29.0-beta.5)
   - Hiện tượng: chỗ có biểu tượng là ô trống; biểu tượng do ứng dụng tự vẽ (Công việc, bút chì, đồng hồ) và emoji vẫn hiện. Không phải do màu.
   - Nguyên nhân: GPUI trên Windows tính bước tab từ bề rộng dấu cách của phông. Phông biểu tượng không có dấu cách, ký tự thay thế của nó rộng 0, nên DirectWrite từ chối (`E_INVALIDARG`) và cả dòng bị bỏ.
   - Vị trí: `src/assets/fonts/lucide.ttf` (bề rộng ký tự 0); `layout_line` trong `gpui_platform_windows`.
-  - Trạng thái: **đã sửa** 27/12/2026, chờ người dùng xác nhận trên máy thật. Ký tự thay thế rộng một ô. Trước đó không phát hiện được vì test cửa sổ dùng bộ chữ giả và ảnh so sánh chụp trên Linux; `tests/bundled_fonts.rs` nay xếp chữ bằng DirectWrite thật trên Windows.
+  - Trạng thái: **đã sửa** 27/12/2026 (v0.29.0-beta.6), người dùng đã xác nhận trên Windows. Ký tự thay thế rộng một ô. Trước đó không phát hiện được vì test cửa sổ dùng bộ chữ giả và ảnh so sánh chụp trên Linux; `tests/bundled_fonts.rs` nay xếp chữ bằng DirectWrite thật trên Windows.
+- [x] **Giao diện mới không đọc tin mới, thông báo và lỗi cho trình đọc màn hình** (ghi 27/12/2026, giao diện mới, tìm thấy khi gỡ egui)
+  - Hiện tượng: bản egui đọc tin nhắn vừa tới, thông báo ngắn và lỗi; giao diện mới chỉ hiện trên màn hình.
+  - Vị trí: `announce` trong `src/gpui_ui/components/live.rs`; `CornerPopup::announcement` trong `src/gpui_ui/views/corner_popup.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026. Có test cho lời đọc và việc che nội dung khi khoá. Chưa thử với NVDA vì máy tự kiểm chạy Linux.
+- [x] **Nút Đồng bộ không còn cho biết đang đồng bộ hay lần gần nhất gặp lỗi, và không mở bảng đồng bộ nhanh** (ghi 27/12/2026, giao diện mới, tìm thấy khi rà soát độc lập S11.1)
+  - Hiện tượng: nút chỉ có biểu tượng đứng yên và mở thẳng Cài đặt; bản egui có phần trăm, vòng tiến độ, chấm màu, lời nhắc chi tiết và bảng nhỏ cạnh nút.
+  - Vị trí: `sync_mark` trong `src/app_core/model/phone_sync.rs`; `src/gpui_ui/views/sync_menu.rs`; `watch_sync` trong `src/gpui_ui/views/sync_work.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026, có test và đã so ảnh với bản egui.
+- [x] **Làm mới hội thoại không báo kết quả hay lỗi** (ghi 27/12/2026, giao diện mới, tìm thấy khi rà soát độc lập S11.1)
+  - Hiện tượng: chỉ hiện "Đang làm mới danh sách hội thoại…"; nếu một phần hội thoại không tải được thì người dùng không biết.
+  - Vị trí: `GuiEvent::RefreshFinished` trong `src/gpui_ui/views/incoming.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026, có test.
+- [x] **Tin chưa gửi được bị giữ lại mà không báo** (ghi 27/12/2026, tìm thấy khi rà soát độc lập S11.1)
+  - Hiện tượng: khi ô soạn đang có bản nháp, tin chưa gửi được giữ tới lần mở sau. Bản egui chỉ ghi vào dòng trạng thái ít nơi hiện, giao diện mới không báo gì. Tin không mất.
+  - Vị trí: `recover`, `recovered` trong `src/gpui_ui/views/composer.rs`.
+  - Trạng thái: **đã sửa** 27/12/2026: hiện thông báo ngắn.

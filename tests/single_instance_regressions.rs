@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use zalo_rust::single_instance::{
-    acquire, notify_running, take_show_request, Acquired, LOCK_FILE,
+    acquire, notify_running, request_show, take_show_request, Acquired, LOCK_FILE,
 };
 
 /// Fresh empty folder under the system temp dir, unique per test.
@@ -78,11 +78,10 @@ fn acquire_succeeds_when_lock_file_is_stale() {
 }
 
 #[test]
-fn show_main_window_records_consumable_tray_wake_request_once() {
+fn a_request_to_show_the_window_is_taken_once() {
     let _ = take_show_request();
     assert!(!take_show_request());
-    let ctx = eframe::egui::Context::default();
-    zalo_rust::gui::show_main_window(&ctx);
+    request_show();
     assert!(take_show_request());
     assert!(!take_show_request());
 }

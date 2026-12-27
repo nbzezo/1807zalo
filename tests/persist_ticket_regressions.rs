@@ -31,15 +31,11 @@ fn src(path: &str) -> String {
     std::fs::read_to_string(path).expect("source").replace("\r\n", "\n")
 }
 
-/// These paths live in the eframe app and the worker loop, which have no seam a test can drive
+/// These paths live in the window and the worker loop, which have no seam a test can drive
 /// without a window or a live session, so their order is checked in the source.
 #[test]
 fn every_path_settles_and_exit_and_switch_wait() {
-    let gui = src("src/gui.rs");
-    assert_eq!(gui.matches("WorkerCmd::PersistThreads(").count(), 0, "only through arrivals::save_threads");
     assert_eq!(src("src/app_core/model/arrivals.rs").matches("WorkerCmd::PersistThreads(").count(), 1);
-    let exit = gui.split("fn on_exit(").nth(1).and_then(|r| r.split("std::process::exit(0);").next()).expect("exit");
-    assert!(exit.contains("exit::settle_writes();"));
     assert!(src("src/app_core/exit.rs").contains("persist_queue::wait_settled("));
     let w = src("src/app_core/worker.rs");
     let arm = w.split("WorkerCmd::PersistThreads(batch) => {").nth(1).and_then(|r| r.split("WorkerCmd::DeleteThreadLocal").next()).expect("arm");
@@ -54,18 +50,4 @@ fn every_path_settles_and_exit_and_switch_wait() {
         let at = switch.find(task).expect(task);
         assert!(at < wait, "{task} is stopped before the wait, so a pending login cannot finish during it");
     }
-}
-
-/// The app quits only through eframe's shutdown, so `on_exit` (and its write barrier) runs on
-/// every platform; the only `process::exit` left is the one at the end of `on_exit`.
-#[test]
-fn every_quit_path_goes_through_on_exit() {
-    let modals = src("src/gui/modals.rs");
-    assert!(!modals.contains("std::process::exit("), "the profile menu quit must not skip on_exit");
-    let gui = src("src/gui.rs");
-    assert_eq!(gui.matches("std::process::exit(").count(), 1);
-    let exit = gui.split("fn on_exit(").nth(1).expect("on_exit");
-    let wait = exit.find("exit::settle_writes();").expect("wait");
-    let quit = exit.find("std::process::exit(0);").expect("exit");
-    assert!(wait < quit);
 }

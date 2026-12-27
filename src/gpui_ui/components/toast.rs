@@ -9,6 +9,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
+use super::live::announce;
 use super::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, toast_shadow};
@@ -152,8 +153,9 @@ impl RenderOnce for ToastCard {
         div()
             .id(self.id)
             .role(role)
-            .aria_label(self.text)
+            .aria_label(self.text.clone())
             .relative()
+            .child(announce("told", self.text, self.kind == ToastKind::Error))
             .flex()
             .items_start()
             .max_w(pt(MAX_WIDTH))

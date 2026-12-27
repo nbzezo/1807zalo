@@ -514,8 +514,8 @@ fn sqlite_upsert_does_not_clobber_richer_oa_card_and_updates_zinstant_siblings()
 #[test]
 fn oa_card_headline_and_copy_helpers_handle_bare_webcontent_and_crlf() {
     use zalo_rust::ui_core::oa_card::{
-        classify_oa_banner_state, normalize_oa_card_copy, oa_card_has_banner,
-        resolve_oa_card_header, OaBannerState,
+        normalize_oa_card_copy, oa_card_has_banner,
+        resolve_oa_card_header,
     };
 
     assert_eq!(
@@ -538,20 +538,4 @@ fn oa_card_headline_and_copy_helpers_handle_bare_webcontent_and_crlf() {
     assert_eq!(desc, Some("Đoạn 1\r\n\r\nĐoạn 2"));
     assert!(!skip_first);
 
-    assert_eq!(
-        classify_oa_banner_state(true, true, true),
-        OaBannerState::Loaded
-    );
-    assert_eq!(
-        classify_oa_banner_state(false, false, false),
-        OaBannerState::Loading
-    );
-    assert_eq!(
-        classify_oa_banner_state(false, true, false),
-        OaBannerState::Retrying
-    );
-    assert_eq!(
-        classify_oa_banner_state(false, true, true),
-        OaBannerState::Failed
-    );
 }

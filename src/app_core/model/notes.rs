@@ -243,13 +243,10 @@ impl Notes {
     /// Close the editor; a draft that is not saved stays for later.
     pub fn close_editor(&mut self, account: &str) {
         let draft = self.editor.close(account);
+        if !self.chooses_for_task() {
+            self.close_chooser();
+        }
         self.retire(draft);
-    }
-
-    /// The task editor takes the place of the note editor.
-    pub fn suspend_editor(&mut self) {
-        self.editor.suspend();
-        self.close_chooser();
     }
 
     /// The draft of `account` became a task.
@@ -281,32 +278,6 @@ impl Notes {
             self.editor.file_error = DISCARD_NOT_OPENED.into();
         }
         dropped.is_ok()
-    }
-
-    /// Delete the open note, which is in the trash, for good. Returns whether it is gone.
-    pub fn delete_open(&mut self, account: &str, store: Result<MessageStore>, root: &Path) -> bool {
-        let Some(mut draft) = self.editor.drafts.remove(account) else {
-            return false;
-        };
-        let deleted = store.and_then(|store| {
-            let id = draft.note.id.ok_or_else(|| anyhow::anyhow!("Ghi chú chưa được lưu"))?;
-            let notes = PersonalNotes::new(&store.conn, account)?;
-            notes.delete_permanently(id, draft.note.revision)?;
-            draft.discard_files(&notes, root);
-            Ok(())
-        });
-        match deleted {
-            Ok(()) => {
-                self.retire(Some(draft));
-                self.board.loaded = false;
-                true
-            }
-            Err(error) => {
-                draft.error = Some(format!("Không thể xóa: {error}"));
-                self.editor.drafts.insert(account.to_owned(), draft);
-                false
-            }
-        }
     }
 
     fn open_note(&self, account: &str) -> Option<i64> {

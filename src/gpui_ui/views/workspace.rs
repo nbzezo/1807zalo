@@ -44,7 +44,6 @@ use crate::chat::{
     SplitPriorityOptimisticState, Thread, VanishSetting,
 };
 use crate::gpui_ui::components::context_menu::MenuState;
-use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::files::Files;
 use crate::gpui_ui::main_window;
@@ -59,7 +58,6 @@ use crate::native_notifications::AuthorizationState;
 use crate::persist_queue::PersistLedger;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::document_viewer::{Document, DocumentView};
-use crate::ui_core::lucide;
 use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
 use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::thread_row::window_title;
@@ -109,6 +107,8 @@ pub enum WorkspaceEvent {
     Call(Callee, &'static str),
     /// The button of the settings was clicked.
     Settings,
+    /// The button of the sync was clicked.
+    SyncMenu,
     /// The settings about reading messages over.
     SyncSettings,
     /// The settings about backups and files on Drive.
@@ -251,6 +251,7 @@ pub struct Workspace {
     pub(super) stored_only: bool,
     /// The settings window is over this one.
     pub(super) settings_open: bool,
+    pub(super) sync_open: bool,
     /// What came before it, to apply afterwards: saving earlier would put a partial list in the
     /// place of the stored one.
     pub(super) early: Vec<(GuiEvent, Seat)>,
@@ -391,6 +392,7 @@ impl Workspace {
             loaded: false,
             stored_only,
             settings_open: false,
+            sync_open: false,
             early: Vec::new(),
             chat_wakes: None,
             hopping: Cell::new(false),
@@ -454,7 +456,7 @@ impl Workspace {
         let kept = self.kept_drafts.take();
         self.take_drafts(kept.unwrap_or(drafts));
         self.ledger.reset();
-        let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
+        let turn = Turn::new(&self.account.uin, account_epoch(), false);
         if !self.stored_only {
             publish_known_threads(&turn, &self.data.threads);
         }
@@ -821,6 +823,11 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn show_sync_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.sync_open = open;
+        cx.notify();
+    }
+
     /// Something is locked: what shows a place closes, and no video on its way is played.
     fn cover_media(&mut self, cx: &mut Context<Self>) {
         self.drop_map(cx);
@@ -1097,27 +1104,17 @@ impl Render for Workspace {
         self.nav_width = columns.nav_width;
         let mut note = self.draw_note(columns, window, cx);
         let with_list = matches!(self.page, Page::Messages | Page::Cloud);
-        let missing = empty_state(
-            lucide::INFO,
-            "Màn hình này chưa có trên giao diện mới",
-            "Mở lại 1807zalo kèm --egui để dùng giao diện cũ.",
-            cx,
-        );
         let info = with_list.then(|| self.place_info(columns, window, cx)).flatten();
-        let page = if with_list {
-            let taken = info.map_or(0.0, Placed::taken) + note.taken();
-            let width = view_size(window).0 - columns.nav_width - columns.list_width - taken;
-            self.render_chat(width, window, cx).into_any_element()
-        } else if self.page == Page::Contacts {
-            self.render_contacts(columns, window, cx)
-        } else if self.page == Page::Feed {
-            self.render_feed(columns, window, cx)
-        } else if self.page == Page::Tasks {
-            self.render_tasks(columns, window, cx)
-        } else if self.page == Page::Notes {
-            self.render_notes(columns, &mut note, window, cx)
-        } else {
-            div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing).into_any_element()
+        let page = match self.page {
+            Page::Messages | Page::Cloud => {
+                let taken = info.map_or(0.0, Placed::taken) + note.taken();
+                let width = view_size(window).0 - columns.nav_width - columns.list_width - taken;
+                self.render_chat(width, window, cx).into_any_element()
+            }
+            Page::Contacts => self.render_contacts(columns, window, cx),
+            Page::Feed => self.render_feed(columns, window, cx),
+            Page::Tasks => self.render_tasks(columns, window, cx),
+            Page::Notes => self.render_notes(columns, &mut note, window, cx),
         };
         let size = (view_size(window).0, columns.height);
         let drop_places = self.drop_places(size, cx);

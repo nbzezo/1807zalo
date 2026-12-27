@@ -30,18 +30,6 @@ fn every_send_wakes_the_frontend_once_after_queueing() {
 }
 
 #[test]
-fn an_egui_context_is_woken_through_the_neutral_waker() {
-    let ctx = eframe::egui::Context::default();
-    let repaints = Arc::new(AtomicUsize::new(0));
-    let counter = repaints.clone();
-    ctx.set_request_repaint_callback(move |_| {
-        counter.fetch_add(1, Ordering::SeqCst);
-    });
-    UiWaker::from(&ctx).wake();
-    assert_eq!(repaints.load(Ordering::SeqCst), 1);
-}
-
-#[test]
 fn decoders_follow_the_texture_limit_of_the_frontend() {
     assert_eq!(zalo_rust::app_core::max_texture_side(), 2048);
     zalo_rust::app_core::set_max_texture_side(1024);
@@ -50,7 +38,7 @@ fn decoders_follow_the_texture_limit_of_the_frontend() {
 
 /// Background and shared code must not learn about a UI framework again.
 #[test]
-fn shared_code_does_not_depend_on_egui() {
+fn shared_code_depends_on_no_ui_framework() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files: Vec<_> = ["src/call.rs", "src/media.rs", "src/single_instance.rs"]
         .map(|file| root.join(file))
@@ -68,7 +56,7 @@ fn shared_code_does_not_depend_on_egui() {
         let Ok(text) = std::fs::read_to_string(&file) else {
             panic!("cannot read {}", file.display());
         };
-        assert!(!text.contains("egui"), "{} depends on egui", file.display());
-        assert!(!text.contains("crate::gui"), "{} depends on the GUI", file.display());
+        assert!(!text.contains("gpui::"), "{} depends on GPUI", file.display());
+        assert!(!text.contains("crate::gpui_ui"), "{} depends on the window", file.display());
     }
 }

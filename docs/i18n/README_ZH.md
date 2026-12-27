@@ -9,7 +9,7 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../../LICENSE-MIT)
 
-用 **Rust** 编写的 Zalo 桌面客户端（`eframe`/`egui`，终端界面使用 `ratatui`）。直接连接 Zalo Web/PC 的 API 和 WebSocket：**不使用 Electron、Chromium 或 Node.js**。除了消息之外，还有与会话关联的**笔记**和**任务**功能。
+用 **Rust** 编写的 Zalo 桌面客户端（GPUI，终端界面使用 `ratatui`）。直接连接 Zalo Web/PC 的 API 和 WebSocket：**不使用 Electron、Chromium 或 Node.js**。除了消息之外，还有与会话关联的**笔记**和**任务**功能。
 
 `1807zalo` 是从 [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) 独立出来的分支（原名 `ctdozlite`，自 `v0.3.0` 起改名）。应用界面和链接的文档均为越南语。
 

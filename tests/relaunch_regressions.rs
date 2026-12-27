@@ -4,7 +4,6 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use zalo_rust::frontend::opens_gpui;
 use zalo_rust::single_instance::{acquire, acquire_for_gui, relaunch_command, Acquired};
 use zalo_rust::updater::{previous_portable_path, restore_previous_portable};
 
@@ -19,7 +18,7 @@ fn args_for(current: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn relaunch_keeps_proxy_dev_and_frontend_flags_only() {
+fn relaunch_keeps_proxy_and_dev_flags_only() {
     let base = ["--gui", "--data-dir", "data"];
     assert_eq!(args_for(&[]), base);
     assert_eq!(
@@ -31,22 +30,12 @@ fn relaunch_keeps_proxy_dev_and_frontend_flags_only() {
         ["--gui", "--data-dir", "data", "--proxy", "socks5://h:1", "--dev"]
     );
     for frontend in ["--gpui", "--egui"] {
-        assert_eq!(args_for(&[frontend]), ["--gui", "--data-dir", "data", frontend], "the same frontend opens again");
+        assert_eq!(args_for(&[frontend]), base, "flags of beta versions are dropped");
     }
     assert_eq!(
         args_for(&["--proxy=http://h:1", "--proxy"]),
         ["--gui", "--data-dir", "data", "--proxy=http://h:1"]
     );
-}
-
-#[test]
-fn the_new_window_is_the_default_and_egui_brings_the_former_one() {
-    let opens = |args: &[&str]| opens_gpui(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
-    let (new, former) = (cfg!(feature = "ui-gpui"), cfg!(feature = "ui-egui"));
-    for args in [&[][..], &["--gui"], &["--gpui"], &["--gui", "--data-dir", "data"]] {
-        assert_eq!(opens(args), new, "{args:?}");
-    }
-    assert_eq!(opens(&["--gui", "--egui"]), new && !former);
 }
 
 /// Body of the process started by the next test; does nothing in a normal run.
@@ -116,47 +105,4 @@ fn update_starts_the_new_version_only_from_on_exit() {
         .and_then(|rest| rest.split("// Fallback / Installer mode").next())
         .unwrap();
     assert!(!apply.contains(".spawn()"));
-
-    let gui = include_str!("../src/gui.rs").replace("\r\n", "\n");
-    let applied = gui
-        .split("GuiEvent::UpdateAppliedAndRestarting { version, program } => {")
-        .nth(1)
-        .and_then(|rest| rest.split("GuiEvent::").next())
-        .unwrap();
-    assert!(applied.contains("self.updated_program = Some(program);"));
-    assert!(applied.contains("if !in_call {\n                    self.relaunch(ctx);"));
-    let relaunch = part_of(include_str!("../src/gui/release_updates.rs"), "fn relaunch(");
-    assert!(relaunch.contains("self.relaunch_on_exit = true;") && relaunch.contains("ViewportCommand::Close"));
-}
-
-/// The function that starts with `name`, up to the end of its body.
-fn part_of(source: &str, name: &str) -> String {
-    let source = source.replace("\r\n", "\n");
-    source.split(name).nth(1).and_then(|rest| rest.split("\n    }\n").next()).unwrap().to_owned()
-}
-
-#[test]
-fn a_call_puts_off_every_start_of_the_egui_app() {
-    let install = part_of(include_str!("../src/gui/release_updates.rs"), "fn install_update(");
-    let restore = part_of(include_str!("../src/gui/backup_page.rs"), "fn relaunch_to_restore(");
-    for start in [install, restore] {
-        let call = start.find("if self.is_in_call() {").expect("the call is looked for");
-        assert!(call < start.find("self.relaunch(ctx)").unwrap());
-    }
-}
-
-#[test]
-fn egui_writes_no_note_into_data_that_is_being_deleted() {
-    let notes = include_str!("../src/gui/personal_notes.rs");
-    for name in ["fn flush_personal_note(", "fn flush_all_personal_notes("] {
-        let body = part_of(notes, name);
-        let check = body.find("|| self.wipe_holds_notes() { return false; }").expect(name);
-        assert!(check < body.find("flush_note_stickies()").unwrap());
-    }
-    let gui = include_str!("../src/gui.rs");
-    let reset = gui.find("self.reset_account_scoped_state(crate::account_reset::ResetKind::LocalDataWiped);").unwrap();
-    assert!(reset < gui.find("self.keep_typed_notes_of_wipe();").unwrap(), "the reset clears the toast of a failure");
-    let stickies = include_str!("../src/gui/note_stickies.rs");
-    assert!(part_of(stickies, "fn settle_sticky_of(").contains("if self.local_wipe_pending ||"));
-    assert!(part_of(stickies, "fn render_note_stickies(").contains("if !self.local_wipe_pending && stickies.is_due("));
 }

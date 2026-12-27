@@ -95,7 +95,7 @@ impl Press {
         self
     }
 
-    /// Draw the control at half strength while it is disabled, as egui does for a disabled block.
+    /// Draw the control at half strength while it is disabled.
     pub fn fade_disabled(mut self) -> Self {
         self.faded = true;
         self

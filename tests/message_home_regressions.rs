@@ -19,9 +19,9 @@ const HOME: &str = "5550002";
 const ID: &str = "7000000000005";
 const TS: i64 = 1_760_000_005_000;
 const LIVE: Delivery =
-    Delivery { startup: false, live: true, history: false, user_initiated: false, window_edge: None };
+    Delivery { live: true, history: false, user_initiated: false, window_edge: None };
 const HISTORY: Delivery =
-    Delivery { startup: false, live: false, history: true, user_initiated: false, window_edge: None };
+    Delivery { live: false, history: true, user_initiated: false, window_edge: None };
 
 fn message(id: &str, text: &str, ts: i64) -> ChatMessage {
     ChatMessage { id: id.into(), sender: "An".into(), text: text.into(), ts, ..ChatMessage::default() }

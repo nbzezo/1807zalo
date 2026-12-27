@@ -163,11 +163,6 @@ impl LoginModel {
         true
     }
 
-    /// Whether Enter in the password field logs in.
-    pub fn enter_submits(&self) -> bool {
-        !self.in_progress && !self.phone.trim().is_empty()
-    }
-
     /// Log in with the phone number and password.
     pub fn submit_password(&mut self) {
         if self.in_progress {

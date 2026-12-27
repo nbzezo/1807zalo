@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
-use super::desktop::{FolderPick, PickPurpose};
 use super::model::stored_list::StoredList;
 use super::{attachments, cloud_items, drive_files, feed_lifecycle, UiWaker};
 use crate::chat::{ChatMessage, Thread};
@@ -161,19 +160,6 @@ pub enum GuiEvent {
         op_id: u64,
         thread_id: String,
     },
-    /// Result of a Settings folder/file picker run on a background thread.
-    SettingsPathPicked {
-        uin: String,
-        epoch: u64,
-        purpose: PickPurpose,
-        pick: FolderPick,
-    },
-    /// Terminal result of a Settings history import run off the UI thread.
-    HistoryImportFinished {
-        uin: String,
-        epoch: u64,
-        result: Result<crate::history_import::HistoryImportOutcome, String>,
-    },
     /// Terminal response for a Settings authorization action.
     NotificationAuthorization {
         request_id: u64,
@@ -254,11 +240,6 @@ pub enum GuiEvent {
     },
     /// Account- and epoch-scoped thread update emitted by Phone Sync V1/V2 importers.
     SyncThreadsUpdated {
-        account: String,
-        epoch: u64,
-        threads: Vec<Thread>,
-    },
-    StartupThreadsLoaded {
         account: String,
         epoch: u64,
         threads: Vec<Thread>,
@@ -742,25 +723,11 @@ pub enum GuiEvent {
         poll_id: String,
         result: Result<Vec<crate::poll::PollOption>, String>,
     },
-    /// Server-side pinned board items for one conversation.
-    BoardPinsUpdated {
-        thread_id: String,
-        topics: Vec<crate::chat::BoardTopic>,
-        error: Option<String>,
-    },
     ProxyUpdated(Result<Option<String>, String>),
     /// A restored backup file was saved; `result` is `(file_name, full_path)`.
     FileDownloaded {
         url: String,
         result: Result<(String, String), String>,
-    },
-    /// The "save as" dialog for the attachment at `url` closed.
-    SaveTargetPicked {
-        origin: crate::account_manager::AccountStamp,
-        url: String,
-        pick: FolderPick,
-        /// The picked path already existed (the dialog asked before replacing it).
-        replace: bool,
     },
     /// Answer to `WorkerCmd::CopyImageToClipboard`.
     ImageCopied(Result<(), String>),
@@ -862,7 +829,6 @@ pub enum GuiEvent {
         name: String,
         avatar: Option<String>,
         send2me_id: String,
-        threads: Vec<Thread>,
         /// The switch this answers, from [`crate::account_bind::raise_switch`].
         seq: u64,
     },
@@ -870,26 +836,6 @@ pub enum GuiEvent {
     AccountSwitchFailed {
         message: String,
         current: crate::account_manager::AccountStamp,
-    },
-    /// Background read of a group's "LLM may read images/files" flag finished.
-    PrivacyFlagLoaded {
-        stamp: crate::account_manager::AccountStamp,
-        thread_id: String,
-        seq: u64,
-        result: Result<bool, String>,
-    },
-    /// Background write of a group's "LLM may read images/files" flag finished.
-    PrivacyFlagSaved {
-        stamp: crate::account_manager::AccountStamp,
-        thread_id: String,
-        seq: u64,
-        result: Result<(), String>,
-    },
-    /// Worker thread đã tính xong stats nhóm (DB + RAM snapshot).
-    GroupStatsReady {
-        origin: crate::account_manager::AccountStamp,
-        thread_id: String,
-        stats: crate::group_stats::GroupStats,
     },
     /// 1..n reminder tới giờ (worker tick claim) → toast + click nhảy tới tin (WaveA1).
     /// Message reminders of `origin` claimed for display; acknowledged once shown.
@@ -919,62 +865,11 @@ pub enum GuiEvent {
     },
     /// Log script của thread đang mở thay đổi → drawer Scripts refresh.
     ScriptLogsUpdated { thread_id: String },
-    /// Kết quả tóm tắt nhóm chạy off-UI-thread (`INV-3`).
-    GroupSummaryReady { message: String },
-    /// SQLite results of a thread-list message search.
-    /// One batch of the in-chat search over stored history (wave 4c.3); `None` on failure.
-    InChatDbSearchDone {
-        request: crate::in_chat_db_search::DbSearchRequest,
-        batch: Option<crate::in_chat_db_search::ScanBatch>,
-    },
-    MessageSearchDone {
-        uin: String,
-        query: String,
-        /// `Err` when SQLite could not be read.
-        hits: Result<Vec<crate::message_search::DbHit>, String>,
-    },
-    /// A display read queued by `request_store_read`, back from the store writer.
-    StoreReadDone {
-        origin: crate::account_manager::AccountStamp,
-        kind: crate::store_reads::StoreReadKind,
-        result: Result<crate::store_reads::StoreRead, String>,
-    },
-    /// A write queued by `request_store_write`, back from the store writer.
-    StoreWriteDone {
-        origin: crate::account_manager::AccountStamp,
-        kind: crate::store_writes::StoreWriteKind,
-        result: Result<crate::store_writes::StoreWritten, String>,
-    },
     /// A read or folder change of the Cloud library, back from the store writer.
     CloudLibrary {
         origin: crate::account_manager::AccountStamp,
         event: cloud_items::CloudLibraryEvent,
     },
-    /// A personal-note write queued by `queue_note_job`, back from the store writer.
-    NoteJobDone {
-        origin: crate::account_manager::AccountStamp,
-        done: crate::note_jobs::NoteJobDone,
-    },
-    /// Saved-account list read off the UI thread for [`crate::saved_accounts_cache`].
-    SavedAccountsLoaded {
-        ticket: crate::saved_accounts_cache::LoadTicket,
-        list: Vec<crate::account_manager::AccountProfile>,
-    },
-    /// New messages of threads that have a message script, found by the store writer.
-    MessageScriptsDue {
-        epoch: u64,
-        uin: String,
-        pending: Vec<(String, Vec<ChatMessage>)>,
-    },
-    /// Kết quả chạy thử script Rhai off-UI-thread (`INV-3`).
-    ThreadScriptRunResult {
-        origin: crate::account_manager::AccountStamp,
-        tried: super::model::thread_scripts::Tried,
-    },
-    /// Worker detected an OS sleep/hibernate wall-clock jump exceeding the threshold.
-    SystemWakeDetected { jump_secs: i64 },
-    /// Periodic 5-second watchdog heartbeat emitted only when idle auto-lock is active.
-    LockWatchdogTick,
     /// Worker completed credential wipe and session teardown after forgot-passcode sign-out.
     ForgotLockSignedOut,
 }
@@ -1004,7 +899,6 @@ impl GuiTx {
     /// Same contract as `Sender::send` (callers already `let _ =` it), plus the wake-up.
     #[allow(clippy::result_large_err)]
     pub fn send(&self, ev: GuiEvent) -> Result<(), std::sync::mpsc::SendError<GuiEvent>> {
-        crate::ui_perf::mark_event_sent();
         let res = self.tx.send(ev);
         self.waker.wake();
         res

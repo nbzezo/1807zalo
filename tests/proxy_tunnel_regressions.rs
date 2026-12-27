@@ -250,13 +250,6 @@ fn temporary_account_clients_use_the_proxy() {
     assert!(playback.contains("proxied_client_builder(proxy.as_deref())"), "{playback}");
     assert!(playback.contains(".ok().flatten()?"), "no answer about the proxy means no client: {playback}");
     assert!(!playback.contains("settings.proxy_url"), "never the editable settings field: {playback}");
-    for start in ["    pub(super) fn fetch_video(", "    fn play_voice_attachment("] {
-        let ws = std::fs::read_to_string("src/gui/workspace.rs").expect("workspace").replace("\r\n", "\n");
-        let caller = ws.split(start).nth(1).unwrap_or_else(|| panic!("missing {start}"));
-        let caller = caller.split("\n    }\n").next().unwrap_or_default();
-        assert!(caller.contains("self.fetch_playback("), "{start}: {caller}");
-        assert!(!caller.contains("reqwest"), "{start}: {caller}");
-    }
     let w = std::fs::read_to_string("src/app_core/worker.rs").expect("worker").replace("\r\n", "\n");
     let query = w.split("WorkerCmd::QueryAppliedProxy { reply } => {").nth(1).expect("query handler");
     let query = &query[..query.find("WorkerCmd::SetProxy").expect("next arm")];
@@ -625,14 +618,11 @@ fn restoring_an_unusable_saved_proxy_blocks_instead_of_going_direct() {
 
 #[test]
 fn startup_and_switch_restore_use_the_fail_closed_path() {
+    let start = std::fs::read_to_string("src/gpui_ui/launch.rs").expect("window").replace("\r\n", "\n");
+    assert!(start.contains(".share_proxy_with(&mut session)") && !start.contains("session.set_proxy("));
+    assert!(start.contains("if session.proxy_blocked() {"));
     let settings = std::fs::read_to_string("src/app_core/settings.rs").expect("settings").replace("\r\n", "\n");
     assert!(settings.contains("session.restore_proxy(&self.proxy_url)"));
-    for frontend in ["src/gui.rs", "src/gpui_ui/launch.rs"] {
-        let start = std::fs::read_to_string(frontend).expect("frontend").replace("\r\n", "\n");
-        assert!(start.contains(".share_proxy_with(&mut session)"), "{frontend}");
-        assert!(!start.contains("session.set_proxy("), "{frontend}");
-        assert!(start.contains("if session.proxy_blocked() {"), "{frontend}");
-    }
     let w = std::fs::read_to_string("src/app_core/worker.rs").expect("worker").replace("\r\n", "\n");
     let fresh = w.split("fn fresh_session_like(").nth(1).expect("fresh_session_like");
     let fresh = &fresh[..fresh.find("\n}\n").expect("end")];

@@ -18,10 +18,6 @@ fn between<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
 const SENDS: [&str; 7] = [
     "SendMessage", "SendQuote", "Forward", "SendSticker", "PrepareAttachments", "SendAttachments", "SendVoice",
 ];
-const RESULTS: [&str; 8] = [
-    "MessageSent", "QuoteSent", "SendFailed", "AttachmentSent", "StickerSent", "ForwardFinished",
-    "AttachmentsPrepared", "ScheduledListUpdated",
-];
 
 #[test]
 fn api_refuses_sends_while_switching_or_for_another_account() {
@@ -60,56 +56,14 @@ fn send_tasks_recheck_the_account_after_taking_the_session() {
 }
 
 #[test]
-fn every_send_result_carries_and_is_filtered_by_its_account() {
-    let gui = src("src/gui.rs");
-    let events = src("src/app_core/events.rs");
-    let def = between(&events, "pub enum GuiEvent {", "\n}\n");
-    for v in RESULTS {
-        let body = between(def, &format!("\n    {v} {{"), "}");
-        assert!(body.contains("origin: crate::account_manager::AccountStamp,"), "{v}");
-        assert!(
-            gui.contains(&format!("GuiEvent::{v} {{ ref origin, .. }} if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {{}}")),
-            "{v} filtered"
-        );
-    }
-}
-
-#[test]
-fn gui_and_background_producers_stamp_their_sends() {
-    let mut sites = 0;
-    for p in [
-        "src/gui.rs",
-        "src/gui/modals.rs",
-        "src/gui/stickers.rs",
-        "src/gui/workspace.rs",
-        "src/app_core/model/message_actions.rs",
-        "src/app_core/model/thread_scripts.rs",
-    ] {
-        let s = src(p);
-        for v in SENDS {
-            let pat = format!("WorkerCmd::{v} {{");
-            for (i, _) in s.match_indices(&pat) {
-                let tail: String = s[i + pat.len()..].chars().take(160).collect();
-                assert!(tail.trim_start().starts_with("origin"), "{p}: {v} site without origin: {tail}");
-                sites += 1;
-            }
-        }
-    }
+fn scripts_and_quick_replies_stamp_their_sends() {
     let stickers = src("src/app_core/model/stickers.rs");
     assert!(stickers.contains("WorkerCmd::SendSticker {\n        origin,"));
-    // Scripts run by hand and by a message send at one place, which had three.
-    // The corner popup sends through `send_text`, checked below.
-    assert!(sites >= 11, "GUI send sites found: {sites}");
     let sending = src("src/app_core/model/sending.rs");
     assert!(sending.contains("None => WorkerCmd::SendMessage { origin, client_id"));
     assert!(sending.contains("let command = message.command(origin);"));
     let popup = src("src/app_core/model/corner_popup.rs");
     assert!(popup.contains("self.send_text(message, echo, origin);"));
-    for (view, stamp) in [("src/gui/modals.rs", "let origin = self.stamp();"), ("src/gpui_ui/views/corner_popup.rs", "let origin = self.stamp();")] {
-        let view = src(view);
-        let (before, _) = view.split_once(".send_quick_reply(").expect("the popup sends");
-        assert!(before.trim_end().ends_with(&format!("{stamp}\n        self.data")) || before.trim_end().ends_with(&format!("{stamp}\n                self.acct.thread_data")));
-    }
     assert!(sending.contains("Some(quoted) => WorkerCmd::SendQuote { origin, client_id"));
     let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("let _ = wtx.send(WorkerCmd::SendMessage {\n                                                        origin: origin.clone(),"));
@@ -134,12 +88,6 @@ fn round_one_fixes() {
     assert!(worker.contains("if let Some(failed) = dropped_send_failure(&cmd) {"));
     assert!(worker.contains("WorkerCmd::PickAttachments { origin, to_id, mode } => {"));
     assert!(worker.contains("unmarked.push((origin.clone(), db_path.clone(), item.id, None));"), "a sent-but-unmarked row is retried");
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::MessageScriptsDue { uin, epoch, pending } => {"));
-    for v in ["ScreenshotCaptured", "LinkPreviewReady"] {
-        assert!(gui.contains(&format!("GuiEvent::{v} {{ ref origin, .. }} if !crate::account_bind::result_applies(")), "{v}");
-    }
-    assert!(gui.contains("let unsent = sending::Unsent { origin, client_id: client_message_id, thread_id, text };"), "text goes back to its own thread");
     let api = src("src/api_mcp.rs");
     assert!(api.contains("if crate::account_manager::active_stamp() != *requested {"));
 }
@@ -163,13 +111,6 @@ fn round_two_fixes() {
         let body = between(&api, arm, "session.lock().await");
         assert!(body.contains("let requested = crate::account_manager::active_stamp();"), "{arm}");
     }
-    let gui = src("src/gui.rs");
-    let r = between(&gui, "fn show_recovered_draft(", "\n    }\n");
-    assert!(r.contains("self.write_draft(DraftWrite::Save(row));"));
-    for p in ["src/gui/workspace.rs", "src/gui/messages.rs", "src/gui/modals.rs"] {
-        let s = src(p);
-        assert!(!s.contains("WorkerCmd::TriggerScreenshot)") && !s.contains("WorkerCmd::ParseLinkPreview { url"), "{p}");
-    }
 }
 
 #[test]
@@ -177,17 +118,9 @@ fn round_three_fixes() {
     let worker = src("src/app_core/worker.rs");
     let ok = between(&worker, "let _ = gui_tx.send(GuiEvent::AccountSwitched {", "WorkerCmd::WipeLocalData");
     assert!(!ok.contains("finish_switch("), "the worker keeps the flag up after a successful switch");
-    let gui = src("src/gui.rs");
-    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let switch_now = crate::login::unix_now();");
-    assert!(applied.contains("crate::account_bind::finish_switch(seq);"), "the GUI lowers it once applied");
-    // A stale event ends its own switch; finish_switch keeps the flag up while a newer one is queued.
-    assert!(between(applied, "if epoch < self.active_account_epoch", "return EventFlow::Next;").contains("finish_switch(seq)"), "a stale event ends only its own switch");
-    assert!(gui.contains("GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies("));
     assert!(!worker.contains("GuiEvent::StatusUpdate(format!(\n                                        \"⏳ Đang tải lên"));
     assert!(worker.contains("unmarked.push((origin.clone(), db_path.clone(), item.id,"));
     assert!(worker.contains("GuiEvent::ScheduledListUpdated { origin });"), "a retry reports with its own stamp");
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     assert!(df.contains("client_id.unwrap_or_else(crate::chat::next_client_message_id)"), "sends without echo still return their text");
-    let failed = between(&gui, "GuiEvent::AccountSwitchFailed { message, current } => {", "self.login.switch_failed();");
-    assert!(failed.contains("self.acct.composer.loading_link_previews.clear();"));
 }

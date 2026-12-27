@@ -1,5 +1,4 @@
-//! Applies the scroll speeds of the settings to the whole window and eases wheel notches, as
-//! `src/gui/scroll_input.rs` does for egui.
+//! Applies the scroll speeds of the settings to the whole window and eases wheel notches.
 
 use std::time::Instant;
 
@@ -19,7 +18,7 @@ use crate::ui_core::scroll_motion::{
 const BAR_WIDTH: f32 = 6.0;
 pub(super) const BAR_ROOM: f32 = 10.0;
 
-/// Distance egui moves for one line, in points.
+/// Distance of one line, in points.
 const LINE: f32 = 40.0;
 
 pub(super) struct Scrolling {

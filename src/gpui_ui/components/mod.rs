@@ -1,5 +1,5 @@
-//! Shared controls. Each one matches its egui counterpart in `src/gui`; what `gpui-component`
-//! supplies (text input, popover placement) is wrapped here so views never use it directly.
+//! Shared controls. What `gpui-component` supplies (text input, popover placement) is wrapped here so
+//! views never use it directly.
 
 pub mod avatar;
 pub mod bubble;
@@ -15,6 +15,7 @@ pub mod drop_card;
 pub mod field;
 pub mod floating_window;
 pub mod form_button;
+pub(super) mod live;
 pub mod menu;
 pub mod notice;
 pub mod pager;

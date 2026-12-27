@@ -20,7 +20,7 @@ use zalo_rust::note_message::MessageImport;
 use zalo_rust::note_reminder_work::{ReminderJob, ReminderPreview};
 use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
 use zalo_rust::personal_notes::{
-    ChecklistItem, NoteAttachment, NoteView, PersonalNote, PersonalNotes, StickyPlacement,
+    ChecklistItem, NoteAttachment, PersonalNote, PersonalNotes, StickyPlacement,
 };
 use zalo_rust::store::MessageStore;
 use zalo_rust::ui_core::navigation::Page;
@@ -147,7 +147,6 @@ fn another_account_starts_with_its_own_board_and_draft() {
     saved(&store, "A", |_| {});
     let mut notes = board(&store);
     notes.board.narrow.query = "x".into();
-    notes.board.show_view(NoteView::Trash);
     notes.editor.drafts.insert(OTHER.into(), zalo_rust::note_draft::NoteDraft::new(PersonalNote::new(OTHER).unwrap()));
     notes.show_account(OTHER);
     assert!(notes.board.notes.is_empty() && !notes.board.loaded && notes.board.narrow == Default::default());
@@ -377,10 +376,6 @@ fn discarding_and_deleting_the_open_note() {
     let mut notes = editing(note.clone());
     assert!(!notes.discard(ME, broken(), root()));
     assert!(notes.editor.draft(ME).is_some() && !notes.editor.file_error.is_empty());
-    assert!(!notes.delete_open(ME, broken(), root()));
-    assert!(notes.editor.draft(ME).unwrap().error.as_deref().unwrap().starts_with("Không thể xóa"));
-    assert!(notes.delete_open(ME, Ok(store), root()));
-    assert!(notes.editor.draft(ME).is_none() && notes.cleanup.is_empty());
     let mut fresh = editing(blank());
     assert!(fresh.discard(ME, Ok(memory()), root()));
     assert!(fresh.editor.draft(ME).is_none());
@@ -629,7 +624,7 @@ fn only_the_last_history_request_is_accepted() {
     assert!(notes.accepts_history(&first, ME) && !notes.accepts_history(&first, OTHER));
     let second = notes.history_work.begin(ME, nonce);
     assert!(!notes.accepts_history(&first, ME) && notes.accepts_history(&second, ME));
-    notes.suspend_editor();
+    notes.close_editor(ME);
     assert!(notes.chooser.is_none() && second.permit.is_cancelled());
 }
 
@@ -851,7 +846,6 @@ fn a_note_opened_in_the_app_starts_from_the_text_of_its_sticky() {
     notes.stickies.list[0].body = "vừa gõ".into();
     notes.stickies.input(0, EDITED, 1.0);
     assert!(notes.stickies.is_unsaved(note.id));
-    assert_eq!(notes.stickies.save_now(&db, note.id, 1.1, 300).unwrap().body, "vừa gõ");
     notes.stickies.input(0, StickyInput { edited: false, open_in_app: true, ..EDITED }, 1.2);
     assert_eq!(notes.stickies.settle(&db, 1.2, 300, None, false).open.unwrap().body, "vừa gõ");
 }

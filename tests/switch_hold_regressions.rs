@@ -34,22 +34,3 @@ fn clear_forgets_everything() {
     hold.clear();
     assert_eq!(hold.take(), (Vec::new(), 0));
 }
-
-fn gui() -> String {
-    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui.rs"))
-        .unwrap_or_default()
-        .replace("\r\n", "\n")
-}
-
-#[test]
-fn gui_holds_during_switch_and_replays_only_when_the_switch_did_not_happen() {
-    let g = gui();
-    assert!(g.contains("Admitted::Hold(event) => {\n                    self.acct.thread_data.switch_held.push(event);"));
-    let failed = g.split("GuiEvent::AccountSwitchFailed { message, current } => {").nth(1).expect("failed arm");
-    let failed = &failed[..failed.find("GuiEvent::AccountSwitched {\n                uin,").expect("next arm")];
-    assert!(failed.contains("if !self.account_switch_in_flight {\n                    self.replay_switch_held();"));
-    let switched = g.split("GuiEvent::AccountSwitched {\n                uin,").nth(1).expect("switched arm");
-    let stale_end = switched.find("return EventFlow::Next;\n                }").expect("stale branch");
-    assert!(switched[..stale_end].contains("self.replay_switch_held();"), "a stale success keeps the shown account");
-    assert!(switched[stale_end..stale_end + 120].contains("self.acct.thread_data.switch_held.clear();"), "a real switch discards them");
-}

@@ -48,26 +48,3 @@ fn page_shortcut_is_new_and_listed() {
     assert!(CHEAT_SHEET.contains(&PAGE_SHORTCUT));
     assert!(PAGE_SHORTCUT.action.contains("Công việc"));
 }
-
-/// Source pins: shortcuts no longer stop on the Tasks page, and Cloud is found by id.
-#[test]
-fn workspace_wiring() {
-    let src = std::fs::read_to_string("src/gui/workspace.rs")
-        .expect("read workspace.rs")
-        .replace("\r\n", "\n");
-    let start = src.find("fn handle_navigation_shortcuts(").expect("fn");
-    let body: String = src[start..].chars().take(4000).collect();
-    assert!(!body.contains("if self.tasks_ui.open { return; }"));
-    assert!(body.contains("page_for_digit"));
-    assert!(body.contains("digits_allowed && !i.modifiers.alt"));
-    // P9c: `page` replaced the page flags and `current_page()` reads it; Cloud is found by
-    // `send2me_id` only (tests/p9c_page_overlay_regressions.rs).
-    assert!(body.contains("self.shortcut_sheet_owns_task_keys(ctx);"));
-    let start = src.find("fn nav_open_cloud(").expect("fn");
-    let body: String = src[start..].chars().take(900).collect();
-    assert!(body.contains("cloud_thread_position("));
-    assert!(!body.contains("t.name.contains(\"Cloud của tôi\")"));
-    let start = src.find("fn current_page(&self)").expect("fn");
-    let body: String = src[start..].chars().take(200).collect();
-    assert!(body.contains("self.page"));
-}

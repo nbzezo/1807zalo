@@ -187,17 +187,14 @@ pub(crate) fn move_storage() -> FolderPick {
 }
 
 /// Start the app once more with the profile named in the settings. Returns what the user is told.
-pub(crate) fn open_second_window(
-    frontend: &str,
-    settings: &crate::app_core::settings::AppSettings,
-) -> Result<String, String> {
+pub(crate) fn open_second_window(settings: &crate::app_core::settings::AppSettings) -> Result<String, String> {
     let (profile, proxy) = (settings.multi_profile_name.trim(), settings.proxy_url.trim());
     if profile.is_empty() {
         return Err("⚠️ Vui lòng nhập tên Profile (ví dụ: acc2)".into());
     }
     let failed = |error: std::io::Error| format!("⚠️ Không mở được cửa sổ mới: {error}");
     let mut command = std::process::Command::new(std::env::current_exe().map_err(failed)?);
-    command.args([frontend, "--profile", profile]);
+    command.args(["--gui", "--profile", profile]);
     if !proxy.is_empty() {
         command.args(["--proxy", proxy]);
     }

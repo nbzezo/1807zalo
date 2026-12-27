@@ -3,7 +3,7 @@
 use serde_json::json;
 use zalo_rust::app_core::model::friendship::{checked, FriendStep};
 use zalo_rust::app_core::model::profile_sheet::{
-    card_width, chat_place, new_chat, LeaderBadge, Met, People, ProfileSheet, SheetAction,
+    card_width, new_chat, LeaderBadge, Met, People, ProfileSheet, SheetAction,
 };
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::chat::{ChatMessage, FriendshipStatus, SidebarMember, Thread, VanishSetting};
@@ -118,13 +118,10 @@ fn only_what_makes_sense_is_offered() {
 #[test]
 fn a_chat_with_a_person_is_found_or_made() {
     let mut data = data();
-    assert_eq!(chat_place(&data.threads, "3"), Some(1));
-    assert_eq!(chat_place(&data.threads, "g"), None, "a group is nobody");
     let vanish = VanishSetting { duration_sec: 60, started_at_sec: 1 };
     let chat = new_chat(&member("1", "An", "creator"), Some(vanish));
     assert_eq!((chat.name.as_str(), chat.is_group, chat.vanish.is_some()), ("An", false, true));
     data.threads.push(chat);
-    assert_eq!(chat_place(&data.threads, "1"), Some(2));
 }
 
 #[test]

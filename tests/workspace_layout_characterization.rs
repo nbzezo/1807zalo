@@ -1,5 +1,5 @@
 //! P8 characterization: the chat workspace breakpoints and conversation-list widths, moved out
-//! of `render_chat_workspace` into `gui::responsive`, give the same values as the inline code
+//! of `render_chat_workspace` into `ui_core::workspace_layout`, give the same values as the inline code
 //! they replaced. `old_*` below are verbatim copies of that inline code (main @ ac14394).
 
 use zalo_rust::ui_core::workspace_layout::{

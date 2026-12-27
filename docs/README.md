@@ -20,7 +20,7 @@
 | [0. Tính năng & giới hạn](TINH_NANG.md) | Trạng thái hoạt động thực tế của từng tính năng kèm Issue theo dõi |
 | [0b. Đã biết](DA_BIET.md) | Danh sách lỗi đã biết *(tự sinh từ GitHub Issues — không sửa tay)* |
 | [1. Cài đặt](CAI_DAT.md) | Cài đặt trên Windows, macOS, Linux; kiểm tra SHA-256 & gỡ cài đặt |
-| [2. Hướng dẫn sử dụng](HUONG_DAN_SU_DUNG.md) | Cờ CLI, thao tác GUI (`egui`), phím tắt TUI (`ratatui`) |
+| [2. Hướng dẫn sử dụng](HUONG_DAN_SU_DUNG.md) | Cờ CLI, thao tác trên cửa sổ, phím tắt TUI (`ratatui`) |
 | [3. Kiến trúc hệ thống](KIEN_TRUC_HE_THONG.md) | Phân tách luồng UI / Tokio worker, đồng bộ Dual Sync & SQLite WAL |
 | [4. Đặc tả giao thức](GIAO_THUC_ZALO.md) | `ParamCipher v2`, `PasswordCipher`, `signkey` MD5 & mã hóa AES |
 | [5. Xử lý sự cố](KHAC_PHUC_SU_CO.md) | Giải thích mã lỗi máy chủ (`18012`, `18060`, `18022`, `600`, `429`...) |

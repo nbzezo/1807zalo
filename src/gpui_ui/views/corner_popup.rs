@@ -17,8 +17,9 @@ use crate::app_core::model::inbox::is_hidden_locked;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
 use crate::app_lock::popup_allows_interaction;
 use crate::gpui_ui::main_window;
+use crate::ui_core::a11y::new_message_announcement;
 use crate::ui_core::corner_popup::{lasts_ms, CardAction, WINDOW_TITLE};
-use crate::ui_core::popup_state::{next_after_close, put_away, return_kept, IncomingPopupState};
+use crate::ui_core::popup_state::{collapsed_preview, next_after_close, put_away, return_kept, IncomingPopupState};
 
 /// What the main window has to do for the popup.
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +94,19 @@ impl CornerPopup {
 
     pub fn popup(&self) -> Option<&IncomingPopupState> {
         self.shown.as_ref()
+    }
+
+    /// What a screen reader says about the newest message, masked like the popup.
+    pub fn announcement(&self, cx: &App) -> String {
+        let Some(shown) = &self.shown else { return String::new() };
+        let waiting = shown.waiting.as_deref().filter(|waiting| waiting.arrived_at > shown.arrived_at);
+        let newest = waiting.unwrap_or(shown);
+        let from = if newest.sender.is_empty() {
+            newest.title.clone()
+        } else {
+            format!("{} · {}", newest.sender, newest.title)
+        };
+        new_message_announcement(&from, &collapsed_preview(&newest.text).0, self.is_masked(cx))
     }
 
     /// The window of the popup, for tests.

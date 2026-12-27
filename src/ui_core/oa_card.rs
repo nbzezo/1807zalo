@@ -3,28 +3,6 @@
 use crate::chat::ChatMessage;
 use crate::text_norm::truncate_chars;
 
-/// Display state for an OA rich card banner or item thumbnail slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OaBannerState {
-    Loaded,
-    Loading,
-    Retrying,
-    Failed,
-}
-
-/// Classify an OA card image slot from texture cache availability and failure tracking.
-pub fn classify_oa_banner_state(has_texture: bool, has_failure: bool, exhausted: bool) -> OaBannerState {
-    if has_texture {
-        OaBannerState::Loaded
-    } else if !has_failure {
-        OaBannerState::Loading
-    } else if exhausted {
-        OaBannerState::Failed
-    } else {
-        OaBannerState::Retrying
-    }
-}
-
 /// Normalize OA card copy line endings (`\r\n` / `\r` to `\n`), collapse extra blank lines, and trim edges.
 pub fn normalize_oa_card_copy(raw: &str) -> String {
     let lf = raw.replace("\r\n", "\n").replace('\r', "\n");

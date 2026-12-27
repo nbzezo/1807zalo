@@ -133,16 +133,6 @@ fn elapsed_fraction_tracks_lifetime() {
     assert_eq!(e.elapsed_ms(9.0), 0);
 }
 
-/// Source pin: the GUI keeps a queue, not one overwritable slot.
-#[test]
-fn gui_uses_the_queue() {
-    let gui = std::fs::read_to_string("src/gui.rs")
-        .expect("read src/gui.rs")
-        .replace("\r\n", "\n");
-    assert!(gui.contains("toasts: toast::ToastQueue<ToastAction>"));
-    assert!(!gui.contains("toast_notice:"));
-}
-
 #[test]
 fn a_queue_full_of_errors_keeps_them_and_skips_an_ordinary_toast() {
     let mut q = ToastQueue::default();

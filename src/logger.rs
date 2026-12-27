@@ -196,12 +196,6 @@ pub fn get_entries() -> Vec<LogEntry> {
     LOGGER.lock().map(|s| s.entries.clone()).unwrap_or_default()
 }
 
-pub fn clear_entries() {
-    if let Ok(mut state) = LOGGER.lock() {
-        state.entries.clear();
-    }
-}
-
 /// Diagnostic scanner: runs automated heuristics across captured logs and identifies
 /// authentication, cryptographic, or network protocol anomalies.
 pub fn scan_logs() -> Vec<ScanFinding> {

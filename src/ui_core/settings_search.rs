@@ -156,7 +156,6 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::Messages, "Phím tắt gửi tin nhắn", "enter ctrl+enter"),
     entry(T::Messages, "Cài đặt soạn thảo & Cuộn", ""),
     entry(T::Messages, "Hỗ trợ định dạng văn bản Markdown", "markdown"),
-    entry(T::Messages, "Chỉ vẽ tin nhắn đang hiển thị (mượt hơn)", "hiệu năng"),
     entry(T::Messages, "Nhấp đúp chuột vào tin nhắn để trả lời nhanh", "double click"),
     entry(T::Messages, "Hiển thị khi người khác đang soạn tin nhắn", "typing"),
     entry(T::Messages, "Tốc độ cuộn chuột", "scroll"),

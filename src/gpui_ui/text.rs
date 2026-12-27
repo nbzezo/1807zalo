@@ -23,8 +23,7 @@ pub trait TextRoleExt: Styled {
         self.text_size(pt(size)).line_height(pt(size * fonts::line_ratio()))
     }
 
-    /// The one emphasis weight of the interface, `Weight::SemiBold` in egui. A colored
-    /// `RichText::strong()` there is plain text, not this.
+    /// The one emphasis weight of the interface.
     fn strong(self) -> Self {
         self.font_weight(FontWeight::SEMIBOLD)
     }
@@ -161,8 +160,8 @@ pub(super) fn measure_runs(text: &str, runs: &[TextRun], size: f32, wrap: f32, w
     Measured { longest: longest / unit, last: last / unit }
 }
 
-/// How far icons sit above the middle of their box, relative to their size. egui centers the text
-/// line around an icon, not the glyph, and the interface keeps that look.
+/// How far icons sit above the middle of their box, relative to their size. The text
+/// line around an icon is centered, not the glyph.
 const ICON_RISE: f32 = 0.1325;
 
 /// A sign of the text font that stands for an icon ("«"), `size` points high.

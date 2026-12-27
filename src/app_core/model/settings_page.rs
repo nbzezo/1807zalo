@@ -29,7 +29,6 @@ pub enum Switch {
     QuickReplies,
     Markdown,
     StarBold,
-    CullRows,
     DoubleClickReply,
     TypingIndicator,
     SuggestStickers,
@@ -39,7 +38,7 @@ pub enum Switch {
 }
 
 impl Switch {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 26] = [
         Self::CloseToTray,
         Self::RememberLogin,
         Self::EchoCancellation,
@@ -60,7 +59,6 @@ impl Switch {
         Self::QuickReplies,
         Self::Markdown,
         Self::StarBold,
-        Self::CullRows,
         Self::DoubleClickReply,
         Self::TypingIndicator,
         Self::SuggestStickers,
@@ -91,7 +89,6 @@ impl Switch {
             Self::QuickReplies => "Bật tính năng phản hồi nhanh",
             Self::Markdown => "Hỗ trợ định dạng văn bản Markdown",
             Self::StarBold => "Quy tắc Zalo: *văn bản* để in đậm",
-            Self::CullRows => "Chỉ vẽ tin nhắn đang hiển thị (mượt hơn)",
             Self::DoubleClickReply => "Nhấp đúp chuột vào tin nhắn để trả lời nhanh",
             Self::TypingIndicator => "Hiển thị khi người khác đang soạn tin nhắn",
             Self::SuggestStickers => "Gợi ý nhãn dán phù hợp khi soạn tin nhắn",
@@ -119,7 +116,6 @@ impl Switch {
             }
             Self::Animations => "Làm mượt hiệu ứng chuyển cảnh và tương tác giao diện",
             Self::QuickMessages => "Cho phép chèn nhanh các câu trả lời đã lưu từ thanh soạn thảo",
-            Self::CullRows => "Tắt nếu danh sách tin nhắn bị nhảy hoặc thiếu tin khi cuộn",
             Self::SuggestMentions => "Gợi ý thành viên khi gõ @",
             Self::GifSearch => "Gợi ý và tìm kiếm ảnh động theo từ khóa",
             Self::StickerKeywords => "Gợi ý và tìm kiếm nhãn dán nhanh",
@@ -149,7 +145,6 @@ impl Switch {
             Self::QuickReplies => settings.quick_reply_enabled,
             Self::Markdown => settings.render_markdown,
             Self::StarBold => settings.zalo_single_star_bold,
-            Self::CullRows => settings.cull_chat_rows,
             Self::DoubleClickReply => settings.double_click_to_reply,
             Self::TypingIndicator => settings.show_typing_indicator,
             Self::SuggestStickers => settings.suggest_stickers_while_typing,
@@ -182,7 +177,6 @@ impl Switch {
             Self::QuickReplies => &mut settings.quick_reply_enabled,
             Self::Markdown => &mut settings.render_markdown,
             Self::StarBold => &mut settings.zalo_single_star_bold,
-            Self::CullRows => &mut settings.cull_chat_rows,
             Self::DoubleClickReply => &mut settings.double_click_to_reply,
             Self::TypingIndicator => &mut settings.show_typing_indicator,
             Self::SuggestStickers => &mut settings.suggest_stickers_while_typing,

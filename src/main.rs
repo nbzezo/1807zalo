@@ -3,7 +3,7 @@
 //! Protocol reimplemented from Zalo PC 26.10.11.
 
 #![cfg_attr(
-    all(target_os = "windows", not(debug_assertions), any(feature = "ui-egui", feature = "ui-gpui")),
+    all(target_os = "windows", not(debug_assertions), feature = "ui-gpui"),
     windows_subsystem = "windows"
 )]
 
@@ -16,11 +16,8 @@ pub use zalo_rust::{
     store, tg_bridge, tui, ui, unread, updater, voip_log,
 };
 
-#[cfg(feature = "ui-egui")]
-pub use zalo_rust::gui;
-
 /// Whether this build has a desktop window; without one the default mode is the terminal.
-const HAS_WINDOW: bool = cfg!(any(feature = "ui-egui", feature = "ui-gpui"));
+const HAS_WINDOW: bool = cfg!(feature = "ui-gpui");
 
 pub const POLL_SECS: u64 = 4;
 
@@ -103,12 +100,7 @@ fn main() -> Result<()> {
     let dump = args.iter().any(|a| a == "-d" || a == "--dump");
     let dump_raw = args.iter().any(|a| a == "--dump-raw");
     let force_tui = args.iter().any(|a| a == "--tui");
-    let force_gpui = args.iter().any(|a| a == "--gpui");
-    // An update may have replaced a build that had both frontends: the other one opens then.
-    if force_gpui && !cfg!(feature = "ui-gpui") && !zalo_rust::single_instance::was_relaunched() {
-        anyhow::bail!("Bản này chưa có giao diện mới. Hãy chạy lại không kèm --gpui.");
-    }
-    let force_gui = force_gpui || args.iter().any(|a| a == "--gui" || a == "--egui");
+    let force_gui = ["--gui", "--gpui", "--egui"].iter().any(|flag| args.iter().any(|a| a == flag));
     let force_qr = args.iter().any(|a| a == "--qr");
     let force_logout = args.iter().any(|a| a == "--logout");
     let force_mcp = args.iter().any(|a| a == "--mcp");
@@ -359,7 +351,7 @@ fn main() -> Result<()> {
     if force_gui && !HAS_WINDOW {
         anyhow::bail!("Bản này không có giao diện cửa sổ. Hãy chạy lại không kèm --gui.");
     }
-    #[cfg(any(feature = "ui-egui", feature = "ui-gpui"))]
+    #[cfg(feature = "ui-gpui")]
     if launch_gui {
         println!("🚀 Đang khởi chạy giao diện đồ họa 1807zalo…");
         #[cfg(target_os = "windows")]
@@ -379,18 +371,7 @@ fn main() -> Result<()> {
             let _ = account_manager::save_current_account_snapshot(startup_uin);
         }
 
-        #[cfg(feature = "ui-gpui")]
-        if zalo_rust::frontend::opens_gpui(&args) {
-            return zalo_rust::gpui_ui::launch::run(s, instance_guard.as_mut());
-        }
-        #[cfg(feature = "ui-egui")]
-        {
-            let res = gui::run(s, dev_mode, instance_guard.as_mut());
-            if res.is_ok() {
-                std::process::exit(0);
-            }
-            return res;
-        }
+        return zalo_rust::gpui_ui::launch::run(s, instance_guard.as_mut());
     }
 
     run_async(async move {

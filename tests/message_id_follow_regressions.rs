@@ -174,9 +174,3 @@ fn a_v16_database_gets_the_trigger_and_keeps_its_rows() {
     st.upsert_message(&stored("7123456789012", "xin chào", TS + 500)).unwrap();
     assert_all_follow(&st, "7123456789012");
 }
-
-#[test]
-fn the_gui_records_an_edit_under_the_new_id() {
-    let gui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap();
-    assert!(gui.contains("st.replace_edited_message(&old_msg_id, &new_msg_id,"));
-}

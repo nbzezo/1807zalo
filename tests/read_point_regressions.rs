@@ -140,24 +140,3 @@ fn advance_seen_still_ignores_non_numeric_and_older_points() {
     state.advance_seen("90");
     assert_eq!(state.last_seen_id.as_deref(), Some("100"));
 }
-
-#[test]
-fn read_point_writes_go_through_the_store_writer() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut calls = 0;
-    for rel in ["src/gui.rs", "src/gui/workspace.rs", "src/app_core/model/threads.rs"] {
-        let src = std::fs::read_to_string(root.join(rel)).unwrap();
-        let mut from = 0;
-        while let Some(pos) = src[from..].find("set_thread_read(") {
-            let at = from + pos;
-            from = at + 1;
-            calls += 1;
-            let head = &src[at.saturating_sub(400)..at];
-            assert!(
-                !head.contains("std::thread::spawn"),
-                "{rel}: set_thread_read still runs in a bare thread:\n{head}"
-            );
-        }
-    }
-    assert!(calls > 0, "no read point is written any more");
-}

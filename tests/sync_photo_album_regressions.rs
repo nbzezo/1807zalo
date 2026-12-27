@@ -1,11 +1,8 @@
 use zalo_rust::chat::{merge_thread_into, ChatMessage, MediaGroupLayout, Thread};
-use zalo_rust::gui::{sync_report_has_issue, sync_sidebar_tooltip};
-use zalo_rust::history_sync::{PhoneSyncProtocol, PhoneSyncReport};
 use zalo_rust::store::{MessageStore, StoredMessage, StoredThread};
 use zalo_rust::sync_proto::{
     sync2_message_to_stored_message, Sync2Attach, Sync2MessageRecord, Sync2MetaData, ZNoiseIdMap,
 };
-use zalo_rust::sync_state::{SyncFailureReason, SyncProgressSnapshot, SyncSessionStep};
 
 #[test]
 fn hydrate_preserves_three_synced_photos_in_one_second_burst_without_media_group() {
@@ -326,36 +323,4 @@ fn merge_thread_into_copies_missing_media_group() {
         target.messages[0].media_group,
         Some(MediaGroupLayout::new("1796926849554", 0, 3))
     );
-}
-
-#[test]
-fn sidebar_sync_tooltip_and_issue_badges_reflect_live_state() {
-    let snap = SyncProgressSnapshot {
-        sync_id: "s1".into(),
-        step: SyncSessionStep::ReceivingBackup,
-        total_batches: Some(26),
-        received_batches: 23,
-        imported_messages: 5,
-        mobile_idle: false,
-        failure_reason: None,
-    };
-    let tip = sync_sidebar_tooltip(true, false, 0.31, "", Some(&snap), None);
-    assert!(tip.contains("31%"));
-    assert!(tip.contains("Gói 23/26"));
-    assert!(tip.contains("+5 tin"));
-
-    let err_rep = PhoneSyncReport {
-        protocol: PhoneSyncProtocol::CloudOnly,
-        failure_reason: Some(SyncFailureReason::ConnectTimeout),
-        ..Default::default()
-    };
-    assert_eq!(sync_report_has_issue(Some(&err_rep)), (true, false));
-
-    let warn_rep = PhoneSyncReport {
-        protocol: PhoneSyncProtocol::V2,
-        warnings: vec!["one chunk timed out".into()],
-        ..Default::default()
-    };
-    assert_eq!(sync_report_has_issue(Some(&warn_rep)), (false, true));
-    assert_eq!(sync_report_has_issue(None), (false, false));
 }

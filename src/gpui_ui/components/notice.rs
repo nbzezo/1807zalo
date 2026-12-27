@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use super::button::Button;
+use super::live::announce;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt};
 use crate::ui_core::control_metrics::{CONTROL_HEIGHT, PROGRESS_HEIGHT};
@@ -51,10 +52,13 @@ impl RenderOnce for Notice {
             Tone::Warning => (pal.warning_bg, pal.warning_border, pal.warning_fg, lucide::INFO, Role::Status),
             Tone::Info => (pal.bg_elevated, pal.border, pal.text_primary, lucide::INFO, Role::Status),
         };
+        let told = (self.tone == Tone::Danger).then(|| announce("told", self.text.clone(), true));
         div()
             .id(self.id)
             .role(role)
             .aria_label(self.text.clone())
+            .relative()
+            .children(told)
             .flex()
             .items_center()
             .w_full()

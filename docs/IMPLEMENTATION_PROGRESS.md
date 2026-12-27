@@ -62,8 +62,9 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S10.1 | Linux: emoji màu, chế độ "Hệ thống", kích thước cửa sổ, gói deb/rpm/AppImage kèm GPUI và bước kiểm gói. Cả GPUI: thanh trượt bằng phím, hai cửa sổ đổi cỡ được. Windows: cửa sổ in ẩn theo khay, mở rộng không tràn màn hình. Còn chờ người dùng quyết định: đổi mã liên hệ, danh bạ sau khi xoá hội thoại, số đếm nhãn, công việc nhiều nguồn | 27/12/2026 |
 | S10.2 | macOS: GPUI biên dịch được và nằm trong gói `.dmg`; ba nút tròn bên trái, menu ứng dụng, đóng cửa sổ thì thu về Dock, ghi chú ghim trên cùng, mục "Quyền thông báo macOS". Chưa mở trên máy Mac thật | Xong 27/12/2026 |
 | S10.3 | GPUI là giao diện mặc định, `--egui` mở giao diện cũ; không tạo được cửa sổ mới thì tự mở giao diện cũ. Hai giao diện cùng nằm trong tính năng build mặc định, gói và CI theo đó. Nghiệm thu từng mục ở `docs/FEATURE_CHECKLIST.md` phần 6; sửa hai chỗ thiếu về bộ nhớ và bộ đệm | Xong 27/12/2026 |
+| S11.1 | Gỡ egui: `src/gui*`, `eframe`/`egui` và 87 gói phụ thuộc, `ui_gallery`, `ui-egui`, gói emoji Twemoji, mã dùng chung chỉ egui gọi, test của egui. Đọc thông báo cho trình đọc màn hình. Hạ các ngưỡng trong `check_invariants.py` | Xong 27/12/2026 |
 | β4 | Bản beta gộp hai mốc β4 và β5 (người dùng chọn 27/12/2026): `--gpui` có thêm ghi chú, công việc, cuộc gọi, popup góc, in ảnh, sao lưu, cập nhật; mặc định vẫn là egui | Đã phát hành [v0.29.0-beta.4](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.4) ngày 27/12/2026 từ `00efe8c`, chờ người dùng dùng thử |
-| β6 | Bản beta mở giao diện mới theo mặc định, `--egui` là đường lùi. Cổng: có lần nào phải dùng `--egui` không, và đồng ý gỡ egui | v0.29.0-beta.5, 27/12/2026 |
+| β6 | Bản beta mở giao diện mới theo mặc định, `--egui` là đường lùi. Cổng: có lần nào phải dùng `--egui` không, và đồng ý gỡ egui | v0.29.0-beta.5 và v0.29.0-beta.6 (sửa biểu tượng trên Windows), 27/12/2026; người dùng đồng ý gỡ egui |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -76,6 +77,8 @@ Tính năng egui mới cần làm trên GPUI:
 - v0.28.4: khi đã hết tin lưu trên máy, khung chat hiện "— Đã hết tin nhắn lưu trên máy —" và liên kết lấy tin cũ hơn từ điện thoại hoặc Zalo PC (`GuiEvent::HistoryLocalEnd`). GPUI: xong ở S5.11; liên kết mới báo chưa có vì trang đồng bộ làm ở S7.
 
 Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào thì đánh dấu mục đó; S11.1 không được gỡ egui khi còn mục trống):
+
+Người dùng đồng ý gộp S11.1 ngày 27/12/2026, sau khi thử v0.29.0-beta.6. Các mục còn trống là việc thử tay trên Windows và máy Mac, đóng gói trên GitHub, và việc hẹn sau S11.1; không mục nào là tính năng egui có mà GPUI thiếu.
 
 - [x] S4.3: menu chuột phải trên danh sách hội thoại (mục cần máy chủ làm ở S5).
 - [x] S4.3: Ctrl+K chuyển nhanh hội thoại.
@@ -119,7 +122,8 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó.
 - [x] S9.1: bật lại cuộc gọi đến trong worker đó.
 - [x] S9.4: bật lại tự sao lưu, tìm bản cập nhật và tải tệp lên Drive trong worker đó.
-- [ ] S11.1: bỏ cờ `stored_list` của worker (trước là `messages_only`) cùng egui. Lý do: cờ nay chỉ còn chọn cách nạp danh sách đã lưu và đồng hồ khoá riêng của từng giao diện; bỏ sớm phải viết lại đường khởi động của bản egui.
+- [x] S11.1: bỏ cờ `stored_list` của worker (trước là `messages_only`) cùng egui. Lý do: cờ nay chỉ còn chọn cách nạp danh sách đã lưu và đồng hồ khoá riêng của từng giao diện; bỏ sớm phải viết lại đường khởi động của bản egui.
+- [x] S11.1: rà soát độc lập trước khi gỡ egui (27/12/2026). Đã bù nút và bảng Đồng bộ, kết quả làm mới hội thoại, lời báo khi giữ tin chưa gửi được.
 - [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
 - [x] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp, ở cả hai giao diện (S7.5d2).
 - [x] S7: tệp chờ gửi và bản ghi âm khi đổi hội thoại: người dùng chọn giữ ở hội thoại cũ (chuẩn bị β3); xem `docs/log_bug.md`.
@@ -166,9 +170,12 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S10.3: chạy thật các bước kiểm gói Linux (`linux-check` trong `ci-release.yml`: Ubuntu 22.04, Debian 11, Fedora, AppImage trên Debian 12). Lý do: máy tự kiểm không có Docker; chỉ chạy được khi đóng gói trên GitHub.
 - [ ] S10.3: thử trên máy Mac thật: Cmd+S ở ghi chú, ba nút tròn, kéo cửa sổ, thu về Dock rồi mở lại, menu ứng dụng, ghim ghi chú, gõ tiếng Việt. Lý do: máy tự kiểm chạy Linux, chỉ kiểm được biên dịch.
 - [ ] S10.3: dựng gói `.dmg` có GPUI trong `ci-release.yml` (`macos=true`, `publish=false`). Lý do: chỉ chạy được trên máy macOS của GitHub.
-- [ ] S11.1: công tắc "Chỉ vẽ tin nhắn đang hiển thị" chỉ còn tác dụng ở egui (GPUI luôn chỉ vẽ phần đang thấy); bỏ cùng egui. Lý do: hai giao diện dùng chung cài đặt, bỏ sớm thì giao diện cũ mất công tắc.
-- [ ] S11.1: mục "Khởi động cùng Windows" luôn mở giao diện mới, kể cả khi bật từ giao diện cũ. Lý do: lệnh khởi động dùng chung, và giao diện cũ sẽ được gỡ ở phiên này.
-- [ ] S11: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.
+- [x] S11.1: bỏ công tắc "Chỉ vẽ tin nhắn đang hiển thị" cùng egui; tệp cài đặt cũ vẫn đọc được. Xong 27/12/2026.
+- [x] S11.1: mục "Khởi động cùng Windows" luôn mở giao diện mới; nay chỉ còn một giao diện. Xong 27/12/2026.
+- [x] S11.1: tin nhắn mới, thông báo ngắn và lỗi được đọc cho trình đọc màn hình như bản egui (`components/live.rs`). Xong 27/12/2026.
+- [ ] β7: nghe thử bằng NVDA trên Windows. Lý do: máy tự kiểm chạy Linux.
+- [ ] S11.2: gộp các lô tin tới dồn dập trước khi trộn vào danh sách, như bản egui từng làm (`fold_live_batch`), nếu đo thấy chậm. Lý do: GPUI đã chia việc theo ngân sách 8 ms mỗi khung nên không treo; chưa đo với nhóm rất đông.
+- [ ] S11.2: gộp hai bộ chọn tệp hội thoại (`file_chooser.rs`, `notes_files.rs`) và hai cách tô chữ tìm thấy. Lý do: hai trang làm song song; trùng mã nhưng không sai.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
 - [x] S10.1: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows (`win32::pull_onto_screen`). Xong 27/12/2026. Chưa thử trên Windows thật. Lý do: máy tự kiểm chạy Linux.
 
@@ -184,7 +191,6 @@ Ghi nhớ cho phiên sau:
 - S5.10: mọi sự kiện về hội thoại và tin nhắn vào GPUI qua `Workspace::receive` (`views/incoming.rs`).
 - S5.11: âm báo và thông báo ra ngoài cửa sổ đi qua `WorkspaceEvent::Alert` tới `main_window::alert`; test không có `Desktop` nên không kêu, không hiện gì. Lệnh gửi cho worker kiểm ở `tests/gpui_live.rs`. Khi phiên hết hạn, `Workspace` mở lại với `stored_only`: chỉ đọc tin trên máy, không gửi gì.
 - S7: xoá hội thoại trên GPUI phải dùng `hold_deleting`.
-- S7: script chạy khi có tin mới (`Merged::script_messages`) chưa chạy trên GPUI.
 - S7: lọc tin đánh dấu sao và dải "Đang lọc tin nhắn đã đánh dấu sao" làm cùng khung thông tin hội thoại, vì nút "Đánh dấu" bật nó nằm trong khung đó. `in_chat_filter` và `SearchKey` đã nhận sẵn cờ lọc sao.
 - Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
 - S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gọi lại. Các nút đã vẽ mới báo chưa có.
@@ -224,13 +230,7 @@ Ghi nhớ cho phiên sau:
 
 Nợ tạm:
 
-| Khoản tạm | Tạo ở | Phải xoá ở |
-| :--- | :--- | :--- |
-| Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
-| Tính năng build `ui-gpui` trong `Cargo.toml` | S1.7 | S11.1 |
-| Cờ `--gpui` và `--egui` trong `src/main.rs`; đường lùi `open_former_window` (`gpui_ui/launch.rs`), `relaunch_in_former_window` | S2.1, S10.3 | S11.1 |
-| Worker cho GPUI nạp danh sách đã lưu theo cách riêng (`spawn_list_worker`, `stored_list`) | S5.11 | S11.1 |
-| Chương trình xem mẫu `src/bin/ui_gallery.rs` | S1.7 | S11.1 |
+Không còn. Tính năng build `ui-gpui` được giữ có chủ ý, vì vẫn có bản không cửa sổ (`--no-default-features`: dòng lệnh, MCP, API). Cờ `--gpui` và `--egui` nay bị bỏ qua, để lối tắt cũ vẫn mở được ứng dụng.
 
 # Tiến độ triển khai NOTES_PLAN
 

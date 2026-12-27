@@ -147,7 +147,7 @@ fn the_code_follows_the_login_under_way(cx: &mut TestAppContext) {
 fn signing_in_leaves_the_login_screen_and_turns_shortcuts_on(cx: &mut TestAppContext) {
     let mut app = open(None, AppLockConfig::default(), false, cx);
     app.cx.simulate_keystrokes(SHORTCUT_SHEET_KEYS);
-    assert_eq!(app.overlay(), None, "as in egui, the sheet needs a signed-in account");
+    assert_eq!(app.overlay(), None, "the sheet needs a signed-in account");
     app.send(login_success());
     assert_eq!(app.account().as_deref(), Some(UIN));
     assert!(app.qr().is_none(), "the screen, and the password in it, is gone");

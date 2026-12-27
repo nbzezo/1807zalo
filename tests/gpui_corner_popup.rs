@@ -418,6 +418,25 @@ fn a_locked_app_tells_nothing_and_offers_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_screen_reader_hears_what_the_popup_may_show(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let mut screen = open(true, AppSettings::default(), pin_lock(true), cx);
+    let said = |screen: &mut Screen<'_>| {
+        screen.shell.read_with(screen.cx, |shell, cx| shell.corner_popup().read(cx).announcement(cx))
+    };
+    assert_eq!(said(&mut screen), "", "nothing to tell");
+    screen.writes("102", "1021", "Bình", "Đi ăn\n\nkhông?");
+    let told = said(&mut screen);
+    assert!(
+        told.starts_with("Tin nhắn mới từ ") && told.contains("Bình") && told.ends_with(": Đi ăn · không?"),
+        "{told}"
+    );
+    screen.lock();
+    screen.writes("102", "1022", "Bình", "Bí mật");
+    assert_eq!(said(&mut screen), "Tin nhắn mới");
+}
+
+#[gpui::test]
 fn typing_in_the_popup_keeps_the_app_from_locking_by_itself(cx: &mut TestAppContext) {
     let _commands = worker();
     let lock = AppLockConfig { idle_timeout_secs: 60, ..pin_lock(true) };

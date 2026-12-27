@@ -1,7 +1,7 @@
-//! Palette, sizes and shadows of the GPUI frontend.
+//! Palette, sizes and shadows of the window.
 //!
 //! Sizes are written in points at the default zoom. [`pt`] turns them into rems, so the user's
-//! text-size setting scales the whole interface, as `set_zoom_factor` does in egui.
+//! text-size setting scales the whole interface.
 
 use gpui::{point, px, rems, App, BoxShadow, Global, Hsla, Pixels, Rems, Window};
 use gpui_component::{window_paddings, Theme, ThemeMode};
@@ -76,7 +76,7 @@ pub(super) fn zoom(cx: &App) -> f32 {
     Theme::global(cx).font_size.as_f32() / REM
 }
 
-/// Text cursor, in the colors egui draws it with.
+/// Text cursor.
 fn caret(pal: &Palette) -> Hsla {
     Hsla::from_rgba(if pal.is_dark { [192, 222, 255, 255] } else { [0, 83, 125, 255] })
 }
@@ -140,7 +140,7 @@ pub(super) fn view_edges(window: &Window) -> (f32, f32, f32, f32) {
     (left, top, left + width, top + height)
 }
 
-/// A shadow with egui's blur, which is the full width of the soft edge; GPUI takes the standard
+/// A shadow. `blur` is the full width of the soft edge; GPUI takes the standard
 /// deviation of the blur instead.
 fn shadow(alpha: u8, drop: f32, blur: f32, window: &Window) -> BoxShadow {
     colored_shadow(Hsla::from_rgba([0, 0, 0, alpha]), drop, blur, window)

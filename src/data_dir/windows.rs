@@ -395,7 +395,7 @@ fn prompt_mode(args: &[String]) -> PromptMode {
     {
         return PromptMode::Unavailable;
     }
-    if !cfg!(any(feature = "ui-egui", feature = "ui-gpui")) {
+    if !cfg!(feature = "ui-gpui") {
         return PromptMode::Terminal;
     }
     if !window

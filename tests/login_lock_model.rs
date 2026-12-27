@@ -52,11 +52,9 @@ fn a_scanned_code_no_longer_expires() {
 #[test]
 fn a_password_login_retires_the_code_and_runs_once() {
     let mut login = scanning(0.0);
-    assert!(!login.enter_submits(), "a phone number is needed");
     login.phone = "0900000000".into();
-    assert!(login.enter_submits());
     login.submit_password();
-    assert!(login.in_progress && !login.enter_submits() && !login.qr.has_code);
+    assert!(login.in_progress && !login.qr.has_code);
     assert_eq!((login.status.as_str(), login.qr.state), ("Đang kết nối…", QrVisualState::ExpiredOrFailed));
     login.status = "đang chờ".into();
     login.submit_password();

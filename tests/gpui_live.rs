@@ -46,6 +46,7 @@ use zalo_rust::gpui_ui::views::saved_window::SavedWindow;
 use zalo_rust::gpui_ui::views::schedule_window::ScheduleWindow;
 use zalo_rust::gpui_ui::views::settings::SettingsEvent;
 use zalo_rust::gpui_ui::views::share_dialog::ShareDialog;
+use zalo_rust::gpui_ui::views::sync_menu::SyncMenuEvent;
 use zalo_rust::gpui_ui::views::thread_removal::{RemovalWindow, ThreadAsk};
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::group_invite::InviteOutcome;
@@ -889,6 +890,62 @@ fn the_account_menu_opens_closes_and_acts(cx: &mut TestAppContext) {
     cx.update(|_, cx| view.update(cx, |_, cx| cx.emit(WorkspaceEvent::SyncSettings)));
     cx.run_until_parked();
     assert!(cx.read(|cx| shell.read(cx).settings_window().is_some()));
+}
+
+/// The button of the sync opens a small window beside it, as in the window before this one.
+#[gpui::test]
+fn the_sync_button_opens_its_small_window(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, _events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let is_open = |cx: &VisualTestContext| cx.read(|cx| shell.read(cx).sync_menu().is_some());
+    let ask = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.update(cx, |_, cx| cx.emit(WorkspaceEvent::SyncMenu)));
+        cx.run_until_parked();
+    };
+    ask(cx);
+    assert!(is_open(cx));
+    ask(cx);
+    assert!(!is_open(cx), "the button closes it again");
+    ask(cx);
+    press(cx, "escape");
+    assert!(!is_open(cx));
+    ask(cx);
+    cx.simulate_click(point(px(700.0), px(120.0)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(!is_open(cx), "a click elsewhere closes it");
+
+    ask(cx);
+    sent(&mut commands, |_| None::<()>);
+    let menu = cx.read(|cx| shell.read(cx).sync_menu().cloned()).unwrap();
+    cx.update(|_, cx| menu.update(cx, |_, cx| cx.emit(SyncMenuEvent::Settings)));
+    cx.run_until_parked();
+    assert!(!is_open(cx));
+    assert!(cx.read(|cx| shell.read(cx).settings_window().is_some()));
+}
+
+/// Reading the list again tells how it went, but only when the user asked for it.
+#[gpui::test]
+fn a_refresh_the_user_asked_for_tells_how_it_went(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let origin = stamp();
+    let ended = |manual, errors: &[&str]| GuiEvent::RefreshFinished {
+        origin: origin.clone(),
+        threads: 12,
+        messages: 0,
+        errors: errors.iter().map(|error| (*error).to_owned()).collect(),
+        manual,
+    };
+    assert!(events.send(ended(false, &["mạng"])).is_ok());
+    take_events(cx);
+    assert!(toasts(&shell, cx).is_empty());
+    assert!(events.send(ended(true, &[])).is_ok());
+    assert!(events.send(ended(true, &["mạng", "nhóm"])).is_ok());
+    take_events(cx);
+    let told = toasts(&shell, cx);
+    assert!(told.iter().any(|text| text.contains("Đã làm mới 12 hội thoại (0 tin nhắn)")), "{told:?}");
+    assert!(told.iter().any(|text| text.contains("Làm mới 12 hội thoại · 2 lỗi (vd. mạng)")), "{told:?}");
 }
 
 /// What comes for an account that is signed in but not on screen is counted, shown in the menu and

@@ -173,12 +173,11 @@ fn gui_invalidates_image_work_only_at_editor_identity_boundaries() {
     use zalo_rust::personal_notes::PersonalNote;
     let note = |account: &str| PersonalNote::new(account).unwrap();
     type Crossing = fn(&mut Notes);
-    let boundaries: [(&str, Crossing); 5] = [
+    let boundaries: [(&str, Crossing); 4] = [
         ("the session ends", Notes::leave_account),
         ("another account is shown", |notes| notes.show_account("2002")),
         ("the editor closes", |notes| notes.close_editor("1001")),
         ("another note opens", |notes| notes.edit("1001", PersonalNote::new("1001").unwrap())),
-        ("a task takes its place", Notes::suspend_editor),
     ];
     for (boundary, cross) in boundaries {
         let mut notes = Notes::default();
@@ -190,12 +189,4 @@ fn gui_invalidates_image_work_only_at_editor_identity_boundaries() {
         cross(&mut notes);
         assert!(permit.is_cancelled(), "{boundary}");
     }
-    let ui = include_str!("../src/gui/personal_notes.rs");
-    assert!(ui.contains("permit: self.notes_ui.data.editor.image_work.permit()"));
-    let viewer_close = ui
-        .split("if let Some((key, focus)) = self.notes_ui.image_view.clone()")
-        .nth(1)
-        .and_then(|s| s.split("self.handle_note_file_input(ctx)").next())
-        .unwrap_or_default();
-    assert!(!viewer_close.is_empty() && !viewer_close.contains("stop_media()"));
 }

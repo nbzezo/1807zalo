@@ -1,7 +1,7 @@
 pub mod account_bind;
 pub mod account_manager;
 pub mod account_reset;
-/// State and background work shared by every frontend; free of UI-framework types.
+/// State and background work shared by the window and the other modes; free of UI-framework types.
 pub mod app_core;
 /// Application passcode lock config, PBKDF2-HMAC-SHA256 verification, and sleep/idle policy.
 pub mod app_lock;
@@ -33,14 +33,11 @@ pub mod endpoints;
 pub mod event_budget;
 pub mod external_media;
 pub mod feed;
-pub mod frontend;
 pub mod generation_cell;
 /// Group membership notices built from `act_type: "group"` control events.
 pub mod group_events;
 #[cfg(feature = "ui-gpui")]
 pub mod gpui_ui;
-#[cfg(feature = "ui-egui")]
-pub mod gui;
 pub mod history_coverage;
 /// "Nhập lịch sử" run off the UI thread.
 pub mod history_import;
@@ -147,8 +144,6 @@ pub mod group_watch;
 pub mod tui;
 pub mod ui;
 pub mod ui_core;
-/// Log of slow UI frames.
-pub mod ui_perf;
 pub mod typing_state;
 pub mod unread;
 pub mod vn_search;

@@ -243,18 +243,7 @@ async fn result_completed_after_identity_change_is_not_accepted() -> Result<()> 
 
 #[test]
 fn ui_wiring_uses_bound_worker_snapshot_and_both_navigation_layouts() {
-    let ui = include_str!("../src/gui/personal_tasks.rs");
     let worker = include_str!("../src/app_core/worker.rs");
-    let workspace = include_str!("../src/gui/workspace.rs");
-    assert!(!ui.contains("MessageStore::"));
-    assert!(ui.contains("note_board::page_range"));
-    assert!(ui.contains("request.epoch == crate::account_manager::account_epoch()"));
-    assert!(
-        ui.contains("CalendarView::Day")
-            && ui.contains("CalendarView::Week")
-            && ui.contains("CalendarView::Month")
-    );
-    assert!(ui.contains("self.tasks_ui.data.leave_account()"));
     let task_worker = worker
         .split("WorkerCmd::PersonalTask { request, job } =>")
         .nth(1)
@@ -262,19 +251,4 @@ fn ui_wiring_uses_bound_worker_snapshot_and_both_navigation_layouts() {
         .unwrap_or_default();
     assert!(task_worker.contains("request.permit.run"));
     assert!(task_worker.contains("MessageStore::open_for_backup_account(&read_request.account)"));
-    // The collapsed rail draws the entry once; the wide list places it by the feed setting.
-    for entry in [
-        "nav_rail_button(ui, pal, self.page == Page::Tasks,",
-        "if self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Tasks,",
-        "if !self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Tasks,",
-    ] {
-        assert_eq!(workspace.matches(entry).count(), 1, "{entry}");
-    }
-    assert_eq!(
-        workspace.matches("personal_tasks::draw_icon_task").count(),
-        3
-    );
-    // P9b (U8): Ctrl+K, Ctrl+/ and Ctrl+1..6 now work on the Tasks page; only the
-    // conversation-list keys (Alt+arrows, Esc clearing the search) stay off there.
-    assert!(workspace.contains("let steps_allowed = super::navigation::thread_steps_allowed(page);"));
 }

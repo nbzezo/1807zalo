@@ -103,6 +103,4 @@ fn the_gpui_worker_runs_the_jobs_it_can_show() {
     }
     let worker = include_str!("../src/app_core/worker.rs");
     assert!(worker.contains("\n                tokio::spawn(super::drive_files::run("), "files go to Drive");
-    // That frontend follows the clock for its lock by itself.
-    assert_eq!(gate_of("GuiEvent::LockWatchdogTick"), "if !stored_list {");
 }

@@ -79,23 +79,6 @@ fn replacement_preserves_quote_body_suffix_and_places_cursor_after_space() {
 }
 
 #[test]
-fn both_notification_variants_are_created_without_activation() {
-    let source = include_str!("../src/gui/modals.rs");
-    let mut count = 0;
-    for builder in source
-        .split("let builder = egui::ViewportBuilder::default()")
-        .skip(1)
-    {
-        let builder = builder.split(".with_inner_size").next().expect("builder");
-        if builder.contains(".with_position(corner_pos)") {
-            assert!(builder.contains(".with_active(false)"));
-            count += 1;
-        }
-    }
-    assert_eq!(count, 2);
-}
-
-#[test]
 fn a_bare_at_sign_is_not_mistaken_for_a_dismissed_query() {
     assert_eq!(
         mention_draft::extract_active_mention_query("Chào @"),

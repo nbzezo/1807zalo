@@ -123,14 +123,7 @@ fn fake_github_stable_beta_missing_notes_and_offline_cache_match_actual_version(
 
 #[test]
 fn update_ui_reuses_checker_defers_input_and_caches_before_install() {
-    let ui = include_str!("../src/gui/release_updates.rs");
-    let gui = include_str!("../src/gui.rs");
     let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
-    assert!(ui
-        .contains("self.updates.waits && (self.ime_active || ctx.egui_wants_keyboard_input())"));
-    assert!(ui.contains("Updates::current_notes("));
-    assert!(ui.contains("viewed_release_versions"));
-    assert!(gui.contains("=> self.update_checked(result, silent)"));
     let download = worker
         .split("WorkerCmd::DownloadAndApplyUpdate {\n")
         .nth(1)
@@ -139,9 +132,6 @@ fn update_ui_reuses_checker_defers_input_and_caches_before_install() {
         .find("save_before_install")
         .zip(download.find("match apply_github_release_update"))
         .is_some_and(|(cache, apply)| cache < apply));
-    assert!(!ui.contains("Instant::"));
-    assert!(ui.contains("self.settings.save_global()"));
-    assert!(!ui.contains("self.settings.save()"));
     let global_save = include_str!("../src/app_core/settings.rs")
         .split("fn save_global(&self)")
         .nth(1)

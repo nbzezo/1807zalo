@@ -105,37 +105,3 @@ fn a_draft_saved_after_the_read_was_queued_keeps_its_badge() {
     assert!(threads.contains("t4"));
     assert_eq!(text["t3"], "mới gõ");
 }
-
-#[test]
-fn draft_and_reminder_refreshes_do_not_open_sqlite_on_the_ui_thread() {
-    let read = |rel: &str| {
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
-            .unwrap()
-            .replace("\r\n", "\n")
-    };
-    let gui = read("src/gui.rs");
-    let start = gui.find("    pub(super) fn refresh_draft_reminder_cache(").unwrap();
-    let end = start + gui[start..].find("\n    }\n").unwrap();
-    let body = &gui[start..end];
-    assert!(!body.contains("MessageStore::open"), "{body}");
-    assert!(body.contains("StoreReadKind::DraftsReminders"));
-    assert!(body.contains("change_log.mark()"));
-    let ws = read("src/gui/workspace.rs");
-    let start = ws.find("            if let Some(id) = del {").unwrap();
-    let block = &ws[start..start + 600];
-    assert!(!block.contains("MessageStore::open"), "{block}");
-    assert!(block.contains("store_jobs::shared()"));
-}
-
-#[test]
-fn the_draft_change_log_outlives_account_resets() {
-    let read = |rel: &str| {
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
-            .unwrap()
-            .replace("\r\n", "\n")
-    };
-    let state = read("src/gui/account_state.rs");
-    assert!(!state.contains("DraftChangeLog"), "a log inside the account state would restart at 0 on reset");
-    let gui = read("src/gui.rs");
-    assert!(gui.contains("    draft_change_log: crate::thread_draft::DraftChangeLog,\n"));
-}

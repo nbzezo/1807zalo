@@ -88,6 +88,7 @@ pub mod share_dialog;
 mod source_card;
 mod sticker_panel;
 mod stickers;
+pub mod sync_menu;
 pub mod sync_work;
 mod tasks_board;
 mod tasks_calendar;

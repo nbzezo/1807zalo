@@ -2,7 +2,6 @@
 //! with a "…" menu, the composer is never pushed below the window, and the header title keeps
 //! its room before the action buttons.
 
-use zalo_rust::gui::responsive::{chat_stream_height, composer_reserved_height, composer_visible_lines};
 use zalo_rust::ui_core::chat_header::{header_actions_fit, header_title_fit, HeaderAction, HEADER_TITLE_MIN_W};
 use zalo_rust::ui_core::composer_bar::{
     composer_bar_layout, toolbar_layout, ComposerTool, COMPOSER_SEND_ICON_W, COMPOSER_TOOLS_DISPLAY_ORDER,
@@ -99,39 +98,6 @@ fn hidden_buttons_keep_the_left_to_right_order() {
         assert!(over.windows(2).all(|w| w[0] < w[1]), "row {row}");
         row += 2.0;
     }
-}
-
-#[test]
-fn composer_always_stays_inside_the_window() {
-    let mut avail = 360.0_f32;
-    while avail <= 1600.0 {
-        let mut composer = 64.0_f32;
-        while composer <= avail * 0.5 {
-            let stream = chat_stream_height(avail, composer);
-            assert!(stream + composer <= avail + 1e-3, "avail {avail}, composer {composer}");
-            assert!(stream >= 48.0);
-            composer += 7.0;
-        }
-        avail += 20.0;
-    }
-    assert_eq!(chat_stream_height(f32::NAN, 118.0), 64.0);
-    assert_eq!(chat_stream_height(500.0, f32::NAN), 500.0);
-}
-
-#[test]
-fn measured_composer_height_wins_over_the_estimate() {
-    assert_eq!(composer_reserved_height(Some(162.0), 118.0), 162.0);
-    assert_eq!(composer_reserved_height(None, 118.0), 118.0);
-    assert_eq!(composer_reserved_height(Some(f32::NAN), 118.0), 118.0);
-    assert_eq!(composer_reserved_height(Some(0.0), 118.0), 118.0);
-}
-
-#[test]
-fn composer_lines_are_capped_at_five() {
-    assert_eq!(composer_visible_lines(0), 1);
-    assert_eq!(composer_visible_lines(1), 1);
-    assert_eq!(composer_visible_lines(4), 4);
-    assert_eq!(composer_visible_lines(40), 5);
 }
 
 fn header_actions(btn: f32, video_w: f32) -> Vec<(HeaderAction, f32)> {

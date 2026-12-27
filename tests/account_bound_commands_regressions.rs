@@ -248,8 +248,6 @@ fn refresh_results_are_stamped_and_never_a_login() {
     assert!(!refresh.contains("GuiEvent::LoginSuccess"), "refresh must not emit LoginSuccess");
     assert!(refresh.contains("GuiEvent::SessionRefreshed {"));
     assert!(refresh.contains("GuiEvent::RefreshFinished {\n                            origin:"));
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::LoginSuccess { .. } if self.account_switch_in_flight => {"));
 }
 
 #[test]
@@ -265,45 +263,7 @@ fn scheduler_checks_the_stamp_before_claiming() {
 
 #[test]
 fn every_send_entry_point_is_gated_while_switching() {
-    let gui = src("src/gui.rs");
-    let ws = src("src/gui/workspace.rs");
-    let modals = src("src/gui/modals.rs");
-    let stickers = src("src/gui/stickers.rs");
-    let echo = between(&gui, "pub(super) fn send_with_echo(", "message.echo()");
-    assert!(echo.contains("self.send_gate_closed()"));
-    let resend = between(&gui, "pub(super) fn resend_unsent(", "take_for_resend(");
-    assert!(resend.contains("self.send_gate_closed()"));
-    assert!(ws.contains("let switch_blocked = (send_clicked || enter_pressed) && self.send_gate_closed();"));
-    assert!(ws.contains("if !switching && quick_send {"));
-    assert!(ws.contains("} else if let (false, Some(tx)) = (switching, WORKER_TX.get()) {"), "no PrepareAttachments while switching");
-    assert!(ws.contains("if let Some(id) = run_req.filter(|_| !self.send_gate_closed()) {"));
-    assert!(ws.contains("if test_req && !self.send_gate_closed() {"));
-    assert_eq!(ws.matches("self.run_thread_script(ui.ctx(), script);").count(), 2);
-    assert!(gui.contains("let origin = crate::account_manager::AccountStamp::new(uin.clone(), epoch);"));
-    assert!(gui.contains("&& !self.account_switch_in_flight\n                {"));
     assert!(src("src/app_core/model/thread_scripts.rs").contains("if !may_send(origin) {"));
-    assert!(between(&ws, "pub(super) fn finish_voice_recording(", "self.acct.composer.voice_recorder.take()").contains("send_gate_closed"));
-    assert_eq!(stickers.matches("self.send_gate_closed()").count(), 2);
-    assert!(modals.contains("if submit_share && !self.send_gate_closed() {"));
-    // P4d: "Gửi ngay" now takes the stored row (`take_scheduled_for_send`); the gate still comes first.
-    assert!(between(&modals, "let action_send_now = ", "take_scheduled_for_send").contains("send_gate_closed"));
-    assert!(modals.contains("let send_open = crate::account_bind::send_allowed(self.account_switch_in_flight);"));
-}
-
-#[test]
-fn failed_switch_reconciles_and_stale_switched_ends_the_switch() {
-    let gui = src("src/gui.rs");
-    let failed = between(&gui, "GuiEvent::AccountSwitchFailed { message, current } => {", "GuiEvent::AccountSwitched {");
-    assert!(failed.contains("self.reconcile_after_failed_switch(current);"));
-    assert!(failed.contains("self.login.switch_failed();"));
-    let rec = between(&gui, "fn reconcile_after_failed_switch(", "\n    }\n");
-    assert!(rec.contains("self.queue_switch(current.uin);") && rec.contains("self.switch_reconcile_tried"));
-    let switched = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let prev_uin = self.user_uin.clone();");
-    assert!(switched.contains("self.account_switch_in_flight = false;\n                    self.switch_reconcile_tried = false;\n                    self.deferred_incoming_call = None;\n                    self.replay_switch_held();\n                    return EventFlow::Next;"));
-    let queue = between(&gui, "fn queue_switch(", "fn reconcile_after_failed_switch(");
-    let raise = queue.find("crate::account_bind::raise_switch()").unwrap();
-    let send = queue.find("WorkerCmd::SwitchAccount").unwrap();
-    assert!(raise < send, "producers stop before the switch is queued");
 }
 
 #[test]
@@ -340,11 +300,4 @@ fn round_two_wiring() {
     let worker = src("src/app_core/worker.rs");
     let script = between(&worker, "for o in res.outbox {", "WorkerCmd::SendMessage {");
     assert!(script.contains("active_stamp() != origin"), "interval outbox rechecks the activation");
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::ThreadScriptRunResult { origin, .. }\n                if !crate::account_bind::result_applies("));
-    let rec = between(&gui, "fn reconcile_after_failed_switch(", "\n    }\n");
-    assert!(rec.contains("current.uin == self.user_uin && self.is_logged_in"));
-    assert_eq!(rec.matches("self.sign_out_ui_and_request_qr();").count(), 2);
-    let so = between(&gui, "fn sign_out_ui_and_request_qr(", "\n    }\n");
-    assert!(so.contains("login_model::send_request_qr();"));
 }

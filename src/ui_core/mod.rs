@@ -1,4 +1,4 @@
-//! Interface rules shared by every frontend: colors, sizes, wording and the logic behind each
+//! Interface rules apart from the UI framework: colors, sizes, wording and the logic behind each
 //! screen. Nothing here may name a UI framework.
 
 pub mod a11y;

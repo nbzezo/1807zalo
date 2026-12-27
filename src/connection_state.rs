@@ -3,7 +3,7 @@
 //! The GUI's WebSocket supervisor records what it observes on a shared board; the GUI reads
 //! the board every frame and draws a banner only for the account and sign-in generation it is
 //! showing. Keeping the latest snapshot (instead of sending events) means nothing is lost while
-//! the GUI is still applying an account switch. No egui types here.
+//! the GUI is still applying an account switch.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

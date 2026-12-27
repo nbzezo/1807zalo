@@ -5,6 +5,20 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Chỉ còn một giao diện**: Giao diện cũ đã được gỡ, ứng dụng nhẹ hơn. Lối tắt có `--egui` hoặc `--gpui` vẫn mở được như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+- **Khi máy không mở được cửa sổ**: Ứng dụng báo lý do và nhắc cập nhật trình điều khiển đồ họa, thay vì mở giao diện cũ.
+- **Cài đặt**: Bỏ công tắc "Chỉ vẽ tin nhắn đang hiển thị", vì ứng dụng luôn làm như vậy.
+- **Dev Inspector**: Công cụ xem log mạng của giao diện cũ không còn. Nhật ký chẩn đoán vẫn bật bằng `--dev`.
+
+### Sửa lỗi
+
+- **Nút Đồng bộ**: Lại hiện phần trăm, chấm màu khi đang đồng bộ hoặc lần gần nhất gặp lỗi, và mở bảng đồng bộ nhanh ngay cạnh nút.
+- **Làm mới hội thoại**: Báo lại kết quả khi xong, kể cả khi có hội thoại không tải được.
+- **Tin chưa gửi được**: Báo rõ khi ứng dụng giữ tin lại vì ô soạn đang có bản nháp.
+- **Trình đọc màn hình**: Tin nhắn mới, thông báo ngắn, lỗi và trạng thái mất kết nối được đọc lên. Khi ứng dụng khoá và ẩn nội dung, chỉ đọc "Tin nhắn mới".
+
 ## [0.29.0-beta.6] - 2026-12-27
 
 Bản sửa lỗi cho v0.29.0-beta.5: biểu tượng hiện lại trên Windows. Mở ứng dụng như bình thường vẫn là giao diện mới; thêm `--egui` vào lối tắt để về giao diện cũ.

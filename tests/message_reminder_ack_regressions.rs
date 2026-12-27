@@ -105,32 +105,3 @@ fn a_reminder_dropped_before_drawing_is_shown_again_after_the_reclaim_delay() {
     let again = s.claim_due_reminders(1_000 + REMINDER_RECLAIM_SECS).expect("reclaim");
     assert_eq!(again.iter().map(|r| r.id).collect::<Vec<_>>(), vec![id]);
 }
-
-#[test]
-fn the_banner_counts_as_drawn_only_after_its_sizing_pass() {
-    use eframe::egui;
-    let ctx = egui::Context::default();
-    let frame = |ctx: &egui::Context| {
-        let mut painted = false;
-        ctx.run_pass(egui::RawInput::default(), |ctx| {
-            painted = zalo_rust::gui::show_banner_area(
-                ctx,
-                egui::Id::unique("reminder_due_banner"),
-                egui::pos2(100.0, 100.0),
-                |ui| {
-                    ui.label("⏰ Nhắc tin");
-                },
-            );
-        })
-            .drop_without_applying_deltas();
-        painted
-    };
-    assert!(!frame(&ctx), "the first frame of a new area is an invisible sizing pass");
-    assert!(frame(&ctx), "the next frame paints it");
-
-    let mut acks = ReminderAcks::default();
-    acks.claimed(stamp("111", 3), &[7]);
-    let fresh = egui::Context::default();
-    assert_eq!(acks.take_drawn(frame(&fresh), &[7], "111", 3), None);
-    assert_eq!(acks.take_drawn(frame(&fresh), &[7], "111", 3), Some((stamp("111", 3), vec![7])));
-}

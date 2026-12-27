@@ -171,26 +171,11 @@ impl TaskDetail {
     }
 
     /// The description of the open task as blocks, kept while it is edited. Write the changed
-    /// blocks back with [`Self::store_description`].
+    /// blocks back with its editor.
     pub fn description(&mut self, text: &str) -> &mut Vec<NoteBlock> {
         let nonce = self.nonce;
         let kept = self.description.take().filter(|(owner, blocks)| *owner == nonce && to_markdown(blocks) == text);
         &mut self.description.insert(kept.unwrap_or_else(|| (nonce, from_legacy(text, &[])))).1
-    }
-
-    /// Both parts the block editor of the description works on.
-    pub fn description_parts(&mut self, text: &str) -> (&mut Vec<NoteBlock>, &mut BlockEdit) {
-        self.description(text);
-        let blocks = &mut self.description.get_or_insert_with(Default::default).1;
-        (blocks, &mut self.description_edit)
-    }
-
-    /// Put the edited blocks into `text`; empty blocks alone do not count as a description.
-    pub fn store_description(&self, text: &mut String) {
-        let Some((_, blocks)) = &self.description else {
-            return;
-        };
-        store_blocks(blocks, text);
     }
 
     /// Add a checklist line after `index`, or at the end, with the cursor in it.

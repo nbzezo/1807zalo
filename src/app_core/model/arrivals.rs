@@ -20,12 +20,11 @@ pub struct Turn<'a> {
     pub worker_epoch: u64,
     /// Another account was asked for and is not there yet.
     pub switching: bool,
-    pub signed_in: bool,
 }
 
 impl<'a> Turn<'a> {
-    pub fn new(uin: &'a str, epoch: u64, switching: bool, signed_in: bool) -> Self {
-        Self { uin, epoch, worker_epoch: crate::account_manager::account_epoch(), switching, signed_in }
+    pub fn new(uin: &'a str, epoch: u64, switching: bool) -> Self {
+        Self { uin, epoch, worker_epoch: crate::account_manager::account_epoch(), switching }
     }
 
     fn is(&self, account: &str, epoch: u64) -> bool {
@@ -46,7 +45,7 @@ pub enum Admitted {
     Drop,
 }
 
-/// Check `event` against the account turn on screen. A stored or synced list comes out as
+/// Check `event` against the account turn on screen. A synced list comes out as
 /// [`GuiEvent::ThreadsUpdated`]; ask [`Delivery::of`] before that.
 pub fn admit(event: GuiEvent, turn: &Turn) -> Admitted {
     if turn.switching
@@ -57,16 +56,6 @@ pub fn admit(event: GuiEvent, turn: &Turn) -> Admitted {
         return Admitted::Hold(event);
     }
     match event {
-        GuiEvent::StartupThreadsLoaded { account, epoch, threads } => {
-            // Asking for a login code starts a new turn, which must not take the stored
-            // conversations of the expired account away.
-            let stored = !turn.signed_in && !turn.switching && !account.is_empty() && turn.uin == account;
-            if stored || turn.is(&account, epoch) {
-                Admitted::Take(GuiEvent::ThreadsUpdated { account, epoch, threads })
-            } else {
-                Admitted::Drop
-            }
-        }
         GuiEvent::SyncThreadsUpdated { account, epoch, threads } if turn.is(&account, epoch) => {
             Admitted::Take(GuiEvent::ThreadsUpdated { account, epoch, threads })
         }
@@ -78,8 +67,7 @@ pub fn admit(event: GuiEvent, turn: &Turn) -> Admitted {
 /// Account and turn of a batch of conversations.
 fn batch_owner(event: &GuiEvent) -> Option<(&str, u64)> {
     match event {
-        GuiEvent::StartupThreadsLoaded { account, epoch, .. }
-        | GuiEvent::SyncThreadsUpdated { account, epoch, .. }
+        GuiEvent::SyncThreadsUpdated { account, epoch, .. }
         | GuiEvent::ThreadsUpdated { account, epoch, .. }
         | GuiEvent::LiveThreadsUpdated { account, epoch, .. }
         | GuiEvent::HistoryThreadsLoaded { account_uin: account, epoch, .. } => Some((account, *epoch)),
@@ -112,7 +100,6 @@ impl Delivery {
     /// How `event`, as the worker sent it, reached the frontend.
     pub fn of(event: &GuiEvent) -> Self {
         match event {
-            GuiEvent::StartupThreadsLoaded { .. } => Self { startup: true, ..Self::default() },
             GuiEvent::LiveThreadsUpdated { .. } => Self { live: true, ..Self::default() },
             GuiEvent::HistoryThreadsLoaded { user_initiated, window_edge_ts, .. } => {
                 Self { history: true, user_initiated: *user_initiated, window_edge: *window_edge_ts, ..Self::default() }
@@ -120,33 +107,6 @@ impl Delivery {
             _ => Self::default(),
         }
     }
-}
-
-/// Fold the live batch `next` into `into` when both are raw `LiveThreadsUpdated` of the same
-/// account turn and every conversation of `next` is already listed under its exact id
-/// (`listed`), and return `None`. Otherwise `next` is handed back unchanged.
-///
-/// The id rule keeps a folded pass equal to handling the batches one by one: a batch with a new
-/// or aliased conversation would reach the alias and new-thread branches of the merge, whose
-/// outcome depends on the ids of the whole batch (`update_ids`), so it is never folded.
-pub fn fold_live_batch(into: &mut GuiEvent, next: GuiEvent, listed: impl Fn(&str) -> bool) -> Option<GuiEvent> {
-    let GuiEvent::LiveThreadsUpdated { account, epoch, threads } = into else { return Some(next) };
-    if !live_batch_is_listed(threads, &listed) {
-        return Some(next);
-    }
-    match next {
-        GuiEvent::LiveThreadsUpdated { account: next_account, epoch: next_epoch, threads: more }
-            if next_account == *account && next_epoch == *epoch && live_batch_is_listed(&more, &listed) =>
-        {
-            threads.extend(more);
-            None
-        }
-        other => Some(other),
-    }
-}
-
-fn live_batch_is_listed(threads: &[Thread], listed: &impl Fn(&str) -> bool) -> bool {
-    threads.iter().all(|t| !t.id.is_empty() && t.id != "0" && listed(&t.id))
 }
 
 /// Events that merge messages into the list; their handling is timed as `merge`.
@@ -176,7 +136,6 @@ pub fn changes_message_data(event: &GuiEvent) -> bool {
                 | GuiEvent::ReactionEventsReceived(..)
                 | GuiEvent::VanishExpired { .. }
                 | GuiEvent::BackupImportFinished { .. }
-                | GuiEvent::HistoryImportFinished { .. }
                 | GuiEvent::LocalDataWiped
                 | GuiEvent::AccountSwitched { .. }
         )

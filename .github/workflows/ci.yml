@@ -44,10 +44,6 @@ jobs:
         run: python3 -B tests/release_script.py
       - name: Check the build without a window (terminal, MCP, agent, API)
         run: cargo check --locked --no-default-features --bin 1807zalo
-      - name: Check the build with only one of the two windows
-        run: |
-          cargo check --locked --no-default-features --features ui-egui --bin 1807zalo
-          cargo check --locked --no-default-features --features ui-gpui --bin 1807zalo
       - name: Run test suite
         run: cargo test --locked
 
@@ -72,11 +68,11 @@ jobs:
 
   # The window tests need a feature that the jobs above leave out.
   gpui:
-    name: GPUI frontend (${{ matrix.os }})
+    name: Window tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # macOS only in runs started by hand, which check the branch that both frontends live on.
+        # macOS only in runs started by hand, which check the integration branch.
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-22.04", "windows-latest", "macos-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -110,5 +106,5 @@ jobs:
         run: cargo clippy --locked --all-targets --features gpui-tests -- -D warnings
       - name: Build the app
         run: cargo build --locked --bin 1807zalo
-      - name: Run the GPUI tests
+      - name: Run the window tests
         run: cargo test --locked --no-fail-fast --features gpui-tests --test gpui_bridge --test gpui_live --test gpui_login --test gpui_shell --test gpui_theme --test gpui_workspace --test gpui_notes --test gpui_note_blocks --test gpui_tasks --test gpui_calls --test gpui_corner_popup --test gpui_print --test gpui_backup --test gpui_update --test gpui_windows

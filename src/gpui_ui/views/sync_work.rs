@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::Context;
+use gpui::{Context, Task};
 use zeroize::Zeroizing;
 
 use super::chat::send;
@@ -12,11 +13,15 @@ use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::events::{BackupOperation, GuiEvent};
 use crate::app_core::model::imports::{backup_finished, BACKUP_KEY_LEN};
 use crate::app_core::model::phone_sync::{
-    chats_finished, server_history, PhoneSync, ALREADY_RUNNING, CANNOT_RESEND, CHATS_RUNNING,
+    chats_finished, live_snapshot, server_history, sync_mark, PhoneSync, SyncMark, ALREADY_RUNNING, CANNOT_RESEND,
+    CHATS_RUNNING,
 };
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::history_import::HistoryImportOutcome;
-use crate::history_sync::{PHONE_SYNC_RUNNING, RUNNING};
+use crate::history_sync::{CANCEL, PHONE_SYNC_CANCEL, PHONE_SYNC_RUNNING, RUNNING};
+
+/// How often the button in the navigation looks at a running sync.
+const LOOK: Duration = Duration::from_millis(250);
 
 /// Work of one account, which ends with its screen.
 #[derive(Default)]
@@ -25,6 +30,17 @@ pub struct SyncWork {
     /// How far reading groups and "Cloud của tôi" from the server is.
     pub chats: String,
     pub backup: DesktopBackup,
+    /// Keeps the button in the navigation up to date while a sync runs.
+    watch: Option<Task<()>>,
+}
+
+impl SyncWork {
+    /// What the button in the navigation shows now.
+    pub fn mark(&self) -> SyncMark {
+        let phone = PHONE_SYNC_RUNNING.load(Ordering::Relaxed);
+        let snapshot = if phone { live_snapshot() } else { None };
+        sync_mark(phone, RUNNING.load(Ordering::Relaxed), &self.phone, snapshot.as_ref())
+    }
 }
 
 /// A backup of Zalo Desktop being brought in. Not `Debug`: it holds the key.
@@ -96,7 +112,44 @@ impl Workspace {
         }
         let told = self.sync.phone.asked(again);
         cx.emit(WorkspaceEvent::Told(told.to_owned()));
+        self.watch_sync(cx);
         cx.notify();
+    }
+
+    pub fn stop_phone_sync(&mut self, cx: &mut Context<Self>) {
+        PHONE_SYNC_CANCEL.store(true, Ordering::Relaxed);
+        cx.emit(WorkspaceEvent::Told("Đang dừng đồng bộ tin nhắn từ điện thoại…".to_owned()));
+    }
+
+    pub fn stop_chats_sync(&mut self, cx: &mut Context<Self>) {
+        CANCEL.store(true, Ordering::Relaxed);
+        cx.emit(WorkspaceEvent::Told("Đang dừng đồng bộ lịch sử Nhóm & Cloud…".to_owned()));
+    }
+
+    /// Draw the button in the navigation again when the sync got further, until it is over.
+    fn watch_sync(&mut self, cx: &mut Context<Self>) {
+        if self.sync.watch.is_some() {
+            return;
+        }
+        let mut shown = self.sync.mark();
+        self.sync.watch = Some(cx.spawn(async move |view, cx| loop {
+            cx.background_executor().timer(LOOK).await;
+            let goes_on = view.update(cx, |view, cx| {
+                let mark = view.sync.mark();
+                if mark != shown {
+                    shown = mark;
+                    cx.notify();
+                }
+                let goes_on = is_syncing();
+                if !goes_on {
+                    view.sync.watch = None;
+                }
+                goes_on
+            });
+            if !goes_on.unwrap_or(false) {
+                break;
+            }
+        }));
     }
 
     /// Read the older messages of groups and "Cloud của tôi" from the server.
@@ -112,6 +165,7 @@ impl Workspace {
         self.sync.chats.clone_from(&told);
         send(WorkerCmd::SyncHistory { origin: self.stamp(), threads });
         cx.emit(WorkspaceEvent::Told(told));
+        self.watch_sync(cx);
         cx.notify();
     }
 
@@ -181,11 +235,13 @@ impl Workspace {
                 if uin.is_empty() || uin == self.account.uin {
                     self.sync.phone.progress = progress;
                     self.sync.phone.status = status;
+                    self.watch_sync(cx);
                 }
             }
             GuiEvent::StatusUpdate(status) => {
                 if RUNNING.load(Ordering::Relaxed) {
                     self.sync.chats = status;
+                    self.watch_sync(cx);
                 }
             }
             GuiEvent::SyncFinished { added, errors, cancelled } => {

@@ -157,9 +157,6 @@ fn the_group_tab_opens_a_group_it_lists() {
     f.settings.split_priority_inbox = true;
     f.archive("g2", true);
     assert_eq!(f.inbox().first_group(), None);
-    assert!(f.inbox().has_no_group());
-    f.settings.split_priority_inbox = false;
-    assert!(!f.inbox().has_no_group());
 }
 
 #[test]

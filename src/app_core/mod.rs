@@ -1,4 +1,4 @@
-//! Application core shared by every frontend. Nothing here may name a UI framework.
+//! Application core behind the window. Nothing here may name a UI framework.
 
 pub(crate) mod ami_stickers;
 pub mod app_icon;

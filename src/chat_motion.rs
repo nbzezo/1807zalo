@@ -1,5 +1,5 @@
 //! Motion of the chat list: when a row, the typing bubble or the list itself moves, and by how
-//! much at a given time. Pure logic, no egui; `gui::chat_culling` and the chat view apply it.
+//! much at a given time. Pure logic; the chat view applies it.
 //!
 //! Only messages the app announces ([`AppearTracker::announce`]) are animated: a message just
 //! sent here, or one that arrived live. Opening a chat, older history, a sync and the server's
@@ -9,7 +9,7 @@
 //! duration and one easing curve. A message that takes the place of the typing bubble then moves
 //! the list one way only.
 //!
-//! Times are egui's `InputState::time`, in seconds.
+//! Times are seconds on a clock of the caller.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

@@ -10,7 +10,7 @@ labels: ["bug"]
 ## Môi trường
 - **Hệ điều hành:** (ví dụ: Windows 11 23H2 / macOS 15.2 Apple Silicon / Ubuntu 24.04)
 - **Phiên bản `1807zalo`:** (xem góc trên bên trái cửa sổ ứng dụng hoặc chạy `1807zalo --version`)
-- **Chế độ chạy:** GUI (`--gui`) / giao diện cũ (`--egui`) / TUI (`--tui`) / Headless (`--mcp` hoặc `--api-port`)
+- **Chế độ chạy:** GUI (`--gui`) / TUI (`--tui`) / Headless (`--mcp` hoặc `--api-port`)
 
 ## Các bước tái hiện
 1. ...

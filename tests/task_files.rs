@@ -75,28 +75,6 @@ fn history_readback_attaches_to_task_without_payload_and_vetoes_changed_source()
 }
 
 #[test]
-fn task_file_viewer_history_and_resolver_are_scoped_and_off_ui() {
-    let files = include_str!("../src/gui/personal_task_files.rs");
-    let editor = include_str!("../src/gui/personal_task_editor.rs");
-    let worker = include_str!("../src/app_core/worker.rs");
-    let gui = include_str!("../src/gui.rs");
-    let notes = include_str!("../src/gui/personal_notes.rs");
-    assert!(files.contains("files.previews_to_load(task)"));
-    assert!(files.contains("self.cancel_note_media()"));
-    assert!(files.contains("self.notes_ui.data.editor.image_work.permit()"));
-    assert!(!files.contains("pub work:"));
-    assert!(files.contains("self.task_image_current(&account, nonce)"));
-    assert!(files.contains("full_url: String::new()"));
-    assert!(editor.contains("self.request_task_previews(&editor.task)"));
-    assert!(editor.contains("WorkerCmd::ResolveNoteFile"));
-    assert!(!editor.contains("files.resolve("));
-    assert!(worker.contains("WorkerCmd::ResolveNoteFile"));
-    assert!(gui.contains("if permit.is_cancelled() { return EventFlow::Next; }"));
-    assert!(notes.contains("if chooser.task"));
-    assert!(notes.contains("selection.validate_live(&self.user_uin, chooser.nonce"));
-}
-
-#[test]
 fn added_then_removed_copy_survives_failed_save_and_cleans_after_commit() -> Result<()> {
     let workspace = Workspace::new()?;
     let (file, copied, source) = workspace.copy()?;
@@ -200,26 +178,6 @@ fn corrupt_task_metadata_blocks_cleanup_and_preserves_copy() -> Result<()> {
         .is_err());
     assert!(copied.exists());
     Ok(())
-}
-
-#[test]
-fn task_file_ui_reuses_worker_and_freezes_pending_payload() {
-    let files = include_str!("../src/gui/personal_task_files.rs");
-    let editor = include_str!("../src/gui/personal_task_editor.rs");
-    let worker = include_str!("../src/app_core/worker.rs");
-    assert!(files.contains("WorkerCmd::PickNoteAttachments"));
-    assert!(files.contains("data.files.picked(&account, nonce, editor, items, errors)"));
-    assert!(files.contains("editor.operation.is_some()"));
-    assert!(files.contains("!self.lock.locked"));
-    assert!(files.contains("self.note_live_files(&self.user_uin)"));
-    assert!(files.contains("self.tasks_ui.data.cleanup_job(&self.user_uin, in_notes)"));
-    assert!(!files.contains("MessageStore::"));
-    assert!(!files.contains("std::fs::"));
-    assert!(editor.contains("self.tasks_ui.data.settle_pane("));
-    assert!(editor.contains("Gỡ liên kết tin gốc"));
-    assert!(editor.contains("if response.remove { remove = Some(index); }"));
-    assert!(worker.contains("WorkerCmd::PickNoteAttachments { task, account, nonce"));
-    assert!(worker.contains("GuiEvent::NoteAttachmentsPicked { task, account, nonce"));
 }
 
 #[tokio::test]

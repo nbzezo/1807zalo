@@ -355,7 +355,6 @@ fn the_reconciling_write_repairs_rows_the_store_lost() {
 /// The GUI and the worker use the ledger and the retry the way the tests above assume.
 #[test]
 fn gui_and_worker_wire_the_ledger_and_the_retry() {
-    let gui = std::fs::read_to_string("src/gui.rs").unwrap();
     let arrivals = std::fs::read_to_string("src/app_core/model/arrivals.rs").unwrap();
     let persist = arrivals.split("pub fn save_threads(").nth(1).expect("save fn");
     let plan = persist.find("ledger.plan_now(").expect("the ledger plans the batch");
@@ -363,17 +362,6 @@ fn gui_and_worker_wire_the_ledger_and_the_retry() {
     let commit = persist.find(".commit(").expect("commit");
     assert!(plan < submit && submit < commit, "fingerprints are remembered only after the queue took the batch");
     assert!(persist.contains("if submit_persist_batch(batch)"));
-    let planned = gui.split("fn persist_planned(").nth(1).expect("persist fn");
-    assert!(planned[..500].contains("arrivals::save_threads(&mut self.persist_ledger,"));
-
-    let reset = gui.split("fn reset_account_scoped_state").nth(1).expect("reset");
-    assert!(reset[..reset.find("\n    }\n").unwrap_or(reset.len())].contains("persist_ledger.reset()"));
-    let removal = std::fs::read_to_string("src/gui/removal.rs").unwrap();
-    let clear = removal.split("fn send_clear_job").nth(1).expect("send_clear_job");
-    assert!(clear[..clear.find("\n    }\n").unwrap_or(clear.len())].contains("persist_ledger.forget_thread("));
-    let delete = removal.split("fn delete_thread(").nth(1).expect("delete_thread");
-    let sent = delete.find("WorkerCmd::DeleteThreadLocal(job)").expect("delete send");
-    assert!(delete[..sent].contains("persist_ledger.forget_thread("));
 
     let w = std::fs::read_to_string("src/app_core/worker.rs").unwrap();
     let writer = w.split("crate::persist_queue::PersistJob::Write(batch) => {").nth(1).expect("writer");

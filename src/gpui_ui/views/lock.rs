@@ -12,7 +12,7 @@ use gpui_component::input::{InputEvent, InputState};
 use super::calls::Calls;
 use crate::app_core::model::calls;
 use crate::app_core::model::lock::{self, LockForm, LockModel};
-use crate::app_core::worker::{set_idle_lock_timeout_secs, WorkerCmd, WORKER_TX};
+use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::app_lock::{classify_sleep_jump, AppLockConfig, PasscodeMode};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::form_button::FormButton;
@@ -89,7 +89,7 @@ impl LockView {
         cx: &mut Context<Self>,
     ) -> Result<&'static str, Option<u8>> {
         let sent = form.submit(&mut self.model, options, unix_now());
-        self.follow_config(cx);
+        cx.notify();
         sent
     }
 
@@ -97,12 +97,6 @@ impl LockView {
     pub fn change_options(&mut self, change: impl FnOnce(&mut AppLockConfig), cx: &mut Context<Self>) {
         change(&mut self.model.config);
         let _ = lock::persist(&self.model.config);
-        self.follow_config(cx);
-    }
-
-    fn follow_config(&mut self, cx: &mut Context<Self>) {
-        let config = &self.model.config;
-        set_idle_lock_timeout_secs(if config.enabled { config.idle_timeout_secs } else { 0 });
         cx.notify();
     }
 

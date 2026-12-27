@@ -64,7 +64,7 @@ use gpui::accesskit::Role;
 /// Room at the sides of the messages, and above and below them.
 pub(super) const SIDE: f32 = 18.0;
 const EDGE: f32 = 12.0;
-/// The first row starts below the space egui leaves between two widgets.
+/// The first row starts below the space between two strips.
 const TOP_EDGE: f32 = EDGE + STRIP_GAP;
 /// Space above each strip between the header and the messages.
 pub(super) const STRIP_GAP: f32 = 6.0;

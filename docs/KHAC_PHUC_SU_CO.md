@@ -24,16 +24,16 @@ Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn �
 - **Cách khắc phục:** Đặt biến môi trường `CMAKE_POLICY_VERSION_MINIMUM=3.5` trước khi chạy `cargo build`, hoặc cài sẵn `opus` và `pkg-config` qua trình quản lý gói hệ thống (`brew install opus pkg-config` trên macOS, `libopus-dev` trên Ubuntu/Debian).
 
 ### 2.2. Lỗi hiển thị tiếng Việt trong GUI
-- **Nguyên nhân:** Font mặc định của `egui` không chứa đầy đủ bảng mã Unicode tiếng Việt.
-- **Cách khắc phục:** Hàm `setup_custom_fonts` trong `src/gui/theme.rs` tự động tìm và nạp các font hệ thống hỗ trợ tiếng Việt (`Segoe UI`, `Arial`, `Tahoma`, `NotoSans`, `DejaVuSans`, `Ubuntu`). Nếu chạy trên bản Linux tối giản chưa có font, hãy cài gói `fonts-noto-core` hoặc `fonts-dejavu-core`.
+- **Nguyên nhân:** Máy không có font nào chứa đủ chữ tiếng Việt.
+- **Cách khắc phục:** Ứng dụng mang theo font Open Sans và Be Vietnam Pro, nên chữ Việt vẫn hiện đúng. Nếu chữ ngôn ngữ khác hoặc emoji hiện thành ô vuông trên bản Linux tối giản, hãy cài gói `fonts-noto-core` và `fonts-noto-color-emoji`.
 
 ### 2.3. Không giải mã được hình ảnh cuộc gọi video
 - **Nguyên nhân:** Tính năng gọi video H.264 sử dụng `ffmpeg` để thu hình từ thiết bị camera và giải mã luồng video nhận về.
 - **Cách khắc phục:** Kiểm tra `ffmpeg -version` trong terminal và đảm bảo `ffmpeg` đã nằm trong `PATH` của hệ thống.
 
-### 2.4. Giao diện mới không mở được hoặc hiển thị sai
-- **Nguyên nhân:** Giao diện mới vẽ bằng card đồ họa (DirectX 11 trên Windows, Vulkan hoặc OpenGL trên Linux, Metal trên macOS). Trình điều khiển quá cũ hoặc bị lỗi có thể làm cửa sổ không hiện.
-- **Cách khắc phục:** Ứng dụng tự mở giao diện cũ khi không tạo được cửa sổ mới. Nếu cửa sổ mở nhưng hiển thị sai, thoát hẳn rồi mở lại kèm `--egui`, và cập nhật trình điều khiển đồ họa.
+### 2.4. Cửa sổ không mở được hoặc hiển thị sai
+- **Nguyên nhân:** Cửa sổ vẽ bằng card đồ họa (DirectX 11 trên Windows, Vulkan hoặc OpenGL trên Linux, Metal trên macOS). Trình điều khiển quá cũ hoặc bị lỗi có thể làm cửa sổ không hiện.
+- **Cách khắc phục:** Cập nhật trình điều khiển đồ họa rồi khởi động lại máy. Trên Linux, cài thêm gói `mesa-vulkan-drivers`. Trong lúc chờ, trên Linux và macOS dùng được ứng dụng trong cửa sổ dòng lệnh bằng `1807zalo --tui`.
 
 ---
 
@@ -45,7 +45,7 @@ Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn �
 
 - Các lỗi mạng tạm thời (mất Wi-Fi, DNS chập chờn, HTTP 404/500 ở một host ứng viên) không còn tự ý xoá `session.json`, đồng thời `--logout` giữ nguyên cơ sở dữ liệu lịch sử cục bộ `accounts/<uin>_history.db`.
 - Từ `v0.1.7`, `session.json` được mã hoá cục bộ qua `session_vault` (Windows DPAPI theo user; macOS/Linux theo khóa AEAD gắn máy/người dùng). Nếu bạn chép `session.json` từ máy khác hoặc user OS khác sang, ứng dụng sẽ không giải mã được khóa phiên cũ và yêu cầu quét QR đăng nhập lại.
-- Nếu cần kiểm tra lỗi mạng thực tế, chạy `1807zalo --egui --dev` để xem log trong Dev Inspector của giao diện cũ.
+- Nếu cần kiểm tra lỗi mạng thực tế, chạy `1807zalo --dev` từ cửa sổ dòng lệnh để xem nhật ký chẩn đoán.
 
 ### 3.2. TUI trống hoặc lỗi `HTTP 404 Not Found` trên `.zaloapp.com`
 

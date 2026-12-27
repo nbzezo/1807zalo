@@ -1,10 +1,10 @@
 //! Unicode normalization helpers for display.
 //!
-//! egui lays text out glyph by glyph without a shaping engine, so a combining
-//! mark (U+0300..U+036F, e.g. Vietnamese tone marks typed in "Unicode tổ hợp"
-//! / NFD form) gets its own advance width and renders detached from its base
-//! letter ("kiể m"). Composing to NFC before layout maps almost every
-//! Vietnamese syllable to a single precomposed code point.
+//! A combining mark (U+0300..U+036F, e.g. Vietnamese tone marks typed in
+//! "Unicode tổ hợp" / NFD form) is drawn detached from its base letter
+//! ("kiể m") by a terminal or a font without the right anchors. Composing to
+//! NFC before layout maps almost every Vietnamese syllable to a single
+//! precomposed code point.
 //!
 //! Stored message text is left untouched: Zalo `mentions` and rich-text
 //! `styles` carry UTF-16 offsets into the original string, so normalization

@@ -185,16 +185,6 @@ impl<C: PaletteColor> ThemePalette<C> {
         }
     }
 
-    /// Secondary-text color for a list row, picking the highlighted variant when the row is
-    /// selected (`bg_selected` fill) or hovered.
-    pub fn row_muted(&self, highlighted: bool) -> C {
-        if highlighted {
-            self.text_on_selected_muted
-        } else {
-            self.text_muted
-        }
-    }
-
     /// Palette for widgets painted *inside* a solid outgoing bubble: every surface and text
     /// token is re-based on the bubble fill so links, statuses, chips and cards stay legible.
     pub fn on_outgoing_bubble(&self) -> Self {

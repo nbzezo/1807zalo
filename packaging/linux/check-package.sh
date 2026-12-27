@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install one Linux package on a clean system and check that both frontends stay open.
+# Install one Linux package on a clean system and check that the window stays open.
 # Runs as root in a throwaway container: check-package.sh <package file>
 set -euo pipefail
 
@@ -50,15 +50,13 @@ fi
 
 "$program" --version
 export LIBGL_ALWAYS_SOFTWARE=1
-for frontend in --gui --egui; do
-    data="$(mktemp -d)"
-    status=0
-    timeout 20 xvfb-run -a -s '-screen 0 1280x800x24' "$program" "$frontend" --data-dir "$data" >"$data/out" 2>&1 || status=$?
-    # 124: still open when the time was up.
-    if [ "$status" -ne 124 ]; then
-        echo "ERROR: $frontend ended by itself with $status"
-        tail -n 40 "$data/out"
-        exit 1
-    fi
-    echo "$frontend stays open"
-done
+data="$(mktemp -d)"
+status=0
+timeout 20 xvfb-run -a -s '-screen 0 1280x800x24' "$program" --gui --data-dir "$data" >"$data/out" 2>&1 || status=$?
+# 124: still open when the time was up.
+if [ "$status" -ne 124 ]; then
+    echo "ERROR: the window ended by itself with $status"
+    tail -n 40 "$data/out"
+    exit 1
+fi
+echo "the window stays open"

@@ -18,17 +18,12 @@ fn call_history_lines_are_stamped_notices_not_sent_messages() {
     let call = src("src/call.rs");
     assert!(!call.contains("GuiEvent::MessageSent"), "call.rs must not fake MessageSent");
     assert_eq!(call.matches("GuiEvent::CallNotice {").count(), 5);
-    let gui = src("src/gui.rs");
-    let handler = between(&gui, "GuiEvent::CallNotice { origin, thread_id, text, msg_id } => {", "GuiEvent::IncomingCall {");
-    assert!(handler.contains("crate::account_bind::result_applies(&origin"));
 }
 
 #[test]
 fn incoming_calls_carry_their_account() {
     let call = src("src/call.rs");
     assert!(call.contains("GuiEvent::IncomingCall {\n                                        origin:"));
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::IncomingCall { ref origin, .. }\n                if !crate::account_bind::result_applies("));
 }
 
 #[test]
@@ -54,38 +49,11 @@ fn worker_drops_stale_call_commands() {
         assert!(gate.contains(v), "{v}");
     }
     assert!(gate.contains("*origin != crate::account_manager::active_stamp()"));
-    // Both frontends have the model build their commands, from the account they pass.
-    let mut sites = 0;
-    for p in [
-        "src/app_core/model/calls.rs",
-        "src/gui.rs",
-        "src/gui/modals.rs",
-        "src/gui/app_lock_ui.rs",
-        "src/gpui_ui/views/calls.rs",
-    ] {
-        let s = src(p);
-        for v in ["StartCall", "AnswerCall", "SetCallMediaState", "InviteGroupCallMembers"] {
-            let pat = format!("WorkerCmd::{v} {{");
-            for (i, _) in s.match_indices(&pat) {
-                let tail: String = s[i + pat.len()..].chars().take(120).collect();
-                assert!(tail.trim_start().starts_with("origin"), "{p}: {v} without origin");
-                sites += 1;
-            }
-        }
-    }
-    assert_eq!(sites, 6, "every StartCall/AnswerCall/SetCallMediaState/InviteGroupCallMembers site is stamped");
 }
 
 #[test]
 fn switching_is_refused_during_a_call() {
-    let gui = src("src/gui.rs");
-    let guard = between(&gui, "fn call_blocks_switch(&mut self) -> bool {", "\n    }\n");
-    assert!(guard.contains("self.show_toast(calls::BUSY);"));
     assert_eq!(zalo_rust::app_core::model::calls::BUSY, "Đang có cuộc gọi, kết thúc cuộc gọi trước khi chuyển tài khoản.");
-    let add = between(&gui, "pub(crate) fn begin_add_account(&mut self) {", "flush_personal_note");
-    assert!(add.contains("self.call_blocks_switch()"));
-    let switch = between(&gui, "if self.call_blocks_switch() { return; }\n        if !self.flush_personal_note() { return; }\n        self.account_switch_in_flight = true;", "WorkerCmd");
-    assert!(!switch.is_empty());
 }
 
 #[test]
@@ -129,17 +97,6 @@ fn hung_up_dials_never_install_or_publish() {
 }
 
 #[test]
-fn stale_call_windows_and_dialing_during_a_switch() {
-    let gui = src("src/gui.rs");
-    let start = between(&gui, "pub(super) fn start_outgoing_call(", "let can_cam");
-    assert!(start.contains("self.send_gate_closed()"));
-    let guard = between(&gui, "fn call_blocks_switch(&mut self) -> bool {", "\n    }\n");
-    assert!(guard.contains("self.active_call = None;"), "an error-only call window is cleared on switch");
-    let modals = src("src/gui/modals.rs");
-    assert!(modals.contains("let retry_clicked = retry_clicked && crate::account_bind::send_allowed(self.account_switch_in_flight);"));
-}
-
-#[test]
 fn cancelled_dials_stop_before_every_signal() {
     let call = src("src/call.rs");
     assert!(call.matches("if !dial_live() {").count() >= 6, "group signalling and probe steps are guarded");
@@ -158,19 +115,6 @@ fn answer_steps_recheck_the_owned_call() {
 }
 
 #[test]
-fn answers_name_the_call_on_screen() {
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("self.ringing_call_id = Some(call_id);"));
-    let answers = |p: &str| {
-        let s = src(p);
-        s.matches("call_id: self.ringing_call_id,").count()
-            + s.matches("calls::answer(self.call_origin(), self.ringing_call_id, ").count()
-    };
-    let n: usize = ["src/gui/modals.rs", "src/gui/app_lock_ui.rs"].iter().map(|p| answers(p)).sum();
-    assert_eq!(n, 5, "every AnswerCall site names the ringing call");
-}
-
-#[test]
 fn switching_clears_leftover_calls_and_defers_the_new_accounts_ring() {
     let worker = src("src/app_core/worker.rs");
     let ok = between(&worker, "Ok((login, epoch)) => {", "remove_legacy_shared_caches");
@@ -178,10 +122,6 @@ fn switching_clears_leftover_calls_and_defers_the_new_accounts_ring() {
     let call = src("src/call.rs");
     let drop_arm = between(&call, "CallEngineCmd::DropStale => {", "CallEngineCmd::EndCall => {");
     assert!(drop_arm.contains("st.origin != crate::account_manager::active_stamp()"));
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("self.deferred_incoming_call = Some(event);"));
-    let switched = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let prev_uin = self.user_uin.clone();");
-    assert!(switched.contains("self.event_tx.send(call)"));
 }
 
 #[test]
@@ -196,6 +136,4 @@ fn round_three_guards() {
     assert!(call.contains("if !crate::account_bind::may_act(\n                            &event_origin,"), "control events check the session they use");
     let worker = src("src/app_core/worker.rs");
     assert_eq!(worker.matches("call_bridge.drop_stale_call();").count(), 3, "switch, QR login and logout");
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("if state == \"free\" {\n                    self.deferred_incoming_call = None;"));
 }

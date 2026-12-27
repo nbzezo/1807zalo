@@ -152,18 +152,9 @@ fn edit_commit_no_longer_ignores_the_recall_result() {
 
 #[test]
 fn gui_wires_edit_failures() {
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::EditFailed {"));
     let arrivals = src("src/app_core/model/arrivals.rs");
     let changes = arrivals.find("fn changes_message_data(").unwrap();
     assert!(window(&arrivals, changes, 1500).contains("GuiEvent::EditFailed { stage: crate::message_edit::EditFailStage::ResendFailed, .. }"));
-    let ws = src("src/gui/workspace.rs");
-    let send = ws.find("WorkerCmd::EditMessageCommit {").expect("edit commit send");
-    let after = window(&ws, send, 2400);
-    assert!(after.contains("Chưa gửi được yêu cầu sửa tin. Vui lòng thử lại."), "{after}");
-    let sent = after.find("tx.send(edit).is_ok()").expect("the send is checked");
-    assert!(sent < after.find("end_edit()").expect("a sent edit ends"), "a failed send keeps the edited text");
-    assert!(ws.contains("crate::outgoing::can_edit(&m)"), "menu hides Sửa for unconfirmed messages");
 }
 
 #[test]
@@ -182,13 +173,6 @@ fn client_only_identity_is_not_editable() {
 }
 
 #[test]
-fn a_failed_edit_tells_the_user_which_step_failed() {
-    let gui = src("src/gui.rs");
-    let ev = gui.find("GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, mentions, stage, reason } => {").unwrap();
-    assert!(window(&gui, ev, 900).contains("self.status_msg = crate::message_edit::fail_toast(stage).to_string();"));
-}
-
-#[test]
 fn only_an_explicit_zero_error_code_is_a_successful_recall() {
     use serde_json::json;
     use zalo_rust::message_edit::classify_recall;
@@ -199,12 +183,6 @@ fn only_an_explicit_zero_error_code_is_a_successful_recall() {
         assert_eq!(classify_recall(&odd), RecallResult::Unrecognized, "{odd}");
         assert_eq!(next_step(classify_recall(&odd)), EditStep::Stop);
     }
-}
-
-#[test]
-fn enter_never_sends_a_sticker_while_editing() {
-    let ws = src("src/gui/workspace.rs");
-    assert!(ws.contains("if enter_pressed && self.acct.composer.editing_message.is_none() {\n                                        if let Some(sel) = self.acct.composer.composer_sticker_selected {"));
 }
 
 #[test]

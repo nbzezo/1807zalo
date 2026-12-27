@@ -30,7 +30,7 @@ use crate::ui_core::type_scale::TextRole;
 
 /// Lines of the note at first, and before it scrolls.
 const NOTE_LINES: (usize, usize) = (3, 200);
-/// Between two rows, as in the egui panel.
+/// Between two rows.
 const GAP: f32 = 6.0;
 /// Room for the bars of the last days, and between them.
 const BARS: (f32, f32) = (28.0, 6.0);

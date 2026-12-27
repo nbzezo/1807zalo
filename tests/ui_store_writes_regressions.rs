@@ -100,44 +100,6 @@ fn a_saved_schedule_clears_only_the_text_it_saved() {
     assert!(!schedule_save_clears_composer("hẹn", ""));
 }
 
-fn body_of<'a>(src: &'a str, signature: &str) -> &'a str {
-    let body = src.split(signature).nth(1).unwrap_or_default();
-    &body[..body.find("\n    }\n").unwrap_or(body.len())]
-}
-
-#[test]
-fn schedule_reminder_and_group_note_writes_do_not_open_sqlite_on_the_ui_thread() {
-    let gui = include_str!("../src/gui.rs").replace("\r\n", "\n");
-    let modals = include_str!("../src/gui/modals.rs").replace("\r\n", "\n");
-    let workspace = include_str!("../src/gui/workspace.rs").replace("\r\n", "\n");
-
-    let flush = body_of(&gui, "fn flush_group_note_pending(&mut self) {");
-    assert!(!flush.contains("MessageStore::open"), "{flush}");
-    assert!(flush.contains("groups.flush(") && flush.contains("self.request_store_write(note);"), "{flush}");
-
-    let reminder = body_of(&workspace, "pub(super) fn save_reminder_at(");
-    assert!(!reminder.contains("MessageStore::open"), "{reminder}");
-    assert!(reminder.contains("StoreWriteKind::ReminderAdd"), "{reminder}");
-
-    let schedule = modals
-        .split("let sched_db = crate::store::db_path_for_account(&self.user_uin);")
-        .nth(1)
-        .unwrap_or_default();
-    let schedule = &schedule[..schedule.find("if let Some(item) = action_edit {").unwrap_or(0)];
-    assert!(!schedule.is_empty());
-    for sync_call in ["update_scheduled_message(", "schedule_message(", "cancel_scheduled_message("] {
-        assert!(!schedule.contains(&format!("crate::scheduler::{sync_call}")), "{sync_call}");
-    }
-    assert!(schedule.contains("StoreWriteKind::ScheduleAdd"));
-    assert!(schedule.contains("StoreWriteKind::ScheduleUpdate"));
-    assert!(schedule.contains("StoreWriteKind::ScheduleCancel"));
-
-    let banner = workspace.split("if let Some(cid) = cancel_sched_id {").nth(1).unwrap_or_default();
-    let banner = &banner[..banner.find("if open_sched_mgr {").unwrap_or(0)];
-    assert!(banner.contains("StoreWriteKind::ScheduleCancel"), "{banner}");
-    assert!(!banner.contains("cancel_scheduled_message("), "{banner}");
-}
-
 #[test]
 fn the_delete_confirm_read_counts_messages_still_scheduled_for_the_thread() {
     use zalo_rust::store_reads::{StoreRead, StoreReadKind};
@@ -167,12 +129,6 @@ fn the_delete_confirm_read_counts_messages_still_scheduled_for_the_thread() {
         panic!("wrong read");
     };
     assert_eq!(scheduled, 0, "a group with the same id is another conversation");
-
-    let workspace = include_str!("../src/gui/workspace.rs").replace("\r\n", "\n");
-    let arm = workspace.split("ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {").nth(1).unwrap_or_default();
-    let arm = &arm[..arm.find("ThreadCtxAction::LeaveGroup").unwrap_or(0)];
-    assert!(arm.contains("StoreReadKind::DeleteThreadConfirm"), "{arm}");
-    assert!(!arm.contains("MessageStore::open"), "{arm}");
 }
 
 #[test]
@@ -187,35 +143,4 @@ fn send_now_takes_the_stored_row_so_a_queued_edit_is_what_goes_out() {
     assert_eq!((taken.text.as_str(), taken.thread_id.as_str()), ("mới", "t1"));
     assert!(list_pending_scheduled_on(&store.conn, None).unwrap().is_empty());
     assert_eq!(take_scheduled_for_send_on(&store.conn, id).unwrap(), None, "already cancelled");
-}
-
-#[test]
-fn schedule_and_reminder_buttons_wait_for_the_previous_write() {
-    let gui = include_str!("../src/gui.rs").replace("\r\n", "\n");
-    let modals = include_str!("../src/gui/modals.rs").replace("\r\n", "\n");
-    let workspace = include_str!("../src/gui/workspace.rs").replace("\r\n", "\n");
-    let schedule = modals
-        .split("let sched_db = crate::store::db_path_for_account(&self.user_uin);")
-        .nth(1)
-        .unwrap_or_default();
-    let schedule = &schedule[..schedule.find("if !open {").unwrap_or(0)];
-    assert!(schedule.contains("schedule_at.filter(|_| !self.dialog_write_busy())"));
-    assert!(!schedule.contains("scheduled_edit"), "only the answer of the store ends the edit");
-    assert!(!schedule.contains("self.request_store_write("), "schedule buttons count their writes");
-    assert!(schedule.contains("self.dialog_write_busy()"), "Gửi ngay waits too");
-    assert!(schedule.contains("crate::scheduler::take_scheduled_for_send(&sched_db"));
-    assert!(!schedule.contains("cancel_scheduled_message("));
-    let send = schedule.split("crate::scheduler::take_scheduled_for_send(&sched_db, shown.id) {").nth(1).unwrap_or_default();
-    assert!(send.trim_start().starts_with("Ok(Some(item)) => item,"), "send the row as stored: {send}");
-    assert!(schedule.contains("to_id: item.thread_id"));
-
-    let banner = workspace.split("if let Some(cid) = cancel_sched_id {").nth(1).unwrap_or_default();
-    assert!(banner[..banner.find("}").unwrap_or(0)].contains("self.queue_dialog_write("));
-    let reminder = body_of(&workspace, "pub(super) fn save_reminder_at(");
-    assert!(reminder.contains("self.queue_dialog_write(kind)"), "{reminder}");
-
-    let apply = gui.split("fn apply_store_write(").nth(1).unwrap_or_default();
-    let applies = apply.find("crate::store_reads::applies(").unwrap_or(usize::MAX);
-    let settle = apply.find("store_writes_in_flight.saturating_sub(1)").unwrap_or(0);
-    assert!(applies < settle, "a write of the previous account does not settle the new one's");
 }

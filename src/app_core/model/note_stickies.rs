@@ -502,17 +502,4 @@ impl Stickies {
         }
         saved
     }
-
-    /// Save that text now, before the note opens in the app. Gives back the note as stored.
-    pub fn save_now(
-        &mut self,
-        notes: &PersonalNotes<'_>,
-        note_id: Option<i64>,
-        now: f64,
-        now_ms: i64,
-    ) -> Option<PersonalNote> {
-        let sticky = self.list.iter_mut().find(|sticky| sticky.note.id == note_id && sticky.is_unsaved())?;
-        sticky.save(notes, now, now_ms);
-        (!sticky.is_unsaved()).then(|| sticky.note.clone())
-    }
 }

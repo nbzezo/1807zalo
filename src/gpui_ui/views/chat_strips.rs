@@ -23,6 +23,7 @@ use crate::chat_motion::{
 use crate::connection_state::{board, BannerView, Tone, TEXT_RETRY};
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::button::Button;
+use crate::gpui_ui::components::live::announce;
 use crate::gpui_ui::components::notice::{Notice, Tone as NoticeTone};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
@@ -160,6 +161,8 @@ impl Workspace {
             .id("link-strip")
             .role(if danger { Role::Alert } else { Role::Status })
             .aria_label(banner.text)
+            .relative()
+            .children(danger.then(|| announce("link-told", banner.text, true)))
             .flex()
             .items_center()
             .gap(pt(8.0))

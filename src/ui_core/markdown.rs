@@ -643,14 +643,6 @@ pub const CODE_COPY_TOOLTIP: &str = "Sao chép đoạn code";
 /// How long the copy button keeps showing [`CODE_COPIED_LABEL`], in seconds.
 pub const CODE_COPIED_FEEDBACK_SECS: f64 = 1.5;
 
-/// Copy-button label given the seconds elapsed since the last copy (`None` if never copied).
-pub fn code_copy_label(secs_since_copy: Option<f64>) -> &'static str {
-    match secs_since_copy {
-        Some(dt) if (0.0..CODE_COPIED_FEEDBACK_SECS).contains(&dt) => CODE_COPIED_LABEL,
-        _ => CODE_COPY_LABEL,
-    }
-}
-
 /// How a line of plain text is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MdLine<'a> {

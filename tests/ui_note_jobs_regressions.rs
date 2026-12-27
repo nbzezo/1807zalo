@@ -186,29 +186,7 @@ fn a_job_that_never_ran_reports_a_failure_and_keeps_the_cleanup_draft() {
 
 #[test]
 fn note_writes_of_the_board_do_not_open_sqlite_on_the_ui_thread() {
-    let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    // Which write is behind which button: `tests/notes_model.rs`. The frontend only queues it.
-    for signature in [
-        "fn note_card_action(",
-        "pub(super) fn undo_note_change(",
-        "fn move_note_by_key(",
-        "fn render_board_delete(",
-        "fn apply_card_step(",
-    ] {
-        let body = ui.split(signature).nth(1).unwrap_or_default();
-        let body = &body[..body.find("\n    }\n").unwrap_or(0)];
-        assert!(body.contains("self.apply_card_step(step)") || body.contains("self.queue_note_job("), "{signature}");
-        assert!(!body.contains("MessageStore::open"), "{signature}");
-    }
     assert!(!include_str!("../src/app_core/model/note_board.rs").contains("MessageStore::open"));
-    let retry = ui.split("Some(\"Thử dọn tệp lại\"))\n").nth(1).unwrap_or_default();
-    let retry = &retry[..retry.find("if !self.notes_ui.data.editor.open").unwrap_or(0)];
-    assert!(retry.contains("NoteJob::Cleanup"), "{retry}");
-    assert!(!retry.contains("MessageStore::open"), "{retry}");
-    let abandoned = ui.split("if let Some(draft) = picked.abandoned {").nth(1).unwrap_or_default();
-    let abandoned = &abandoned[..abandoned.find("pub(super) fn note_live_files").unwrap_or(0)];
-    assert!(abandoned.contains("NoteJob::Cleanup"), "{abandoned}");
-    assert!(!abandoned.contains("MessageStore::open"), "{abandoned}");
 }
 
 #[test]
@@ -225,6 +203,4 @@ fn a_note_with_a_write_on_its_way_waits_but_reorders_do_not() {
     assert!(matches!(notes.undo(first.clone(), 1, 1), CardStep::Warn(_)));
     assert!(matches!(notes.card_action(ACCOUNT, CardAction::Pin, second.clone(), 1), CardStep::Write(_)));
     assert!(notes.board.drop_on(first.id.unwrap(), second.id.unwrap()).is_some());
-    let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    assert!(ui.contains("if let Some(note) = selected.filter(|note| self.note_free(note.id)) {"));
 }

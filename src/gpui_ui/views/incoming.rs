@@ -121,7 +121,7 @@ impl Workspace {
         let Some(event) = self.task_history_came(event, cx) else { return };
         let Some(event) = self.note_event(event, cx).and_then(|event| self.reminder_event(event, cx)) else { return };
         let delivery = Delivery::of(&event);
-        let turn = Turn::new(&self.account.uin, account_epoch(), self.switching, true);
+        let turn = Turn::new(&self.account.uin, account_epoch(), self.switching);
         let mut event = match admit(event, &turn) {
             Admitted::Take(event) => event,
             Admitted::Hold(event) => return self.data.switch_held.push(event),
@@ -266,10 +266,23 @@ impl Workspace {
                 self.add_files(&to_id, batch.items, batch.truncated, cx);
                 Changed::Nothing
             }
-            GuiEvent::RefreshFinished { origin, messages, .. } if ours(&origin) && messages > 0 => {
-                self.data.hydrated_threads.clear();
-                if self.data.selected().is_some_and(|open| !self.data.history_reached_start.contains(&open.id)) {
-                    self.ask_history(false);
+            GuiEvent::RefreshFinished { origin, threads, messages, errors, manual } if ours(&origin) => {
+                if messages > 0 {
+                    self.data.hydrated_threads.clear();
+                    if self.data.selected().is_some_and(|open| !self.data.history_reached_start.contains(&open.id)) {
+                        self.ask_history(false);
+                    }
+                }
+                if manual {
+                    cx.emit(match errors.first() {
+                        None => {
+                            WorkspaceEvent::Told(format!("✅ Đã làm mới {threads} hội thoại ({messages} tin nhắn)"))
+                        }
+                        Some(first) => WorkspaceEvent::Warned(format!(
+                            "⚠️ Làm mới {threads} hội thoại · {} lỗi (vd. {first})",
+                            errors.len()
+                        )),
+                    });
                 }
                 Changed::Nothing
             }
@@ -351,7 +364,7 @@ impl Workspace {
             }
             GuiEvent::VanishSettingChanged { origin, thread_id, duration_sec, started_at_sec } if ours(&origin) => {
                 self.data.set_vanish(&thread_id, duration_sec, started_at_sec);
-                watch_vanishing(&Turn::new(&uin, epoch, self.switching, true), &self.data.threads);
+                watch_vanishing(&Turn::new(&uin, epoch, self.switching), &self.data.threads);
                 Changed::Nothing
             }
             GuiEvent::ScheduledListUpdated { origin } if ours(&origin) => {
@@ -513,7 +526,7 @@ impl Workspace {
         if let Some((thread_id, message_id)) = merged.read_point {
             save_read_point(&self.account.uin, &thread_id, message_id);
         }
-        watch_vanishing(&Turn::new(&self.account.uin, account_epoch(), self.switching, true), &self.data.threads);
+        watch_vanishing(&Turn::new(&self.account.uin, account_epoch(), self.switching), &self.data.threads);
         if seat.masked && !merged.watch_toasts.is_empty() {
             cx.emit(WorkspaceEvent::Told("🔔 Bạn có thông báo mới".to_owned()));
         } else {
@@ -532,7 +545,7 @@ impl Workspace {
                 tray: tray_text(settings, seat.masked, "Bạn có tin nhắn mới", unread),
             }));
         }
-        if how.history || how.startup {
+        if how.history {
             Changed::Nothing
         } else if merged.rewrite_all {
             Changed::All
@@ -676,7 +689,7 @@ impl Workspace {
             Changed::These(ids) => Some(ids),
             Changed::All => None,
         };
-        let turn = Turn::new(&self.account.uin, account_epoch(), self.switching, true);
+        let turn = Turn::new(&self.account.uin, account_epoch(), self.switching);
         save_threads(&mut self.ledger, &turn, &mut self.data.threads, changed.as_ref());
     }
 }

@@ -1,4 +1,4 @@
-//! Settings that work outside the window are obeyed from the start, in every frontend.
+//! Settings that work outside the window are obeyed from the start.
 
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::session::{is_url_blocked_by_privacy, privacy_blocker_state};
@@ -20,12 +20,8 @@ fn stored_privacy_choices_reach_the_network_code() {
 }
 
 #[test]
-fn both_frontends_apply_them_before_the_worker_starts() {
-    for (file, worker) in
-        [("src/gui.rs", "spawn_session_worker("), ("src/gpui_ui/launch.rs", "spawn_list_worker(session")]
-    {
-        let source = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
-        let applied = source.find(".apply_to_process();").unwrap_or_else(|| panic!("{file} does not apply them"));
-        assert!(source[applied..].contains(worker), "{file}: {worker}");
-    }
+fn the_window_applies_them_before_the_worker_starts() {
+    let source = std::fs::read_to_string("src/gpui_ui/launch.rs").unwrap();
+    let applied = source.find(".apply_to_process();").expect("applied");
+    assert!(source[applied..].contains("spawn_worker(session"));
 }

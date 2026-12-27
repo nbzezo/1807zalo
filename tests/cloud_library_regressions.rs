@@ -231,10 +231,3 @@ fn days_are_named_relative_to_today() {
     assert_eq!(day_heading(at(40), today), (now - Duration::days(40)).format("%d/%m/%Y").to_string());
     assert_eq!(day_heading(0, today), "Không rõ ngày");
 }
-
-#[test]
-fn the_view_never_opens_sqlite_on_the_ui_thread_and_is_reset_with_the_account() {
-    let read = |rel: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap().replace("\r\n", "\n");
-    assert!(!read("src/gui/cloud_library.rs").contains("MessageStore::open"));
-    assert!(read("src/gui.rs").contains("self.acct.cloud_library = cloud_library::CloudLibraryState::default();"));
-}

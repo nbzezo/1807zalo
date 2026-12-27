@@ -78,13 +78,3 @@ async fn active_request_finishes_normally_and_cancel_is_sticky() {
     permit.cancel();
     assert_eq!(permit.run(async { 43 }).await, None);
 }
-
-#[test]
-fn a_page_that_is_switched_off_is_not_laid_out() {
-    let source = include_str!("../src/gui/modals.rs");
-    let render = source.split("pub(super) fn render_feed_page").nth(1).expect("render");
-    assert!(
-        render.find("!self.feed_enabled()").expect("render guard")
-            < render.find("root.available_rect_before_wrap()").expect("layout")
-    );
-}

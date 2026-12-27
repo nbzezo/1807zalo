@@ -59,7 +59,7 @@ const NO_PICTURE: f32 = 44.0;
 const FIELD_PAD: f32 = 4.0;
 pub(super) const FIELD_SPARE: f32 = 10.0;
 
-/// Height of a line of text; that of code is the row height of the typeface egui draws it in.
+/// Height of a line of text; code has one of its own.
 fn line_points(kind: BlockKind) -> f32 {
     match kind_role(kind).0 {
         TextRole::Mono => type_scale::size(TextRole::Mono) * MONO_RATIO,

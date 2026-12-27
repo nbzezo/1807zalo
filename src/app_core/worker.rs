@@ -1063,11 +1063,6 @@ pub enum WorkerCmd {
         is_group: bool,
         pin: bool,
     },
-    /// Reload pinned board items for one conversation (server is the source of truth).
-    RefreshBoardPins {
-        thread_id: String,
-        is_group: bool,
-    },
     /// Fetch one group poll (`/api/poll/detail`); answered by `GuiEvent::PollDetailLoaded`.
     FetchPoll {
         origin: crate::account_manager::AccountStamp,
@@ -1407,15 +1402,6 @@ pub(crate) fn applied_proxy_blocking() -> Option<Option<String>> {
 
 static QR_LOGIN_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-
-/// Cached idle auto-lock timeout in seconds (`0` suppresses non-wake watchdog repaints).
-static IDLE_LOCK_TIMEOUT_SECS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-/// Update the worker watchdog's cached idle auto-lock timeout (`0` disables idle ticks).
-pub(crate) fn set_idle_lock_timeout_secs(secs: u64) {
-    IDLE_LOCK_TIMEOUT_SECS.store(secs, std::sync::atomic::Ordering::Relaxed);
-}
 
 /// Message long-poll cursors of the current account generation.
 static POLL_STATE: std::sync::LazyLock<crate::generation_cell::GenerationCell<crate::chat::PollState>> =
@@ -3139,7 +3125,6 @@ type HistoryMap<V> = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(
 /// State every worker command may use, built once before the command loop. Fields are listed in
 /// reverse order of creation so they drop in the order the former locals did.
 struct WorkerCtx {
-    stored_list: bool,
     persist_tx: std::sync::mpsc::Sender<crate::persist_queue::PersistJob>,
     backup_image_sem: std::sync::Arc<tokio::sync::Semaphore>,
     history_pending_persist: HistoryMap<Thread>,
@@ -3168,17 +3153,6 @@ struct WorkerCtx {
 /// Only the large map asked for last is loaded.
 static LARGE_MAPS: std::sync::LazyLock<crate::app_core::map_turns::MapTurns> = std::sync::LazyLock::new(Default::default);
 
-pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
-    spawn_worker(session, gui_tx, false);
-}
-
-/// The worker for the GPUI frontend, which is handed the stored conversations as one list and follows
-/// the clock for its lock by itself.
-#[cfg(feature = "ui-gpui")]
-pub(crate) fn spawn_list_worker(session: Session, gui_tx: GuiTx) {
-    spawn_worker(session, gui_tx, true);
-}
-
 /// Translate `text`, or say why not. The source `auto` is guessed from the text.
 async fn translate_message(http: &reqwest::Client, text: &str, source: &str, target: &str) -> Result<String, String> {
     let target = if target.trim().is_empty() { "vi" } else { target.trim() };
@@ -3196,7 +3170,9 @@ async fn translate_message(http: &reqwest::Client, text: &str, source: &str, tar
     translated.map_err(|error| format!("⚠️ Lỗi dịch: {error}"))
 }
 
-fn spawn_worker(session: Session, gui_tx: GuiTx, stored_list: bool) {
+/// Start the worker; [`WORKER_TX`] takes its commands from now on.
+#[cfg(feature = "ui-gpui")]
+pub(crate) fn spawn_worker(session: Session, gui_tx: GuiTx) {
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerCmd>();
     let _ = WORKER_TX.set(cmd_tx);
     #[cfg(windows)]
@@ -3226,7 +3202,7 @@ fn spawn_worker(session: Session, gui_tx: GuiTx, stored_list: bool) {
                 }
             };
 
-            rt.block_on(run_worker(session, gui_tx, cmd_rx, map_tile_sem, map_http_client, stored_list));
+            rt.block_on(run_worker(session, gui_tx, cmd_rx, map_tile_sem, map_http_client));
         })
     {
         let _ = gui_tx_spawn_err.send(GuiEvent::StatusUpdate(format!(
@@ -3535,33 +3511,12 @@ async fn start_background_work(
     session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
     gui_tx: &GuiTx,
     call_bridge: &std::sync::Arc<crate::call::CallBridge>,
-    stored_list: bool,
 ) {
                 {
                     let s = session.lock().await.clone();
-                    if let Some(login) = s.login.as_ref().filter(|_| stored_list) {
+                    if let Some(login) = s.login.as_ref() {
                         crate::account_manager::set_active_uin(&login.uin);
                         send_stored_list(Account::from(login), crate::account_manager::account_epoch(), gui_tx).await;
-                    } else if let Some(li) = s.login.as_ref() {
-                        if !li.uin.is_empty() {
-                            crate::account_manager::set_active_uin(&li.uin);
-                            let account = li.uin.clone();
-                            let cloud_id = li.send2me_id.clone();
-                            let epoch = crate::account_manager::account_epoch();
-                            let gui_tx_startup = gui_tx.clone();
-                            if let Ok(threads) = tokio::task::spawn_blocking(move || {
-                                prepare_account_storage(&account, &gui_tx_startup);
-                                load_available_gui_threads(&account, &cloud_id, &gui_tx_startup)
-                            })
-                            .await
-                            {
-                                let _ = gui_tx.send(GuiEvent::StartupThreadsLoaded {
-                                    account: li.uin.clone(),
-                                    epoch,
-                                    threads,
-                                });
-                            }
-                        }
                     }
                     let _ = crate::login::get_server_info(&s).await;
                 }
@@ -4577,7 +4532,7 @@ async fn start_background_work(
                     let gui_tx_upd = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut ticker = tokio::time::interval(Duration::from_secs(30 * 60));
-                        // First tick fires immediately; skip it because each frontend already
+                        // First tick fires immediately; skip it because the window already
                         // dispatches an initial CheckForUpdates on startup.
                         ticker.tick().await;
                         loop {
@@ -4628,30 +4583,6 @@ async fn start_background_work(
                     tokio::spawn(crate::background_accounts::supervise(session.clone(), sink));
                 }
 
-                if !stored_list {
-                    let gui_tx_lock = gui_tx.clone();
-                    tokio::spawn(async move {
-                        let mut tick = tokio::time::interval(Duration::from_secs(5));
-                        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                        tick.tick().await;
-                        let mut last_wall = crate::login::unix_now();
-                        loop {
-                            tick.tick().await;
-                            let now_wall = crate::login::unix_now();
-                            if let Some(jump_secs) =
-                                crate::app_lock::classify_sleep_jump(last_wall, now_wall, true)
-                            {
-                                let _ = gui_tx_lock.send(GuiEvent::SystemWakeDetected { jump_secs });
-                            } else if IDLE_LOCK_TIMEOUT_SECS
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                                > 0
-                            {
-                                let _ = gui_tx_lock.send(GuiEvent::LockWatchdogTick);
-                            }
-                            last_wall = now_wall;
-                        }
-                    });
-                }
 }
 
 async fn run_worker(
@@ -4660,7 +4591,6 @@ async fn run_worker(
     mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<WorkerCmd>,
     map_tile_sem: std::sync::Arc<tokio::sync::Semaphore>,
     map_http_client: Option<reqwest::Client>,
-    stored_list: bool,
 ) {
                 let (archived_status_tx, archived_update_tx) = start_archived_queues(&session, &gui_tx);
                 let call_bridge = std::sync::Arc::new(crate::call::CallBridge::spawn(
@@ -4669,7 +4599,7 @@ async fn run_worker(
                     live_link_generation,
                 ));
 
-                start_background_work(&session, &gui_tx, &call_bridge, stored_list).await;
+                start_background_work(&session, &gui_tx, &call_bridge).await;
 
                 let current_qr_task: Option<tokio::task::JoinHandle<()>> = None;
                 let current_password_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -4789,7 +4719,6 @@ async fn run_worker(
                         crate::persist_queue::serve(&persist_rx, |job| run(job, &mut summaries, &mut retry));
                     });
                 let mut cx = WorkerCtx {
-                    stored_list,
                     persist_tx,
                     backup_image_sem,
                     history_pending_persist,
@@ -4862,7 +4791,6 @@ async fn run_worker(
 /// Run one command of the worker loop. An early `return` takes the next command, as `continue` did
 /// in the loop.
 async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
-    let stored_list = cx.stored_list;
     let WorkerCtx {
         session,
         map_http_client,
@@ -5341,47 +5269,15 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     let ava = if login.avatar.is_empty() { None } else { Some(login.avatar.clone()) };
                     let send2me_id = login.send2me_id.clone();
                     crate::background_accounts::request_reconcile();
-                    let threads = tokio::task::spawn_blocking({
-                        let uin = uin.clone();
-                        let send2me_id = send2me_id.clone();
-                        let gui_tx = gui_tx.clone();
-                        move || {
-                            if stored_list {
-                                return Vec::new();
-                            }
-                            prepare_account_storage(&uin, &gui_tx);
-                            crate::chat::with_account_storage_lock(|| {
-                                let mut list = load_available_gui_threads(
-                                    &uin,
-                                    &send2me_id,
-                                    &gui_tx,
-                                );
-                                let db_path = crate::store::db_path_for_account(&uin);
-                                if let Ok(mut store) =
-                                    crate::store::MessageStore::open(&db_path)
-                                {
-                                    if store.ensure_storage_owner(&uin).is_ok() {
-                                        let _ = store.hydrate_threads(&mut list, 50);
-                                    }
-                                }
-                                list
-                            })
-                        }
-                    })
-                    .await
-                    .unwrap_or_default();
                     let _ = gui_tx.send(GuiEvent::AccountSwitched {
                         uin,
                         epoch,
                         name,
                         avatar: ava,
                         send2me_id,
-                        threads,
                         seq,
                     });
-                    if stored_list {
-                        send_stored_list(Account::from(&login), epoch, gui_tx).await;
-                    }
+                    send_stored_list(Account::from(&login), epoch, gui_tx).await;
                     if session.lock().await.proxy_blocked() {
                         let _ = gui_tx.send(GuiEvent::ProxyUpdated(Err(
                             crate::session::PROXY_BLOCKED_NOTICE.to_string(),
@@ -5522,27 +5418,6 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
             }
             gui_tx.wake();
-        }
-        WorkerCmd::RefreshBoardPins {
-            thread_id,
-            is_group,
-        } => {
-            let session_clone = session.clone();
-            let gui_tx_clone = gui_tx.clone();
-            tokio::spawn(async move {
-                let s = session_clone.lock().await.clone();
-                let result =
-                    crate::chat::list_board_topics(&s, &thread_id, is_group).await;
-                let (topics, error) = match result {
-                    Ok(list) => (list, None),
-                    Err(e) => (Vec::new(), Some(e.to_string())),
-                };
-                let _ = gui_tx_clone.send(GuiEvent::BoardPinsUpdated {
-                    thread_id,
-                    topics,
-                    error,
-                });
-            });
         }
         WorkerCmd::FetchPoll { origin, poll_id } => {
             let session_clone = session.clone();
@@ -8669,10 +8544,8 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         else {
                             return;
                         };
-                        if stored_list {
-                            if let Some(account) = s.login.as_ref().map(Account::from) {
-                                send_stored_list(account, login_epoch, &gui_tx_clone).await;
-                            }
+                        if let Some(account) = s.login.as_ref().map(Account::from) {
+                            send_stored_list(account, login_epoch, &gui_tx_clone).await;
                         }
                         let _ = tokio::task::spawn_blocking({
                             let uin = uin.clone();
@@ -9972,7 +9845,6 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
 
 /// Start a QR login: create the code, show it, and wait for the scan and confirmation.
 async fn request_qr_login(cx: &mut WorkerCtx) {
-    let stored_list = cx.stored_list;
     let WorkerCtx {
         session,
         gui_tx,
@@ -10098,10 +9970,8 @@ async fn request_qr_login(cx: &mut WorkerCtx) {
                                 else {
                                     return;
                                 };
-                                if stored_list {
-                                    if let Some(account) = s.login.as_ref().map(Account::from) {
-                                        send_stored_list(account, login_epoch, &gui_tx_clone).await;
-                                    }
+                                if let Some(account) = s.login.as_ref().map(Account::from) {
+                                    send_stored_list(account, login_epoch, &gui_tx_clone).await;
                                 }
                                 let _ = tokio::task::spawn_blocking({
                                     let uin = uin.clone();

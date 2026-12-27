@@ -13,12 +13,12 @@ python scripts/check_invariants.py
 cargo test --lib -j 1 property_invariants
 ```
 
-- Screenshot / Video (nếu chạm vào `src/gui*`):
+- Screenshot / Video (nếu chạm vào `src/gpui_ui/`):
   - Before / After: *(kéo thả ảnh hoặc clip vào đây)*
 
 ## Checklist tuân thủ
-- [ ] Không chứa `.unwrap()`/`.expect()` mới trong `src/gui/`
+- [ ] Không chứa `.unwrap()`/`.expect()` mới trong `src/gpui_ui/`
 - [ ] Không chứa `.clamp(min, max)` động chưa guard `min <= max`
-- [ ] Không import chéo `crate::gui` từ tầng protocol/storage (`chat`, `store`, `qr`, `session`...)
+- [ ] Không import chéo `crate::gpui_ui` từ tầng protocol/storage (`chat`, `store`, `qr`, `session`...)
 - [ ] Không thêm comment `//` biện minh vá tạm hoặc `Instant::now()` thủ công mới trong GUI
 - [ ] Không commit `session.json`, `accounts/`, `*.db`, `crash.log`

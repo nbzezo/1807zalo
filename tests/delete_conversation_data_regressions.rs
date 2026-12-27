@@ -476,51 +476,15 @@ fn production_paths_use_the_conversation_policy() {
     let del_at = clean.find("store.delete_conversation_data_marked(").unwrap();
     let rm_at = clean.find("crate::tg_bridge::remove_account_cache_files(").unwrap();
     assert!(del_at < rm_at && clean[del_at..rm_at].contains("?;"), "files removed only after the commit succeeded");
-
-    let gui = src("src/gui.rs");
-    let removal = src("src/gui/removal.rs");
-    let ok = between(&removal, "Some(DeleteEnd::Done { thread_id, command, told, contact }) => {", "Some(DeleteEnd::Failed {");
-    assert!(ok.contains("self.forget_deleted_thread_data(&thread_id);") && ok.contains("self.show_toast(told);"));
-    let forget = between(&gui, "fn forget_deleted_thread_data(", "\n    }\n");
-    for call in [
-        "self.refresh_scheduled_items();",
-        "self.refresh_saved_items();",
-        "self.refresh_draft_reminder_cache();",
-        "self.acct.drafts.draft_map.remove(thread_id);",
-        "self.acct.drafts.draft_reply_map.remove(thread_id);",
-        "self.acct.profile.shared_labels.threads.remove(thread_id);",
-        "self.acct.thread_data.thread_list_cache = None;",
-        "self.acct.workspace.scripts.forget_thread(thread_id);",
-        "self.acct.workspace.groups.forget_thread(thread_id);",
-    ] {
-        assert!(forget.contains(call), "{call}");
-    }
-    let picker = between(forget, "if self.acct.dialogs.remind_pick_msg.as_ref().is_some_and(|(tid, _, _)| tid == thread_id) {", "\n        }");
-    assert!(picker.contains("self.acct.dialogs.remind_pick_msg = None;") && picker.contains("self.acct.dialogs.remind_custom_input.clear();"));
-    let ws_src = src("src/gui/workspace.rs");
-    let panel = between(&ws_src, "fn render_script_tab(", "ui.horizontal(");
-    assert!(
-        panel.contains("self.acct.workspace.scripts.show(thread_id);"),
-        "another conversation's editor is never shown or run in this panel"
-    );
     // What a saved message shows goes through `saved_view`, which hides a deleted original.
     let saved = src("src/app_core/model/saved.rs");
-    assert!(gui.contains("self.show_toast(crate::app_core::model::saved::due_told(&s));"));
     assert!(between(&saved, "pub fn due_told(", "\n}").contains("crate::saved_view::view(item).body"));
     assert!(between(&saved, "pub fn card(", "\n}").contains("let shown = crate::saved_view::view(item);"));
 
     let bridge = src("src/tg_bridge.rs");
     let inner = between(&bridge, "async fn run_bridge_loop_inner(", "let token = std::env::var");
     assert!(inner.contains("let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);"), "cache paths registered under the canonical data dir");
-    let ws = src("src/gui/workspace.rs");
-    let dialog = between(&ws, "fn render_pending_delete_thread_confirm(", "\n    }\n");
-    assert!(dialog.contains("[asked.question(), asked.about()]"));
-    assert!(between(&ws, "fn removal_question(", "\n    }\n").contains("RichText::new(about)"));
     // P4d: the count is read on the store writer (`DeleteThreadConfirm`), still per conversation kind.
     let reads = src("src/store_reads.rs");
     assert!(reads.contains("crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)"));
-    assert!(between(&ws, "ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {", "ThreadCtxAction::LeaveGroup").contains("StoreReadKind::DeleteThreadConfirm"));
-    let modals = src("src/gui/modals.rs");
-    assert!(modals.contains("saved::card(&item, "));
-    assert!(modals.contains("if shown.can_jump"));
 }

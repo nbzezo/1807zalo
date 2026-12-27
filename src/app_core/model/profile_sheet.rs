@@ -272,11 +272,6 @@ impl ProfileSheet {
     }
 }
 
-/// Place of the conversation with `uid` alone in the list.
-pub fn chat_place(threads: &[Thread], uid: &str) -> Option<usize> {
-    threads.iter().position(|thread| thread.id == uid && !thread.is_group)
-}
-
 /// Empty conversation with `person`. `vanish`: see [`super::phone_lookup::vanish_with`].
 pub fn new_chat(person: &SidebarMember, vanish: Option<VanishSetting>) -> Thread {
     Thread {

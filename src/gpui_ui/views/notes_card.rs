@@ -36,7 +36,7 @@ const LABELS: usize = 3;
 /// A note dragged to another place on the board.
 pub(super) struct CarriedNote(pub i64);
 
-/// Nothing follows the pointer: the card itself pales, as in egui.
+/// Nothing follows the pointer: the card itself pales.
 impl Render for CarriedNote {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty

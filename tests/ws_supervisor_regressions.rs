@@ -167,11 +167,6 @@ fn worker_wiring_keeps_the_generation_guards() {
         snapshot.contains("crate::ws_supervisor::wanted_identity("),
         "the identity requires the session's account to be the active one"
     );
-    let gui = std::fs::read_to_string("src/gui.rs").expect("gui source").replace("\r\n", "\n");
-    let applied = between(&gui, "                self.switch_reconcile_tried = false;\n                self.active_call = None;", "let switch_now");
-    let install = applied.find("set_active_uin(&self.user_uin)").expect("install");
-    let release = applied.find("crate::account_bind::finish_switch(seq);").expect("release");
-    assert!(install < release, "the switch guard drops only after the identity is installed");
     let confirm = between(&w, "async fn confirm_ws_rejection(", "\n}\n");
     assert!(confirm.contains("RejectionAction::Defer"), "{confirm}");
     assert!(confirm.contains("SWITCH_IN_PROGRESS.load"), "{confirm}");
@@ -180,14 +175,6 @@ fn worker_wiring_keeps_the_generation_guards() {
         .find("active_stamp() == stamp")
         .expect("the identity is checked again after reserving");
     assert!(snapshot[reserve + recheck..].contains("revoke_active_owner()"), "{snapshot}");
-    for start in ["fn begin_add_account(&mut self) {", "fn reset_session_ui_after_logout(&mut self) {"] {
-        let body = between(&gui, start, "\n    }\n");
-        let clear = body.find("set_active_uin(\"\")").expect("identity cleared");
-        assert!(
-            body[clear..].contains("crate::socket::revoke_active_owner();"),
-            "clearing the identity in {start} must revoke the socket at once"
-        );
-    }
 }
 
 fn signed_in() -> Session {

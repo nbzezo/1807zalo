@@ -7,7 +7,9 @@ use std::sync::OnceLock;
 use zalo_rust::app_core::model::hidden_pin::{self, PinTask, TypedPins};
 use zalo_rust::app_core::model::imports;
 use zalo_rust::app_core::model::lock::{LockForm, LockModel, LockTask};
-use zalo_rust::app_core::model::phone_sync::{chats_finished, server_history, step_lines, PhoneSync, SyncTone};
+use zalo_rust::app_core::model::phone_sync::{
+    chats_finished, server_history, step_lines, sync_mark, PhoneSync, SyncTone,
+};
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::{AppLockConfig, PasscodeMode};
@@ -192,4 +194,50 @@ fn an_import_is_told_and_merged() {
     data.merge_imported(vec![thread("1", "An", false, 3), thread("2", "Nhóm", true, 2)]);
     let counts: Vec<_> = data.threads.iter().map(|thread| (thread.id.as_str(), thread.messages.len())).collect();
     assert_eq!(counts, [("1", 3), ("2", 2)]);
+}
+
+/// The button in the navigation tells how far a sync is, and what the last one came to.
+#[test]
+fn the_button_of_the_sync_shows_how_it_goes() {
+    let mut last = PhoneSync { progress: 0.31, ..PhoneSync::default() };
+    let mut snapshot = SyncProgressSnapshot {
+        sync_id: "s1".into(),
+        step: SyncSessionStep::ReceivingBackup,
+        total_batches: Some(26),
+        received_batches: 23,
+        imported_messages: 5,
+        mobile_idle: false,
+        failure_reason: None,
+    };
+    let runs = sync_mark(true, false, &last, Some(&snapshot));
+    assert_eq!((runs.label.as_str(), runs.percent, runs.dot), ("Đang đồng bộ 31%", Some(31), Some(SyncTone::Good)));
+    assert_eq!(runs.hint, "Trung tâm đồng bộ · 31% · Đang nhận dữ liệu (Gói 23/26 · +5 tin)");
+    snapshot.imported_messages = 0;
+    snapshot.total_batches = None;
+    snapshot.step = SyncSessionStep::WaitingConfirm;
+    let waits = sync_mark(true, false, &last, Some(&snapshot)).hint;
+    assert_eq!(waits, "Trung tâm đồng bộ · 31% · Đang chờ xác nhận trên điện thoại (23 gói)");
+    last.progress = f32::NAN;
+    assert_eq!(sync_mark(true, true, &last, None).label, "Đang đồng bộ 0%");
+
+    let chats = sync_mark(false, true, &last, None);
+    assert_eq!((chats.label.as_str(), chats.percent, chats.dot), ("Đang đồng bộ…", None, Some(SyncTone::Good)));
+
+    let rests = sync_mark(false, false, &PhoneSync::default(), None);
+    assert_eq!((rests.label.as_str(), rests.dot), ("Đồng bộ", None));
+    assert_eq!(rests.hint, "Trung tâm đồng bộ (Điện thoại, Nhóm & Cloud)");
+    let report = PhoneSyncReport { protocol: PhoneSyncProtocol::V2, ..Default::default() };
+    let mut ended = |report| {
+        last.status = "Xong".into();
+        last.report = Some(report);
+        sync_mark(false, false, &last, None)
+    };
+    let good = ended(report.clone());
+    assert_eq!((good.hint.as_str(), good.dot), ("Trung tâm đồng bộ · Xong (Bấm để mở)", None));
+    let partly = ended(PhoneSyncReport { warnings: vec!["Thiếu".into()], ..report.clone() });
+    assert_eq!(partly.hint, "Đồng bộ gần nhất có cảnh báo · Xong (Bấm để mở)");
+    assert_eq!(partly.dot, Some(SyncTone::Warning));
+    let failed = ended(PhoneSyncReport { failure_reason: Some(SyncFailureReason::ConnectTimeout), ..report });
+    assert_eq!(failed.hint, "Đồng bộ gần nhất gặp lỗi · Xong (Bấm để mở)");
+    assert_eq!(failed.dot, Some(SyncTone::Failed));
 }

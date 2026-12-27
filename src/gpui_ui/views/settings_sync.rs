@@ -2,20 +2,21 @@
 
 use std::sync::atomic::Ordering;
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, relative, AnyElement, App, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    div, relative, AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Styled, Window,
 };
 
 use super::settings::{SettingsEvent, SettingsWindow};
 use super::settings_rows::{body, button, caption, card, danger_button, divider, label, main_button, LINE, ROW_GAP};
+use super::workspace::Workspace;
 use crate::app_core::model::phone_sync::{live_snapshot, step_lines, SyncTone};
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::paint;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::text::TextRoleExt;
 use crate::gpui_ui::theme::{palette, pt};
-use crate::history_sync::{CANCEL, PHONE_SYNC_CANCEL, PHONE_SYNC_RUNNING, RUNNING};
+use crate::history_sync::{PHONE_SYNC_RUNNING, RUNNING};
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::TextRole;
 
@@ -29,7 +30,7 @@ const KEY_STEPS: [&str; 3] = [
     "3. Thoát phiên debugger, mở Zalo bình thường rồi nhập UIN vào ô bên dưới.",
 ];
 
-fn tone_color(tone: SyncTone, cx: &App) -> Hsla {
+pub(super) fn tone_color(tone: SyncTone, cx: &App) -> Hsla {
     let pal = palette(cx);
     match tone {
         SyncTone::Plain => pal.text_secondary,
@@ -41,8 +42,58 @@ fn tone_color(tone: SyncTone, cx: &App) -> Hsla {
 }
 
 /// Buttons next to each other, below each other where there is no room.
-fn buttons() -> Div {
+pub(super) fn buttons() -> Div {
     div().flex().flex_wrap().items_center().gap(pt(8.0))
+}
+
+/// Handler of a button that has `act` done by the workspace.
+pub(super) fn act(
+    workspace: &Entity<Workspace>,
+    act: fn(&mut Workspace, &mut Context<Workspace>),
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let workspace = workspace.clone();
+    move |_, _, cx| workspace.update(cx, act)
+}
+
+/// Start, repeat or stop reading messages over from the phone, and how far that is. `top` is the
+/// room above.
+pub(super) fn phone_controls(workspace: &Entity<Workspace>, top: f32, cx: &App) -> Vec<AnyElement> {
+    let pal = palette(cx);
+    let sync = &workspace.read(cx).sync().phone;
+    let (status, tone, done) = (sync.status.clone(), sync.tone(), sync.shown_progress());
+    let has_status = !status.is_empty();
+    if !PHONE_SYNC_RUNNING.load(Ordering::Relaxed) {
+        let start = main_button("sync-phone", "Bắt đầu đồng bộ").letter(lucide::REFRESH);
+        let start = start.on_click(act(workspace, |view, cx| view.sync_phone(false, cx)));
+        let status = has_status.then(|| label(status).pt(pt(top * 0.75)).text_color(tone_color(tone, cx)));
+        let start = div().flex().pt(pt(top)).child(start).into_any_element();
+        return [start].into_iter().chain(status.map(IntoElement::into_any_element)).collect();
+    }
+    let percent = (done * 100.0).round();
+    let counted = div()
+        .flex()
+        .items_center()
+        .pt(pt(top))
+        .gap(pt(12.0))
+        .child(paint::spinner("sync-phone-spinner", paint::SPINNER, pal.primary))
+        .child(label(format!("Tiến độ đồng bộ: {percent}%")));
+    let bar = div().h_full().w(relative(done)).rounded(pt(4.0)).bg(pal.primary);
+    let bar = div().mt(pt(10.0)).w_full().h(pt(8.0)).rounded(pt(4.0)).bg(pal.bg_input_track).child(bar);
+    let steps = live_snapshot().map(|snapshot| step_lines(&snapshot)).unwrap_or_default().into_iter().enumerate();
+    let steps = steps.map(|(index, (step, tone))| {
+        let step = label(step).pt(pt(if index == 0 { 12.0 } else { 9.0 }));
+        step.text_color(tone_color(tone, cx)).into_any_element()
+    });
+    let steps: Vec<_> = steps.collect();
+    let again = button("sync-phone-again", "Gửi lại yêu cầu").letter(lucide::REFRESH);
+    let again = again.on_click(act(workspace, |view, cx| view.sync_phone(true, cx)));
+    let stop = danger_button("sync-phone-stop", "Dừng đồng bộ điện thoại");
+    let stop = stop.on_click(act(workspace, |view, cx| view.stop_phone_sync(cx)));
+    let mut rows = vec![counted.into_any_element(), bar.into_any_element()];
+    rows.extend(steps);
+    rows.extend(has_status.then(|| label(status).pt(pt(10.0)).into_any_element()));
+    rows.push(buttons().pt(pt(14.0)).child(again).child(stop).into_any_element());
+    rows
 }
 
 impl SettingsWindow {
@@ -62,50 +113,11 @@ impl SettingsWindow {
     }
 
     fn phone_messages(&self, cx: &mut Context<Self>) -> Div {
-        let pal = palette(cx);
         let about =
             "Gửi yêu cầu đến ứng dụng Zalo trên điện thoại để cập nhật tin nhắn cá nhân và nhóm gần đây về máy tính.";
         let need = "Điện thoại cần kết nối mạng và mở ứng dụng Zalo để xác nhận yêu cầu đồng bộ.";
         let top = card(cx).child(body(about)).child(caption(need, cx).pt(pt(10.0)));
-        let sync = &self.workspace.read(cx).sync().phone;
-        let (status, tone, done) = (sync.status.clone(), sync.tone(), sync.shown_progress());
-        let has_status = !status.is_empty();
-        if !PHONE_SYNC_RUNNING.load(Ordering::Relaxed) {
-            let start =
-                main_button("sync-phone", "Bắt đầu đồng bộ").letter(lucide::REFRESH).on_click(cx.listener(
-                    |view, _, _, cx| view.workspace.update(cx, |workspace, cx| workspace.sync_phone(false, cx)),
-                ));
-            let status = has_status.then(|| label(status).pt(pt(12.0)).text_color(tone_color(tone, cx)));
-            return top.child(div().flex().pt(pt(16.0)).child(start)).children(status);
-        }
-        let percent = (done * 100.0).round();
-        let counted = div()
-            .flex()
-            .items_center()
-            .pt(pt(16.0))
-            .gap(pt(12.0))
-            .child(paint::spinner("sync-phone-spinner", paint::SPINNER, pal.primary))
-            .child(label(format!("Tiến độ đồng bộ: {percent}%")));
-        let bar = div().h_full().w(relative(done)).rounded(pt(4.0)).bg(pal.primary);
-        let bar = div().mt(pt(10.0)).w_full().h(pt(8.0)).rounded(pt(4.0)).bg(pal.bg_input_track).child(bar);
-        let steps = live_snapshot().map(|snapshot| step_lines(&snapshot)).unwrap_or_default().into_iter().enumerate();
-        let steps = steps.map(|(index, (step, tone))| {
-            label(step).pt(pt(if index == 0 { 12.0 } else { 9.0 })).text_color(tone_color(tone, cx))
-        });
-        let steps: Vec<_> = steps.collect();
-        let again = button("sync-phone-again", "Gửi lại yêu cầu").letter(lucide::REFRESH).on_click(
-            cx.listener(|view, _, _, cx| view.workspace.update(cx, |workspace, cx| workspace.sync_phone(true, cx))),
-        );
-        let stop = cx.listener(|_, _, _, cx| {
-            PHONE_SYNC_CANCEL.store(true, Ordering::Relaxed);
-            cx.notify();
-        });
-        let stop = danger_button("sync-phone-stop", "Dừng đồng bộ điện thoại").on_click(stop);
-        top.child(counted)
-            .child(bar)
-            .children(steps)
-            .when(has_status, |el| el.child(label(status).pt(pt(10.0))))
-            .child(buttons().pt(pt(14.0)).child(again).child(stop))
+        top.children(phone_controls(&self.workspace, 16.0, cx))
     }
 
     fn server_messages(&self, cx: &mut Context<Self>) -> Div {
@@ -119,16 +131,13 @@ impl SettingsWindow {
         let top = card(cx).child(body(about)).child(caption(kept, cx).pt(pt(10.0)));
         if RUNNING.load(Ordering::Relaxed) {
             let ink = if pal.is_dark { pal.primary_hover } else { pal.primary };
-            let stop = cx.listener(|_, _, _, cx| {
-                CANCEL.store(true, Ordering::Relaxed);
-                cx.notify();
-            });
+            let stop = act(&self.workspace, |view, cx| view.stop_chats_sync(cx));
             let stop = danger_button("sync-chats-stop", "Dừng").on_click(stop);
             return top.child(label(status).pt(pt(16.0)).text_color(ink)).child(div().flex().pt(pt(12.0)).child(stop));
         }
-        let start = main_button("sync-chats", "Đồng bộ Nhóm & Cloud").letter(lucide::REFRESH).on_click(
-            cx.listener(|view, _, _, cx| view.workspace.update(cx, |workspace, cx| workspace.sync_chats(cx))),
-        );
+        let start = main_button("sync-chats", "Đồng bộ Nhóm & Cloud")
+            .letter(lucide::REFRESH)
+            .on_click(act(&self.workspace, |view, cx| view.sync_chats(cx)));
         top.child(div().flex().pt(pt(16.0)).child(start))
     }
 

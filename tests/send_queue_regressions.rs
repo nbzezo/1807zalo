@@ -324,15 +324,6 @@ fn text_sends_are_recorded_before_they_queue_and_checked_before_they_leave() {
     let reconcile = between(&w, "WorkerCmd::ReconcileOutbox { origin } =>", "\n        WorkerCmd::");
     assert!(reconcile.contains("stale_origin(&s, &origin, \"outbox report\")"));
     assert!(!reconcile.contains("send_message_with_client_id"), "never resent by itself");
-    let gui = src("src/gui.rs");
-    assert_eq!(gui.matches("WorkerCmd::ReconcileOutbox { origin: self.stamp() }").count(), 2, "on login and on switch");
-    assert!(
-        gui.contains("let _ = wtx.send(WorkerCmd::ReconcileOutbox { origin: app.stamp() });\n                let _ = wtx.send(WorkerCmd::RefreshThreads);"),
-        "and on a normal start with a saved session"
-    );
-    let failed = between(&gui, "GuiEvent::SendFailed {\n                origin,", "GuiEvent::OutboxDraftRecovered");
-    assert!(failed.contains("FailureOutcome::Marked => {}"), "an echo lives only in memory: the row stays");
-    assert!(failed.contains("FailureOutcome::AlreadyConfirmed => sending::ack_outbox("));
     let sending = src("src/app_core/model/sending.rs");
     let recover = between(&sending, "pub fn recover(\n        self,", "\n    }\n");
     assert!(recover.contains("store.recover_outbox_draft(&uin, &client_id, &thread, &body, now)"), "draft and ack in one store job");

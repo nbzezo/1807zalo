@@ -133,23 +133,3 @@ fn stored_target_skips_own_messages() {
     assert_eq!(db.seen_target("55", Some("300")).unwrap(), None);
     assert_eq!(db.seen_target("66", None).unwrap(), None);
 }
-
-#[test]
-fn the_open_thread_is_checked_every_frame_not_on_click() {
-    let src = |rel: &str| {
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
-            .unwrap()
-            .replace("\r\n", "\n")
-    };
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("self.mark_active_thread_read_if_focused(ctx);\n            self.send_seen_for_active_thread(ctx);"));
-    let at = gui.find("fn send_seen_for_active_thread(").unwrap();
-    let f = &gui[at..at + gui[at..].find("\n    }\n").unwrap()];
-    for guard in ["block_seen", "Page::Messages", "effective_window_focused(ctx)", "is_thread_hidden_locked("] {
-        assert!(f.contains(guard), "missing guard {guard}");
-    }
-    let workspace = src("src/gui/workspace.rs");
-    assert!(!workspace.contains("WorkerCmd::SendSeen"));
-    let at = workspace.find("ThreadCtxAction::ToggleUnread(tid, is_group, unread) => {").unwrap();
-    assert!(workspace[at..at + 700].contains("self.mark_thread_read(&tid);"), "menu sends no receipt");
-}

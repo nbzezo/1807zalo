@@ -20,7 +20,6 @@ use crate::ui_core::note_board::{preview, title_or_untitled};
 
 const IMAGE_FAILED: &str = "Không mở được ảnh. Tệp có thể bị thiếu, hỏng hoặc vượt giới hạn 32 MB / bộ nhớ giải mã 64 MB. Hãy kiểm tra rồi thử mở lại.";
 const PREVIEWS_FAILED: &str = "Chưa tải được một số ảnh xem trước. Hãy kiểm tra bản sao tệp rồi thử tải lại.";
-pub const CLEANUP_NOT_OPENED: &str = "Chưa mở được dữ liệu để dọn tệp. Hãy thử lại.";
 
 /// The account shown, for answers that may come after it changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,11 +261,6 @@ impl NoteEditor {
         self.preview_error.clear();
     }
 
-    /// Whether an image or a file is on its way.
-    pub fn media_running(&self) -> bool {
-        self.image_loading.is_some() || self.file_loading.is_some() || self.previews_loading
-    }
-
     /// Save the draft of `account`, which has one. On failure the editor opens on it.
     pub fn save(&mut self, account: &str, store: Result<MessageStore>, root: &Path, now_ms: i64) -> bool {
         let saved = self.drafts.get_mut(account).is_none_or(|draft| flush(draft, account, store, root, now_ms));
@@ -330,15 +324,6 @@ impl NoteEditor {
         draft.changed(now_ms);
         self.blocks.scroll_to = Some(at);
         format!("Đã trích tin nhắn vào “{}”.", preview(&title_or_untitled(&draft.note), 40))
-    }
-
-    /// Give the open note `label`.
-    pub fn attach_label(&mut self, account: &str, label: i64, now_ms: u64) {
-        let Some(draft) = self.drafts.get_mut(account).filter(|draft| !draft.note.label_ids.contains(&label)) else {
-            return;
-        };
-        draft.note.label_ids.push(label);
-        draft.changed(now_ms);
     }
 
     /// The reminder form of the open note `note`.
@@ -538,17 +523,6 @@ impl NoteEditor {
     /// Tell the block editor which images `note` still has.
     pub fn list_images(&mut self, note: &PersonalNote) {
         self.blocks.files = image_paths(note).cloned().collect();
-    }
-
-    /// "Thử dọn tệp lại" in the editor.
-    pub fn clean_files(&mut self, draft: &mut NoteDraft, store: Result<MessageStore>, root: &Path) {
-        let cleaned = store.and_then(|store| {
-            draft.cleanup_files(&PersonalNotes::new(&store.conn, &draft.note.account_id.clone())?, root);
-            Ok(())
-        });
-        if cleaned.is_err() {
-            self.file_error = CLEANUP_NOT_OPENED.into();
-        }
     }
 }
 

@@ -9,7 +9,7 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../../LICENSE-MIT)
 
-**Rust** で書かれた Zalo デスクトップクライアントです（`eframe`/`egui`、ターミナル UI は `ratatui`）。Zalo Web/PC の API と WebSocket に直接接続し、**Electron・Chromium・Node.js は使いません**。メッセージに加えて、会話と結びつく **メモ** と **タスク** 機能があります。
+**Rust** で書かれた Zalo デスクトップクライアントです（GPUI、ターミナル UI は `ratatui`）。Zalo Web/PC の API と WebSocket に直接接続し、**Electron・Chromium・Node.js は使いません**。メッセージに加えて、会話と結びつく **メモ** と **タスク** 機能があります。
 
 `1807zalo` は [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) から独立したフォークです（旧名 `ctdozlite`、`v0.3.0` で改名）。アプリの画面とリンク先の文書はベトナム語です。
 

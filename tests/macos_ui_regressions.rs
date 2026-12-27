@@ -1,7 +1,6 @@
 //! Regression suite for the macOS-style UI refresh: palette contrast, bubble cluster
 //! corners, navigation breakpoints and window-control placement. Pure functions only.
 
-use zalo_rust::gui::bubble_cluster_rounding;
 use zalo_rust::ui_core::title_bar::window_controls_on_left_for;
 use zalo_rust::ui_core::navigation::{animated_left_nav_width, left_nav_width};
 
@@ -15,20 +14,6 @@ fn macos_palettes_keep_aa_text_contrast_in_both_modes() {
             );
         }
     }
-}
-
-#[test]
-fn bubble_corners_tighten_on_the_sender_side_inside_a_cluster() {
-    let first_out = bubble_cluster_rounding(true, false);
-    assert_eq!((first_out.nw, first_out.ne, first_out.sw, first_out.se), (18, 18, 18, 6));
-    let cont_out = bubble_cluster_rounding(true, true);
-    assert_eq!((cont_out.ne, cont_out.se), (6, 6));
-    assert_eq!((cont_out.nw, cont_out.sw), (18, 18));
-
-    let first_in = bubble_cluster_rounding(false, false);
-    assert_eq!((first_in.nw, first_in.ne, first_in.sw, first_in.se), (18, 18, 6, 18));
-    let cont_in = bubble_cluster_rounding(false, true);
-    assert_eq!((cont_in.nw, cont_in.sw), (6, 6));
 }
 
 #[test]

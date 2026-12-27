@@ -1,4 +1,4 @@
-//! The user's settings, kept in `app_settings.json` and shared by every frontend.
+//! The user's settings, kept in `app_settings.json`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -185,9 +185,6 @@ pub struct AppSettings {
     pub(crate) excel_paste_mode: String, // "image" | "text" | "ask"
     #[serde(default = "settings_default_true")]
     pub(crate) render_markdown: bool,
-    /// Draw only chat rows near the viewport (wave 4b); off draws every row of the window.
-    #[serde(default = "settings_default_true")]
-    pub(crate) cull_chat_rows: bool,
     #[serde(default = "settings_default_true")]
     pub(crate) zalo_single_star_bold: bool,
     pub(crate) double_click_to_reply: bool,
@@ -322,7 +319,6 @@ impl Default for AppSettings {
             feed_enabled_by_uin: HashMap::new(),
             excel_paste_mode: "ask".into(),
             render_markdown: true,
-            cull_chat_rows: true,
             zalo_single_star_bold: true,
             double_click_to_reply: true,
             show_typing_indicator: true,

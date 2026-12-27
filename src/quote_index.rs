@@ -14,18 +14,12 @@
 //! The index is rebuilt when the account, conversation or data version
 //! ([`crate::thread_version`]) changes. Each hit is checked against the message at the
 //! returned position; a mismatch falls back to a full scan and marks the index for rebuild.
-//! [`USE_QUOTE_INDEX`] switches both callers back to the scans of
-//! [`crate::message_navigation`].
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::chat::ChatMessage;
 use crate::message_navigation::{exact_id, message_matches_reference, valid_reference};
-
-/// `false` sends the bubble back to the first matching message and the jump back to
-/// [`crate::message_navigation::unique_reference_index`], as before the index existed.
-pub const USE_QUOTE_INDEX: bool = true;
 
 /// Result of looking a quote reference up among the loaded messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

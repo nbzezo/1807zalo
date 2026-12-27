@@ -61,7 +61,6 @@ pub const SHARED_KEYS: &[&str] = &[
     "quick_reply_items",
     "excel_paste_mode",
     "render_markdown",
-    "cull_chat_rows",
     "zalo_single_star_bold",
     "double_click_to_reply",
     "show_typing_indicator",

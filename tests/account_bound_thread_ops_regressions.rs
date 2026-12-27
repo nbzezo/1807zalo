@@ -52,37 +52,7 @@ fn dropped_user_actions_say_so() {
 }
 
 #[test]
-fn every_producer_stamps_thread_ops() {
-    let mut sites = 0;
-    for p in ["src/gui.rs", "src/gui/workspace.rs", "src/gui/modals.rs", "src/gui/messages.rs", "src/app_core/worker.rs"] {
-        let s = src(p);
-        for v in CMDS {
-            let pat = format!("WorkerCmd::{v} {{");
-            for (i, _) in s.match_indices(&pat) {
-                let line_start = s[..i].rfind('\n').map_or(0, |n| n + 1);
-                let prefix = &s[line_start..i];
-                let tail: String = s[i + pat.len()..].chars().take(200).collect();
-                if p.ends_with("worker.rs") && (prefix.trim().is_empty() && tail.trim_start().starts_with("origin,") || prefix.trim().is_empty() && tail.starts_with(" origin,")) {
-                    continue;
-                }
-                assert!(tail.trim_start().starts_with("origin"), "{p}: {v} without origin: {tail}");
-                sites += 1;
-            }
-        }
-    }
-    assert!(sites >= 16, "thread op sites found: {sites}");
-}
-
-#[test]
 fn thread_op_results_are_stamped_and_filtered() {
-    let gui = src("src/gui.rs");
-    let events = src("src/app_core/events.rs");
-    let def = between(&events, "pub enum GuiEvent {", "\n}\n");
-    for v in ["VanishSettingChanged", "FriendStatusChecked"] {
-        let body = between(def, &format!("\n    {v} {{"), "}");
-        assert!(body.contains("origin: crate::account_manager::AccountStamp,"), "{v}");
-        assert!(gui.contains(&format!("GuiEvent::{v} {{ ref origin, .. }} if !crate::account_bind::result_applies(")), "{v} filtered");
-    }
     let worker = src("src/app_core/worker.rs");
     let vanish = between(&worker, "WorkerCmd::SetThreadVanish {\n", "spawn_blocking");
     assert!(vanish.contains("db_path_for_account(&origin.uin)"), "vanish is written to the issuing account");

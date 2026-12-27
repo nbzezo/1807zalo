@@ -549,12 +549,3 @@ fn notice_text_stays_short() {
     assert_eq!(short.chars().count(), NOTICE_NAME_CHARS);
     assert!(short.ends_with("xxxxxxxx.pdf") && short.contains('…'));
 }
-
-#[test]
-fn each_download_notice_gets_a_bounded_row() {
-    let ws = std::fs::read_to_string("src/gui/workspace.rs").expect("workspace").replace("\r\n", "\n");
-    let block = &ws[ws.find(".id_salt(\"download_notices\")").expect("notices")..];
-    let block = &block[..block.find("cancel_download = Some(*id);").expect("cancel")];
-    assert!(block.contains("set_max_height(DOWNLOAD_NOTICE_ROW_HEIGHT)"), "one notice must not take the whole stack");
-    assert!(ws.contains("const DOWNLOAD_NOTICE_ROW_HEIGHT: f32 = 44.0;") && ws.contains("const DOWNLOAD_NOTICES_MAX_HEIGHT: f32 = 132.0;"));
-}

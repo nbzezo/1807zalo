@@ -299,13 +299,7 @@ fn leaving_cancels_a_task_that_is_still_opening() {
 fn the_description_keeps_its_blocks_while_they_mean_the_same() {
     let mut detail = TaskDetail::default();
     detail.install(TaskEditor::new(named(1, "A")));
-    let mut text = String::new();
-    detail.description_parts(&text);
-    detail.store_description(&mut text);
-    assert_eq!(text, "", "an empty block is no description");
-    *detail.description(&text) = vec![NoteBlock::new(BlockKind::Bullet, "một")];
-    detail.store_description(&mut text);
-    assert_eq!(text, "- một");
+    *detail.description("") = vec![NoteBlock::new(BlockKind::Bullet, "một")];
     assert_eq!(detail.description("khác")[0].text, "khác", "a text changed elsewhere is read again");
 }
 

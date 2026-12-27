@@ -9,7 +9,7 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
-Ứng dụng Zalo cho máy tính viết bằng **Rust** (`eframe`/`egui`, kèm giao diện terminal `ratatui`). Kết nối thẳng tới API và WebSocket của Zalo Web/PC: **không Electron, không Chromium, không Node.js**. Ngoài nhắn tin, ứng dụng có thêm **Ghi chú** và **Công việc** gắn với hội thoại.
+Ứng dụng Zalo cho máy tính viết bằng **Rust** (GPUI, kèm giao diện terminal `ratatui`). Kết nối thẳng tới API và WebSocket của Zalo Web/PC: **không Electron, không Chromium, không Node.js**. Ngoài nhắn tin, ứng dụng có thêm **Ghi chú** và **Công việc** gắn với hội thoại.
 
 `1807zalo` là nhánh phát triển độc lập từ [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) (tên cũ `ctdozlite`, đổi tên từ `v0.3.0`).
 
@@ -80,7 +80,6 @@ Sau khi cài, ứng dụng tự kiểm tra bản mới từ GitHub Releases (Cà
 | Lệnh | Chức năng |
 | :--- | :--- |
 | `1807zalo` | Mở giao diện đồ họa (mặc định) |
-| `1807zalo --egui` | Mở giao diện cũ, khi giao diện mới gặp trục trặc |
 | `1807zalo --tui --qr` | Mở giao diện terminal, đăng nhập bằng mã QR |
 | `1807zalo --data-dir <thư mục>` | Dùng thư mục riêng cho phiên, dữ liệu, media và bộ nhớ đệm |
 | `1807zalo --print-data-dir` | In thư mục dữ liệu đang dùng |

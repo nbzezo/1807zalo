@@ -17,16 +17,12 @@ from dataclasses import dataclass
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 def discover_gui_files() -> list[pathlib.Path]:
-    """Both frontends: egui in `src/gui*` and GPUI in `src/gpui_ui/`."""
-    return [
-        ROOT / "src/gui.rs",
-        *sorted((ROOT / "src/gui").rglob("*.rs")),
-        *sorted((ROOT / "src/gpui_ui").rglob("*.rs")),
-    ]
+    """The window, drawn with GPUI."""
+    return sorted((ROOT / "src/gpui_ui").rglob("*.rs"))
 
 
 def discover_shared_files() -> list[pathlib.Path]:
-    """Framework-free code shared by every frontend."""
+    """Framework-free code behind the window."""
     return [
         path for folder in ("app_core", "ui_core") for path in sorted((ROOT / "src" / folder).rglob("*.rs"))
     ]
@@ -47,7 +43,6 @@ def discover_ui_thread_files() -> list[pathlib.Path]:
 
 def discover_strict_non_gui_modules() -> list[pathlib.Path]:
     excluded = {
-        "src/gui.rs",
         "src/lib.rs",
         "src/main.rs",
     }
@@ -94,7 +89,7 @@ ALLOW_ATTR_RE = re.compile(r"#!?\[allow\(([^)]+)\)\]")
 
 LEGACY_HARDCODED_HOST_RATCHET: dict[str, int] = {
     "src/call.rs": 1,
-    "src/chat.rs": 17,
+    "src/chat.rs": 16,
     "src/app_core/worker.rs": 4,
     "src/login.rs": 2,
     "src/session.rs": 51,
@@ -104,19 +99,19 @@ LEGACY_HARDCODED_HOST_RATCHET: dict[str, int] = {
 MAX_LINT_SUPPRESSIONS: dict[str, int] = {
     "unused_variables": 1,
     "clippy::result_large_err": 1,
-    "clippy::too_many_arguments": 20,
+    "clippy::too_many_arguments": 9,
 }
 
 # Ratchets: these technical-debt ceilings may only shrink, never grow.
-MAX_REGULAR_COMMENTS = 1238
-MAX_GUI_MANUAL_TIMERS = 33
+MAX_REGULAR_COMMENTS = 911
+MAX_GUI_MANUAL_TIMERS = 12
 # R13: hard-coded font sizes in GUI code. The type-scale migration brought this to 0, so the
 # ratchet now works as a ban; theme.rs and type_scale.rs own the only numeric sizes.
 MAX_FONT_SIZE_LITERALS = 0
-FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs", "src/gpui_ui/text.rs"}
+FONT_SIZE_EXEMPT_FILES = {"src/gpui_ui/text.rs"}
 # R16: names that leave two versions of one module side by side.
 STALE_NAME_RE = re.compile(r"(?:^|_)(?:old|new|v2|tmp|bak)$")
-# R17: no re-exports of moved modules under their old `gui` paths.
+# R17: the window does not re-export shared modules under paths of its own.
 MAX_MOVED_REEXPORTS = 0
 MOVED_REEXPORT_RE = re.compile(
     r"^\s*pub(?:\([^)]*\))? use (?:crate::(?:\{.*)?(?:app_core|ui_core)|worker)\b"
@@ -125,17 +120,14 @@ UI_FRAMEWORK_RE = re.compile(r"\b(?:egui\w*|eframe|gpui\w*)\b")
 # R14: hard-coded colors in GUI code. Every color outside theme.rs / tokens.rs comes from the
 # palette or a named `tokens::fixed` constant; the migration brought this to 0 (a ban).
 MAX_HARDCODED_COLORS = 0
-COLOR_EXEMPT_FILES = {"src/gui/theme.rs", "src/gpui_ui/theme.rs"}
+COLOR_EXEMPT_FILES = {"src/gpui_ui/theme.rs"}
 HARDCODED_COLOR_RE = re.compile(
-    r"Color32::from_rgb(?:a_unmultiplied|a_premultiplied)?\("
-    r"|(?<![\w.])(?:rgba?|hsla)\(\s*\d"
+    r"(?<![\w.])(?:rgba?|hsla)\(\s*\d"
     r"|Hsla::from_rgba\(\s*\[\s*\d"
     r"|\bgpui::(?:black|white|red|green|blue|yellow)\("
 )
 FONT_SIZE_LITERAL_RE = re.compile(
     r"\.size\(\s*\d+(?:\.\d+)?(?:_?f32)?\s*\)"
-    r"|FontId::(?:proportional|monospace)\(\s*\d"
-    r"|FontId::new\(\s*\d"
     r"|\btext_size\(\s*(?:(?:px|rems|pt)\(\s*)?\d"
     r"|\bsized_text\(\s*\d"
     r"|\.text_(?:xs|sm|base|lg|[23]?xl)\(\)"
@@ -146,7 +138,7 @@ FONT_SIZE_LITERAL_RE = re.compile(
 # its calling context, not its file: inside a closure handed to a background runner, or in a
 # function every caller of which is such a context, it is off the UI thread. The rest may only
 # shrink (P4 of batch 3 moved the display refreshes to `store_jobs`).
-MAX_UI_THREAD_DB_OPENS = 13
+MAX_UI_THREAD_DB_OPENS = 1
 DB_OPEN_RE = re.compile(
     r"MessageStore::(?:open|open_no_migrate|open_for_backup_account)\s*\("
     r"|rusqlite::Connection::open"
@@ -323,13 +315,13 @@ def check_r3_architecture_boundaries() -> list[Violation]:
     violations: list[Violation] = []
     fix = (
         "FIX ROOT CAUSE: Domain/protocol/storage modules under `src/` must not import "
-        "`crate::gui`. Emit domain events, return `Result`, or accept a trait/sender "
+        "`crate::gpui_ui`. Emit domain events, return `Result`, or accept a trait/sender "
         "injected by `src/app_core/worker.rs` instead."
     )
     for path in STRICT_NON_GUI_MODULES:
         for lineno, raw in split_prod_lines(path):
             code = strip_strings_and_comments(raw)
-            if "crate::gui" in code:
+            if "crate::gpui_ui" in code:
                 violations.append(
                     Violation(
                         rule="R3:arch-boundary",
@@ -342,39 +334,26 @@ def check_r3_architecture_boundaries() -> list[Violation]:
 
 
 def check_r3_framework_boundaries() -> list[Violation]:
-    """Shared code names no UI framework, and the two frontends do not reach into each other."""
-    violations: list[Violation] = []
-    egui_files = [p for p in GUI_FILES if "gpui_ui" not in p.parts]
-    gpui_files = [p for p in GUI_FILES if "gpui_ui" in p.parts]
-    # `main.rs` starts a frontend and `lib.rs` declares them.
+    """Code outside the window names no UI framework."""
+    # `main.rs` starts the window and `lib.rs` declares it.
     entry_points = {ROOT / "src/main.rs", ROOT / "src/lib.rs"}
     shared = [
         p
         for p in sorted((ROOT / "src").rglob("*.rs"))
         if p not in entry_points and p not in GUI_FILES and "bin" not in p.parts
     ]
-    for files, banned, fix in [
-        (
-            shared,
-            UI_FRAMEWORK_RE,
-            "FIX ROOT CAUSE: Keep toolkit types in `src/gui*` or `src/gpui_ui/`; pass plain values "
-            "or `app_core::UiWaker` through shared code.",
-        ),
-        (egui_files, re.compile(r"\bgpui_ui\b"), "FIX ROOT CAUSE: Put what both frontends need in `src/ui_core/`."),
-        (gpui_files, re.compile(r"\bgui\b"), "FIX ROOT CAUSE: Put what both frontends need in `src/ui_core/`."),
-    ]:
-        for path in files:
-            for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-                if banned.search(strip_strings_and_comments(raw)):
-                    violations.append(
-                        Violation(
-                            rule="R3:framework-boundary",
-                            location=f"{path.relative_to(ROOT)}:{lineno}",
-                            snippet=raw.strip(),
-                            fix_hint=fix,
-                        )
-                    )
-    return violations
+    return [
+        Violation(
+            rule="R3:framework-boundary",
+            location=f"{path.relative_to(ROOT)}:{lineno}",
+            snippet=raw.strip(),
+            fix_hint="FIX ROOT CAUSE: Keep toolkit types in `src/gpui_ui/`; pass plain values or "
+            "`app_core::UiWaker` through shared code.",
+        )
+        for path in shared
+        for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if UI_FRAMEWORK_RE.search(strip_strings_and_comments(raw))
+    ]
 
 
 def check_r16_stale_names() -> list[Violation]:
@@ -412,7 +391,7 @@ def check_r17_moved_reexports() -> list[Violation]:
 def check_r4_fragile_patterns_and_workaround_comments() -> list[Violation]:
     violations: list[Violation] = []
     sleep_fix = (
-        "FIX ROOT CAUSE: Never call `thread::sleep` on the immediate-mode egui UI thread; "
+        "FIX ROOT CAUSE: Never call `thread::sleep` on the UI thread; "
         "it freezes IME input and scrolling. Move blocking waits into `src/app_core/worker.rs` "
         "or use non-blocking frame state transitions."
     )
@@ -572,9 +551,7 @@ def check_r13_font_size_literals() -> list[Violation]:
                     snippet=snippet,
                     fix_hint=(
                         "FIX ROOT CAUSE: Do not hard-code font sizes in GUI code. Pick a semantic role: "
-                        "`RichText::new(t).role(TextRole::Caption)` or `role_font(TextRole::Body)` / "
-                        "`role_font_weighted(role, Weight::SemiBold)` (see `src/ui_core/type_scale.rs`). "
-                        "Icon-only glyphs use `.icon_size(px)` / `icon_font(px)`; "
+                        "`.role(TextRole::Caption)` (see `src/gpui_ui/text.rs` and `src/ui_core/type_scale.rs`); "
                         f"limit <= {MAX_FONT_SIZE_LITERALS}."
                     ),
                 )
@@ -603,9 +580,8 @@ def check_r14_palette_only() -> list[Violation]:
                     fix_hint=(
                         "FIX ROOT CAUSE: Do not hard-code colors in GUI code; they ignore theme.json and "
                         "the light/dark modes. Use a `ThemePalette` field (add one to `tokens::DARK`/`LIGHT` "
-                        "for both modes if needed), a named `tokens::fixed` constant via `rgb()`/`rgba()`, "
-                        "`with_alpha(pal.x, a)`, or `Color32::from_black_alpha`/`from_white_alpha` for "
-                        f"neutral veils (limit <= {MAX_HARDCODED_COLORS})."
+                        "for both modes if needed), or a named `tokens::fixed` constant "
+                        f"(limit <= {MAX_HARDCODED_COLORS})."
                     ),
                 )
             )
@@ -982,7 +958,7 @@ def main() -> int:
         ("R1 Panic-free GUI (.unwrap/.expect)", check_r1_no_gui_unwrap),
         ("R2 Safe dynamic .clamp(min, max)", check_r2_safe_clamp),
         ("R3 Layer boundaries (non-GUI -> GUI)", check_r3_architecture_boundaries),
-        ("R3 UI framework boundaries (shared code, egui <-> GPUI)", check_r3_framework_boundaries),
+        ("R3 UI framework boundaries (shared code names none)", check_r3_framework_boundaries),
         (
             "R4 No UI sleep & no HACK/WORKAROUND comments",
             check_r4_fragile_patterns_and_workaround_comments,

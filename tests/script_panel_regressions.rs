@@ -75,28 +75,3 @@ fn saving_closes_only_that_conversations_editor() {
     panels.clear();
     assert!(panels.get("A").is_none());
 }
-
-fn src(rel: &str) -> String {
-    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
-        .unwrap()
-        .replace("\r\n", "\n")
-}
-
-fn between<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
-    let a = s.find(start).unwrap_or_else(|| panic!("missing {start}"));
-    let b = s[a + start.len()..]
-        .find(end)
-        .map(|b| a + start.len() + b)
-        .unwrap_or_else(|| panic!("missing {end}"));
-    &s[a..b]
-}
-
-#[test]
-fn gui_binds_the_panel_to_the_shown_conversation() {
-    let ws = src("src/gui/workspace.rs");
-    let tab = between(&ws, "    fn render_script_tab(", "ui.horizontal(");
-    assert!(tab.contains("self.acct.workspace.scripts.show(thread_id);"), "the panel is bound before anything is drawn");
-    let gui = src("src/gui.rs");
-    let run = between(&gui, "GuiEvent::ThreadScriptRunResult { origin, tried }", "GuiEvent::SystemWakeDetected");
-    assert!(run.contains("scripts.ran(&tried.thread_id, tried.output, tried.logs, threads);"), "{run}");
-}

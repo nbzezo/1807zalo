@@ -5,14 +5,12 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui;
 use zalo_rust::account_manager::AccountStamp;
 use zalo_rust::connection_state::{
     banner, effective_state, next_change_in, observe, retry_applies, BannerView, ConnEvent,
     ConnectionBoard, ConnectionState, RetryTicket, RunningLink, Snapshot, Tone, OFFLINE_AFTER,
     SHOW_AFTER, TEXT_CHECKING, TEXT_OFFLINE, TEXT_RECONNECTING, TEXT_RETRY,
 };
-use zalo_rust::gui::connection_banner::{self, BANNER_HEIGHT};
 use zalo_rust::socket::LinkStatus;
 
 fn link(s: LinkStatus) -> ConnEvent {
@@ -348,113 +346,4 @@ fn a_late_verdict_never_reaches_a_replacement_switch_or_sign_out() {
 fn snapshot_fields_are_plain_data() {
     let s = Snapshot { state: ConnectionState::Online, outage_since: None, retry_wait: None };
     assert_eq!(banner(&s, Instant::now()), None);
-}
-
-// Headless egui: the drawn banner.
-
-fn offline_view(retry: bool, repaint_after: Option<Duration>) -> BannerView {
-    let board = ConnectionBoard::new();
-    let a = AccountStamp::new("111", 1);
-    let t0 = Instant::now();
-    board.record(&a, 1, &reconnecting(1), t0);
-    let mut v = board.view_at("111", 1, 1, t0 + secs(12));
-    assert_eq!(v.banner.as_ref().map(|b| b.text), Some(TEXT_OFFLINE));
-    if !retry {
-        v.retry = None;
-    }
-    v.repaint_after = repaint_after;
-    v
-}
-
-fn input(width: f32, height: f32) -> egui::RawInput {
-    egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height))),
-        ..Default::default()
-    }
-}
-
-/// The banner's height when drawn in a `width` x `height` window.
-fn drawn_height(width: f32, height: f32, view: &BannerView) -> f32 {
-    let ctx = egui::Context::default();
-    let mut drawn = 0.0;
-    for _ in 0..2 {
-        ctx.run_pass(input(width, height), |ctx| {
-            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
-                let top = ui.cursor().top();
-                let _ = connection_banner::show(ui, false, view, true);
-                drawn = ui.cursor().top() - top;
-                ui.label("header below the banner");
-            }));
-        })
-            .drop_without_applying_deltas();
-    }
-    drawn
-}
-
-#[test]
-fn the_banner_is_one_line_of_fixed_height_in_any_window() {
-    let view = offline_view(true, None);
-    let spacing = egui::Context::default().global_style().spacing.item_spacing.y;
-    for (w, h) in [(1200.0, 2000.0), (1200.0, 180.0), (220.0, 2000.0), (220.0, 120.0)] {
-        let used = drawn_height(w, h, &view);
-        assert!(
-            (used - (BANNER_HEIGHT + spacing)).abs() < 0.5,
-            "{w}x{h}: the banner took {used} px instead of {BANNER_HEIGHT}"
-        );
-    }
-}
-
-#[test]
-fn no_banner_takes_no_space() {
-    assert!(drawn_height(800.0, 600.0, &BannerView::default()) < 0.5);
-}
-
-fn root_repaint_delay(view: &BannerView) -> Duration {
-    let ctx = egui::Context::default();
-    let mut delay = Duration::MAX;
-    for _ in 0..3 {
-        let mut out = ctx.run_pass(input(800.0, 600.0), |ctx| {
-            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
-                let _ = connection_banner::show(ui, false, view, true);
-            }));
-        });
-        out.textures_delta.clear();
-        delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-    }
-    delay
-}
-
-#[test]
-fn an_idle_gui_schedules_the_next_threshold_itself() {
-    let pending = BannerView { repaint_after: Some(secs(2)), ..BannerView::default() };
-    let delay = root_repaint_delay(&pending);
-    assert!(delay <= secs(2), "the hidden banner is due in 2 s: {delay:?}");
-    assert!(delay > Duration::from_millis(1500), "not a busy repaint loop: {delay:?}");
-    assert!(root_repaint_delay(&BannerView::default()) > secs(3600), "nothing pending: no wake-up");
-    let visible = offline_view(true, Some(secs(4)));
-    assert!(root_repaint_delay(&visible) <= secs(4));
-}
-
-fn has_retry_button(view: &BannerView, retry_enabled: bool) -> bool {
-    let ctx = egui::Context::default();
-    ctx.enable_accesskit();
-    let mut found = false;
-    for _ in 0..2 {
-        let mut out = ctx.run_pass(input(800.0, 600.0), |ctx| {
-            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
-                let _ = connection_banner::show(ui, true, view, retry_enabled);
-            }));
-        });
-        out.textures_delta.clear();
-        let tree = out.platform_output.accesskit_update.expect("accesskit is enabled");
-        found = format!("{tree:?}").contains(TEXT_RETRY);
-    }
-    found
-}
-
-#[test]
-fn the_retry_button_follows_the_ticket_and_the_switch_guard() {
-    assert!(has_retry_button(&offline_view(true, None), true));
-    assert!(!has_retry_button(&offline_view(false, None), true), "no backoff to cut");
-    assert!(!has_retry_button(&offline_view(true, None), false), "an account switch is in flight");
 }

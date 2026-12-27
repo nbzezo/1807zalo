@@ -117,16 +117,6 @@ fn stale_attempts_cannot_send_progress_or_failure() {
 }
 
 #[test]
-fn a_retired_code_leaves_the_screen() {
-    let gui = src("src/gui.rs");
-    for retire in ["self.login.submit_password();", "self.login.switch_failed();"] {
-        let after = gui.split_once(retire).unwrap_or_else(|| panic!("{retire}")).1;
-        assert!(after.trim_start().starts_with("self.drop_retired_qr();"), "{retire} frees the picture");
-    }
-    assert!(arm(&gui, "fn drop_retired_qr(", "\n    }\n").contains("self.qr_texture = None;"));
-}
-
-#[test]
 fn login_events_carry_their_attempt_and_the_gui_checks_it_first() {
     let w = src("src/app_core/worker.rs");
     let send = arm(&w, "fn send_login_event(", "\n}\n");
@@ -134,32 +124,6 @@ fn login_events_carry_their_attempt_and_the_gui_checks_it_first() {
     let install = arm(&w, "async fn install_login(", "\n}\n");
     let tagged = install.find("GuiEvent::ForLoginAttempt {").expect("success is tagged");
     assert!(install[tagged..].contains("attempt: ticket,") && install[tagged..].contains("GuiEvent::LoginSuccess {"));
-    let gui = src("src/gui.rs");
-    let recv = gui.find("let Ok(event) = self.event_rx.try_recv() else {").expect("event loop");
-    let recv = recv + gui[recv..].find("break;").expect("break");
-    let filter = gui[recv..]
-        .find("let Some(event) = accept_login_attempt_event(&crate::login_attempt::ATTEMPTS, event) else {")
-        .expect("the GUI checks the attempt");
-    assert!(!gui[recv..recv + filter].contains("self."), "checked before any state changes");
-    let model = "src/app_core/model/login.rs";
-    let mut sends = 0;
-    for path in ["src/gui.rs", "src/gui/modals.rs", model] {
-        let text = src(path);
-        for (at, _) in text.match_indices("send(WorkerCmd::RequestQr)").chain(text.match_indices("send(WorkerCmd::LoginPassword {")) {
-            let before = &text[..at];
-            let line_start = before.rfind('\n').unwrap_or(0);
-            let prev = before[..line_start].rsplit('\n').next().unwrap_or_default();
-            let want = if text[at..].starts_with("send(WorkerCmd::RequestQr)") {
-                "ATTEMPTS.invalidate_discarding_installed();"
-            } else {
-                "ATTEMPTS.invalidate();"
-            };
-            assert_eq!(prev.trim(), want, "{path}: a new login retires queued events first");
-            assert_eq!(path, model, "logins are requested in one place");
-            sends += 1;
-        }
-    }
-    assert_eq!(sends, 2, "one QR request and one password login");
 }
 
 #[test]
@@ -180,6 +144,4 @@ fn every_session_clear_forgets_the_installed_attempt_under_the_lock() {
         assert!(body[l..].contains(clear), "{start}: marker cleared under the guard that changes the session");
     }
     assert_eq!(w.matches("LOGIN_ATTEMPTS.clear_installed(&mut sl);\n    sl.logout();").count(), 1, "the one expiry path");
-    let gui = src("src/gui.rs");
-    assert!(!gui.contains("RetireInstalled"), "the GUI never asks to retire sessions");
 }

@@ -16,6 +16,7 @@ use gpui_component::WindowExt;
 
 use super::bridge::{self, EventSource};
 use super::components::floating_window::FloatingWindow;
+use super::components::live::announce;
 use super::components::press::ClickHandler;
 use super::files::FileAsk;
 use super::files::Files;
@@ -61,6 +62,7 @@ use super::views::schedule_window::ScheduleWindow;
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::settings_update::{notes_window, update_window, UpdateClicks};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
+use super::views::sync_menu::{SyncMenu, SyncMenuEvent};
 use super::views::tasks_capture::{CaptureClosed, TaskCapture};
 use super::views::thread_removal::{RemovalAsk, RemovalWindow, ThreadAsk};
 use super::views::workspace::{Workspace, WorkspaceEvent};
@@ -187,6 +189,7 @@ pub struct Shell {
     lock_setup: Option<Entity<PasscodeForm>>,
     settings_window: Option<Entity<SettingsWindow>>,
     account_menu: Option<Entity<AccountMenu>>,
+    sync_menu: Option<Entity<SyncMenu>>,
     /// What came for the accounts that are not on screen.
     others: Entity<OtherAccounts>,
     /// Finds accounts by phone number. Keeps its last answer while closed.
@@ -231,7 +234,7 @@ pub struct Shell {
     /// Turns of the clock since the window was last used.
     idle_turns: u32,
     _tasks: [Task<()>; 2],
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 impl Shell {
@@ -286,6 +289,7 @@ impl Shell {
         let told = cx.subscribe(&files, |shell, _, told, cx| shell.told(told.clone(), cx));
         let main = Window::window_handle(window);
         let corner = cx.new(|_| CornerPopup::new(settings.clone(), lock.clone(), main));
+        let news = cx.observe(&corner, |_, _, cx| cx.notify());
         let asked =
             cx.subscribe_in(&corner, window, |shell, _, action, window, cx| shell.on_corner(*action, window, cx));
         let mut shell = Self {
@@ -310,6 +314,7 @@ impl Shell {
             lock_setup: None,
             settings_window: None,
             account_menu: None,
+            sync_menu: None,
             others: cx.new(|_| OtherAccounts::default()),
             phone: None,
             folder: None,
@@ -337,7 +342,18 @@ impl Shell {
             focus,
             idle_turns: 0,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
-            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, clicked, told, called, asked, released],
+            _subscriptions: [
+                appearance,
+                focus_lost,
+                unlocked,
+                lock_changed,
+                clicked,
+                told,
+                called,
+                asked,
+                released,
+                news,
+            ],
         };
         match account {
             Some(account) => shell.show_workspace(account, window, cx),
@@ -413,6 +429,7 @@ impl Shell {
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
             WorkspaceEvent::Settings => shell.toggle_settings(window, cx),
+            WorkspaceEvent::SyncMenu => shell.toggle_sync_menu(window, cx),
             WorkspaceEvent::SyncSettings => shell.open_settings_at(SettingsTab::Sync, window, cx),
             WorkspaceEvent::BackupSettings => shell.open_settings_at(SettingsTab::Backup, window, cx),
             WorkspaceEvent::StartAgain => shell.start_again(None, window, cx),
@@ -938,7 +955,7 @@ impl Shell {
         self.put_workspace_away(window, cx);
         set_active_uin("");
         crate::socket::revoke_active_owner();
-        let nobody = Turn::new("", 0, false, false);
+        let nobody = Turn::new("", 0, false);
         publish_known_threads(&nobody, &[]);
         watch_vanishing(&nobody, &[]);
         let login = self.show_login(window, cx);
@@ -1019,7 +1036,7 @@ impl Shell {
         self.overlays.top()
     }
 
-    /// Each screen takes over its events when it moves here from egui.
+    /// Pass an event of the worker to the screens it concerns.
     pub fn on_event(&mut self, event: GuiEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(event) = accept_login_attempt_event(&ATTEMPTS, event) else {
             return;
@@ -1029,7 +1046,7 @@ impl Shell {
             GuiEvent::LoginSuccess { name, uin, avatar } => {
                 self.signed_in(Account { uin, name, avatar, ..Account::default() }, window, cx);
             }
-            GuiEvent::AccountSwitched { uin, epoch, name, avatar, send2me_id, seq, .. } => {
+            GuiEvent::AccountSwitched { uin, epoch, name, avatar, send2me_id, seq } => {
                 account_bind::finish_switch(seq);
                 if epoch == account_epoch() {
                     self.signed_in(Account { uin, name, avatar, send2me_id }, window, cx);
@@ -1698,6 +1715,25 @@ impl Shell {
         cx.notify();
     }
 
+    fn toggle_sync_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sync_menu.is_some() {
+            return self.close_overlay(Overlay::SyncPopover, window, cx);
+        }
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        workspace.update(cx, |view, cx| view.show_sync_open(true, cx));
+        let menu = cx.new(|cx| SyncMenu::new(workspace, window, cx));
+        cx.subscribe_in(&menu, window, |shell, _, event, window, cx| {
+            shell.close_overlay(Overlay::SyncPopover, window, cx);
+            if *event == SyncMenuEvent::Settings {
+                shell.open_settings_at(SettingsTab::Sync, window, cx);
+            }
+        })
+        .detach();
+        self.sync_menu = Some(menu);
+        self.overlays.open(Overlay::SyncPopover);
+        cx.notify();
+    }
+
     fn on_account_menu(&mut self, event: &AccountMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             AccountMenuEvent::Closed => {}
@@ -1792,6 +1828,10 @@ impl Shell {
             }
             None => {}
         }
+    }
+
+    pub fn sync_menu(&self) -> Option<&Entity<SyncMenu>> {
+        self.sync_menu.as_ref()
     }
 
     pub fn account_menu(&self) -> Option<&Entity<AccountMenu>> {
@@ -2244,6 +2284,7 @@ impl Shell {
         if self.settings_window.is_some() {
             return self.settings_window.clone();
         }
+        self.close_overlay(Overlay::SyncPopover, window, cx);
         let uin = self.account(cx)?.to_owned();
         let workspace = self.workspace.clone()?;
         let unlocked = workspace.update(cx, |view, cx| {
@@ -2441,6 +2482,12 @@ impl Shell {
             Overlay::HiddenPin => self.hidden_pin.take().is_some(),
             Overlay::LockSetup => self.lock_setup.take().is_some(),
             Overlay::ProfileMenu => self.account_menu.take().is_some(),
+            Overlay::SyncPopover => {
+                if let Some(workspace) = &self.workspace {
+                    workspace.update(cx, |view, cx| view.show_sync_open(false, cx));
+                }
+                self.sync_menu.take().is_some()
+            }
             Overlay::PhoneLookup => {
                 self.show_looking_up(false, cx);
                 true
@@ -2613,7 +2660,7 @@ impl Shell {
         }
     }
 
-    /// Each screen adds its overlays when it moves here from egui.
+    /// What an open overlay looks like.
     fn overlay(&self, overlay: Overlay, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let shell = cx.entity();
         let close = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -2635,6 +2682,7 @@ impl Shell {
                 Some(logout::wipe_question(wipe, close, window, cx).into_any_element())
             }
             Overlay::ProfileMenu => self.account_menu.clone().map(IntoElement::into_any_element),
+            Overlay::SyncPopover => self.sync_menu.clone().map(IntoElement::into_any_element),
             Overlay::PhoneLookup => self.phone.clone().map(IntoElement::into_any_element),
             Overlay::CloudFolder => self.folder.clone().map(IntoElement::into_any_element),
             Overlay::Forward
@@ -2871,6 +2919,7 @@ impl Render for Shell {
             .size_full()
             .bg(palette(cx).bg_app)
             .child(scrolling::follow(self.scrolling.clone()))
+            .child(announce("new-message", self.corner.read(cx).announcement(cx), false))
             .child(bar)
             .child(div().flex_1().min_h_0().child(screen))
             .children(overlays)

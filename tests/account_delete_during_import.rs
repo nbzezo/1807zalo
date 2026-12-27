@@ -78,10 +78,3 @@ fn a_spawned_import_blocks_the_delete_until_it_reports() {
     }
     assert!(!db.exists());
 }
-
-#[test]
-fn both_saved_account_delete_buttons_go_through_the_guarded_delete() {
-    let modals = include_str!("../src/gui/modals.rs").replace("\r\n", "\n");
-    assert_eq!(modals.matches("account_manager::delete_saved_account(").count(), 2);
-    assert!(!modals.contains("delete_saved_account_in("), "the GUI keeps the guarded entry point");
-}

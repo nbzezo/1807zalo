@@ -181,26 +181,6 @@ pub fn parse_fc_match_file(raw: &str) -> Option<PathBuf> {
     }
 }
 
-/// Unicode Private Use Area (BMP), where the bundled Lucide icon font lives.
-const PRIVATE_USE_AREA: std::ops::RangeInclusive<u32> = 0xE000..=0xF8FF;
-
-/// Rebuild a font face without its Private Use Area mappings.
-///
-/// Fonts are tried in order and the system UI font comes before the icon font, so a face
-/// that ships its own PUA glyphs (Inter's `seven.squared` at U+E145, for example) hides the
-/// Lucide icons behind it. Returns a standalone single-face font whose `cmap` keeps every
-/// other mapping, or `None` when the face has no PUA mappings (use the original bytes) or
-/// cannot be parsed.
-pub fn without_private_use_glyphs(data: &[u8], index: u32) -> Option<Vec<u8>> {
-    let mut mapping = unicode_mapping(data, index)?;
-    let all = mapping.len();
-    mapping.retain(|cp, _| !PRIVATE_USE_AREA.contains(cp));
-    if mapping.len() == all || mapping.is_empty() {
-        return None;
-    }
-    rebuild_with_cmap(data, index, &mapping)
-}
-
 /// Glyph of every code point the face can show.
 fn unicode_mapping(data: &[u8], index: u32) -> Option<std::collections::BTreeMap<u32, u16>> {
     let face = ttf_parser::Face::parse(data, index).ok()?;

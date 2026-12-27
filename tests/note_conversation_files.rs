@@ -170,36 +170,6 @@ fn failed_save_keeps_selected_reference_for_retry_without_duplicate_note() -> Re
 
 #[test]
 fn gui_chooser_owns_input_and_uses_existing_draft_autosave() {
-    let ui = include_str!("../src/gui/personal_notes.rs");
-    let editor = ui
-        .split("fn render_note_editor(")
-        .nth(1)
-        .unwrap_or_default();
-    assert!(editor
-        .split("self.handle_note_file_input(ctx)")
-        .next()
-        .unwrap_or_default()
-        .contains("self.notes_ui.data.chooser.is_some()"));
-    let chooser = ui
-        .split("fn render_note_file_chooser(")
-        .nth(1)
-        .unwrap_or_default()
-        .split("fn render_note_editor(")
-        .next()
-        .unwrap_or_default();
-    assert!(chooser.contains("if !self.file_chooser_current(&chooser) {"));
-    assert!(ui.contains("!self.lock.locked && self.notes_ui.data.editor.is_current(&self.note_viewer(), &chooser.account, chooser.nonce)"));
-    let receiver = ui
-        .split("fn accept_note_history(")
-        .nth(1)
-        .unwrap_or_default()
-        .split("fn note_history_catalog(")
-        .next()
-        .unwrap_or_default();
-    assert!(receiver.contains("selection.validate_live("));
-    assert!(receiver.contains("self.notes_ui.data.attach_history("));
-    assert!(receiver.contains("if !self.notes_ui.data.accepts_history(&request, &self.user_uin) { return; }"));
-    assert!(!receiver.contains("MessageStore::open"));
     let worker = include_str!("../src/app_core/worker.rs");
     let history = worker
         .split("WorkerCmd::NoteHistory { request, job } =>")
@@ -210,10 +180,4 @@ fn gui_chooser_owns_input_and_uses_existing_draft_autosave() {
         .unwrap_or_default();
     assert!(history.contains("request.permit.run("));
     assert!(history.contains("MessageStore::open_for_backup_account(&read_request.account)"));
-    assert!(chooser.contains("page.next.is_some()"));
-    assert!(chooser.contains("Tìm tiếp"));
-    assert!(chooser.contains("history_work.cancel()"));
-    assert!(chooser.contains("self.return_from_file_chooser(ctx)"));
-    assert!(chooser.contains("matches[range]"));
-    assert!(!chooser.contains("MessageStore::open"));
 }

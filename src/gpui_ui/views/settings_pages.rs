@@ -359,8 +359,7 @@ impl SettingsWindow {
         let organize = rows([self.switch(Switch::QuickMessages, cx), split], cx);
         let excel = rows(self.options(Choice::ExcelPaste, window, cx), cx);
         let keys = rows(self.options(Choice::SendKey, window, cx), cx);
-        let writing =
-            [Switch::Markdown, Switch::StarBold, Switch::CullRows, Switch::DoubleClickReply, Switch::TypingIndicator];
+        let writing = [Switch::Markdown, Switch::StarBold, Switch::DoubleClickReply, Switch::TypingIndicator];
         let writing = writing.map(|switch| self.switch(switch, cx)).into_iter();
         let speeds = [Slider::WheelSpeed, Slider::TrackpadSpeed].map(|slider| self.slider(slider, true, cx));
         let writing = rows(writing.chain(speeds), cx);

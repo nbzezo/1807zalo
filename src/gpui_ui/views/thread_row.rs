@@ -1,4 +1,4 @@
-//! Rows of the conversation list. Texts and marks sit at the fixed places of the egui rows.
+//! Rows of the conversation list. Texts and marks sit at fixed places.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{

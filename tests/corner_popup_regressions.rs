@@ -133,8 +133,6 @@ fn a_masked_waiting_message_reveals_nobody() {
 #[test]
 fn background_account_popups_cannot_be_replied_to() {
     assert!(!popup("", "", "một").can_reply());
-    let source = include_str!("../src/gui/corner_popup.rs");
-    assert!(source.contains("if popup.can_reply() {"));
 }
 
 #[test]

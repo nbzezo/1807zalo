@@ -9,7 +9,7 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../../LICENSE-MIT)
 
-A Zalo desktop client written in **Rust** (`eframe`/`egui`, with a terminal UI in `ratatui`). It talks directly to the Zalo Web/PC APIs and WebSocket: **no Electron, no Chromium, no Node.js**. Besides messaging, it has **Notes** and **Tasks** linked to conversations.
+A Zalo desktop client written in **Rust** (GPUI, with a terminal UI in `ratatui`). It talks directly to the Zalo Web/PC APIs and WebSocket: **no Electron, no Chromium, no Node.js**. Besides messaging, it has **Notes** and **Tasks** linked to conversations.
 
 `1807zalo` is an independent fork of [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) (formerly `ctdozlite`, renamed in `v0.3.0`). The app interface and the linked documents are in Vietnamese.
 

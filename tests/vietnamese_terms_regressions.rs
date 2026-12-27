@@ -6,7 +6,7 @@ fn src(path: &str) -> String {
 
 #[test]
 fn labels_do_not_use_internal_english_terms() {
-    let files = ["src/gui/workspace.rs", "src/ui_core/navigation.rs", "src/gui/modals.rs", "src/app_core/model/group_workspace.rs"];
+    let files = ["src/ui_core/navigation.rs", "src/gpui_ui/views/settings_pages.rs", "src/gpui_ui/views/info_panel.rs", "src/app_core/model/group_workspace.rs"];
     let banned = ["vào folder", "khỏi folder", "Chat Folders\"", "\"LLM đọc ảnh/file\"", "Info Drawer\"", "Cmd 50001)\""];
     for file in files {
         let text = src(file);
@@ -19,8 +19,6 @@ fn labels_do_not_use_internal_english_terms() {
 
 #[test]
 fn renamed_labels_are_present() {
-    let ws = src("src/gui/workspace.rs");
-    assert!(ws.contains("Thêm vào thư mục hội thoại"));
     assert!(src("src/app_core/model/group_workspace.rs").contains("Cho AI đọc ảnh và tệp"));
     assert!(src("src/ui_core/navigation.rs").contains("bảng thông tin"));
 }

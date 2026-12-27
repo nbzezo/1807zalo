@@ -154,30 +154,7 @@ fn clipboard_screenshot_and_legacy_avatar_use_the_owner_folder() {
     assert!(squash(&w).contains("read_clipboard_image_to_png(&account)"), "note paste uses the note's account");
     let shot = squash(between(&w, "pub(crate) fn capture_screen_interactive(", "ScreenshotCaptured"));
     assert!(shot.contains("finalize_clipboard_rgba_image(&origin.uin,"), "{shot}");
-    assert!(squash(&src("src/gui.rs")).contains("read_clipboard_image_to_png(&self.user_uin)"));
 
     let t = src("src/app_core/textures.rs");
-    for s in [&t, &src("src/gui/theme.rs")] {
-        assert!(!s.contains("account_manager::media_cache_dir()"), "legacy avatar probe follows the scope");
-    }
     assert!(squash(&t).contains("owner_media_cache_dir(&scope.account_id)"));
-}
-
-#[test]
-fn every_gui_fetch_carries_the_gui_media_scope() {
-    for path in [
-        "src/app_core/textures.rs",
-        "src/gui.rs",
-        "src/gui/modals.rs",
-        "src/gui/theme.rs",
-        "src/gui/messages.rs",
-    ] {
-        let s = src(path);
-        for variant in ["WorkerCmd::FetchStickerImage {", "WorkerCmd::FetchVideoThumbnail {"] {
-            for (i, _) in s.match_indices(variant) {
-                let body = &s[i..i + s[i..].find('}').expect("end")];
-                assert!(body.contains("scope"), "{path}: {body}");
-            }
-        }
-    }
 }

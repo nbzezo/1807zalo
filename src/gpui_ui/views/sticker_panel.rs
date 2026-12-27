@@ -116,7 +116,7 @@ fn field(
 ) -> Div {
     let pal = palette(cx);
     let filled = !state.read(cx).value().is_empty();
-    // egui writes the hint larger than the text.
+    // The hint is larger than the text.
     let role = if filled { TextRole::Label } else { TextRole::Body };
     let line = type_scale::size(TextRole::Body) * fonts::line_ratio();
     let input = Input::new(state).appearance(false).aria_label(hint);

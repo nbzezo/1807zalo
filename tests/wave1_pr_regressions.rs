@@ -3,7 +3,6 @@ use zalo_rust::chat::{
     apply_vanish_expiry, photo_size_from_content, video_size_from_content, ChatMessage,
     VANISH_EXPIRED_TEXT,
 };
-use zalo_rust::gui::cover_uv_for;
 use zalo_rust::ui_core::media::{
     compute_video_thumb_size, image_file_preview_size, media_source_size, photo_display_size,
 };
@@ -73,7 +72,7 @@ fn pr192_media_source_size_keeps_declared_and_rejects_mismatched_aspect() {
 }
 
 #[test]
-fn pr192_display_sizes_and_cover_uv_are_aspect_safe_and_narrow_clamped() {
+fn pr192_display_sizes_are_aspect_safe_and_narrow_clamped() {
     let tall = photo_display_size([900.0, 1800.0], 300.0);
     assert!(tall[0] <= 300.0 && tall[1] <= 340.0);
 
@@ -82,17 +81,6 @@ fn pr192_display_sizes_and_cover_uv_are_aspect_safe_and_narrow_clamped() {
 
     let (iw, ih) = image_file_preview_size(400.0);
     assert!(iw > ih);
-
-    // Wide 2:1 texture cropped into a 1:1 square trims horizontally.
-    let uv_wide = cover_uv_for(200.0, 100.0, 1.0);
-    assert!((uv_wide.min.x - 0.25).abs() < 1e-4 && (uv_wide.max.x - 0.75).abs() < 1e-4);
-    assert_eq!(uv_wide.min.y, 0.0);
-    assert_eq!(uv_wide.max.y, 1.0);
-
-    // Zero or non-finite inputs fall back to full UV instead of NaN.
-    let uv_zero = cover_uv_for(0.0, 100.0, 1.0);
-    assert_eq!(uv_zero.min.x, 0.0);
-    assert_eq!(uv_zero.max.x, 1.0);
 }
 
 #[test]
@@ -199,17 +187,9 @@ fn pr174_mention_fallback_keeps_5_word_vietnamese_names_without_wire_data() {
 
 #[cfg(windows)]
 #[test]
-fn pr213_tray_masking_and_windows_close_action() {
-    use zalo_rust::app_core::windows_tray::{tray_notification_body, windows_close_action, WindowsCloseAction};
+fn pr213_windows_close_action() {
+    use zalo_rust::app_core::windows_tray::{windows_close_action, WindowsCloseAction};
 
-    assert_eq!(
-        tray_notification_body(true, "Nội dung bí mật"),
-        "Bạn có thông báo mới"
-    );
-    assert_eq!(
-        tray_notification_body(false, "Nội dung bình thường"),
-        "Nội dung bình thường"
-    );
     assert_eq!(
         windows_close_action(true, true, false),
         WindowsCloseAction::Quit

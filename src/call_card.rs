@@ -1,5 +1,5 @@
 //! Pure parsing of call log messages (`📞 Cuộc gọi …` / `📹 Cuộc gọi video …`) into what the
-//! one-row call card shows. No egui dependency, so `tests/call_card_regressions.rs` covers it.
+//! one-row call card shows.
 
 use crate::sync_proto::parse_colon_duration_secs;
 

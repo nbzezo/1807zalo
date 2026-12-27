@@ -154,20 +154,6 @@ fn privacy_flag_defaults_off_and_round_trips_in_sqlite() {
 }
 
 #[test]
-fn workspace_section_no_longer_opens_the_store() {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/workspace.rs"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
-    let start = src.find("RichText::new(group_workspace::TITLE)").expect("workspace section");
-    let end = src[start..].find("// a. Ghi chú").map(|p| start + p).expect("section end");
-    let block = &src[start..end];
-    assert!(!block.contains("MessageStore::open"), "{block}");
-    assert!(block.contains("privacy_flags"), "{block}");
-}
-
-#[test]
 fn reopening_while_saving_reads_again_after_the_write() {
     let mut flags = PrivacyFlags::default();
     let seq = flags.observe_visible(TID, 1).unwrap();
@@ -195,19 +181,6 @@ fn checked_read_reports_query_errors() {
 }
 
 #[test]
-fn toggle_never_flips_before_the_write_lands() {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/workspace.rs"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
-    let start = src.find("RichText::new(group_workspace::TITLE)").unwrap();
-    let block = window(&src, start, 4000);
-    assert!(block.contains("committed_checkbox("), "{block}");
-    assert!(!block.contains("egui::Checkbox::new("), "{block}");
-}
-
-#[test]
 fn wipe_waits_for_queued_writes_and_blocks_privacy_writes() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap().replace("\r\n", "\n");
@@ -218,31 +191,6 @@ fn wipe_waits_for_queued_writes_and_blocks_privacy_writes() {
     let failed = body.find("GuiEvent::LocalDataWipeFailed(").expect("wipe reports a failed drain");
     let cancel = body.find("operation.cancel()").expect("backup cancel inside the wipe");
     assert!(flush < failed && failed < cancel, "drain and abort must come before any wipe side effect");
-    let workspace = read("src/gui/workspace.rs");
-    assert!(workspace.contains("let clickable = clickable && !self.local_wipe_pending;"));
-    let gui = read("src/gui.rs");
-    let read_fn = gui.find("fn request_privacy_flag_read(").unwrap();
-    assert!(window(&gui, read_fn, 1400).contains("ctx.request_repaint();"));
-    let write_fn = gui.find("fn request_privacy_flag_write(").unwrap();
-    assert!(window(&gui, write_fn, 1800).contains("ctx.request_repaint();"));
-}
-
-#[test]
-fn reads_wait_for_the_wipe_and_duplicate_wipes_are_refused() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap().replace("\r\n", "\n");
-    let gui = read("src/gui.rs");
-    let read_fn = gui.find("fn request_privacy_flag_read(").unwrap();
-    let head = window(&gui, read_fn, 300);
-    assert!(head.contains("if self.local_wipe_pending {\n            return;"), "{head}");
-    let failed = gui.find("GuiEvent::LocalDataWipeFailed(reason) => {").unwrap();
-    assert!(window(&gui, failed, 300).contains("self.privacy_flags.drop_pending_reads();"));
-    let modals = read("src/gui/modals.rs");
-    let send = modals.find("tx.send(WorkerCmd::WipeLocalData)").unwrap();
-    let before = window_before(&modals, send, 700);
-    for guard in ["self.local_wipe_pending", "self.account_switch_in_flight", "!self.is_logged_in"] {
-        assert!(before.contains(&format!("if {guard} {{")), "{guard}: {before}");
-    }
 }
 
 /// Up to `len` bytes of `s` from `at`, cut back to a char boundary.
@@ -252,15 +200,6 @@ fn window(s: &str, at: usize, len: usize) -> &str {
         end -= 1;
     }
     &s[at..end]
-}
-
-/// Up to `len` bytes of `s` before `at`, cut forward to a char boundary.
-fn window_before(s: &str, at: usize, len: usize) -> &str {
-    let mut start = at.saturating_sub(len);
-    while !s.is_char_boundary(start) {
-        start += 1;
-    }
-    &s[start..at]
 }
 
 #[test]

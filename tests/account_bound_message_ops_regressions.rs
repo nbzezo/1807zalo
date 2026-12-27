@@ -20,7 +20,6 @@ const OPS: [(&str, &str); 5] = [
     ("PinMessage", "pin message"),
     ("VotePoll", "poll vote"),
 ];
-const RESULTS: [&str; 5] = ["Reacted", "MessageDeleted", "MessageRecalled", "MessagePinResult", "PollVoted"];
 
 #[test]
 fn every_message_op_carries_its_account_and_is_gated() {
@@ -61,36 +60,8 @@ fn edit_checks_before_recall_and_before_resend() {
 
 #[test]
 fn every_message_op_result_is_stamped_and_filtered() {
-    let gui = src("src/gui.rs");
-    let events = src("src/app_core/events.rs");
-    let def = between(&events, "pub enum GuiEvent {", "\n}\n");
-    for v in RESULTS {
-        let body = between(def, &format!("\n    {v} {{"), "}");
-        assert!(body.contains("origin: crate::account_manager::AccountStamp,"), "{v}");
-        assert!(
-            gui.contains(&format!("GuiEvent::{v} {{ ref origin, .. }} if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {{}}")),
-            "{v} filtered"
-        );
-    }
     let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("async fn apply_recalled(origin: &crate::account_manager::AccountStamp,"));
-}
-
-#[test]
-fn gui_stamps_every_message_op() {
-    let mut sites = 0;
-    for p in ["src/gui.rs", "src/gui/workspace.rs", "src/app_core/model/cards.rs", "src/app_core/model/message_actions.rs", "src/gui/reactions_dialog.rs", "src/gui/modals.rs", "src/gui/messages.rs"] {
-        let s = src(p);
-        for (v, _) in OPS {
-            let pat = format!("WorkerCmd::{v} {{");
-            for (i, _) in s.match_indices(&pat) {
-                let tail: String = s[i + pat.len()..].chars().take(160).collect();
-                assert!(tail.trim_start().starts_with("origin"), "{p}: {v} without origin");
-                sites += 1;
-            }
-        }
-    }
-    assert!(sites >= 6, "message op sites found: {sites}");
 }
 
 #[test]
@@ -107,8 +78,6 @@ fn round_one_fixes() {
     let worker = src("src/app_core/worker.rs");
     assert_eq!(worker.matches("GuiEvent::PollDetailLoaded { origin, poll_id, result }").count(), 2);
     assert!(worker.contains("stale_origin(&s, &origin, \"poll detail\")"));
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::PollDetailLoaded { ref origin, .. } if !crate::account_bind::result_applies("));
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     assert!(df.contains("topic_id: topic_id.clone(),"), "a dropped unpin keeps its board topic");
     let edit = between(&worker, "stale_origin(&s, &origin, \"edit resend\")", "return;");
@@ -134,9 +103,6 @@ fn stopped_text_never_overwrites_a_draft() {
 
 #[test]
 fn round_two_fixes() {
-    let gui = src("src/gui.rs");
-    let pin = between(&gui, "GuiEvent::MessagePinResult {\n                origin: _,", "let msg = message_actions::pin_failed(");
-    assert!(pin.contains("self.pin_tracker.settle("), "a refused call settles to the confirmed state, topic kept (tests/pin_pending_regressions.rs)");
     let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("WorkerCmd::FetchPoll { origin, poll_id } => {"));
     let refused = between(&worker, "stale_origin(&s, &origin, \"poll detail\")", "return;");

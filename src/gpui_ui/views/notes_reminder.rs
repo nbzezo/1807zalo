@@ -102,7 +102,7 @@ impl Workspace {
         }
         let (account, epoch) = (self.account.uin.clone(), account_epoch());
         reminders.wake_snoozed(&account, epoch, now_ms(), time);
-        // As in egui, only Windows shows notes and tasks that are due.
+        // Only Windows shows notes and tasks that are due.
         if cfg!(windows) {
             if let Some(request) = reminders.poll(&account, epoch) {
                 self.notes.data.reminders.work.polling = self.ask_reminder_job(request, ReminderJob::Poll);

@@ -99,66 +99,6 @@ fn every_tab_has_entries_and_labels_are_unique_per_tab() {
     }
 }
 
-/// Source pin: each indexed label is drawn verbatim by the settings code, so a renamed row
-/// cannot leave a stale search entry behind.
-#[test]
-fn every_indexed_label_exists_in_the_settings_source() {
-    let modals = std::fs::read_to_string("src/gui/modals.rs")
-        .expect("read modals.rs")
-        .replace("\r\n", "\n");
-    let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs")
-        .expect("read app_lock_ui.rs")
-        .replace("\r\n", "\n");
-    let backup = std::fs::read_to_string("src/gui/backup_page.rs")
-        .expect("read backup_page.rs")
-        .replace("\r\n", "\n");
-    let files = std::fs::read_to_string("src/gui/drive_files.rs")
-        .expect("read drive_files.rs")
-        .replace("\r\n", "\n");
-    let rows = std::fs::read_to_string("src/app_core/model/settings_page.rs")
-        .expect("read settings_page.rs")
-        .replace("\r\n", "\n");
-    let src = format!("{modals}{lock}{backup}{files}{rows}");
-    for e in SETTINGS_INDEX {
-        assert!(
-            src.contains(&format!("\"{}\"", e.label)),
-            "label not in source: {}",
-            e.label
-        );
-    }
-}
-
-/// Completeness pin: every literal section title in a `settings_tab_*` function is searchable.
-#[test]
-fn every_settings_section_title_is_indexed() {
-    let src = std::fs::read_to_string("src/gui/modals.rs")
-        .expect("read modals.rs")
-        .replace("\r\n", "\n");
-    let start = src
-        .find("fn settings_tab_general(")
-        .expect("settings_tab_general");
-    let end = start
-        + src[start..]
-            .find("fn render_hidden_pin_modal(")
-            .expect("end marker");
-    let body = &src[start..end];
-    let mut missing = Vec::new();
-    for (pos, _) in body.match_indices("settings_section_header(") {
-        let call: String = body[pos..].chars().take(160).collect();
-        let Some(q) = call.find('"') else { continue };
-        let rest = &call[q + 1..];
-        let Some(e) = rest.find('"') else { continue };
-        let title = &rest[..e];
-        if !SETTINGS_INDEX.iter().any(|x| x.label == title) {
-            missing.push(title.to_string());
-        }
-    }
-    assert!(
-        missing.is_empty(),
-        "section titles missing from the index: {missing:?}"
-    );
-}
-
 #[test]
 fn debouncer_waits_for_a_quiet_gap() {
     let mut d = SaveDebouncer::default();
@@ -203,85 +143,6 @@ fn debouncer_flushes_when_the_clock_goes_backwards() {
     assert!(d.due(49.0));
 }
 
-/// Picking a result scrolls to its row: every indexed label is drawn by an anchored helper
-/// (`settings_section_header` / `_toggle_row` / `_radio_row` / `_slider_row`) or next to an
-/// explicit `settings_scroll_anchor(ui, "<label>")`.
-#[test]
-fn every_indexed_label_has_a_scroll_anchor() {
-    let modals = std::fs::read_to_string("src/gui/modals.rs")
-        .expect("read modals.rs")
-        .replace("\r\n", "\n");
-    let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs")
-        .expect("read app_lock_ui.rs")
-        .replace("\r\n", "\n");
-    let backup = std::fs::read_to_string("src/gui/backup_page.rs")
-        .expect("read backup_page.rs")
-        .replace("\r\n", "\n");
-    let files = std::fs::read_to_string("src/gui/drive_files.rs")
-        .expect("read drive_files.rs")
-        .replace("\r\n", "\n");
-    let rows = std::fs::read_to_string("src/app_core/model/settings_page.rs")
-        .expect("read settings_page.rs")
-        .replace("\r\n", "\n");
-    // Rows of `settings_page` are drawn by these helpers, which take the title from it.
-    for drawn in ["settings_toggle_row(ui, card_w, switch.title()", "settings_slider_row(ui, card_w, slider.title()"] {
-        assert!(modals.contains(drawn), "{drawn}");
-    }
-    assert!(modals.contains("settings_scroll_anchor(ui, switch.title())"));
-    let src = format!("{modals}{lock}{backup}{files}");
-    let helpers = [
-        "settings_section_header(",
-        "settings_toggle_row(",
-        "settings_radio_row(",
-        "settings_slider_row(",
-        "button_row(",
-    ];
-    for e in SETTINGS_INDEX {
-        let quoted = format!("\"{}\"", e.label);
-        let explicit = src.contains(&format!("settings_scroll_anchor(ui, {quoted})"));
-        let via_helper = src.match_indices(&quoted).any(|(pos, _)| {
-            let before: String = {
-                let chars: Vec<char> = src[..pos].chars().collect();
-                chars[chars.len().saturating_sub(200)..].iter().collect()
-            };
-            helpers.iter().any(|h| {
-                before
-                    .rfind(h)
-                    .is_some_and(|at| !before[at..].contains(';'))
-            })
-        });
-        let shared = rows.contains(&quoted);
-        assert!(explicit || via_helper || shared, "no scroll anchor for {}", e.label);
-    }
-}
-
-/// Settings tabs no longer write the file on every change, and the coalesced write is flushed
-/// every frame and before hiding to the tray.
-#[test]
-fn settings_tabs_use_the_debounced_save() {
-    let src = std::fs::read_to_string("src/gui/modals.rs")
-        .expect("read modals.rs")
-        .replace("\r\n", "\n");
-    let start = src.find("    fn settings_tab_general(").expect("first tab");
-    let end = start
-        + src[start..]
-            .find("fn apply_settings_actions(")
-            .expect("after last tab");
-    let tabs = &src[start..end];
-    assert!(!tabs.contains("self.settings.save()"));
-    assert!(tabs.matches("self.save_settings_soon(ui.ctx());").count() >= 15);
-    let gui = std::fs::read_to_string("src/gui.rs")
-        .expect("read gui.rs")
-        .replace("\r\n", "\n");
-    assert!(gui.contains("        self.flush_settings_if_due(ctx);\n"));
-    // P9c added the flush at the start of `on_exit` and in `queue_switch`.
-    assert_eq!(gui.matches("self.flush_pending_settings();").count(), 6);
-    let exit = &gui[gui.find("fn on_exit(").expect("on_exit")..];
-    let flush = exit.find("self.flush_pending_settings();").expect("on_exit flushes settings");
-    let body = exit.find("self.reset_backup_ui();").expect("on_exit body");
-    assert!(flush < body, "on_exit flushes pending settings first (Windows does not save there)");
-}
-
 #[test]
 fn a_label_starting_with_the_query_beats_an_earlier_label_containing_it() {
     let hits = labels("thông báo");
@@ -291,4 +152,18 @@ fn a_label_starting_with_the_query_beats_an_earlier_label_containing_it() {
         .position(|l| *l == "Ẩn nội dung thông báo khi đang khoá");
     assert_eq!(prefix, Some(0), "{hits:?}");
     assert!(inner.is_some_and(|i| i > 0), "{hits:?}");
+}
+
+/// A renamed row cannot leave a search entry behind that finds nothing.
+#[test]
+fn every_indexed_label_is_shown_by_the_settings() {
+    let mut shown = std::fs::read_to_string("src/app_core/model/settings_page.rs").unwrap();
+    for file in std::fs::read_dir("src/gpui_ui/views").unwrap().flatten() {
+        if file.file_name().to_string_lossy().starts_with("settings") {
+            shown += &std::fs::read_to_string(file.path()).unwrap();
+        }
+    }
+    for entry in SETTINGS_INDEX {
+        assert!(shown.contains(&format!("\"{}\"", entry.label)), "{} is not shown", entry.label);
+    }
 }

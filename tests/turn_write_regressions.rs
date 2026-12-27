@@ -146,9 +146,6 @@ fn mute_and_archived_subtasks_use_the_callers_turn() {
 
 #[test]
 fn unreachable_reports_carry_their_account() {
-    let g = src("src/gui.rs");
     assert!(src("src/app_core/events.rs").contains("SessionUnreachable { origin: crate::account_manager::AccountStamp, reason: String },"));
-    let guard = g.split("GuiEvent::SessionUnreachable { ref origin, .. }").nth(1).expect("guard");
-    assert!(guard[..200].contains("!crate::account_bind::result_applies(origin"));
     assert_eq!(worker().matches("GuiEvent::SessionUnreachable {").count(), 2);
 }

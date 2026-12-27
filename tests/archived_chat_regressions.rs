@@ -825,7 +825,6 @@ fn rolls_back_split_setting_to_confirmed_enabled_when_earlier_enable_succeeds_an
         state.on_update_result(seq2, false, prev2, false),
         SplitPriorityUpdateEffect::Apply(true)
     );
-    assert!(!state.has_in_flight());
 }
 
 #[test]
@@ -838,12 +837,10 @@ fn keeps_pending_split_choice_when_earlier_toggle_succeeds_before_newer_toggle_f
         state.on_update_result(seq1, true, prev1, true),
         SplitPriorityUpdateEffect::NoUiChange
     );
-    assert!(state.has_in_flight());
     assert_eq!(
         state.on_update_result(seq2, false, prev2, true),
         SplitPriorityUpdateEffect::Apply(false)
     );
-    assert!(!state.has_in_flight());
 }
 
 #[test]
@@ -872,7 +869,6 @@ fn ignores_late_superseded_split_completion_when_newer_toggle_already_confirmed(
         state.on_update_result(seq1, true, prev1, true),
         SplitPriorityUpdateEffect::NoUiChange
     );
-    assert!(!state.has_in_flight());
 }
 
 // ---------------------------------------------------------------------------

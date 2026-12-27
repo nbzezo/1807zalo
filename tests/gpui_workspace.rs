@@ -1676,7 +1676,7 @@ fn new_messages_are_announced_as_the_settings_allow(cx: &mut TestAppContext) {
             });
             told.detach();
         });
-        // Like egui, the first messages of a conversation without history are not news.
+        // The first messages of a conversation without history are not news.
         app.send(live("102", "Bình", vec![arriving("9001")]));
         app.send(live("102", "Bình", vec![arriving("9002")]));
         let alerts = alerts.borrow();

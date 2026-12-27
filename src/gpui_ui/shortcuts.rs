@@ -1,5 +1,5 @@
-//! Keyboard shortcuts of the whole window, in one place. A screen adds its own here when it moves
-//! from egui, so that no two of them claim the same keys.
+//! Keyboard shortcuts of the whole window, in one place. Screens add theirs here, so
+//! that no two of them claim the same keys.
 
 use gpui::{actions, App, KeyBinding};
 
@@ -45,7 +45,7 @@ pub struct MarkText(pub &'static str);
 #[action(namespace = note, no_json)]
 pub struct MoveBlock(pub isize);
 
-/// Keys as GPUI spells them, with Cmd for Ctrl on macOS where egui does so.
+/// Keys as GPUI spells them, with Cmd for Ctrl on macOS where people expect it.
 pub const QUIT_KEYS: &str = "ctrl-q";
 pub const LOCK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-l" } else { "ctrl-l" };
 pub const SHORTCUT_SHEET_KEYS: &str = if cfg!(target_os = "macos") { "cmd-/" } else { "ctrl-/" };
