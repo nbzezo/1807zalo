@@ -3511,3 +3511,38 @@ fn saved_messages_are_noted_opened_and_dropped(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert!(saved_window(&shell, cx).is_none());
 }
+
+#[gpui::test]
+fn a_shared_file_whose_message_is_gone_is_told(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let live = |messages| GuiEvent::LiveThreadsUpdated {
+        account: UIN.into(),
+        epoch: account_epoch(),
+        threads: vec![an(messages)],
+    };
+    assert!(events.send(live(vec![incoming("9200")])).is_ok());
+    take_events(cx);
+    // The panel listed it before it went out of memory, or was deleted.
+    let ask = |commands: &mut UnboundedReceiver<WorkerCmd>, cx: &mut VisualTestContext| {
+        while commands.try_recv().is_ok() {}
+        cx.update(|_, cx| view.update(cx, |view, cx| view.show_shared_message("9100", cx)));
+        cx.run_until_parked();
+        std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+            WorkerCmd::LoadAroundMessage { request, .. } => Some(request),
+            _ => None,
+        })
+    };
+    let request = ask(&mut commands, cx).expect("it is looked for in the store");
+    assert!(events.send(GuiEvent::AroundMessageLoaded { request, outcome: JumpOutcome::Missing }).is_ok());
+    take_events(cx);
+    assert_eq!(toasts(&shell, cx).last().map(String::as_str), Some(MISSING_MESSAGE));
+
+    let request = ask(&mut commands, cx).expect("it can be tried again");
+    let thread = Box::new(an(vec![incoming("9100")]));
+    assert!(events.send(GuiEvent::AroundMessageLoaded { request, outcome: JumpOutcome::Loaded { thread, rows: 1 } }).is_ok());
+    take_events(cx);
+    let loaded = view.read_with(cx, |view, _| view.thread("101").unwrap().messages.iter().any(|msg| msg.id == "9100"));
+    assert!(loaded, "a message that was only not loaded is read");
+}

@@ -1379,6 +1379,92 @@ fn notes_of_a_hidden_conversation_come_with_its_pin_and_go_with_the_lock(cx: &mu
     assert!(screen.notes(|notes| notes.editor.draft(uin).is_none()));
 }
 
+type Lock = fn(&mut Workspace, &mut gpui::Context<Workspace>);
+
+#[gpui::test]
+fn a_hidden_note_does_not_stay_over_another_page(cx: &mut TestAppContext) {
+    let _commands = worker();
+    // Hiding the conversations again, and locking the whole app.
+    let locks: [(&str, Lock); 2] =
+        [("1000000000154", Workspace::lock_hidden), ("1000000000155", Workspace::lock)];
+    for (uin, lock) in locks {
+        let id = put_secret(uin);
+        let mut screen = open_with(uin, hiding(), cx);
+        let view = screen.workspace();
+        screen.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
+        screen.settle();
+        screen.keys("ctrl-5");
+        screen.cx.update(|_, cx| view.update(cx, |view, cx| view.card_asked(Some(id), CardAction::Open, cx)));
+        screen.settle();
+        screen.keys("ctrl-3");
+        screen.typed(" lắm");
+        assert!(screen.cx.debug_bounds("Đóng (Esc)").is_some(), "it floats over the contacts");
+
+        screen.cx.update(|_, cx| view.update(cx, lock));
+        screen.settle();
+        assert!(screen.note().is_none() && screen.cx.debug_bounds("Đóng (Esc)").is_none());
+        for page in ["ctrl-1", "ctrl-3", "ctrl-5"] {
+            screen.keys(page);
+            assert!(screen.note().is_none() && screen.cx.debug_bounds("Đóng (Esc)").is_none(), "{page}");
+        }
+        assert_eq!(titles(&stored(uin, NoteView::All)), ["Kín lắm"], "what was typed is stored");
+    }
+}
+
+#[gpui::test]
+fn a_note_floating_over_a_conversation_stays_with_its_account(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (uin, next) = ("1000000000156", "1000000000157");
+    let mut screen = open(uin, cx);
+    screen.keys("ctrl-1 ctrl-shift-n");
+    screen.typed("của người trước");
+    let again = GuiEvent::LoginSuccess { name: "Người khác".into(), uin: next.into(), avatar: None };
+    assert!(screen.events.send(GuiEvent::LoggedOut).is_ok());
+    screen.event(again);
+    screen.uin = next;
+    assert!(screen.note().is_none() && screen.cx.debug_bounds("Đóng (Esc)").is_none());
+    assert_eq!(titles(&stored(uin, NoteView::All)), ["của người trước"]);
+    assert!(stored(next, NoteView::All).is_empty());
+}
+
+#[gpui::test]
+fn looking_at_an_old_note_does_not_change_it(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let uin = "1000000000158";
+    put(uin, "", "Rau và cá", |_| {});
+    let before = stored(uin, NoteView::All);
+    let mut screen = open(uin, cx);
+    screen.open_card();
+    for page in ["ctrl-1", "ctrl-6", "ctrl-5"] {
+        screen.keys(page);
+    }
+    screen.wait(Duration::from_secs(3));
+    assert_eq!(screen.note().unwrap().title, "");
+    screen.keys("escape");
+    assert_eq!(stored(uin, NoteView::All), before);
+    assert_eq!(before[0].color, NoteColor::Default);
+}
+
+#[gpui::test]
+fn in_the_smallest_window_with_large_text_the_message_box_stays_free(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let windows = [("1000000000159", 1.0, 480.0), ("1000000000160", 1.25, 480.0), ("1000000000161", 1.25, 1020.0)];
+    for (uin, zoom, width) in windows {
+        let mut screen = open(uin, cx);
+        screen.cx.update(|_, cx| zalo_rust::gpui_ui::theme::set_zoom(zoom, cx));
+        screen.cx.simulate_resize(gpui::size(px(width), px(700.0)));
+        screen.keys("ctrl-n");
+        screen.typed("hẹp");
+        screen.keys("ctrl-1");
+        let name = if note_is_small(&screen) { "Mở lại cửa sổ" } else { "Đóng" };
+        let lowest = screen.cx.debug_bounds(name).expect("drawn").bottom();
+        let tools = ["Gửi hình ảnh (chọn được nhiều ảnh)", "Đính kèm File / Thư mục", "Nhãn dán & Emoji", "Thêm công cụ"];
+        let send = tools.into_iter().find_map(|tool| screen.cx.debug_bounds(tool));
+        let send = send.unwrap_or_else(|| panic!("no tools of the message box at {width} x{zoom}")).top();
+        assert!(lowest < send, "{width} x{zoom}: {lowest:?} against {send:?}");
+    }
+}
+
 #[gpui::test]
 fn a_reminder_of_a_hidden_conversation_asks_for_the_pin(cx: &mut TestAppContext) {
     let mut commands = worker();

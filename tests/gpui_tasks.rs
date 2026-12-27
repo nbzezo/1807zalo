@@ -901,3 +901,35 @@ fn tasks_of_a_hidden_conversation_come_with_its_pin_and_go_with_the_lock(cx: &mu
     app.wait(3);
     assert!(app.stored.get(secret).content.title.contains('!'));
 }
+
+#[gpui::test]
+fn a_hidden_task_does_not_stay_over_another_page(cx: &mut TestAppContext) {
+    let locks: [fn(&mut Workspace, &mut gpui::Context<Workspace>); 2] = [Workspace::lock_hidden, Workspace::lock];
+    for lock in locks {
+        let mut stored = Stored::new();
+        let message = ChatMessage { id: "7".into(), text: "Bí mật".into(), ..ChatMessage::default() };
+        let source = MessageImport::new(UIN, "101", &message, false).unwrap().source;
+        let secret = stored.task("Kín", |task| task.content.source = Some(source));
+        let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+        let settings = serde_json::from_value(serde_json::json!({
+            "hidden_threads": ["101"], "hidden_chat_pin_enabled": true,
+            "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+        }));
+        let mut app = open_with(stored, settings.unwrap(), cx);
+        let view = app.workspace();
+        app.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
+        app.work();
+        app.keys(PAGE_KEYS[5]);
+        app.open_from_list(secret);
+        app.type_text("!");
+        app.keys(PAGE_KEYS[2]);
+        assert!(app.has_pane() && app.cx.debug_bounds("Đóng (Esc)").is_some(), "it floats over the contacts");
+
+        app.cx.update(|_, cx| view.update(cx, lock));
+        app.wait(3);
+        for page in [PAGE_KEYS[0], PAGE_KEYS[2], PAGE_KEYS[5]] {
+            app.keys(page);
+            assert!(!app.has_pane() && app.cx.debug_bounds("Đóng (Esc)").is_none(), "{page}");
+        }
+    }
+}
