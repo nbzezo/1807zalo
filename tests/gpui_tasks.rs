@@ -475,10 +475,9 @@ fn an_unsaved_task_keeps_an_update_from_being_installed(cx: &mut TestAppContext)
     assert!(app.cx.debug_bounds("Cập nhật ngay").is_none(), "the question is not covered");
     app.keys("tab enter");
     assert!(!app.has_pane());
-    let button = app.cx.debug_bounds("Cập nhật mới v99.0.0").expect("in the title bar").center();
+    let button = app.cx.debug_bounds("Đã cài v99.0.0, chờ mở lại").expect("in the title bar").center();
     app.cx.simulate_click(button, Modifiers::none());
     app.work();
-    install(&mut app);
     assert_eq!(updates_asked(&mut app), 0, "it is in place already");
 }
 

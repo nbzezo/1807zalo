@@ -1043,6 +1043,20 @@ pub enum WorkerCmd {
     CheckForUpdates {
         silent: bool,
     },
+    /// Download and verify a release in the background; answers with [`GuiEvent::UpdateStaged`].
+    StageUpdate {
+        version: String,
+        download_url: String,
+        asset_name: String,
+        expected_sha256: String,
+    },
+    /// Stop the background download, if one is running.
+    CancelStageUpdate,
+    /// Install the package a [`WorkerCmd::StageUpdate`] left ready.
+    InstallStagedUpdate {
+        staged: crate::update_flow::StagedUpdate,
+        release_notes: crate::release_notes::CachedRelease,
+    },
     DownloadAndApplyUpdate {
         release_notes: crate::release_notes::CachedRelease,
         download_url: String,
@@ -2648,6 +2662,86 @@ fn spawn_archived_chat_sync_for_session(
     });
 }
 
+/// Last name the server gave each group of the active account; see [`crate::group_events::GroupNameBook`].
+static GROUP_NAMES: std::sync::LazyLock<std::sync::Mutex<crate::group_events::GroupNameBook>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Hand the names of a fresh group list to the GUI, which replaces the names it stored.
+/// `asked_ms` is when the list was requested: older control events must not undo it.
+fn publish_group_names(
+    s_snap: &Session,
+    uin: &str,
+    activation_gen: u64,
+    groups: &[Thread],
+    asked_ms: i64,
+    gui_tx: &GuiTx,
+) {
+    let names = crate::chat::server_group_names(groups);
+    if names.is_empty() || !session_matches_activation(s_snap, uin, activation_gen) {
+        return;
+    }
+    let Ok(names) = GROUP_NAMES.lock().map(|mut book| book.seed(uin, &names, asked_ms)) else {
+        return;
+    };
+    let _ = gui_tx.send(GuiEvent::GroupNamesSynced {
+        account: uin.to_string(),
+        epoch: activation_gen,
+        names,
+    });
+}
+
+/// Apply the group names carried by group control events, and show a notice line for a rename.
+fn dispatch_group_name_events(
+    events: &[crate::group_events::GroupNameEvent],
+    s_snap: &Session,
+    uin: &str,
+    activation_gen: u64,
+    gui_tx: &GuiTx,
+) {
+    if events.is_empty() || !session_matches_activation(s_snap, uin, activation_gen) {
+        return;
+    }
+    let now_ms = crate::login::unix_now().saturating_mul(1000);
+    let Ok(observed) = GROUP_NAMES.lock().map(|mut book| book.observe(uin, events, now_ms)) else {
+        return;
+    };
+    if !observed.names.is_empty() {
+        let _ = gui_tx.send(GuiEvent::GroupNamesSynced {
+            account: uin.to_string(),
+            epoch: activation_gen,
+            names: observed.names,
+        });
+    }
+    let contacts = known_contact_names(uin, activation_gen);
+    let threads = crate::group_events::rename_threads(&observed.renames, uin, now_ms, |id| {
+        contacts.get(id).cloned()
+    });
+    if !threads.is_empty() {
+        let _ = gui_tx.send(GuiEvent::LiveThreadsUpdated {
+            account: uin.to_string(),
+            epoch: activation_gen,
+            threads,
+        });
+    }
+}
+
+/// Names of the known 1-1 conversations of this activation, by user id.
+fn known_contact_names(uin: &str, activation_gen: u64) -> std::collections::HashMap<String, String> {
+    KNOWN_THREADS
+        .lock()
+        .ok()
+        .filter(|known| known.0 == uin && known.1 == activation_gen)
+        .map(|known| {
+            known
+                .2
+                .iter()
+                .filter(|(_, name, is_group)| !is_group && !name.trim().is_empty())
+                .map(|(id, name, _)| (id.clone(), name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Show group membership control events (join, leave, remove, block) as system notices in
 /// their group thread. The acting member's name comes from the known 1-1 conversations.
 fn dispatch_group_member_events(
@@ -2660,19 +2754,7 @@ fn dispatch_group_member_events(
     if events.is_empty() || !session_matches_activation(s_snap, uin, activation_gen) {
         return;
     }
-    let contacts: std::collections::HashMap<String, String> = KNOWN_THREADS
-        .lock()
-        .ok()
-        .filter(|known| known.0 == uin && known.1 == activation_gen)
-        .map(|known| {
-            known
-                .2
-                .iter()
-                .filter(|(_, name, is_group)| !is_group && !name.trim().is_empty())
-                .map(|(id, name, _)| (id.clone(), name.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let contacts = known_contact_names(uin, activation_gen);
     let threads = crate::group_events::notice_threads(
         events,
         uin,
@@ -4206,6 +4288,13 @@ async fn start_background_work(
                                                 );
                                             }
 
+                                            dispatch_group_name_events(
+                                                &crate::group_events::extract_group_name_controls(data_node),
+                                                &s_snap,
+                                                &ws_uin,
+                                                ws_gen,
+                                                &gui_tx_ws,
+                                            );
                                             dispatch_group_member_events(
                                                 &crate::group_events::extract_group_member_controls(data_node),
                                                 &s_snap,
@@ -4481,6 +4570,13 @@ async fn start_background_work(
                                             &gui_tx_ctrl,
                                         );
                                     }
+                                    dispatch_group_name_events(
+                                        &batch.group_names,
+                                        &s_snap,
+                                        &cur_uin,
+                                        poll_gen,
+                                        &gui_tx_ctrl,
+                                    );
                                     dispatch_group_member_events(
                                         &batch.group_members,
                                         &s_snap,
@@ -4537,7 +4633,7 @@ async fn start_background_work(
                         ticker.tick().await;
                         loop {
                             ticker.tick().await;
-                            let res = fetch_github_latest_release(receive_beta_updates()).await;
+                            let res = check_for_updates().await;
                             let _ = gui_tx_upd.send(GuiEvent::UpdateCheckFinished {
                                 result: res,
                                 silent: true,
@@ -6076,25 +6172,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
                         "⏳ Đang tải danh sách nhóm Zalo (2/3)…".into(),
                     ));
+                    let groups_asked_ms = crate::login::unix_now().saturating_mul(1000);
                     match crate::chat::get_groups(&s).await {
                         Ok(groups) => {
-                            for gt in groups {
-                                if let Some(ex) = list.iter_mut().find(|t| t.id == gt.id) {
-                                    if !gt.name.is_empty() {
-                                        ex.name = gt.name;
-                                    }
-                                    if crate::chat::should_replace_avatar(
-                                        ex.avatar.as_deref(),
-                                        gt.avatar.as_deref(),
-                                    ) {
-                                        ex.avatar = gt.avatar;
-                                    }
-                                    ex.presentation.posting_restricted = gt.presentation.posting_restricted;
-                                    ex.is_group = true;
-                                } else {
-                                    list.push(gt);
-                                }
-                            }
+                            publish_group_names(&s, &refresh_uin, req_epoch, &groups, groups_asked_ms, &gui_tx_clone);
+                            crate::chat::merge_server_groups(&mut list, groups);
                         }
                         Err(e) => {
                             crate::logger::log_error("gui::refresh_groups", &e.to_string());
@@ -8580,28 +8662,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 }
                             }
                         }
-                        if let Ok(groups) =
-                            crate::chat::get_groups(&s).await
-                        {
-                            for gt in groups {
-                                if let Some(ex) =
-                                    list.iter_mut().find(|t| t.id == gt.id)
-                                {
-                                    if !gt.name.is_empty() {
-                                        ex.name = gt.name;
-                                    }
-                                    if crate::chat::should_replace_avatar(
-                                        ex.avatar.as_deref(),
-                                        gt.avatar.as_deref(),
-                                    ) {
-                                        ex.avatar = gt.avatar;
-                                    }
-                                    ex.presentation.posting_restricted = gt.presentation.posting_restricted;
-                                    ex.is_group = true;
-                                } else {
-                                    list.push(gt);
-                                }
-                            }
+                        let groups_asked_ms = crate::login::unix_now().saturating_mul(1000);
+                        if let Ok(groups) = crate::chat::get_groups(&s).await {
+                            publish_group_names(&s, &uin, login_epoch, &groups, groups_asked_ms, &gui_tx_clone);
+                            crate::chat::merge_server_groups(&mut list, groups);
                         }
                         let db_path = crate::store::db_path_for_account(&uin);
                         crate::store::load_history_into_threads(
@@ -8671,11 +8735,38 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
         WorkerCmd::CheckForUpdates { silent } => {
             let gui_tx_clone = gui_tx.clone();
             tokio::spawn(async move {
-                let res = fetch_github_latest_release(receive_beta_updates()).await;
+                let res = check_for_updates().await;
                 let _ = gui_tx_clone.send(GuiEvent::UpdateCheckFinished {
                     result: res,
                     silent,
                 });
+            });
+        }
+        WorkerCmd::StageUpdate { version, download_url, asset_name, expected_sha256 } => {
+            let gui_tx = gui_tx.clone();
+            let task = tokio::spawn(async move {
+                let result = stage_update(&version, &download_url, asset_name, expected_sha256, &gui_tx).await;
+                if let Err(error) = &result {
+                    crate::logger::log_error("gui::stage_update", error);
+                }
+                let _ = gui_tx.send(GuiEvent::UpdateStaged { version, result });
+            });
+            replace_stage_task(Some(task.abort_handle()));
+        }
+        WorkerCmd::CancelStageUpdate => replace_stage_task(None),
+        WorkerCmd::InstallStagedUpdate { staged, release_notes } => {
+            let gui_tx = gui_tx.clone();
+            tokio::task::spawn_blocking(move || {
+                let version = staged.version.clone();
+                let event = match install_staged_update(&staged, &release_notes) {
+                    Ok(Some(program)) => GuiEvent::UpdateAppliedAndRestarting { version, program },
+                    Ok(None) => GuiEvent::UpdateInstallEnded { result: Ok(()) },
+                    Err(error) => {
+                        crate::logger::log_error("gui::install_staged_update", &error);
+                        GuiEvent::UpdateInstallEnded { result: Err(error) }
+                    }
+                };
+                let _ = gui_tx.send(event);
             });
         }
         WorkerCmd::DownloadAndApplyUpdate {
@@ -10030,29 +10121,10 @@ async fn request_qr_login(cx: &mut WorkerCtx) {
                                         }
                                     }
                                 }
-                                if let Ok(groups) =
-                                    crate::chat::get_groups(&s).await
-                                {
-                                    for gt in groups {
-                                        if let Some(ex) = list
-                                            .iter_mut()
-                                            .find(|t| t.id == gt.id)
-                                        {
-                                            if !gt.name.is_empty() {
-                                                ex.name = gt.name;
-                                            }
-                                            if crate::chat::should_replace_avatar(
-                                                ex.avatar.as_deref(),
-                                                gt.avatar.as_deref(),
-                                            ) {
-                                                ex.avatar = gt.avatar;
-                                            }
-                                            ex.presentation.posting_restricted = gt.presentation.posting_restricted;
-                                            ex.is_group = true;
-                                        } else {
-                                            list.push(gt);
-                                        }
-                                    }
+                                let groups_asked_ms = crate::login::unix_now().saturating_mul(1000);
+                                if let Ok(groups) = crate::chat::get_groups(&s).await {
+                                    publish_group_names(&s, &uin, login_epoch, &groups, groups_asked_ms, &gui_tx_clone);
+                                    crate::chat::merge_server_groups(&mut list, groups);
                                 }
                                 let db_path = crate::store::db_path_for_account(&uin);
                                 crate::store::load_history_into_threads(
@@ -11168,6 +11240,18 @@ pub async fn check_github_release_cli() -> Result<UpdateCheckResult, String> {
     fetch_github_latest_release(read_receive_beta_from_disk()).await
 }
 
+/// Look for a new release; when there is none, packages kept for an older one are deleted.
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    let result = fetch_github_latest_release(receive_beta_updates()).await;
+    if result.as_ref().is_ok_and(|info| !info.has_update) {
+        let _ = tokio::task::spawn_blocking(|| {
+            crate::update_flow::clear_packages(std::path::Path::new(crate::update_flow::STAGING_DIR), None);
+        })
+        .await;
+    }
+    result
+}
+
 pub(crate) async fn fetch_github_latest_release(
     include_beta: bool,
 ) -> Result<UpdateCheckResult, String> {
@@ -11314,57 +11398,67 @@ async fn apply_github_release_update(
     })
     .await?;
 
-    let name_low = asset_name.to_lowercase();
-    let is_portable_bin =
-        (cfg!(target_os = "windows") && name_low.ends_with(".exe") && !name_low.contains("setup"))
-            || (cfg!(target_os = "linux") && name_low.ends_with(".appimage"));
-
-    if is_portable_bin {
-        let exe_path = std::env::current_exe().map(|exe| {
-            if cfg!(target_os = "linux") {
-                crate::updater::portable_install_path(
-                    exe,
-                    std::env::var_os("APPIMAGE"),
-                    std::env::var_os("APPDIR"),
-                )
-            } else {
-                exe
-            }
-        });
-        if let Ok(exe_path) = exe_path {
-            #[cfg(target_os = "windows")]
-            {
-                // On Windows a running .exe cannot be overwritten directly, so rename current exe
-                // to `.exe.old` and atomically place the new portable binary at `exe_path`.
-                let new_path = exe_path.with_extension("exe.new");
-                let old_path = crate::updater::previous_portable_path(&exe_path);
-                if std::fs::write(&new_path, &bytes).is_ok() {
-                    let _ = std::fs::remove_file(&old_path);
-                    if std::fs::rename(&exe_path, &old_path).is_ok() {
-                        if std::fs::rename(&new_path, &exe_path).is_ok() {
-                            return Ok(Some(exe_path));
-                        }
-                        let _ = std::fs::rename(&old_path, &exe_path);
-                    }
-                    let _ = std::fs::remove_file(&new_path);
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                if crate::updater::install_release(
-                    &bytes,
-                    &crate::updater::InstallTarget::Portable(exe_path.clone()),
-                    |_| Ok(()),
-                )
-                .is_ok()
-                {
-                    return Ok(Some(exe_path));
-                }
+    if crate::updater::is_portable_asset(asset_name, std::env::consts::OS) {
+        if let Some(exe_path) = running_portable_path() {
+            if replace_running_portable(&bytes, &exe_path) {
+                return Ok(Some(exe_path));
             }
         }
     }
 
     // Fallback / Installer mode: save to Downloads (or current directory) via transactional installer
+    open_downloaded_installer(&bytes, asset_name)?;
+    Ok(None)
+}
+
+/// The file a portable update replaces: the running executable, or its AppImage.
+fn running_portable_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(if cfg!(target_os = "linux") {
+        crate::updater::portable_install_path(
+            exe,
+            std::env::var_os("APPIMAGE"),
+            std::env::var_os("APPDIR"),
+        )
+    } else {
+        exe
+    })
+}
+
+/// Put verified portable `bytes` in place of the executable at `exe_path`. Returns false, with
+/// the old executable still in place, when the file cannot be replaced.
+fn replace_running_portable(bytes: &[u8], exe_path: &std::path::Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        // On Windows a running .exe cannot be overwritten directly, so rename current exe
+        // to `.exe.old` and atomically place the new portable binary at `exe_path`.
+        let new_path = exe_path.with_extension("exe.new");
+        let old_path = crate::updater::previous_portable_path(exe_path);
+        if std::fs::write(&new_path, bytes).is_ok() {
+            let _ = std::fs::remove_file(&old_path);
+            if std::fs::rename(exe_path, &old_path).is_ok() {
+                if std::fs::rename(&new_path, exe_path).is_ok() {
+                    return true;
+                }
+                let _ = std::fs::rename(&old_path, exe_path);
+            }
+            let _ = std::fs::remove_file(&new_path);
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        crate::updater::install_release(
+            bytes,
+            &crate::updater::InstallTarget::Portable(exe_path.to_path_buf()),
+            |_| Ok(()),
+        )
+        .is_ok()
+    }
+}
+
+/// Save verified installer `bytes` to Downloads and open it with the system's launcher.
+fn open_downloaded_installer(bytes: &[u8], asset_name: &str) -> Result<(), String> {
     let dl_dir = std::env::var("USERPROFILE")
         .ok()
         .map(|p| std::path::PathBuf::from(p).join("Downloads"))
@@ -11378,7 +11472,7 @@ async fn apply_github_release_update(
     let dest_path = dl_dir.join(asset_name);
 
     crate::updater::install_release(
-        &bytes,
+        bytes,
         &crate::updater::InstallTarget::Installer(dest_path),
         |installer_path| {
             #[cfg(target_os = "windows")]
@@ -11405,8 +11499,97 @@ async fn apply_github_release_update(
                     .map_err(|e| e.to_string())
             }
         },
-    )?;
-    Ok(None)
+    )
+}
+
+/// The running background download, so turning the setting off can stop it.
+static STAGE_TASK: std::sync::Mutex<Option<tokio::task::AbortHandle>> = std::sync::Mutex::new(None);
+
+/// Remember `task` as the background download and stop the previous one.
+fn replace_stage_task(task: Option<tokio::task::AbortHandle>) {
+    let previous = STAGE_TASK.lock().ok().and_then(|mut slot| std::mem::replace(&mut *slot, task));
+    if let Some(previous) = previous {
+        previous.abort();
+    }
+}
+
+/// Download a release into [`crate::update_flow::STAGING_DIR`] of the data directory, or reuse a
+/// copy already there (from this run or an earlier one) that passes the same checks.
+async fn stage_update(
+    version: &str,
+    download_url: &str,
+    asset_name: String,
+    expected_sha256: String,
+    gui_tx: &GuiTx,
+) -> Result<crate::update_flow::StagedUpdate, String> {
+    use crate::update_flow;
+    let path = update_flow::staged_path(std::path::Path::new("."), version, &asset_name)?;
+    let kept = {
+        let (path, asset_name, digest) = (path.clone(), asset_name.clone(), expected_sha256.clone());
+        tokio::task::spawn_blocking(move || update_flow::read_staged(&path, &asset_name, &digest).is_ok())
+            .await
+            .unwrap_or(false)
+    };
+    if !kept {
+        let client = reqwest::Client::builder()
+            .user_agent(format!("1807zalo/{version}"))
+            .timeout(Duration::from_secs(240))
+            .build()
+            .map_err(|e| format!("Khởi tạo HTTP client thất bại: {e}"))?;
+        let request = crate::updater::DownloadRequest {
+            url: download_url,
+            asset_name: &asset_name,
+            expected_sha256: Some(&expected_sha256),
+            expected_size: None,
+            limits: crate::updater::DownloadLimits::default(),
+        };
+        let mut shown = None;
+        let bytes = crate::updater::download_release(&client, &request, |done, total| {
+            let percent = update_flow::percent(done, total);
+            if shown != Some(percent) {
+                shown = Some(percent);
+                let _ = gui_tx.send(GuiEvent::UpdateStageProgress { version: version.to_owned(), done, total });
+            }
+        })
+        .await?;
+        let path = path.clone();
+        tokio::task::spawn_blocking(move || update_flow::keep_package(&path, &bytes))
+            .await
+            .map_err(|e| format!("Lỗi tác vụ lưu gói cập nhật: {e}"))??;
+    }
+    let relaunches = crate::updater::is_portable_asset(&asset_name, std::env::consts::OS)
+        && running_portable_path().is_some_and(|exe| crate::updater::can_replace_portable(&exe));
+    Ok(update_flow::StagedUpdate {
+        version: version.to_owned(),
+        asset_name,
+        path,
+        expected_sha256,
+        relaunches,
+    })
+}
+
+/// Install a kept package after checking it again. Returns the replaced executable to start once
+/// this process ends, or `None` when an installer was opened instead.
+fn install_staged_update(
+    staged: &crate::update_flow::StagedUpdate,
+    release_notes: &crate::release_notes::CachedRelease,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let bytes = crate::update_flow::read_staged(&staged.path, &staged.asset_name, &staged.expected_sha256)?;
+    if !release_notes.is_installed(&staged.version)
+        || release_notes.save_before_install(std::path::Path::new(".")).is_err()
+    {
+        return Err("Chưa lưu được ghi chú phiên bản. Hãy kiểm tra thư mục dữ liệu rồi thử lại.".into());
+    }
+    if !staged.relaunches {
+        open_downloaded_installer(&bytes, &staged.asset_name)?;
+        return Ok(None);
+    }
+    let exe_path = running_portable_path().ok_or("Không tìm thấy tệp ứng dụng đang chạy.")?;
+    if !replace_running_portable(&bytes, &exe_path) {
+        return Err("Không thay được tệp ứng dụng. Bản đang dùng vẫn giữ nguyên.".into());
+    }
+    let _ = std::fs::remove_file(&staged.path);
+    Ok(Some(exe_path))
 }
 
 /// Stream an HTTP response body chunk-by-chunk directly into a newly created unique file on disk,

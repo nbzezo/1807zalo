@@ -233,6 +233,9 @@ pub struct AppSettings {
     #[serde(default)]
     pub own_names_by_uin: HashMap<String, super::model::own_names::OwnNames>,
     pub(crate) auto_check_updates: bool,
+    /// Download a new release in the background and ask only before installing it.
+    #[serde(default = "settings_default_true")]
+    pub auto_download_updates: bool,
     #[serde(default)]
     pub(crate) receive_beta_updates: bool,
     pub(crate) skipped_update_version: String,
@@ -350,6 +353,7 @@ impl Default for AppSettings {
             active_chat_folder_by_uin: HashMap::new(),
             own_names_by_uin: HashMap::new(),
             auto_check_updates: true,
+            auto_download_updates: true,
             receive_beta_updates: false,
             skipped_update_version: String::new(),
             release_notes_cache: Vec::new(),

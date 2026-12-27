@@ -81,6 +81,7 @@ fn owner(event: &GuiEvent) -> Option<(&str, u64)> {
         GuiEvent::FriendsLoaded { account, epoch, .. }
         | GuiEvent::MuteSnapshotSynced { account, epoch, .. }
         | GuiEvent::PinnedSnapshotSynced { account, epoch, .. }
+        | GuiEvent::GroupNamesSynced { account, epoch, .. }
         | GuiEvent::MuteEventsReceived { account, epoch, .. } => Some((account, *epoch)),
         event => batch_owner(event),
     }

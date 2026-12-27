@@ -115,6 +115,7 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
   - Mật khẩu và quyền truy cập Drive được mã hóa theo máy. Xóa dữ liệu cục bộ sẽ tắt sao lưu và quên kết nối; các bản đã tạo vẫn còn.
 - **Đa tài khoản (Multi-Account Switcher):** Quản lý và chuyển đổi tức thì giữa các tài khoản đã đăng nhập với cơ sở dữ liệu SQLite v8 khóa theo UIN (`storage_meta`), snapshot JSON summary-only (`accounts/<uin>_threads.json`) và cài đặt ghim/nhãn riêng biệt.
 - **Thu gọn xuống khay hệ thống (Close-to-Tray) & Kênh Beta:** Bật Close-to-Tray trong Cài đặt trên Windows (`#213`) hoặc Linux X11 (`#166`). Trong **Cài đặt → Thông tin**, có thể bật tùy chọn **Nhận bản cập nhật thử nghiệm (Beta / Pre-release)** ngoài kênh ổn định mặc định.
+- **Tự động cập nhật:** Khi có bản mới, ứng dụng tải và kiểm tra tệp trong nền; thanh tiêu đề hiện "Đang tải bản mới…". Tải xong, một thẻ nhỏ ở góc dưới bên phải cho bấm **Cập nhật và mở lại** hoặc **Để sau** (bấm "Bản mới đã sẵn sàng" trên thanh tiêu đề để mở lại thẻ). Ứng dụng không bao giờ tự cài khi chưa bấm. Bản portable trên Windows và AppImage trên Linux tự mở lại sau khi cài, nếu thư mục chứa ứng dụng cho phép ghi; các trường hợp khác (macOS, bản cài vào thư mục hệ thống) thẻ hiện **Mở bộ cài** và cần tự mở lại ứng dụng. Tắt ở **Cài đặt → Cập nhật → Tự động cập nhật** để quay về cách hỏi trước khi tải.
 
 ### 2.4. Gọi thoại và gọi video 1-1
 - Trong cuộc trò chuyện cá nhân, bấm biểu tượng điện thoại hoặc máy quay ở góc phải thanh tiêu đề hội thoại để bắt đầu cuộc gọi.

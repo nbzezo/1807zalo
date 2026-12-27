@@ -39,12 +39,19 @@ pub const PAGE_SHORTCUT: Shortcut = Shortcut {
     action: "Chuyển trang: Tin nhắn, Cloud, Danh bạ, Nhật ký, Ghi chú, Công việc",
 };
 
+/// Plain ↑/↓ through the conversation list (see [`bare_arrow_steps_allowed`]).
+pub const BARE_ARROW_SHORTCUT: Shortcut = Shortcut {
+    keys: "↑ / ↓",
+    action: "Hội thoại trước / sau (khi không gõ trong ô nhập)",
+};
+
 /// Every shortcut listed in the Ctrl+/ cheat sheet.
-pub const CHEAT_SHEET: [Shortcut; 15] = [
+pub const CHEAT_SHEET: [Shortcut; 16] = [
     Shortcut { keys: "Ctrl+K", action: "Chuyển nhanh tới hội thoại" },
     PAGE_SHORTCUT,
     Shortcut { keys: "Ctrl+J", action: "Thêm công việc nhanh (gắn hội thoại đang mở)" },
-    Shortcut { keys: "Alt+↑ / Alt+↓", action: "Hội thoại trước / sau" },
+    BARE_ARROW_SHORTCUT,
+    Shortcut { keys: "Alt+↑ / Alt+↓", action: "Hội thoại trước / sau (cả khi đang gõ)" },
     Shortcut { keys: "Alt+Shift+↑ / Alt+Shift+↓", action: "Hội thoại chưa đọc trước / sau" },
     Shortcut { keys: "Ctrl+F", action: "Tìm trong hội thoại" },
     Shortcut { keys: "Enter", action: "Gửi tin nhắn (hoặc Ctrl+Enter, tuỳ Cài đặt)" },
@@ -154,4 +161,17 @@ pub fn animated_left_nav_width(t: f32, is_narrow_w: bool) -> f32 {
     let rail = left_nav_width(false, is_narrow_w);
     let wide = left_nav_width(true, is_narrow_w);
     (rail + (wide - rail) * t).round()
+}
+
+/// Whether plain ↑/↓ (no modifier) step through the conversation list. Only beside a
+/// conversation (Messages and Cloud), as other pages use the keys themselves, with no overlay or popup open, and only while no text field owns the keyboard, so the
+/// caret in the composer, a search box or a rename field keeps its arrow keys. The sidebar
+/// search field is the exception: it is a single line, so ↑/↓ walk its results.
+pub fn bare_arrow_steps_allowed(
+    page: Page,
+    overlay_open: bool,
+    keyboard_owned: bool,
+    sidebar_search_focused: bool,
+) -> bool {
+    matches!(page, Page::Messages | Page::Cloud) && !overlay_open && (sidebar_search_focused || !keyboard_owned)
 }

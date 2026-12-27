@@ -454,6 +454,7 @@ Các phần dùng chung ở `src/gpui_ui/components/`; trang mới dùng chúng 
 ### Phím tắt
 - Bảng đầy đủ mở bằng `Ctrl+/` (`ui_core::navigation::CHEAT_SHEET`); trên macOS hiển thị `Cmd`.
 - `Ctrl+K` mở "Chuyển nhanh": gõ tên hội thoại, không dấu cũng được ("ha long" khớp "Hạ Long"), ↑/↓ để chọn, Enter để mở, Esc để đóng. Hội thoại ẩn có mã PIN không bao giờ hiện ở đây.
+- `↑` / `↓` (không giữ phím nào): hội thoại trước / sau, chỉ ở trang Tin nhắn và Cloud của tôi, khi không có ô nhập nào đang giữ con trỏ và không có cửa sổ nổi; riêng ô tìm kiếm của danh sách thì `↑` / `↓` đi qua kết quả.
 - `Alt+↑` / `Alt+↓`: hội thoại trước / sau trong danh sách đang hiển thị; `Alt+Shift+↑` / `Alt+Shift+↓`: hội thoại chưa đọc trước / sau. Dừng ở đầu/cuối danh sách, không quay vòng; hàng được chọn tự cuộn vào khung nhìn.
 - `Esc` đóng lần lượt: popover/hộp thoại → Info Drawer dạng nổi → xoá ô tìm kiếm sidebar.
 - Không đổi hội thoại khi bộ gõ (IME) đang soạn chữ. Phím mới không được trùng phím đang có (kiểm tra trong `tests/font_icon_and_shortcut_regressions.rs`).

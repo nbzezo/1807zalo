@@ -1,14 +1,15 @@
 //! Detail window of a note or a task: it floats over its page, stands beside it as a column, fills
 //! it, or waits as a small bar. Where it goes is decided in [`crate::ui_core::detail_pane`].
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, point, AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, Empty, Entity, Hsla,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderOnce, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window,
+    canvas, div, point, AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, DragMoveEvent,
+    Empty, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render,
+    RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::button::IconButton;
@@ -89,6 +90,7 @@ pub struct DetailPane {
     body: AnyElement,
     /// How far the small bar stands off the right and lower edges of the page.
     bar_off: (f32, f32),
+    floor: Option<Floor>,
     on_press: Option<PressHandler>,
     on_close: ClickHandler,
 }
@@ -104,6 +106,43 @@ pub fn content_width(place: PanePlace, size: PaneSize) -> f32 {
         PanePlace::Bar => 0.0,
     };
     (width - 2.0 * readable_margin(width, PAD, size.max_content)).max(0.0)
+}
+
+/// What stands at the lower edge of the window in the frame being drawn, for a card that floats above.
+#[derive(Clone, Default)]
+pub struct Floor {
+    top: Rc<Cell<Option<Pixels>>>,
+    gap: Rc<Cell<f32>>,
+}
+
+impl Floor {
+    /// Forget the last frame.
+    pub fn clear(&self) {
+        self.top.set(None);
+    }
+
+    /// Room in points that the page leaves right of and below its contents.
+    pub fn set_gap(&self, gap: f32) {
+        self.gap.set(gap);
+    }
+
+    pub fn gap(&self) -> f32 {
+        self.gap.get()
+    }
+
+    /// Top of what was drawn at the lower edge so far.
+    pub fn top(&self) -> Option<Pixels> {
+        self.top.get()
+    }
+
+    /// Goes into an element with a position, which then counts.
+    pub fn mark(&self) -> impl IntoElement {
+        let floor = self.top.clone();
+        let place = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+            floor.set(Some(floor.get().map_or(bounds.top(), |top| top.min(bounds.top()))));
+        };
+        canvas(place, |_, (), _, _| {}).absolute().inset_0()
+    }
 }
 
 impl DetailPane {
@@ -128,6 +167,7 @@ impl DetailPane {
             action: None,
             body: body.into_any_element(),
             bar_off: (0.0, 0.0),
+            floor: None,
             on_press: None,
             on_close: Rc::new(on_close),
         }
@@ -147,6 +187,12 @@ impl DetailPane {
     /// Keep the small bar this much further from the right and lower edges.
     pub fn bar_off(mut self, right: f32, bottom: f32) -> Self {
         self.bar_off = (right, bottom);
+        self
+    }
+
+    /// Tell `floor` where the small bar stands.
+    pub fn floor(mut self, floor: &Floor) -> Self {
+        self.floor = Some(floor.clone());
         self
     }
 
@@ -193,8 +239,11 @@ impl DetailPane {
                 .active(state.pinned)
                 .enabled(hint != PinHint::TooNarrow)
                 .on_click(self.on_state(PaneState::toggle_pin));
-            let (glyph, name) =
-                if state.maximized { (lucide::MINIMIZE_2, "Thu về cỡ cũ") } else { (lucide::MAXIMIZE_2, "Phóng to") };
+            let (glyph, name) = if state.maximized {
+                (lucide::MINIMIZE_2, "Thu về cỡ cũ")
+            } else {
+                (lucide::MAXIMIZE_2, "Phóng to")
+            };
             let grow = IconButton::new(self.part("maximize"), glyph, name)
                 .enabled(!state.pinned)
                 .on_click(self.on_state(|state| state.maximized = !state.maximized));
@@ -295,6 +344,7 @@ impl DetailPane {
         let [mark, title] = self.heading(cx);
         let bar = self.card(window, cx).flex_row().items_center().gap(pt(4.0)).px(pt(9.0)).py(pt(1.0));
         let bar = bar.child(mark).child(title.max_w(pt(BAR_TITLE))).child(restore).child(close);
+        let bar = bar.children(self.floor.as_ref().map(Floor::mark));
         bar.absolute().right(pt(PAD + self.bar_off.0)).bottom(pt(PAD + self.bar_off.1)).occlude()
     }
 }

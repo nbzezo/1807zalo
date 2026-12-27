@@ -108,6 +108,7 @@ pub const LOCAL_KEYS: &[&str] = &[
     "mic_gain_percent",
     "echo_cancellation",
     "receive_beta_updates",
+    "auto_download_updates",
     "skipped_update_version",
     "release_notes_cache",
     "viewed_release_versions",

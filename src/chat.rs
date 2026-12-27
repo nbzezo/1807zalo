@@ -1796,6 +1796,74 @@ pub fn adopt_thread_name(target: &mut Thread, name: String, is_contact_name: boo
     }
 }
 
+/// [`apply_server_group_name`] for every group in `names` (`(bare group id, name)`). Returns
+/// whether a thread changed.
+pub fn apply_server_group_names(threads: &mut [Thread], names: &[(String, String)]) -> bool {
+    let by_id: std::collections::HashMap<&str, &str> = names.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect();
+    let mut changed = false;
+    for thread in threads.iter_mut().filter(|t| t.is_group) {
+        if let Some(name) = by_id.get(canonical_group_id(&thread.id).as_str()) {
+            changed |= apply_server_group_name(thread, name);
+        }
+    }
+    changed
+}
+
+/// Give a group the name the server reports now, so a rename made on another device shows here.
+/// [`adopt_thread_name`] never replaces a real name with another one, because most callers carry
+/// names of unknown age; this is only for names read from the group list or a group control event.
+///
+/// A group with a local alias ("tên gợi nhớ", `contact_name`) keeps it, and a placeholder never
+/// replaces anything. Returns whether the name changed.
+pub fn apply_server_group_name(thread: &mut Thread, name: &str) -> bool {
+    if !thread.is_group || thread.presentation.contact_name {
+        return false;
+    }
+    let Some(name) = server_group_name(&thread.id, name) else {
+        return false;
+    };
+    if thread.name == name {
+        return false;
+    }
+    thread.name = name;
+    true
+}
+
+/// The NFC, trimmed form of a group name sent by the server, or `None` for a placeholder.
+pub fn server_group_name(group_id: &str, name: &str) -> Option<String> {
+    let name = crate::text_norm::nfc(name.trim()).into_owned();
+    (!is_placeholder_thread_name(&name, group_id)).then_some(name)
+}
+
+/// `(group id, name)` of every group in a [`get_groups`] result that has a real name.
+pub fn server_group_names(groups: &[Thread]) -> Vec<(String, String)> {
+    groups
+        .iter()
+        .filter(|g| g.is_group)
+        .filter_map(|g| Some((canonical_group_id(&g.id), server_group_name(&g.id, &g.name)?)))
+        .filter(|(id, _)| !id.is_empty())
+        .collect()
+}
+
+/// Merge a [`get_groups`] result into the conversation list being refreshed.
+pub fn merge_server_groups(list: &mut Vec<Thread>, groups: Vec<Thread>) {
+    for group in groups {
+        let Some(existing) = list.iter_mut().find(|t| t.id == group.id) else {
+            list.push(group);
+            continue;
+        };
+        existing.is_group = true;
+        apply_server_group_name(existing, &group.name);
+        if existing.name.trim().is_empty() {
+            existing.name = group.name;
+        }
+        if should_replace_avatar(existing.avatar.as_deref(), group.avatar.as_deref()) {
+            existing.avatar = group.avatar;
+        }
+        existing.presentation.posting_restricted = group.presentation.posting_restricted;
+    }
+}
+
 /// True when `m` shows that the other side has read the earlier outgoing messages. A system
 /// notice does not: nobody opened the chat to produce it.
 fn implies_earlier_read(m: &ChatMessage) -> bool {

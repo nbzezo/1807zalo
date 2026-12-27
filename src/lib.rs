@@ -156,6 +156,7 @@ pub mod data_dir;
 pub mod media_resources;
 /// High-ratio Zstd memory compression and bounded cache eviction helpers.
 pub mod mem_compact;
+pub mod update_flow;
 /// Bounded release downloads and transactional installation.
 pub mod updater;
 /// Scheduled message queue backed by SQLite (#38, #24).

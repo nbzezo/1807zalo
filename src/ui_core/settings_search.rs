@@ -171,6 +171,7 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::Utilities, "Cấu hình mô hình AI", "llm api key"),
     entry(T::Update, "Phiên bản ứng dụng", "version"),
     entry(T::Update, "Kênh cập nhật", "update beta"),
+    entry(T::Update, "Tự động cập nhật", "tải nền auto update"),
     entry(T::Update, "Nhận bản cập nhật thử nghiệm", "beta"),
 ];
 

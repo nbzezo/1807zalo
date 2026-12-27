@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::account_manager::is_safe_uin;
 use crate::app_core::settings::AppSettings;
-use crate::chat::{is_placeholder_thread_name, Thread};
+use crate::chat::{canonical_group_id, is_placeholder_thread_name, Thread};
 use crate::text_norm::nfc;
 
 /// The names of one account by conversation id.
@@ -116,6 +116,22 @@ pub fn show_on_news(settings: &AppSettings, uin: &str, update: &mut Thread) -> O
         && told != own.from_zalo;
     put_on(update, &own.name);
     is_new.then(|| ZaloName { id: update.id.clone(), name: told, from_contacts })
+}
+
+/// What is new for [`learn`] in the names the server has for groups, by bare group id.
+pub fn new_group_names(
+    settings: &AppSettings,
+    uin: &str,
+    threads: &[Thread],
+    names: &[(String, String)],
+) -> Vec<ZaloName> {
+    let renamed = threads.iter().filter(|thread| thread.is_group).filter_map(|thread| {
+        let own = of(settings, uin, &thread.id)?;
+        let bare = canonical_group_id(&thread.id);
+        let (_, name) = names.iter().find(|(id, name)| *id == bare && *name != own.from_zalo)?;
+        Some(ZaloName { id: thread.id.clone(), name: name.clone(), from_contacts: false })
+    });
+    renamed.collect()
 }
 
 /// Keep the names Zalo has now, by conversation id. Returns whether any was new.

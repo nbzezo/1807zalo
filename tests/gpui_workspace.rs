@@ -15,6 +15,7 @@ use zalo_rust::app_core::model::hidden_pin::PinTask;
 use zalo_rust::app_core::model::inbox::ThreadFilter;
 use zalo_rust::app_core::model::labels::LabelRow;
 use zalo_rust::app_core::model::lock::LockModel;
+use zalo_rust::app_core::model::own_names;
 use zalo_rust::app_core::model::stickers::StickerTab;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
@@ -336,6 +337,88 @@ fn keys_step_through_the_list_and_stop_at_its_ends(cx: &mut TestAppContext) {
     assert_eq!(app.selected(), names[0]);
     app.keys(NEXT_UNREAD_KEYS);
     assert_eq!(app.selected(), names[0], "nothing is unread");
+}
+
+#[gpui::test]
+fn plain_arrows_step_through_the_list_unless_something_else_takes_them(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let names = app.listed();
+    app.keys("down");
+    assert_eq!(app.selected(), names[1]);
+    app.keys("up");
+    app.keys("up");
+    assert_eq!(app.selected(), names[0]);
+    app.keys("shift-down");
+    assert_eq!(app.selected(), names[0], "only the bare key");
+
+    app.click(BOX.0, BOX.1);
+    app.type_text("một");
+    app.keys("down up down");
+    assert_eq!(app.selected(), names[0], "the message box keeps them");
+    app.right_click(330.0, 206.0);
+    assert!(app.cx.debug_bounds("Ghim hội thoại").is_some(), "the menu is open");
+    let chosen = app.selected();
+    app.keys("down down");
+    assert_eq!(app.selected(), chosen, "a menu keeps them");
+    app.keys("escape");
+    app.keys(QUICK_SWITCH_KEYS);
+    app.keys("down");
+    assert_eq!(app.selected(), chosen, "and so does the switcher");
+    app.keys("escape");
+
+    app.keys(SHORTCUT_SHEET_KEYS);
+    app.keys("down");
+    assert_eq!(app.selected(), names[0], "nothing moves behind a window");
+    app.keys("escape");
+    app.keys(PAGE_KEYS[4]);
+    app.keys("down");
+    app.keys(PAGE_KEYS[0]);
+    assert_eq!(app.selected(), names[0], "only on the page of the messages");
+}
+
+#[gpui::test]
+fn arrows_in_the_search_box_step_through_what_it_found(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.type_search("n");
+    let found = app.listed();
+    assert!(found.len() >= 2, "{found:?}");
+    let first = app.selected();
+    app.keys("down");
+    app.keys("down");
+    assert_ne!(app.selected(), first);
+    assert!(app.listed().contains(&app.selected()));
+    app.cx.simulate_input("h");
+    app.cx.run_until_parked();
+    assert_eq!(app.read(|view, cx| view.search_text(cx)), "nh", "the field still has the keys");
+    assert_eq!(app.listed().len(), 2);
+}
+
+#[gpui::test]
+fn a_group_renamed_elsewhere_changes_its_name_but_not_the_one_given_here(cx: &mut TestAppContext) {
+    let renamed = |group: &str, name: &str, turns: u64| GuiEvent::GroupNamesSynced {
+        account: UIN.into(),
+        epoch: account_epoch().wrapping_add(turns),
+        names: vec![(group.into(), name.into())],
+    };
+    let own = serde_json::json!({ UIN: { "202": { "name": "Nhóm của tôi", "from_zalo": "Lớp cũ" } } });
+    let mut app = open(Some(account(UIN)), settings(serde_json::json!({ "own_names_by_uin": own })), cx);
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.threads.push(thread("202", "Lớp cũ", 50));
+    for group in stored.threads.iter_mut().filter(|thread| thread.id.starts_with('2')) {
+        group.is_group = true;
+    }
+    app.send(GuiEvent::StoredListLoaded(stored));
+    assert!(app.listed().contains(&"Nhóm của tôi".to_owned()));
+
+    app.send(renamed("201", "Kho hàng 2027", 0));
+    assert!(app.listed().contains(&"Kho hàng 2027".to_owned()));
+    app.send(renamed("201", "Của lượt cũ", 1));
+    assert!(app.listed().contains(&"Kho hàng 2027".to_owned()), "another turn is not heard");
+
+    app.send(renamed("202", "Lớp mới", 0));
+    assert!(app.listed().contains(&"Nhóm của tôi".to_owned()), "the user's own name stays");
+    let from_zalo = app.read(|view, cx| own_names::zalo_name(view.settings().read(cx), UIN, "202").map(str::to_owned));
+    assert_eq!(from_zalo.as_deref(), Some("Lớp mới"), "with the new one to go back to");
 }
 
 #[gpui::test]

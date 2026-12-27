@@ -66,6 +66,32 @@ pub fn portable_install_path(
     }
 }
 
+/// Whether `destination` is a regular file in a folder this process may write to, so that
+/// [`stage_portable_release`] or a rename can replace it.
+pub fn can_replace_portable(destination: &Path) -> bool {
+    if !fs::symlink_metadata(destination).is_ok_and(|meta| meta.file_type().is_file()) {
+        return false;
+    }
+    match staging_file(destination) {
+        Ok((path, file)) => {
+            drop(file);
+            remove_staging(&path);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Whether `asset_name` is a self-contained executable that can replace the running one on `os`.
+pub fn is_portable_asset(asset_name: &str, os: &str) -> bool {
+    let name = asset_name.to_lowercase();
+    match os {
+        "windows" => name.ends_with(".exe") && !name.contains("setup"),
+        "linux" => name.ends_with(".appimage"),
+        _ => false,
+    }
+}
+
 /// Explicit destination selected by the platform adapter, not remote metadata.
 pub enum InstallTarget {
     /// Replace a portable executable and preserve its permissions.

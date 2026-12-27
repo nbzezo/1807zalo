@@ -368,6 +368,7 @@ impl Workspace {
         )
         .tint(tint)
         .action(action)
+        .floor(&self.floor)
         .bar_off(taken + columns.gap, self.bar_rise() + columns.gap)
         .on_press(Self::brings_forward(false, cx));
         PaneLayer::new((place, pane.into_any_element()))

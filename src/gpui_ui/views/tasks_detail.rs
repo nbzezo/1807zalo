@@ -123,6 +123,7 @@ impl Workspace {
             cx.listener(|view, _, _, cx| view.use_task_pane(PaneInput { close: true, ..PaneInput::default() }, cx));
         let rise = self.bar_rise() + if note.is_bar() { BAR_STEP } else { 0.0 };
         let pane = DetailPane::new("task-pane", &memory, (glyph, title), (place, page, SIZE), contents, close)
+            .floor(&self.floor)
             .bar_off(note.taken() + columns.gap, rise + columns.gap)
             .on_press(Self::brings_forward(true, cx));
         Some((place, pane.action(action).into_any_element()))

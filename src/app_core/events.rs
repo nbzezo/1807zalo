@@ -611,6 +611,21 @@ pub enum GuiEvent {
         downloaded: u64,
         total: u64,
     },
+    /// Progress of the background download of `version`.
+    UpdateStageProgress {
+        version: String,
+        done: u64,
+        total: u64,
+    },
+    /// The background download of `version` ended; `Ok` holds a verified package.
+    UpdateStaged {
+        version: String,
+        result: Result<crate::update_flow::StagedUpdate, String>,
+    },
+    /// The installer of a ready package was opened, or the install failed.
+    UpdateInstallEnded {
+        result: Result<(), String>,
+    },
     UpdateAppliedAndRestarting {
         version: String,
         /// Executable the update replaced, started once this process ends.
@@ -629,6 +644,12 @@ pub enum GuiEvent {
             String,
         >,
     ),
+    /// Names the server has for groups now: the bare group id and its name.
+    GroupNamesSynced {
+        account: String,
+        epoch: u64,
+        names: Vec<(String, String)>,
+    },
     MuteSnapshotSynced {
         account: String,
         epoch: u64,

@@ -5,6 +5,7 @@ use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::{send_command, WorkerCmd};
 use crate::release_notes::{CachedRelease, UpdateNotices};
 use crate::storage_manager::format_bytes;
+use crate::update_flow::{card_text, CheckFacts, CheckPlan, Stage, StagedUpdate, UpdateFlow};
 
 /// Starting again would end the call.
 pub const CALL_FIRST: &str = "Đang có cuộc gọi. Hãy kết thúc cuộc gọi rồi thử lại.";
@@ -19,6 +20,8 @@ pub const NO_CHECKSUM: &str = "Thiếu mã xác thực SHA-256; chưa thể tự
 pub const CHECKED_FIRST: &str = "Ứng dụng sẽ xác thực tệp trước khi cài và khởi động lại.";
 pub const NOTES_NOT_KEPT: &str = "Chưa lưu ghi chú cho phiên bản đang dùng. Hãy kiểm tra cập nhật khi có kết nối mạng.";
 pub const NO_NOTES: &str = "Chưa có mô tả cho phiên bản này. Có thể xem trang phát hành trên GitHub.";
+
+pub const INSTALLER_OPENED: &str = "Đã mở bộ cài. Cài xong, hãy mở lại ứng dụng.";
 
 const NOT_SENT: &str = "Chưa gửi được yêu cầu cập nhật. Hãy thử lại.";
 const MB: f64 = 1024.0 * 1024.0;
@@ -41,6 +44,19 @@ pub struct Updates {
     /// The window about the running release was asked for.
     pub notes_open: bool,
     notices: UpdateNotices,
+    /// The update that downloads in the background and waits for a click.
+    pub flow: UpdateFlow,
+}
+
+/// The card about a release that is ready to be installed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReadyCard {
+    pub title: String,
+    pub text: &'static str,
+    pub install: &'static str,
+    /// Why installing it did not work, or empty.
+    pub error: String,
+    pub installing: bool,
 }
 
 /// What the user learns from an answer.
@@ -68,6 +84,7 @@ impl Updates {
     /// Another channel was picked: what is known no longer counts.
     pub fn channel_changed(&mut self) {
         self.info = None;
+        self.stop_background();
         self.check(true);
     }
 
@@ -87,12 +104,15 @@ impl Updates {
                         "Đã có phiên bản mới v{} trên GitHub (hiện tại: v{})",
                         info.latest_version, info.current_version
                     );
-                    if self.notices.announce(&info.latest_version, silent, &settings.skipped_update_version) {
+                    if self.plan(&info, silent, settings)
+                        && self.notices.announce(&info.latest_version, silent, &settings.skipped_update_version)
+                    {
                         told.text = Some(self.status.clone());
                         told.announce = settings.enable_notifications;
                         self.show(silent);
                     }
                 } else {
+                    self.plan(&info, silent, settings);
                     self.status = format!("Bạn đang sử dụng phiên bản mới nhất (v{})", info.current_version);
                     told.text = (!silent).then(|| self.status.clone());
                 }
@@ -105,6 +125,83 @@ impl Updates {
             }
         }
         told
+    }
+
+    /// Hand a release that was found to the update in the background. Returns whether the user still
+    /// has to be told about it in the window.
+    fn plan(&mut self, info: &UpdateCheckResult, silent: bool, settings: &AppSettings) -> bool {
+        let package = info.download_url.clone().zip(info.asset_name.clone()).zip(info.expected_sha256.clone());
+        let plan = self.flow.on_check(&CheckFacts {
+            version: &info.latest_version,
+            has_update: info.has_update,
+            downloadable: package.is_some(),
+            silent,
+            auto: settings.auto_download_updates && !self.downloading,
+            skipped: &settings.skipped_update_version,
+        });
+        if let (CheckPlan::Download, Some(((download_url, asset_name), expected_sha256))) = (plan, package) {
+            self.open = false;
+            let version = info.latest_version.clone();
+            if !send_command(WorkerCmd::StageUpdate { version, download_url, asset_name, expected_sha256 }) {
+                self.flow.cancel();
+            }
+        }
+        plan == CheckPlan::Announce
+    }
+
+    /// The setting that downloads releases in the background was turned on or off.
+    pub fn auto_changed(&mut self, settings: &AppSettings) {
+        if !settings.auto_download_updates {
+            self.stop_background();
+        } else if let Some(info) = self.newer().cloned() {
+            self.plan(&info, true, settings);
+        }
+    }
+
+    fn stop_background(&mut self) {
+        if *self.flow.stage() != Stage::Idle {
+            self.flow.cancel();
+            send_command(WorkerCmd::CancelStageUpdate);
+        }
+    }
+
+    /// The package of the known release that waits for a click.
+    pub fn ready(&self) -> Option<&StagedUpdate> {
+        self.flow.ready(&self.newer()?.latest_version)
+    }
+
+    /// The card at the bottom right, while it is open.
+    pub fn card(&self) -> Option<ReadyCard> {
+        let (staged, installing) = match self.flow.stage() {
+            Stage::Ready(staged) if self.flow.card_visible() => (staged, false),
+            Stage::Installing(staged) => (staged, true),
+            _ => return None,
+        };
+        let (title, text, install) = card_text(staged, installing);
+        Some(ReadyCard { title, text, install, error: self.flow.error().to_owned(), installing })
+    }
+
+    /// Words of the button that installs the new release where it was downloaded already.
+    pub fn install_label(&self) -> Option<&'static str> {
+        self.ready().map(|staged| card_text(staged, false).2)
+    }
+
+    /// Nothing else may be downloaded or installed now.
+    pub fn is_busy(&self) -> bool {
+        self.downloading || (self.flow.is_busy() && !matches!(self.flow.stage(), Stage::Installed { .. }))
+    }
+
+    /// Install the package that is ready. Returns whether there was one, and whether the settings
+    /// changed.
+    fn install_ready(&mut self, settings: &mut AppSettings) -> Option<bool> {
+        let info = self.newer().filter(|info| self.flow.ready(&info.latest_version).is_some()).cloned()?;
+        let changed = keep_notes(&info, settings);
+        let staged = self.flow.begin_install()?;
+        if !send_command(WorkerCmd::InstallStagedUpdate { staged, release_notes: notes_of(&info) }) {
+            self.flow.on_install_ended(Err(NOT_SENT.to_owned()));
+        }
+        self.open = false;
+        Some(changed)
     }
 
     /// Open the window about the new release.
@@ -132,6 +229,7 @@ impl Updates {
     /// a call puts off until the user asks for it.
     pub fn installed(&mut self, version: &str, in_call: bool) -> String {
         self.downloading = false;
+        self.flow.on_installed(version);
         let next = if in_call { RESTART_AFTER_CALL } else { "Đang khởi động lại…" };
         format!("✅ Đã cập nhật lên v{version} — {next}")
     }
@@ -143,13 +241,16 @@ impl Updates {
 
     /// Whether that file can also be checked, which the window asks for.
     pub fn can_install(&self) -> bool {
-        !self.downloading && self.has_file() && self.newer().is_some_and(|info| info.expected_sha256.is_some())
+        !self.is_busy() && self.has_file() && self.newer().is_some_and(|info| info.expected_sha256.is_some())
     }
 
-    /// Download the new release and put it in place. Unsaved work has to be stored before. Returns
-    /// whether the settings changed and have to be stored.
+    /// Put the new release in place, after its download unless it is here already. Unsaved work has
+    /// to be stored before. Returns whether the settings changed and have to be stored.
     pub fn install(&mut self, settings: &mut AppSettings) -> bool {
-        if self.downloading {
+        if let Some(changed) = self.install_ready(settings) {
+            return changed;
+        }
+        if self.is_busy() {
             return false;
         }
         let Some(info) = self.newer().cloned() else { return false };
@@ -177,6 +278,7 @@ impl Updates {
             settings.skipped_update_version.clone_from(&info.latest_version);
             self.banner_hidden = true;
         }
+        self.stop_background();
     }
 
     /// Notes about the running release, once kept, and whether the user has not seen them.
@@ -193,6 +295,9 @@ impl Updates {
 
     /// Text of the button in the title bar, and whether a download goes on.
     pub fn pill(&self) -> Option<(String, bool)> {
+        if let Some(text) = self.flow.pill_text() {
+            return Some((text, self.is_busy()));
+        }
         let info = self.newer()?;
         let text = match (self.downloading, self.percent()) {
             (false, _) => format!("Cập nhật mới v{}", info.latest_version),
@@ -203,6 +308,12 @@ impl Updates {
     }
 
     pub fn pill_hint(&self) -> String {
+        match self.flow.stage() {
+            Stage::Idle | Stage::Downloading { .. } => {}
+            Stage::Ready(staged) => return format!("Bấm để cài bản v{}", staged.version),
+            Stage::Installing(staged) => return card_text(staged, true).1.to_owned(),
+            Stage::Installed { .. } => return "Bấm để khởi động lại ứng dụng".to_owned(),
+        }
         let version = self.newer().map_or("", |info| &info.latest_version);
         format!("Đã có phiên bản v{version} trên GitHub Releases — Bấm để xem chi tiết & cập nhật tự động")
     }
@@ -210,7 +321,7 @@ impl Updates {
     /// Text of the strip over the messages, unless the user hid it or skipped the release.
     pub fn banner(&self, settings: &AppSettings) -> Option<String> {
         let version = &self.newer()?.latest_version;
-        if self.banner_hidden || settings.skipped_update_version == *version {
+        if self.banner_hidden || self.flow.pill_text().is_some() || settings.skipped_update_version == *version {
             return None;
         }
         Some(match (self.downloading, self.percent()) {
@@ -265,6 +376,11 @@ impl Updates {
             }
             None => (0.35, format!("Đang tải gói cập nhật: {part:.1} MB…")),
         })
+    }
+
+    /// What goes on in the background, while nothing can be clicked about it.
+    pub fn background_line(&self) -> Option<String> {
+        self.flow.pill_text().filter(|_| self.is_busy() && !self.downloading)
     }
 
     /// The same for the window about the new release.

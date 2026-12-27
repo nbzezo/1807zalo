@@ -179,7 +179,8 @@ impl Workspace {
                 .role_text(TextRole::Body)
                 .text_color(pal.text_secondary)
                 .child(restricted_notice(&self.settings.read(cx).language));
-            return div().flex().flex_col().flex_none().gap(pt(6.0)).children(picking).child(notice);
+            let notice = div().flex().flex_col().flex_none().gap(pt(6.0)).children(picking).child(notice);
+            return notice.relative().child(self.floor.mark());
         }
         let hint = self.data.selected().map_or(String::new(), |open| {
             input_hint(&open.name, open.is_group, !self.compose.model.pending_attachments.is_empty())
@@ -211,6 +212,7 @@ impl Workspace {
                     .children(names.or(strip).or(link).map(float))
                     .children(panel),
             )
+            .child(self.floor.mark())
     }
 
     fn reply_banner(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {

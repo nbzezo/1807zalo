@@ -17,6 +17,7 @@ use gpui_component::WindowExt;
 use super::bridge::{self, EventSource};
 use super::components::floating_window::FloatingWindow;
 use super::components::live::announce;
+use super::components::popup::menu_has_focus;
 use super::components::press::ClickHandler;
 use super::files::FileAsk;
 use super::files::Files;
@@ -60,7 +61,7 @@ use super::views::reminder_windows::{ReminderWindow, RemindersWindow};
 use super::views::saved_window::SavedWindow;
 use super::views::schedule_window::ScheduleWindow;
 use super::views::settings::{SettingsEvent, SettingsWindow};
-use super::views::settings_update::{notes_window, update_window, UpdateClicks};
+use super::views::settings_update::{notes_window, placed_card, update_window, CardClicks, UpdateClicks};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
 use super::views::sync_menu::{SyncMenu, SyncMenuEvent};
 use super::views::tasks_capture::{CaptureClosed, TaskCapture};
@@ -89,7 +90,7 @@ use crate::app_core::model::other_accounts::OtherAccounts;
 use crate::app_core::model::print_work::{self, PrintAsk};
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
-use crate::app_core::model::updates::{Updates, CALL_FIRST, PAGE_NOT_OPENED, VERSION};
+use crate::app_core::model::updates::{Updates, CALL_FIRST, INSTALLER_OPENED, PAGE_NOT_OPENED, VERSION};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
@@ -105,13 +106,14 @@ use crate::ui_core::corner_popup::{CardAction, REPLY_SENT};
 use crate::ui_core::document_viewer::{Document, DocumentView};
 use crate::ui_core::lucide;
 use crate::ui_core::map_viewer::is_large;
-use crate::ui_core::navigation::{Direction, Page, CHEAT_SHEET_TITLE};
+use crate::ui_core::navigation::{bare_arrow_steps_allowed, Direction, Page, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
 use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::thread_row::window_title;
 use crate::ui_core::title_bar::LOCK_NEEDS_LOGIN;
 use crate::ui_core::toast::ToastKind;
+use crate::update_flow::Stage;
 
 /// Time a new toast takes to appear at normal animation speed, and the least it may take.
 const TOAST_SLIDE: f32 = 0.18;
@@ -198,6 +200,8 @@ pub struct Shell {
     label_window: Option<Entity<LabelWindow>>,
     folder_window: Option<Entity<FolderManager>>,
     updates: Entity<Updates>,
+    /// How much of the lower edge of the window the card about a release takes, in points.
+    card_takes: Rc<Cell<f32>>,
     /// Whether macOS lets the app show notifications, once asked.
     notification_access: Entity<AuthorizationState>,
     /// What an update put in place, until the app starts again.
@@ -321,6 +325,7 @@ impl Shell {
             label_window: None,
             folder_window: None,
             updates,
+            card_takes: Rc::default(),
             notification_access: cx.new(|_| AuthorizationState::default()),
             installed: None,
             offers: None,
@@ -1160,6 +1165,18 @@ impl Shell {
             GuiEvent::UpdateDownloadProgress { downloaded, total } => {
                 self.change_updates(cx, |updates| updates.download_progress(downloaded, total));
             }
+            GuiEvent::UpdateStageProgress { version, done, total } => {
+                self.change_updates(cx, |updates| updates.flow.on_progress(&version, done, total));
+            }
+            GuiEvent::UpdateStaged { version, result } => {
+                self.change_updates(cx, |updates| updates.flow.on_staged(&version, result));
+            }
+            GuiEvent::UpdateInstallEnded { result } => {
+                if result.is_ok() {
+                    self.toast(INSTALLER_OPENED, ToastKind::Info, cx);
+                }
+                self.change_updates(cx, |updates| updates.flow.on_install_ended(result));
+            }
             GuiEvent::UpdateAppliedAndRestarting { version, program } => {
                 let in_call = self.calls.read(cx).is_live();
                 let told = self.change_updates(cx, |updates| updates.installed(&version, in_call));
@@ -1360,7 +1377,7 @@ impl Shell {
         }
     }
 
-    /// Download the new release and put it in place, once nothing typed would be lost by the start
+    /// Put the new release in place, after its download unless it is here already, once nothing typed would be lost by the start
     /// that follows. One that is in place already only starts.
     fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.call_goes_on(CALL_FIRST, cx) {
@@ -1497,8 +1514,37 @@ impl Shell {
     fn update_button(&self, cx: &Context<Self>) -> Option<(String, String, bool, ClickHandler)> {
         let updates = self.updates.read(cx);
         let (text, busy) = updates.pill()?;
-        let show = cx.listener(|shell, _, _, cx| shell.change_updates(cx, |updates| updates.show(false)));
+        let show = cx.listener(|shell, _, window, cx| shell.show_update(window, cx));
         Some((text, updates.pill_hint(), busy, Rc::new(show)))
+    }
+
+    /// Show what can be done about the new release: its card once it is ready, else its window. One
+    /// that is in place only starts.
+    fn show_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.updates.read(cx).flow.stage() {
+            Stage::Ready(_) => self.change_updates(cx, |updates| updates.flow.open_card()),
+            Stage::Installing(_) => {}
+            Stage::Installed { .. } => self.install_update(window, cx),
+            Stage::Idle | Stage::Downloading { .. } => self.change_updates(cx, |updates| updates.show(false)),
+        }
+    }
+
+    /// The card about a release that is ready, at the bottom right.
+    fn update_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hidden = self.is_locked(cx) || self.switching;
+        let Some(card) = self.updates.read(cx).card().filter(|_| !hidden) else {
+            self.card_takes.set(0.0);
+            return None;
+        };
+        let clicks = CardClicks {
+            install: Rc::new(cx.listener(|shell, _, window, cx| shell.install_update(window, cx))),
+            later: Rc::new(cx.listener(|shell, _, _, cx| {
+                shell.change_updates(cx, |updates| updates.flow.close_card());
+            })),
+            notes: Rc::new(cx.listener(|shell, _, _, cx| shell.change_updates(cx, |updates| updates.show(false)))),
+        };
+        let floor = self.workspace.as_ref().filter(|_| self.login.is_none()).map(|view| view.read(cx).floor().clone());
+        Some(placed_card(card, clicks, floor, self.card_takes.clone(), window, cx).into_any_element())
     }
 
     fn close_update(&self, cx: &mut Context<Self>) {
@@ -2632,6 +2678,10 @@ impl Shell {
         let held = event.keystroke.modifiers;
         let escape = event.keystroke.key == "escape" && !held.control && !held.platform;
         if !escape {
+            if let Some(direction) = self.arrow_step(event, window, cx) {
+                self.step(direction, false, window, cx);
+                return cx.stop_propagation();
+            }
             if self.overlays.is_empty() && self.focus.is_focused(window) {
                 let mut taken = false;
                 let (key, control) = (event.keystroke.key.as_str(), held.secondary(cx));
@@ -2762,6 +2812,27 @@ impl Shell {
         theme::apply(palette, cx);
     }
 
+    /// The way a plain arrow key goes through the conversations, unless something else uses it. The
+    /// search box of the list takes its own (see [`Workspace::step_from_search`]).
+    fn arrow_step(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> Option<Direction> {
+        let direction = match event.keystroke.key.as_str() {
+            "up" => Direction::Prev,
+            "down" => Direction::Next,
+            _ => return None,
+        };
+        let updates = self.updates.read(cx);
+        let covered = !self.overlays.is_empty()
+            || !self.allows_pages(cx)
+            || self.is_locked(cx)
+            || updates.notes_open
+            || (updates.open && !updates.waits)
+            || menu_has_focus(window);
+        let page = self.workspace.as_ref()?.read(cx).page();
+        let steps = !event.keystroke.modifiers.modified()
+            && bare_arrow_steps_allowed(page, covered, window.has_focused_input(cx), false);
+        steps.then_some(direction)
+    }
+
     fn step(&self, direction: Direction, unread_only: bool, window: &Window, cx: &mut Context<Self>) {
         let note = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).note_has_keys(window, cx));
         if self.quick_switch.is_none() && !self.is_asking(cx) && self.settings_window.is_none() && !note {
@@ -2852,11 +2923,13 @@ impl Render for Shell {
         let locked = self.is_locked(cx);
         self.follow_welcome(window, cx);
         let release = self.release_window(window, cx);
+        let ready = self.update_card(window, cx);
         let signed_in = self.login.is_none() && self.workspace.is_some();
         let from_below = self.workspace.as_ref().is_some_and(|view| view.read(cx).toasts_from_below());
         self.toasts.update(cx, |toasts, _| {
             toasts.signed_in = signed_in;
             toasts.from_below = signed_in && from_below;
+            toasts.lifted = self.card_takes.get();
         });
         let screen = match &self.login {
             _ if locked => self.lock.clone().into_any_element(),
@@ -2933,6 +3006,7 @@ impl Render for Shell {
             .child(announce("new-message", self.corner.read(cx).announcement(cx), false))
             .child(bar)
             .child(div().flex_1().min_h_0().child(screen))
+            .children(ready)
             .children(overlays)
             .children(self.welcome.clone())
             .children(release)
