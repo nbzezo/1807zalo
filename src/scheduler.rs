@@ -93,6 +93,7 @@ fn open_scheduler_db(db_path: &str) -> Result<Connection> {
     } else {
         Connection::open(db_path)?
     };
+    conn.execute_batch("PRAGMA secure_delete = ON;")?;
     if !crate::store_migration::is_current(&conn)? {
         init_scheduler_schema(&conn)?;
     }

@@ -40,6 +40,9 @@ use crate::outgoing_mentions;
 use crate::pin_pending::PinState;
 use crate::reactions::{save_banner_mark_later, ReactionEvent};
 
+/// Pause before messages that could not be written are written again.
+const SAVE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// How the window is while something arrives.
 #[derive(Clone, Copy)]
 pub struct Seat {
@@ -345,6 +348,17 @@ impl Workspace {
                 self.read_reminders(cx);
                 self.read_saved(cx);
                 Changed::These(changed)
+            }
+            GuiEvent::PersistFailed { origin, tell } if ours(&origin) => {
+                self.ledger.reset();
+                self.save_again = Some(cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(SAVE_AGAIN_AFTER).await;
+                    let _ = view.update(cx, |view, _| view.save(Changed::All));
+                }));
+                if let Some(text) = tell {
+                    cx.emit(WorkspaceEvent::Failed(text.to_owned()));
+                }
+                Changed::Nothing
             }
             GuiEvent::CallNotice { origin, thread_id, text, msg_id } if ours(&origin) => {
                 match outgoing::thread_of(&mut self.data.threads, &thread_id, "") {

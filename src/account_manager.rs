@@ -974,6 +974,7 @@ pub fn delete_saved_account_in(data_dir: &Path, uin: &str) -> Result<()> {
         anyhow::bail!("Đang nhập lịch sử vào tài khoản này; hãy chờ nhập xong rồi xoá tài khoản");
     }
     let mut errors = Vec::<String>::new();
+    crate::db_keeper::release();
 
     let session_file = dir.join(format!("{uin}.json"));
     if let Err(e) = remove_file_if_exists(&session_file) {

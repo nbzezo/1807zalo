@@ -1133,7 +1133,7 @@ impl Shell {
                 if let Some(notes) = self.notes.as_mut().filter(|_| self.workspace.is_none()) {
                     store_stickies(std::mem::take(&mut notes.stickies), None, 0.0);
                 }
-                let told = "Chưa xoá được dữ liệu cục bộ vì còn thao tác ghi đang chạy. Vui lòng thử lại.";
+                let told = "Chưa xoá được dữ liệu cục bộ vì tệp đang được dùng. Vui lòng thử lại.";
                 self.toast(told, ToastKind::Error, cx);
             }
             GuiEvent::StoredListLoaded(list) => self.stored_list(list, window, cx),

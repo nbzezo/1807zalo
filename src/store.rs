@@ -859,7 +859,8 @@ impl MessageStore {
         })
     }
 
-    /// Apply per-connection SQLite PRAGMAs (`WAL`, `NORMAL`, `foreign_keys`, bounded cache).
+    /// Apply per-connection SQLite PRAGMAs (`WAL`, `NORMAL`, `foreign_keys`, bounded cache, deleted
+    /// content overwritten with zeros).
     ///
     /// WAL lets the UI read while the worker commits a large history batch; in
     /// rollback-journal mode those reads waited out the full busy timeout and froze
@@ -868,7 +869,7 @@ impl MessageStore {
         // Best effort: switching the journal needs a lock another writer may hold, and
         // the mode is persistent, so a later open applies it. `:memory:` stays "memory".
         let _ = conn.execute_batch(
-            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2000; PRAGMA mmap_size = 0; PRAGMA wal_autocheckpoint = 400;",
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2000; PRAGMA mmap_size = 0; PRAGMA wal_autocheckpoint = 400; PRAGMA secure_delete = ON;",
         );
     }
 
@@ -1334,6 +1335,7 @@ impl MessageStore {
     fn ensure_fts_schema(conn: &Connection) {
         if Self::table_exists(conn, FTS_TABLE).unwrap_or(false) {
             Self::ensure_fts_update_trigger(conn);
+            Self::ensure_fts_secure_delete(conn);
             return;
         }
         let result = (|| -> Result<()> {
@@ -1371,6 +1373,27 @@ impl MessageStore {
         })();
         if let Err(error) = result {
             crate::logger::log_error("store::fts", &format!("FTS5 index unavailable: {error}"));
+            return;
+        }
+        Self::ensure_fts_secure_delete(conn);
+    }
+
+    /// Have the full-text index drop the words of a deleted message at once instead of at some
+    /// later merge. The index remembers the setting. Failure is logged and retried on the next open.
+    fn ensure_fts_secure_delete(conn: &Connection) {
+        let run = || -> Result<()> {
+            let on: bool = conn.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {FTS_TABLE}_config WHERE k = 'secure-delete' AND v = 1)"),
+                [],
+                |r| r.get(0),
+            )?;
+            if !on {
+                conn.execute_batch(&format!("INSERT INTO {FTS_TABLE}({FTS_TABLE}, rank) VALUES('secure-delete', 1);"))?;
+            }
+            Ok(())
+        };
+        if let Err(error) = run() {
+            crate::logger::log_error("store::fts", &format!("FTS secure delete not set: {error}"));
         }
     }
 
@@ -4602,6 +4625,37 @@ impl MessageStore {
             .ok()
             .filter(|(d, _)| *d > 0)
     }
+
+    /// Which of the newest `limit` messages of a conversation have to vanish at `now_ms`, and when
+    /// the next one will.
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn vanishing(&self, thread_id: &str, limit: usize, now_ms: i64) -> Result<(Vec<String>, Option<i64>)> {
+        let (mut expired, mut next) = (Vec::new(), None::<i64>);
+        let Some((duration_sec, started_at_sec)) = self.load_thread_vanish(thread_id) else {
+            return Ok((expired, next));
+        };
+        let setting = crate::chat::VanishSetting { duration_sec, started_at_sec };
+        let mut stmt = self.conn.prepare(
+            "SELECT msg_id, ts FROM (
+                 SELECT msg_id, COALESCE(ts, 0) AS ts, text, raw_json FROM messages
+                 WHERE thread_id = ?1 ORDER BY messages.ts DESC LIMIT ?2
+             ) WHERE TRIM(COALESCE(text, '')) != ?3 AND TRIM(COALESCE(raw_json, '')) != ?4",
+        )?;
+        let wanted = params![thread_id, limit as i64, crate::chat::VANISH_EXPIRED_TEXT, VANISH_TOMBSTONE_JSON];
+        let rows = stmt.query_map(wanted, |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (id, ts) = row?;
+            match setting.expire_at_ms(crate::clock::normalize_ts_ms(ts)) {
+                Some(at) if at <= now_ms => expired.push(id),
+                Some(at) => next = Some(next.map_or(at, |next| next.min(at))),
+                None => {}
+            }
+        }
+        Ok((expired, next))
+    }
+
     /// Upsert a batch of threads and messages inside a single SQLite transaction.
     ///
     /// Returns the number of newly inserted message rows (`INSERT OR IGNORE` hits).

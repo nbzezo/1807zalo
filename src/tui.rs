@@ -2073,8 +2073,13 @@ impl<'a> TuiApp<'a> {
             }
             ConfirmKind::WipeLocalData => {
                 // History only: the session and the thread list stay usable (#21).
-                let _ = std::fs::remove_file("zalo_history.db");
-                let _ = crate::store_migration::remove_backups_for(std::path::Path::new("zalo_history.db"));
+                let db = std::path::Path::new("zalo_history.db");
+                let removed = crate::store_migration::remove_backups_for(db)
+                    .and_then(|()| crate::store_migration::remove_database(db));
+                if let Err(e) = removed {
+                    self.status = format!("Chưa xoá được dữ liệu tin nhắn cục bộ: {e:#}");
+                    return;
+                }
                 let _ = std::fs::remove_file("threads_cache.json");
                 for t in self.threads.iter_mut() {
                     t.messages.clear();
