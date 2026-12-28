@@ -216,8 +216,12 @@ fn leaving_an_account_keeps_the_tabs_of_the_next_one() {
     let is_waiting = |files: &DriveFiles| {
         let thread = OpenThread { id: "101", is_group: false, version: 0 };
         let section = files.section(&FileStore::default(), thread).expect("read");
-        section.choices[0].2 == "Đang chờ danh sách hội thoại"
+        section.summary.starts_with("Đang chờ danh sách hội thoại.")
     };
+    let section = next.section(&FileStore::default(), OpenThread { id: "101", is_group: false, version: 0 });
+    let section = section.expect("read");
+    assert_eq!((section.chosen(), section.button()), ((0, "Theo cài đặt chung"), None));
+    assert!(section.summary.ends_with("Chưa có tệp nào trên Drive."), "{}", section.summary);
     old.publish_tabs("1000000000001", false, 0, &none);
     next.publish_tabs("1000000000002", false, 0, &none);
     drop(old);

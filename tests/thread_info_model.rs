@@ -1,13 +1,16 @@
 //! Rules of the panel with the details of a conversation.
 
 use zalo_rust::app_core::model::thread_info::{
-    self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, GroupName, Section, Shared, ThreadInfo,
+    self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, GroupName, Section, Shared,
+    ThreadInfo,
 };
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::chat::{ChatMessage, FriendshipStatus, SidebarMember, Thread, VanishSetting};
 use zalo_rust::ui_core::chat_header::{HeaderTone, Peer};
+use zalo_rust::ui_core::media::attachment_badge;
+use zalo_rust::ui_core::message_kind::AttachmentKind;
 
 const UIN: &str = "1000000000001";
 
@@ -45,16 +48,17 @@ fn each_conversation_keeps_what_is_folded() {
     panel.fold("1", Section::Scripts);
     assert!(!panel.is_open("1", Section::Media) && panel.is_open("1", Section::Scripts));
     assert!(panel.is_open("2", Section::Media) && !panel.is_open("2", Section::Scripts));
-    assert_eq!((panel.limit("1", Section::Media), panel.limit("1", Section::Files)), (8, 3));
+    assert_eq!((panel.limit("1", Section::Media), panel.limit("1", Section::Files)), (4, 3));
+    assert!(!panel.is_open("1", Section::Drive), "its title says what is chosen");
     panel.show_whole("1", Section::Media);
-    assert_eq!((panel.limit("1", Section::Media), panel.limit("2", Section::Media)), (40, 8));
+    assert_eq!((panel.limit("1", Section::Media), panel.limit("2", Section::Media)), (40, 4));
     assert!(panel.toggle_managed("1"), "scroll to the workspace");
     assert!(panel.shows_workspace("1") && !panel.toggle_managed("1"));
     panel.toggle_notes("1");
     assert!(panel.shows_workspace("1"));
     panel.forget_thread("1");
     assert!(panel.is_open("1", Section::Media) && !panel.shows_workspace("1"));
-    assert_eq!(panel.limit("1", Section::Media), 8);
+    assert_eq!(panel.limit("1", Section::Media), 4);
 }
 
 #[test]
@@ -70,7 +74,10 @@ fn an_empty_name_changes_nothing() {
     assert_eq!((threads[0].name.as_str(), panel.new_name("1")), ("An", None));
     assert!(panel.toggle_renaming(&threads[0], None).is_some());
     *panel.new_name("1").unwrap() = " Anh An ".into();
-    assert_eq!(panel.rename("1", &mut threads, &mut settings, UIN).as_deref(), Some("Đã cập nhật tên hội thoại: Anh An"));
+    assert_eq!(
+        panel.rename("1", &mut threads, &mut settings, UIN).as_deref(),
+        Some("Đã cập nhật tên hội thoại: Anh An")
+    );
     assert_eq!(threads[0].name, "Anh An");
     assert!(threads[0].presentation.contact_name, "the server does not change it back");
     assert!(panel.toggle_renaming(&threads[0], None).is_some() && panel.toggle_renaming(&threads[0], None).is_none());
@@ -142,6 +149,10 @@ fn what_was_shared_is_listed_newest_first() {
         shared.links.iter().map(|link| link.msg_id.as_str()).collect(),
     ];
     assert_eq!(ids, [vec!["p"], vec!["f2", "f1"], vec!["l2", "l1"]], "each leads back to its message");
+    let marks = [FileBadge::Excel, FileBadge::Word, FileBadge::PowerPoint, FileBadge::Pdf].map(FileBadge::mark);
+    assert_eq!(marks, [Some("XLS"), Some("DOC"), Some("PPT"), Some("PDF")]);
+    let kinds = [AttachmentKind::Excel, AttachmentKind::Word, AttachmentKind::PowerPoint, AttachmentKind::Pdf];
+    assert_eq!(kinds.map(|kind| attachment_badge(kind).0), marks, "a message shows the same");
     assert_eq!(shared.pinned[0].text, "Họp lúc 9 giờ");
     assert_eq!(shared.notes_row(), "Ghi chú, ghim (1), bình chọn");
     assert_eq!(Shared::default().notes_row(), "Ghi chú, ghim, bình chọn");
@@ -161,7 +172,47 @@ fn members_are_found_by_name_without_marks_or_by_id() {
     assert_eq!(ids("34"), ["34"]);
     assert!(ids("khác").is_empty());
     assert_eq!(matching(&own, "cu").len(), 1);
-    assert!(!info::has_member_search(5) && info::has_member_search(6));
+}
+
+#[test]
+fn members_that_could_not_be_read_again_stay() {
+    let mut data = ThreadDataState::default();
+    data.threads.push(Thread { id: "g".into(), is_group: true, ..Default::default() });
+    data.set_members("g".into(), vec![member("12", "Ánh")]);
+    data.set_members("g".into(), Vec::new());
+    assert_eq!(members(&data, &data.threads[0]), [member("12", "Ánh")]);
+}
+
+#[test]
+fn those_who_lead_a_group_come_first() {
+    let with = |id: &str, role: &str| SidebarMember { role: role.into(), ..member(id, id) };
+    let mut all = [with("1", ""), with("2", "admin"), with("3", "member"), with("4", "creator"), with("5", "admin")];
+    info::leaders_first(&mut all);
+    assert_eq!(all.map(|member| member.id), ["4", "2", "5", "1", "3"]);
+}
+
+#[test]
+fn the_page_of_members_belongs_to_one_group_and_goes_with_the_panel() {
+    let mut panel = ThreadInfo::new(true);
+    panel.member_query = "an".into();
+    panel.show_members(Some("g"));
+    assert!(panel.shows_members("g") && !panel.shows_members("h") && panel.member_query.is_empty());
+    panel.show(false);
+    panel.show(true);
+    assert!(!panel.shows_members("g"));
+    panel.show_members(Some("g"));
+    panel.forget_thread("g");
+    assert!(!panel.shows_members("g"));
+}
+
+#[test]
+fn only_a_longer_list_offers_the_rest() {
+    let links = |count: usize| {
+        let all: Vec<_> = (0..count).map(|n| message(&n.to_string(), "https://example.org/a")).collect();
+        Shared::of(&all)
+    };
+    assert!(!links(3).has_more(Section::Links) && links(4).has_more(Section::Links));
+    assert!(!links(4).has_more(Section::Files));
 }
 
 #[test]

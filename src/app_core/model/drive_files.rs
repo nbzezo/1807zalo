@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::downloads::{not_fetched, open_fetched, Told};
-use super::drive_storage::Storage;
+use super::drive_storage::{Storage, CHOICES};
 use crate::account_manager::ensure_owner_image_cache_path;
 use crate::app_core::drive_files::{
     in_background, keep_here, locked, percent, remember_saved, share, stop, stop_fetching, wake, Ask, DriveFilesEvent,
@@ -644,16 +644,13 @@ impl DriveFiles {
         let waiting = files.queued.len();
         Some(ThreadSection {
             choice,
-            choices: [
-                (None, "Theo cài đặt chung", by_tab),
-                (Some(Choice::Always), "Luôn lưu", "Cả tệp cũ còn tải được từ Zalo"),
-                (Some(Choice::Never), "Không lưu", "Tệp đã lên Drive vẫn giữ"),
-            ],
-            facts: [
-                ("Trên Drive", format!("{} tệp · {}", stored.len(), format_bytes(stored.iter().sum()))),
-                ("Trên máy này", format!("{} tệp · {}", here.len(), format_bytes(here.values().sum()))),
-                ("Đang chờ tải lên", format!("{waiting} tệp")),
-            ],
+            summary: summary(
+                choice,
+                by_tab,
+                (stored.len(), stored.iter().sum()),
+                (here.len(), here.values().sum()),
+                waiting,
+            ),
             waiting,
             scope: Self::scope(store, choice, thread).unwrap_or(Scope::Ask),
         })
@@ -729,16 +726,40 @@ impl Question {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadSection {
     pub choice: Option<Choice>,
-    /// Value, name and text of each choice.
-    pub choices: [(Option<Choice>, &'static str, &'static str); 3],
-    pub facts: [(&'static str, String); 3],
+    /// What the choice means now, and what is where.
+    pub summary: String,
     pub waiting: usize,
     /// What the uploader does with the files now.
     pub scope: Scope,
 }
 
+/// `stored` and `here`: files on Drive and on this machine, and their bytes.
+fn summary(choice: Option<Choice>, by_tab: &str, stored: (usize, u64), here: (usize, u64), waiting: usize) -> String {
+    let mut lines = match choice {
+        None | Some(Choice::Later) => vec![format!("{by_tab}.")],
+        Some(Choice::Always) => vec!["Lưu cả tệp cũ còn tải được từ Zalo.".to_owned()],
+        Some(Choice::Never) => Vec::new(),
+    };
+    let kept = if choice == Some(Choice::Never) { ", vẫn được giữ" } else { "" };
+    lines.push(match stored {
+        (0, _) => "Chưa có tệp nào trên Drive.".to_owned(),
+        (count, bytes) => format!("Đã có {count} tệp trên Drive ({}){kept}.", format_bytes(bytes)),
+    });
+    if here.0 > 0 {
+        lines.push(format!("Trên máy này có {} tệp ({}).", here.0, format_bytes(here.1)));
+    }
+    if waiting > 0 {
+        lines.push(format!("{waiting} tệp đang chờ tải lên."));
+    }
+    lines.join(" ")
+}
+
 impl ThreadSection {
-    pub const TITLE: &'static str = "Lưu tệp lên Drive";
+    /// Place of the choice in [`CHOICES`], and its name.
+    pub fn chosen(&self) -> (usize, &'static str) {
+        let place = CHOICES.iter().position(|(choice, _)| *choice == self.choice).unwrap_or(0);
+        (place, CHOICES[place].1)
+    }
 
     pub fn button(&self) -> Option<String> {
         (self.waiting > 0).then(|| format!("Tải lên ngay {} tệp", self.waiting))

@@ -340,19 +340,14 @@ pub mod fixed {
         Some(NotePaper { light_bg, light_text, dark_bg, dark_text })
     }
 
-    pub const FILE_WORD: Rgb = [0x25, 0x63, 0xEB];
-    pub const FILE_EXCEL: Rgb = [0x16, 0xA3, 0x4A];
-    pub const FILE_POWERPOINT: Rgb = [0xEA, 0x58, 0x0C];
-    pub const FILE_PDF: Rgb = [0xDC, 0x26, 0x26];
+    pub const FILE_WORD: Rgb = [0x1D, 0x4E, 0xD8];
+    pub const FILE_EXCEL: Rgb = [0x15, 0x80, 0x3D];
+    pub const FILE_POWERPOINT: Rgb = [0xC2, 0x41, 0x0C];
+    pub const FILE_PDF: Rgb = [0xB9, 0x1C, 0x1C];
     pub const FILE_VIDEO: Rgb = [0x7C, 0x3A, 0xED];
-    pub const FILE_ARCHIVE: Rgb = [0xD9, 0x77, 0x06];
+    pub const FILE_ARCHIVE: Rgb = [0xB4, 0x53, 0x09];
     pub const FILE_OTHER: Rgb = [0x64, 0x74, 0x8B];
 
-    pub const ATTACH_PDF: Rgb = [0xEB, 0x57, 0x57];
-    pub const ATTACH_WORD: Rgb = [0x2D, 0x78, 0xF0];
-    pub const ATTACH_EXCEL: Rgb = [0x27, 0xAE, 0x60];
-    pub const ATTACH_POWERPOINT: Rgb = [0xF2, 0x99, 0x4A];
-    pub const ATTACH_ARCHIVE: Rgb = [0xF2, 0xC9, 0x4C];
 
     /// Accent presets offered in Cài đặt → Giao diện: (name, hex, color).
     pub const ACCENT_SWATCHES: [(&str, &str, Rgb); 7] = [

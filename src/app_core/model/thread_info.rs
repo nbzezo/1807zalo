@@ -42,8 +42,8 @@ pub const ID_COPIED: &str = "Đã sao chép ID hội thoại vào bộ nhớ t�
 
 /// Pinned messages the board lists.
 pub const PINNED_SHOWN: usize = 4;
-/// From this many members on, there is a search field over them.
-const MEMBERS_WITHOUT_SEARCH: usize = 5;
+/// Members the panel lists itself. The others are on a page of their own.
+pub const MEMBERS_SHOWN: usize = 5;
 
 /// A part of the panel that folds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,13 +53,14 @@ pub enum Section {
     Media,
     Files,
     Links,
+    Drive,
     Security,
     Scripts,
 }
 
 impl Section {
     fn starts_open(self) -> bool {
-        self != Self::Scripts
+        !matches!(self, Self::Drive | Self::Scripts)
     }
 
     pub fn title(self, is_group: bool) -> &'static str {
@@ -70,6 +71,7 @@ impl Section {
             Self::Media => "Ảnh/Video",
             Self::Files => "File",
             Self::Links => "Link",
+            Self::Drive => "Lưu tệp lên Drive",
             Self::Security => "Thiết lập bảo mật",
             Self::Scripts => "Tự động hóa & Script",
         }
@@ -87,7 +89,7 @@ impl Section {
     /// Rows a list shows, before and after "Xem tất cả".
     fn shown(self, all: bool) -> usize {
         match (self, all) {
-            (Self::Media, false) => 8,
+            (Self::Media, false) => 4,
             (Self::Media, true) => 40,
             (_, false) => 3,
             (_, true) => 30,
@@ -131,6 +133,8 @@ pub struct ThreadInfo {
     managed: HashSet<String>,
     pub renaming: Option<Renaming>,
     pub member_query: String,
+    /// The group whose members fill the panel.
+    member_page: Option<String>,
 }
 
 impl ThreadInfo {
@@ -155,6 +159,9 @@ impl ThreadInfo {
     /// Open or close it. Returns what to keep in the settings, if anything.
     pub fn show(&mut self, open: bool) -> Option<bool> {
         self.open = open;
+        if !open {
+            self.member_page = None;
+        }
         (self.overlay != Some(true)).then_some(open)
     }
 
@@ -173,6 +180,16 @@ impl ThreadInfo {
 
     pub fn show_whole(&mut self, thread_id: &str, section: Section) {
         flip(&mut self.whole, (thread_id.to_owned(), section));
+    }
+
+    /// Fill the panel with the members of `thread_id`, or show everything again.
+    pub fn show_members(&mut self, thread_id: Option<&str>) {
+        self.member_page = thread_id.map(str::to_owned);
+        self.member_query.clear();
+    }
+
+    pub fn shows_members(&self, thread_id: &str) -> bool {
+        self.member_page.as_deref() == Some(thread_id)
     }
 
     /// Rows of the list of `section` to show.
@@ -310,6 +327,7 @@ impl ThreadInfo {
         self.whole.retain(|(id, _)| id != thread_id);
         self.notes.remove(thread_id);
         self.managed.remove(thread_id);
+        self.member_page.take_if(|id| id == thread_id);
         self.renaming.take_if(|renaming| renaming.thread_id == thread_id);
     }
 }
@@ -397,9 +415,9 @@ impl FileBadge {
     /// Letters or the icon in the square. `None` is the triangle of a video.
     pub fn mark(self) -> Option<&'static str> {
         match self {
-            Self::Word => Some("W"),
-            Self::Excel => Some("X"),
-            Self::PowerPoint => Some("P"),
+            Self::Word => Some("DOC"),
+            Self::Excel => Some("XLS"),
+            Self::PowerPoint => Some("PPT"),
             Self::Pdf => Some("PDF"),
             Self::Archive => Some("ZIP"),
             Self::Video => None,
@@ -450,6 +468,16 @@ impl Shared {
             links: newest().filter_map(link).take(Section::Links.shown(true)).collect(),
             pinned: newest().filter(|msg| msg.is_pinned).map(pinned).collect(),
         }
+    }
+
+    /// Whether `section` holds more than it lists at first.
+    pub fn has_more(&self, section: Section) -> bool {
+        let count = match section {
+            Section::Media => self.photos.len(),
+            Section::Files => self.files.len(),
+            _ => self.links.len(),
+        };
+        count > section.shown(false)
     }
 
     /// Words of the row that opens the notes.
@@ -587,8 +615,12 @@ pub fn role_name(member: &SidebarMember) -> Option<(&'static str, bool)> {
     }
 }
 
-pub fn has_member_search(count: usize) -> bool {
-    count > MEMBERS_WITHOUT_SEARCH
+/// The owner of the group and the deputies first, everybody else as they came.
+pub fn leaders_first(members: &mut [SidebarMember]) {
+    members.sort_by_key(|member| match role_name(member) {
+        Some((_, owner)) => usize::from(!owner),
+        None => 2,
+    });
 }
 
 /// Members of the open group, as far as they are known.

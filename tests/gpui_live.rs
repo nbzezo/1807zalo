@@ -2837,6 +2837,45 @@ fn friends_are_added_to_the_open_group(cx: &mut TestAppContext) {
     assert!(!invited(&shell, cx));
 }
 
+#[gpui::test]
+fn all_members_of_a_group_have_a_page_of_their_own(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, events, cx) = open_group(still(), cx);
+    cx.simulate_resize(gpui::size(px(1400.0), px(1000.0)));
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.open_by_id("700", cx);
+        view.show_info(true, cx);
+    });
+    let member = |n: usize| zalo_rust::chat::SidebarMember {
+        id: format!("9{n:02}"),
+        name: format!("Thành viên {n:02}"),
+        role: if n == 20 { "creator".into() } else { String::new() },
+        ..Default::default()
+    };
+    let members = (1..=20).map(member).collect();
+    assert!(events.send(GuiEvent::GroupMembersLoaded { group_id: "700".into(), members }).is_ok());
+    take_events(cx);
+    let rows = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.thread_info().shows_members("700"));
+    assert!(!rows(cx));
+    assert!(cx.debug_bounds("Tìm thành viên nhóm").is_none(), "the field is on the page");
+    click_name(cx, "Xem tất cả 20 thành viên");
+    assert!(rows(cx));
+    assert!(cx.debug_bounds("Xoá lịch sử trò chuyện").is_none(), "the page fills the panel");
+    click_name(cx, "Tìm thành viên nhóm");
+    cx.simulate_input("viên 07");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.thread_info().member_query.clone()), "viên 07");
+    assert!(cx.debug_bounds("Nhắn tin riêng").is_some());
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("Nhắn tin riêng").is_none(), "nobody is called so");
+    click_name(cx, "Quay lại");
+    assert!(!rows(cx) && view.read_with(cx, |view, _| view.shows_info()));
+    click_name(cx, "Xem tất cả 20 thành viên");
+    assert_eq!(view.read_with(cx, |view, _| view.thread_info().member_query.clone()), "", "it starts over");
+}
+
 /// Settings under which nothing slides, so that controls are clicked where they stay.
 fn still() -> AppSettings {
     serde_json::from_str(r#"{"animations_enabled": false}"#).unwrap()

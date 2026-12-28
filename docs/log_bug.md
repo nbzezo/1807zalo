@@ -845,3 +845,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: Zalo gửi về "đã đọc tới tin nào", nhưng ứng dụng chỉ dùng nó khi đồng bộ với điện thoại; lúc đang chạy thì bỏ qua. Lỗi có từ bản egui.
   - Vị trí: `read_points`, `live_read_points` trong `src/unread.rs`; `ThreadDataState::read_elsewhere` trong `src/app_core/model/threads.rs`; phần nhận gói tin trong `src/app_core/worker.rs`.
   - Trạng thái: **đã sửa** 28/12/2026, có test. Chưa thử với tài khoản thật.
+- [x] **Danh sách thành viên nhóm bị trống khi tải lại không được** (ghi 28/12/2026, thấy khi làm lại khung thông tin)
+  - Nguyên nhân: tải lỗi thì phần nền gửi về danh sách rỗng, và danh sách rỗng này đè lên danh sách đang có.
+  - Vị trí: `set_members` trong `src/app_core/model/messages.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test.

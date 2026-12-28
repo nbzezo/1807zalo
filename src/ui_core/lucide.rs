@@ -108,4 +108,5 @@ pub const SAVE: &str = "\u{e14d}";
 pub const TIMER: &str = "\u{e1e0}";
 pub const HISTORY: &str = "\u{e1f5}";
 pub const FOLDER: &str = "\u{e0d7}";
+pub const BOOKMARK: &str = "\u{e060}";
 pub const VOTE: &str = "\u{e3ad}";

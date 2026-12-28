@@ -38,7 +38,7 @@ use crate::ui_core::document_viewer::{
 use crate::ui_core::lucide;
 use crate::ui_core::map_viewer::MapView;
 use crate::ui_core::media::{
-    album_columns, album_order, album_rendered_width, album_tile, attachment_color, attachment_kind_label,
+    album_columns, album_order, album_rendered_width, album_tile, attachment_badge, attachment_kind_label,
     attachment_meta, compute_video_thumb_size, image_file_preview_size, image_file_url, is_sharper, media_source_size,
     photo_display_size, photo_effective_url, photo_expired_width, photo_frame_size, photo_open_target,
     photo_placeholder_size, photo_time_fits_inside, photo_title, previewable_ext, save_button_size, sharper_photo_url,
@@ -924,8 +924,9 @@ impl<'a> FileCard<'a> {
 
     fn document(self, width: f32, time: Option<AnyElement>, ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
         let pal = ink.pal;
-        let color = attachment_color(self.kind).map_or(pal.primary, solid);
+        let (letters, color) = attachment_badge(self.kind);
         let (glyph, _) = attachment_kind_label(self.kind);
+        // Its edge keeps the blue of a document apart from the bubble of the user.
         let badge = div()
             .flex()
             .flex_none()
@@ -933,11 +934,15 @@ impl<'a> FileCard<'a> {
             .justify_center()
             .size(pt(40.0))
             .rounded(pt(8.0))
-            .bg(soft_tint(pal, color))
-            .border(pt(1.0))
-            .border_color(soft_stroke(pal, color))
-            .text_color(color)
-            .child(icon(glyph, 20.0).top_0());
+            .bg(solid(color))
+            .text_color(white())
+            .role_text(TextRole::Label)
+            .strong()
+            .when(self.msg.is_outgoing, |el| el.border(pt(1.0)).border_color(white().opacity(0.45)));
+        let badge = match letters {
+            Some(letters) => badge.child(letters),
+            None => badge.child(icon(glyph, 20.0).top_0()),
+        };
         let name = file_name(&self.name, 50, ink.words)
             .self_start()
             .max_w_full()

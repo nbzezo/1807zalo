@@ -347,8 +347,11 @@ impl ThreadDataState {
         self.friend_status_map.insert(user_id, status);
     }
 
+    /// The members of a group came. None at all means that they could not be read: those known stay.
     pub fn set_members(&mut self, group_id: String, members: Vec<SidebarMember>) {
         self.fetching_group_members.remove(&group_id);
+        let known = |data: &Self| data.threads.iter().find(|t| t.id == group_id).map(|t| t.presentation.members.clone());
+        let members = if members.is_empty() { known(self).unwrap_or_default() } else { members };
         if let Some(t) = self.thread_mut(&group_id) {
             t.presentation.member_count = Some(members.len() as u64);
             t.presentation.members = members.clone();

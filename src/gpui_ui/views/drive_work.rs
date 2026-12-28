@@ -11,7 +11,6 @@ use gpui::{
 };
 
 use super::chat::STRIP_GAP;
-use super::settings_backup::radio_row;
 use super::settings_rows::{button, main_button};
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::drive_files::DriveFilesEvent;
@@ -19,10 +18,9 @@ use crate::app_core::model::backup_page::{with_drive, Job};
 use crate::app_core::model::downloads::Told;
 use crate::app_core::model::drive_files::{
     is_ready, opening, setup_question, DriveFiles, FileLineAction, FileLines, FileMarks, News, Offer, OpenThread,
-    Question, Reporter, Status, ThreadSection, Tone, TotalsRow, FETCHING_HERE, LARGE_HINT, SETUP_TITLE, SKIP,
-    UPLOADING_ALL,
+    Question, Reporter, Status, Tone, TotalsRow, FETCHING_HERE, LARGE_HINT, SETUP_TITLE, SKIP, UPLOADING_ALL,
 };
-use crate::app_core::model::drive_storage::LargeThread;
+use crate::app_core::model::drive_storage::{LargeThread, CHOICES};
 use crate::app_core::model::inbox::is_hidden;
 use crate::app_core::worker::{send_command, WorkerCmd};
 use crate::auto_backup::AutoBackupView;
@@ -31,6 +29,7 @@ use crate::drive_local::Usage;
 use crate::drive_store::{Choice, FileStore};
 use crate::gpui_ui::components::dialog::{Dialog, DialogChoice};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
+use crate::gpui_ui::components::select::Select;
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::text::{icon, TextRoleExt};
@@ -403,47 +402,36 @@ impl Workspace {
         }
     }
 
-    /// Section of the info panel: the choice of this conversation and what it holds.
-    pub(super) fn files_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// What the open conversation does with its files: the name of the choice, and the section of
+    /// the info panel about it.
+    pub(super) fn files_section(&mut self, cx: &mut Context<Self>) -> Option<(&'static str, Div)> {
         let store = self.active_store()?;
         let thread = self.data.selected()?;
         let open = OpenThread { id: &thread.id, is_group: thread.is_group, version: 0 };
         let section = self.drive.files.section(&store, open)?;
-        let pal = palette(cx);
-        let size = type_scale::size(TextRole::Body);
-        let title = div().flex().items_center().gap(pt(size * 0.3)).role_text(TextRole::Body);
-        let title = title.child(icon(lucide::CLOUD, size)).child(ThreadSection::TITLE);
-        let choices = section.choices.into_iter().map(|(choice, name, about)| {
-            let chosen = section.choice == choice;
-            let pick = Self::on_click(cx, move |view, _, cx| {
-                if !chosen {
-                    view.choose_for_open(choice, cx);
+        let who = if thread.is_group { "Nhóm này" } else { "Hội thoại này" };
+        let (pal, (place, chosen), view) = (palette(cx), section.chosen(), cx.weak_entity());
+        let choice = Select::new(
+            "info-drive-choice",
+            "Lưu tệp của hội thoại này",
+            CHOICES.map(|(_, name)| name),
+            place,
+            168.0,
+            {
+                move |place, _, cx| {
+                    let _ = view.update(cx, |view, cx| view.choose_for_open(CHOICES[place].0, cx));
                 }
-            });
-            radio_row(name, name, about, chosen, pick, window, cx).into_any_element()
-        });
-        let choices: Vec<_> = choices.collect();
-        let facts = section.facts.iter().map(|(name, value)| {
-            let name = div().text_color(pal.text_secondary).child(*name);
-            let row = div().flex().items_center().justify_between().role_text(TextRole::Label);
-            row.child(name).child(value.clone())
-        });
-        let facts = div().flex().flex_col().pt(pt(4.0)).gap(pt(11.0)).children(facts);
+            },
+        );
+        let who = div().flex_1().min_w_0().truncate().role_text(TextRole::Body).child(who);
+        let row = div().flex().items_center().gap(pt(10.0)).child(who).child(choice);
+        let summary = div().role_text(TextRole::Label).text_color(pal.text_secondary).child(section.summary.clone());
         let send = section.button().map(|text| {
             let send = main_button("files-send", text).on_click(cx.listener(|view, _, _, cx| view.send_open(cx)));
-            div().flex().pt(pt(6.0)).child(send)
+            div().flex().child(send)
         });
-        let body = div()
-            .flex()
-            .flex_none()
-            .flex_col()
-            .w_full()
-            .px(pt(16.0))
-            .pt(pt(18.0))
-            .pb(pt(12.0))
-            .text_color(pal.text_primary);
-        let choices = div().flex().flex_col().pt(pt(3.0)).gap(pt(9.0)).children(choices);
-        Some(body.gap(pt(10.0)).child(title).child(choices).child(facts).children(send))
+        let body = div().flex().flex_col().w_full().gap(pt(10.0)).text_color(pal.text_primary);
+        Some((chosen, body.child(row).child(summary).children(send)))
     }
 
     /// Upload what waits in the open conversation now.

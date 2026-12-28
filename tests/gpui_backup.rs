@@ -421,6 +421,19 @@ fn a_file_is_sent_to_drive_from_its_line(cx: &mut TestAppContext) {
 }
 
 /// Every row of the list has a button, and each says its own name.
+/// Open the panel with the details of the conversation in a high window.
+fn open_info(app: &mut App) {
+    app.cx.simulate_resize(size(px(1400.0), px(1500.0)));
+    let view = workspace(app);
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.show_info(true, cx)));
+    answer_store(app);
+    for _ in 0..40 {
+        // The panel slides in.
+        app.cx.executor().advance_clock(Duration::from_millis(16));
+        app.cx.update(|window, cx| window.simulate_next_frame(cx));
+    }
+}
+
 #[gpui::test]
 fn only_the_file_under_the_pointer_tells_its_name(cx: &mut TestAppContext) {
     let commands = worker();
@@ -441,15 +454,7 @@ fn only_the_file_under_the_pointer_tells_its_name(cx: &mut TestAppContext) {
         ..first.clone()
     };
     let mut app = open(commands, AppSettings::default(), vec![first, other], cx);
-    app.cx.simulate_resize(size(px(1400.0), px(1500.0)));
-    let view = workspace(&app);
-    app.cx.update(|_, cx| view.update(cx, |view, cx| view.show_info(true, cx)));
-    answer_store(&mut app);
-    for _ in 0..40 {
-        // The panel slides in.
-        app.cx.executor().advance_clock(Duration::from_millis(16));
-        app.cx.update(|window, cx| window.simulate_next_frame(cx));
-    }
+    open_info(&mut app);
     let place = app.cx.debug_bounds("Lưu Bang.xlsx lên Drive").expect("a button").center();
     app.cx.simulate_mouse_move(place, None, Modifiers::none());
     app.cx.executor().advance_clock(Duration::from_secs(1));
@@ -457,6 +462,22 @@ fn only_the_file_under_the_pointer_tells_its_name(cx: &mut TestAppContext) {
     assert!(app.shows("Lưu Thu.docx lên Drive"));
     assert!(app.shows("hint: Lưu Bang.xlsx lên Drive"));
     assert!(!app.shows("hint: Lưu Thu.docx lên Drive"));
+}
+
+#[gpui::test]
+fn the_info_panel_chooses_what_happens_to_files(cx: &mut TestAppContext) {
+    let commands = worker();
+    keep_files(|files| files.priority = drive_store::Rule::Never);
+    let message = document();
+    let mut app = open(commands, AppSettings::default(), vec![message], cx);
+    open_info(&mut app);
+    const CHOICE: &str = "Lưu tệp của hội thoại này: Theo cài đặt chung";
+    assert!(!app.shows(CHOICE), "folded at first");
+    app.press("Lưu tệp lên Drive");
+    app.press(CHOICE);
+    app.press("Luôn lưu");
+    answer_store(&mut app);
+    assert_eq!(choice(), Some(drive_store::Choice::Always));
 }
 
 #[gpui::test]

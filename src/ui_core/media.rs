@@ -264,15 +264,16 @@ pub fn attachment_kind_label(kind: AttachmentKind) -> (&'static str, &'static st
     }
 }
 
-/// Color of a file type; the others take the accent color.
-pub fn attachment_color(kind: AttachmentKind) -> Option<Rgb> {
+/// Letters of a file type and the color of the square they stand in. The others show their icon.
+pub fn attachment_badge(kind: AttachmentKind) -> (Option<&'static str>, Rgb) {
     match kind {
-        AttachmentKind::Pdf => Some(fixed::ATTACH_PDF),
-        AttachmentKind::Word => Some(fixed::ATTACH_WORD),
-        AttachmentKind::Excel => Some(fixed::ATTACH_EXCEL),
-        AttachmentKind::PowerPoint => Some(fixed::ATTACH_POWERPOINT),
-        AttachmentKind::Archive => Some(fixed::ATTACH_ARCHIVE),
-        _ => None,
+        AttachmentKind::Pdf => (Some("PDF"), fixed::FILE_PDF),
+        AttachmentKind::Word => (Some("DOC"), fixed::FILE_WORD),
+        AttachmentKind::Excel => (Some("XLS"), fixed::FILE_EXCEL),
+        AttachmentKind::PowerPoint => (Some("PPT"), fixed::FILE_POWERPOINT),
+        AttachmentKind::Archive => (Some("ZIP"), fixed::FILE_ARCHIVE),
+        AttachmentKind::Video => (None, fixed::FILE_VIDEO),
+        _ => (None, fixed::FILE_OTHER),
     }
 }
 
