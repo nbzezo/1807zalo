@@ -78,7 +78,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | Sau β10 | Đổi tên nhóm cho cả nhóm, tạo nhóm, tiếng chuông chờ khi gọi đi. Chưa thử với tài khoản thật, vì máy tự kiểm không có tài khoản và loa | Xong mã 28/12/2026 |
 | β11 | Tạo nhóm, đổi tên nhóm cho cả nhóm, tiếng chuông chờ khi gọi đi, Ctrl+S khi đang tải | Đã phát hành [v0.29.0-beta.11](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.11) ngày 28/12/2026 từ `d5ad043`, chờ người dùng dùng thử |
 | β12 | Ô tìm kiếm tự xoá sau khi nhắn tin, quét link và chép đủ địa chỉ, Alt + Enter để xuống dòng | Đã phát hành [v0.29.0-beta.12](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.12) ngày 28/12/2026 từ `b94e72e`, chờ người dùng dùng thử |
-| β13 | Số chưa đọc trên thanh tác vụ Windows, khung thông tin nhóm mới, biểu tượng tệp, đọc tin ở thiết bị khác; lần đầu có bản macOS, phát hành riêng sau bản Windows | Đang chuẩn bị phát hành 28/12/2026 |
+| β13 | Số chưa đọc trên thanh tác vụ Windows, khung thông tin nhóm mới, biểu tượng tệp, đọc tin ở thiết bị khác; lần đầu có bản macOS, phát hành riêng sau bản Windows | Đã phát hành [v0.29.0-beta.13](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.13) ngày 28/12/2026 từ `4d8687d` cho Windows. Bản macOS còn chờ máy của GitHub |
+| Chính thức | v0.29.0: gộp vào `main` theo yêu cầu của người dùng 28/12/2026 | Đang phát hành |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 

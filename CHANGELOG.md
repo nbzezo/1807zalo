@@ -5,6 +5,59 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-28
+
+Bản chính thức với giao diện viết lại hoàn toàn: gõ tiếng Việt và emoji hiển thị tốt hơn, chỉ vẽ lại khi có thay đổi. Bố cục và cách dùng giữ như v0.28.4. Bản này gom toàn bộ thay đổi từ v0.29.0-beta.1 đến v0.29.0-beta.13; chi tiết từng phần ở các mục bên dưới trong CHANGELOG.
+
+**Trước khi cập nhật từ v0.28.4 hoặc cũ hơn**
+
+1. Tạo một bản sao lưu trong Cài đặt. Cơ sở dữ liệu tin nhắn được nâng cấp ở lần mở đầu tiên, và v0.28.4 không đọc được dữ liệu đã nâng cấp.
+2. Cài đè lên bản đang dùng. Tin nhắn và phiên đăng nhập giữ nguyên.
+
+**Lỗi và giới hạn đã biết**
+
+- Giao diện mới vẽ bằng DirectX 11 (Windows 10/11). Nếu không mở được cửa sổ, ứng dụng báo lý do và nhắc cập nhật trình điều khiển đồ họa.
+- Tạo nhóm, đổi tên nhóm, tiếng chuông chờ, số chưa đọc trên thanh tác vụ và việc đọc tin ở thiết bị khác mới được kiểm tra tự động, chưa thử với tài khoản Zalo thật.
+- Quét một phần của link thì chỉ chép đúng phần đã quét. Ảnh xem trước của link không quét được.
+- Bấm Ctrl+S khi đang chọn hoặc sao chép tệp vào công việc thì chưa lưu; đợi xong rồi bấm lại.
+- Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo.
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+
+### Thêm mới
+
+- **Tạo nhóm**: Bấm nút cạnh nút tìm số điện thoại, hoặc "Tạo nhóm với…" trong khung thông tin của người đang chat.
+- **Danh bạ của bạn**: Nhập danh bạ từ tệp .vcf/.csv hoặc từ Google để biết ai đang dùng Zalo, và chọn hiện tên trong danh bạ trước tên Zalo.
+- **Trình soạn thảo ghi chú mới**: Thanh định dạng khi chọn chữ, liên kết trên chữ, mục gập mở, lùi cấp và kéo thả khối.
+- **Vừa chat vừa ghi**: Ghi chú và công việc đang mở nổi trên mọi trang.
+- **Kiểu giao diện "Chiều sâu"**: Chọn ở Cài đặt → Giao diện → Kiểu giao diện. "Tiêu chuẩn" vẫn là mặc định.
+- **Tự động cập nhật**: Bản mới được tải và kiểm tra ở nền, xong thì có thẻ "Cập nhật và mở lại".
+- **Phím tắt**: Alt + Enter để xuống dòng; ↑/↓ để chuyển hội thoại.
+- **Đi đến tin nhắn**: Bấm chuột phải vào ảnh, video, tệp hoặc liên kết trong khung thông tin để cuộn tới đúng tin đó.
+
+### Thay đổi
+
+- **Số chưa đọc trên thanh tác vụ Windows**: Huy hiệu tròn đỏ như Zalo PC, đếm tới 5 rồi ghi "5+".
+- **Khung thông tin nhóm và hội thoại**: Gọn hơn, "Xem tất cả thành viên" mở danh sách riêng có ô tìm.
+- **Biểu tượng tệp**: Ô màu ghi DOC, XLS, PPT, PDF, ZIP ở khung thông tin, Kho và trong tin nhắn.
+- **Video, bản đồ và dấu trạng thái tin nhắn** có kiểu mới; tin thông báo ở góc màn hình to và rõ hơn.
+- **Tệp và bản ghi âm chờ gửi** ở lại đúng hội thoại khi bạn sang hội thoại khác.
+- **Ghi chú, công việc và tin đã lưu của trò chuyện đang ẩn** được giấu cho tới khi nhập mã PIN.
+- **Đổi tên nhóm**: Đổi cho cả nhóm, hoặc chọn "Chỉ mình bạn".
+
+### Đã bỏ
+
+- **Mục "Báo xấu"**, công tắc "Không gửi trạng thái Đã nhận" và "Chỉ vẽ tin nhắn đang hiển thị": Các mục này không có tác dụng thật.
+- **Dev Inspector** của giao diện cũ. Nhật ký chẩn đoán vẫn bật bằng `--dev`.
+
+### Sửa lỗi
+
+- **Tin nhắn**: Tin của nhóm này không còn hiện ở nhóm khác; không nhảy qua đoạn tin khi tải tin cũ; không mất chữ đang gõ khi đổi tài khoản hoặc thoát.
+- **Số tin chưa đọc**: Tin đã đọc trên Zalo PC hoặc điện thoại cũng được tính là đã đọc.
+- **Tên hiển thị**: Tên bạn đã lưu hiện đúng trong nhóm và không bị tên từ Zalo ghi đè.
+- **Trò chuyện ẩn**: Thông báo, danh bạ, nhật ký và ảnh đang mở không còn để lộ nội dung.
+- **Cuộc gọi**: Có tiếng chuông chờ khi gọi đi, cửa sổ không bị cắt phần dưới, cập nhật không cắt ngang cuộc gọi.
+- **Rời nhóm hoặc xoá hội thoại không thành công** không còn làm mất dữ liệu trên máy.
+
 ## [0.29.0-beta.13] - 2026-12-28
 
 Bản thử nghiệm thứ mười ba: số chưa đọc trên thanh tác vụ, khung thông tin nhóm mới, biểu tượng tệp dễ nhận hơn. Lần đầu có bản thử cho macOS.
