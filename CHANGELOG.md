@@ -5,16 +5,38 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.11] - 2026-12-28
+
+Bản thử nghiệm thứ mười một: tạo nhóm, đổi tên nhóm cho cả nhóm và tiếng chuông chờ khi gọi đi.
+
+**Cách dùng thử**
+
+1. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+2. Nếu đang dùng bản cũ hơn v0.29.0-beta.9, hãy tạo một bản sao lưu trước: cơ sở dữ liệu tin nhắn được nâng cấp, các bản cũ hơn không đọc được nữa.
+
+**Nên thử**
+
+- Tạo một nhóm nhỏ với hai người quen, xem nhóm có hiện trên điện thoại không.
+- Đổi tên chính nhóm đó, chọn "Cả nhóm", xem tên mới trên điện thoại.
+- Gọi cho một người: có tiếng chuông chờ, và tiếng tắt khi người kia bắt máy hoặc từ chối.
+
+**Lỗi và giới hạn đã biết**
+
+- Tạo nhóm, đổi tên nhóm và tiếng chuông chờ mới được kiểm tra tự động, chưa thử với tài khoản Zalo thật. Hãy thử với nhóm nhỏ trước.
+- Bấm Ctrl+S khi đang chọn hoặc sao chép tệp vào công việc thì chưa lưu; đợi xong rồi bấm lại.
+- Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo.
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+
 ### Thêm mới
 
-- Tạo nhóm ngay trong ứng dụng: nút cạnh nút tìm số điện thoại, hoặc nút "Tạo nhóm với…" trong khung thông tin của người đang chat.
+- **Tạo nhóm**: Bấm nút cạnh nút tìm số điện thoại, hoặc "Tạo nhóm với…" trong khung thông tin của người đang chat. Chọn ít nhất hai người; để trống tên thì lấy tên các thành viên.
 
 ### Sửa lỗi
 
-- Đổi tên nhóm nay đổi cho cả nhóm, thấy được trên điện thoại và ở các thành viên. Chọn "Chỉ mình bạn" nếu chỉ muốn đổi trong ứng dụng.
-- Gọi đi có tiếng chuông chờ cho tới khi người kia bắt máy, từ chối hoặc cuộc gọi kết thúc.
-- Bấm Ctrl+S đúng lúc danh sách công việc đang tải: thay đổi được lưu ngay khi tải xong, không bị bỏ qua nữa.
-- macOS: phím Tab bỏ qua ba nút tròn của cửa sổ.
+- **Đổi tên nhóm**: Tên mới nay đổi cho cả nhóm, thấy được trên điện thoại và ở các thành viên. Chọn "Chỉ mình bạn" nếu chỉ muốn đổi trong ứng dụng.
+- **Chuông chờ khi gọi đi**: Có tiếng chuông chờ cho tới khi người kia bắt máy, từ chối hoặc cuộc gọi kết thúc.
+- **Lưu công việc**: Bấm Ctrl+S đúng lúc danh sách công việc đang tải thì thay đổi được lưu ngay khi tải xong, không bị bỏ qua nữa.
+- **Phím Tab trên macOS**: Bỏ qua ba nút tròn của cửa sổ.
 
 ## [0.29.0-beta.10] - 2026-12-28
 
