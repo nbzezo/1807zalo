@@ -5,6 +5,38 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.12] - 2026-12-28
+
+Bản thử nghiệm thứ mười hai: ô tìm kiếm tự xoá sau khi nhắn tin, quét và chép link đủ địa chỉ, Alt + Enter để xuống dòng.
+
+**Cách dùng thử**
+
+1. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+2. Nếu đang dùng bản cũ hơn v0.29.0-beta.9, hãy tạo một bản sao lưu trước: cơ sở dữ liệu tin nhắn được nâng cấp, các bản cũ hơn không đọc được nữa.
+
+**Nên thử**
+
+- Tìm tên một người, mở hội thoại rồi gửi tin: ô tìm kiếm tự xoá và danh sách hiện lại đủ.
+- Quét một tin là link, nhấn Ctrl+C rồi dán vào trình duyệt.
+- Bấm Alt + Enter khi đang soạn tin.
+
+**Lỗi và giới hạn đã biết**
+
+- Tạo nhóm, đổi tên nhóm và tiếng chuông chờ mới được kiểm tra tự động, chưa thử với tài khoản Zalo thật. Hãy thử với nhóm nhỏ trước.
+- Quét một phần của link thì chỉ chép đúng phần đã quét. Ảnh xem trước của link không quét được.
+- Bấm Ctrl+S khi đang chọn hoặc sao chép tệp vào công việc thì chưa lưu; đợi xong rồi bấm lại.
+- Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo.
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+
+### Thêm mới
+
+- **Xuống dòng bằng Alt + Enter**: Trong ô soạn tin, Alt + Enter cũng xuống dòng, như Shift + Enter.
+
+### Sửa lỗi
+
+- **Tìm hội thoại**: Tìm một người rồi gửi tin cho họ thì ô tìm kiếm tự xoá và danh sách hiện lại đủ các hội thoại.
+- **Quét chọn link**: Quét được link trong tin nhắn khi bắt đầu từ biểu tượng trước link, và chép ra đủ địa chỉ thay vì địa chỉ rút gọn.
+
 ## [0.29.0-beta.11] - 2026-12-28
 
 Bản thử nghiệm thứ mười một: tạo nhóm, đổi tên nhóm cho cả nhóm và tiếng chuông chờ khi gọi đi.

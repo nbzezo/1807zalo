@@ -77,6 +77,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | Sau β10 | Sửa bộ test cửa sổ trên macOS (68 test) và Ctrl+S khi danh sách công việc đang tải. Đã đạt trên máy macOS của GitHub | Xong mã 28/12/2026 |
 | Sau β10 | Đổi tên nhóm cho cả nhóm, tạo nhóm, tiếng chuông chờ khi gọi đi. Chưa thử với tài khoản thật, vì máy tự kiểm không có tài khoản và loa | Xong mã 28/12/2026 |
 | β11 | Tạo nhóm, đổi tên nhóm cho cả nhóm, tiếng chuông chờ khi gọi đi, Ctrl+S khi đang tải | Đã phát hành [v0.29.0-beta.11](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.11) ngày 28/12/2026 từ `d5ad043`, chờ người dùng dùng thử |
+| β12 | Ô tìm kiếm tự xoá sau khi nhắn tin, quét link và chép đủ địa chỉ, Alt + Enter để xuống dòng | Người dùng đã duyệt phát hành v0.29.0-beta.12 ngày 28/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
