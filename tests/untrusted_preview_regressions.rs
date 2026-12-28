@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Write};
 
-use zalo_rust::doc_preview::{extract_text, finishes_in_time, render_visual_pages};
+use zalo_rust::doc_preview::{extract_text, render_visual_pages};
 
 fn zip_of(entries: &[(&str, &str)]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -108,7 +108,7 @@ fn an_ods_with_a_huge_grid_is_refused_and_empty_tails_are_fine() {
 #[test]
 fn a_converter_that_hangs_is_stopped() {
     let run = |script: &str| {
-        finishes_in_time(std::process::Command::new("sh").args(["-c", script]), std::time::Duration::from_millis(300))
+        zalo_rust::doc_preview::finishes_in_time(std::process::Command::new("sh").args(["-c", script]), std::time::Duration::from_millis(300))
     };
     assert!(run("exit 0"));
     assert!(!run("exit 1"));

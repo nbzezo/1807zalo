@@ -870,3 +870,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: "@All" khớp với bất kỳ chữ nào nằm trong "all", "tất cả", "nhóm" và luôn đứng đầu danh sách, nên "ho" cũng khớp.
   - Vị trí: `group_candidates` trong `src/app_core/model/composer.rs`.
   - Trạng thái: **đã sửa** 28/12/2026, có test.
+- [x] **Test tệp ghi chú không đạt trên macOS** (ghi 28/12/2026, thấy khi dựng `.dmg`)
+  - Nguyên nhân: thư mục tạm của macOS nằm sau liên kết `/var`, mà ứng dụng từ chối liên kết trong thư mục tệp ghi chú. Dữ liệu thật nằm trong `~/Library`, không đi qua liên kết này.
+  - Vị trí: `tests/note_files.rs`, `tests/note_image.rs`, `tests/notes_tasks_integration.rs`, `tests/task_files.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026 (test dùng đường dẫn thật); đã tái hiện và kiểm trên Linux, chờ chạy trên macOS.

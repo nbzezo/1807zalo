@@ -1,3 +1,6 @@
+#[path = "support/real_temp.rs"]
+mod real_temp;
+
 use anyhow::{Context, Result};
 use std::{fs, path::PathBuf};
 use zalo_rust::{
@@ -14,7 +17,7 @@ impl Workspace {
         let mut bytes = [0_u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("fixture randomness"))?;
         let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let root = std::env::temp_dir().join(format!("task-files-{id}"));
+        let root = real_temp::real_temp_dir().join(format!("task-files-{id}"));
         fs::create_dir(&root)?;
         fs::create_dir(root.join("accounts"))?;
         Ok(Self(root))
