@@ -77,7 +77,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | Sau β10 | Sửa bộ test cửa sổ trên macOS (68 test) và Ctrl+S khi danh sách công việc đang tải. Đã đạt trên máy macOS của GitHub | Xong mã 28/12/2026 |
 | Sau β10 | Đổi tên nhóm cho cả nhóm, tạo nhóm, tiếng chuông chờ khi gọi đi. Chưa thử với tài khoản thật, vì máy tự kiểm không có tài khoản và loa | Xong mã 28/12/2026 |
 | β11 | Tạo nhóm, đổi tên nhóm cho cả nhóm, tiếng chuông chờ khi gọi đi, Ctrl+S khi đang tải | Đã phát hành [v0.29.0-beta.11](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.11) ngày 28/12/2026 từ `d5ad043`, chờ người dùng dùng thử |
-| β12 | Ô tìm kiếm tự xoá sau khi nhắn tin, quét link và chép đủ địa chỉ, Alt + Enter để xuống dòng | Người dùng đã duyệt phát hành v0.29.0-beta.12 ngày 28/12/2026 |
+| β12 | Ô tìm kiếm tự xoá sau khi nhắn tin, quét link và chép đủ địa chỉ, Alt + Enter để xuống dòng | Đã phát hành [v0.29.0-beta.12](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.12) ngày 28/12/2026 từ `b94e72e`, chờ người dùng dùng thử |
+| β13 | Số chưa đọc trên thanh tác vụ Windows, khung thông tin nhóm mới, biểu tượng tệp, đọc tin ở thiết bị khác; lần đầu có bản macOS, phát hành riêng sau bản Windows | Đang chuẩn bị phát hành 28/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -145,7 +146,8 @@ Người dùng đồng ý gộp S11.1 ngày 27/12/2026, sau khi thử v0.29.0-be
 - [x] S7: báo bằng âm và câu báo khi tin hẹn giờ tự gửi (S7.5c, có test).
 - [x] S9.2: popup góc màn hình khi có tin mới và chấm chưa đọc trên khay Linux. Khay Windows không có số, như egui.
 - [x] S9.2: số chưa đọc trên biểu tượng cửa sổ và thanh tác vụ của GPUI, Windows và X11 (`app_core/app_icon.rs`).
-- [ ] Ở β5: thử số chưa đọc trên thanh tác vụ và Alt+Tab của Windows, cả sau khi thu xuống khay rồi mở lại. Lý do: phần gắn biểu tượng trên Windows mới chỉ biên dịch.
+- [ ] Ở β13: thử huy hiệu số chưa đọc trên thanh tác vụ Windows (`gpui_ui/taskbar.rs`), cả sau khi thu xuống khay rồi mở lại. Lý do: phần gắn huy hiệu mới chỉ biên dịch, vị trí do Windows quyết định. Số không còn hiện khi Alt+Tab; Linux giữ số vẽ trong biểu tượng.
+- [ ] Ở β13: thử khung thông tin nhóm mới với nhóm thật đông thành viên: "Xem tất cả thành viên", tìm tên, đổi lựa chọn "Lưu tệp lên Drive". Lý do: máy tự kiểm chỉ có dữ liệu giả.
 - [x] S9.2: gõ trong popup góc tính là đang dùng ứng dụng, ở cả hai giao diện; phần đang gõ được giữ khi khoá.
 - [ ] Ở β5: thử trên Windows việc giữ phần đang gõ trong popup góc, cả hai giao diện: khoá bằng Ctrl+L; thu xuống khay; thu xuống khay khi có bật khoá; gõ liên tục quá thời gian tự khoá. Lý do: máy tự kiểm chạy Linux, bước thu xuống khay chỉ được giả lập.
 - [ ] Ở β5: thử popup góc trên Windows với hai màn hình khác tỉ lệ, Alt+F4, gõ tiếng Việt, thu xuống khay. Lý do: máy tự kiểm chạy Linux.

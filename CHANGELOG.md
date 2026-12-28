@@ -5,9 +5,42 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.13] - 2026-12-28
+
+Bản thử nghiệm thứ mười ba: số chưa đọc trên thanh tác vụ, khung thông tin nhóm mới, biểu tượng tệp dễ nhận hơn. Lần đầu có bản thử cho macOS.
+
+**Cách dùng thử**
+
+1. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+2. Nếu đang dùng bản cũ hơn v0.29.0-beta.9, hãy tạo một bản sao lưu trước: cơ sở dữ liệu tin nhắn được nâng cấp, các bản cũ hơn không đọc được nữa.
+3. Trên máy Mac: tải tệp `.dmg` rồi kéo ứng dụng vào Applications. Nếu macOS chặn mở, xem mục macOS trong hướng dẫn cài đặt. Tệp `.dmg` được thêm vào trang này sau bản Windows.
+
+**Nên thử**
+
+- Để vài tin chưa đọc và xem số trên biểu tượng ở thanh tác vụ Windows.
+- Đọc tin trên Zalo PC hoặc điện thoại: số chưa đọc trong ứng dụng giảm theo.
+- Mở khung thông tin của một nhóm đông người, bấm "Xem tất cả thành viên" rồi tìm một tên.
+
+**Lỗi và giới hạn đã biết**
+
+- Bản macOS mới được kiểm tra tự động, chưa ai dùng thử trên máy Mac thật và chưa ký bằng tài khoản Apple Developer.
+- Số trên thanh tác vụ và việc đọc tin ở thiết bị khác mới được kiểm tra tự động, chưa thử với tài khoản Zalo thật.
+- Tạo nhóm, đổi tên nhóm và tiếng chuông chờ cũng chưa thử với tài khoản thật. Hãy thử với nhóm nhỏ trước.
+- Quét một phần của link thì chỉ chép đúng phần đã quét. Ảnh xem trước của link không quét được.
+- Bấm Ctrl+S khi đang chọn hoặc sao chép tệp vào công việc thì chưa lưu; đợi xong rồi bấm lại.
+- Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo.
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+
+### Thay đổi
+
+- **Số chưa đọc trên thanh tác vụ Windows**: Huy hiệu tròn đỏ đè lên biểu tượng như Zalo PC, đếm tới 5 rồi ghi "5+". Trước đây số nằm trong biểu tượng và quá nhỏ để đọc.
+- **Khung thông tin nhóm và hội thoại**: Gọn hơn, tên thành viên dùng hết chỗ trống, trưởng nhóm và phó nhóm đứng đầu. "Xem tất cả thành viên" mở danh sách chiếm cả khung, có ô tìm. "Lưu tệp lên Drive" gập lại được và chỉ còn một ô chọn. Đường kẻ dưới tiêu đề thẳng hàng với khung chat.
+- **Biểu tượng tệp**: Ô màu ghi DOC, XLS, PPT, PDF thay cho W, X, P, ở khung thông tin, Kho và trong tin nhắn.
+
 ### Sửa lỗi
 
 - **Số tin chưa đọc**: Tin đã đọc trên Zalo PC hoặc điện thoại thì ứng dụng cũng tính là đã đọc.
+- **Danh sách thành viên nhóm**: Tải lại khi mất mạng thì danh sách đang có vẫn giữ, không bị trống.
 
 ## [0.29.0-beta.12] - 2026-12-28
 
