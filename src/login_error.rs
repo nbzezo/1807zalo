@@ -113,7 +113,7 @@ impl LoginFailure {
         });
         Self {
             kind: LoginFailureKind::from_parts(session_code, network, &err.to_string()),
-            detail: truncate_chars(&format_transport_error(err), DETAIL_MAX_CHARS),
+            detail: truncate_chars(&scrub_secrets(&format_transport_error(err)), DETAIL_MAX_CHARS),
         }
     }
 
@@ -138,7 +138,9 @@ impl LoginFailure {
 }
 
 /// Keys whose values never reach a log line; longer keys first so `password` wins over `passw`.
-const SECRET_KEYS: [&str; 11] = [
+const SECRET_KEYS: [&str; 13] = [
+    "proxy-authorization",
+    "authorization",
     "zpw_sek", "zpw_enk", "zcid_ext", "zcid", "password", "passw", "cookie", "signkey", "token",
     "imei", "secret_key",
 ];
@@ -152,12 +154,15 @@ fn scrub_secrets(text: &str) -> String {
         let starts_word = text[..i]
             .chars()
             .next_back()
-            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+            .is_none_or(|c| !c.is_alphanumeric());
         if starts_word {
             if let Some(end) = SECRET_KEYS
                 .iter()
                 .find(|key| lower[i..].starts_with(*key))
-                .and_then(|key| secret_value_span(text, i + key.len()))
+                .and_then(|key| {
+                    let header = key.ends_with("authorization") || *key == "cookie";
+                    secret_value_span(text, i + key.len(), header)
+                })
             {
                 let (value_start, value_end) = end;
                 out.push_str(&text[i..value_start]);
@@ -175,17 +180,56 @@ fn scrub_secrets(text: &str) -> String {
     out
 }
 
-/// After a key ending at `at`: the byte span of its value when a `=` or `:` follows.
-fn secret_value_span(text: &str, at: usize) -> Option<(usize, usize)> {
-    let rest = &text[at..];
-    let after_key = rest.trim_start();
-    let sep = after_key.chars().next().filter(|c| *c == '=' || *c == ':')?;
-    let value = after_key[sep.len_utf8()..].trim_start();
+/// After a key ending at `at`: the byte span of its value when a `=` or `:` follows. The key may be
+/// quoted, as in JSON, also within another text; the value may be too, or be a list. The value of a
+/// `header` goes on over all of its pairs.
+fn secret_value_span(text: &str, at: usize, header: bool) -> Option<(usize, usize)> {
+    let rest = text[at..].trim_start();
+    let rest = rest.trim_start_matches('\\').strip_prefix(['"', '\'']).unwrap_or(rest).trim_start();
+    let is_header = header && rest.starts_with(':');
+    let value = rest.strip_prefix(['=', ':'])?.trim_start();
     let start = text.len() - value.len();
-    let len = value
+    let inner = value.trim_start_matches('\\');
+    if let Some(quote) = inner.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        // JSON inside a quoted text has `\"` around the value; a longer run of `\` belongs to it.
+        let depth = value.len() - inner.len();
+        let slashes = |end: usize| inner[1..end].bytes().rev().take_while(|b| *b == b'\\').count();
+        let closing = inner.char_indices().skip(1).find(|(at, c)| *c == quote && slashes(*at) <= depth);
+        let end = closing.map_or(inner.len(), |(at, _)| at + 1);
+        return Some((start, start + depth + end));
+    }
+    if value.starts_with(['[', '{']) {
+        let mut depth = 0_usize;
+        let end = value.char_indices().find(|(_, c)| {
+            match c {
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        return Some((start, start + end.map_or(value.len(), |(at, _)| at + 1)));
+    }
+    let scheme = ["bearer ", "basic ", "digest "]
+        .iter()
+        .find(|scheme| value.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
+        .map_or(0, |scheme| scheme.len());
+    let token = value[scheme..].trim_start();
+    if is_header {
+        // Pairs such as `a=1; b="2 3"`: a blank ends them unless it follows a separator or is quoted.
+        let (mut quoted, mut last) = (false, ' ');
+        let end = token.char_indices().find(|&(_, c)| {
+            let ends = matches!(c, '\r' | '\n') || (c.is_whitespace() && !quoted && !matches!(last, ';' | ',' | ' '));
+            quoted ^= c == '"';
+            last = c;
+            ends
+        });
+        return Some((start, text.len() - token.len() + end.map_or(token.len(), |(at, _)| at)));
+    }
+    let len = token
         .find(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | ',' | '"' | '\'' | ')'))
-        .unwrap_or(value.len());
-    Some((start, start + len))
+        .unwrap_or(token.len());
+    Some((start, text.len() - token.len() + len))
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {

@@ -26,6 +26,10 @@ pub const CAPTURE_TARGET_SAMPLES: usize = FRAME_SAMPLES * 2;
 static SELECTED_MIC_DEVICE: Mutex<String> = Mutex::new(String::new());
 static SELECTED_CAMERA_DEVICE: Mutex<String> = Mutex::new(String::new());
 static CACHED_DEVICES: Mutex<Option<(Vec<String>, Vec<String>)>> = Mutex::new(None);
+/// `(name, id)` of the cameras found last.
+static CAMERA_IDS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// A leg of a group call other than the first needs a whole picture from the shared camera.
+static SHARED_KEYFRAME: AtomicBool = AtomicBool::new(false);
 static DEVICES_SCANNING: AtomicBool = AtomicBool::new(false);
 static SHARED_CAM_H264: Mutex<(u64, Vec<u8>, Vec<u8>)> = Mutex::new((0, Vec::new(), Vec::new()));
 static MIC_GAIN_PERCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
@@ -429,9 +433,24 @@ fn probe_media_devices_sync() -> (Vec<String>, Vec<String>) {
             }
         }
     }
-    let cams = enumerate_ffmpeg_cameras();
-    (mics, cams)
+    let cameras = match ctdozlite_native_video_capture::list_devices() {
+        Ok(devices) => crate::camera_capture::named(devices),
+        Err(error) => {
+            crate::logger::log_error("media::cameras", &error.to_string());
+            Vec::new()
+        }
+    };
+    let names = cameras.iter().map(|(name, _)| name.clone()).collect();
+    *CAMERA_IDS.lock().unwrap_or_else(|e| e.into_inner()) = cameras;
+    (mics, names)
 }
+
+/// Id of the camera of this name in the newest list, for the helper that opens it.
+pub(crate) fn camera_id(name: &str) -> Option<String> {
+    let cameras = CAMERA_IDS.lock().unwrap_or_else(|e| e.into_inner());
+    cameras.iter().find(|(known, _)| known == name).map(|(_, id)| id.clone())
+}
+
 /// Return cached `(mic_devices, camera_devices)` or enumerate once (with `refresh=true` to rescan).
 pub fn list_media_devices(refresh: bool) -> (Vec<String>, Vec<String>) {
     if !refresh {
@@ -489,119 +508,6 @@ pub fn list_media_devices_nonblocking(refresh: bool) -> (Vec<String>, Vec<String
         }
     }
     (mics, cams, DEVICES_SCANNING.load(Ordering::Acquire))
-}
-
-fn enumerate_ffmpeg_cameras() -> Vec<String> {
-    #[cfg(target_os = "windows")]
-    {
-        let mut cmd = ffmpeg_command();
-        cmd.args([
-            "-hide_banner",
-            "-list_devices",
-            "true",
-            "-f",
-            "dshow",
-            "-i",
-            "dummy",
-        ]);
-        if let Ok(out) = cmd.output() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let mut cams = Vec::new();
-            for line in stderr.lines() {
-                if line.contains("Alternative name") {
-                    continue;
-                }
-                if line.contains("(video)") && line.contains('"') {
-                    let parts: Vec<&str> = line.split('"').collect();
-                    if parts.len() >= 2 {
-                        let name = parts[1].trim().to_string();
-                        if !name.is_empty()
-                            && !is_ignored_virtual_or_ir_device(&name)
-                            && !cams.contains(&name)
-                        {
-                            cams.push(name);
-                        }
-                    }
-                }
-            }
-            if cams.is_empty() {
-                for line in stderr.lines() {
-                    if line.contains("Alternative name") {
-                        continue;
-                    }
-                    if line.contains("(none)") && line.contains('"') {
-                        let parts: Vec<&str> = line.split('"').collect();
-                        if parts.len() >= 2 {
-                            let name = parts[1].trim().to_string();
-                            if !name.is_empty()
-                                && !is_ignored_virtual_or_ir_device(&name)
-                                && !cams.contains(&name)
-                            {
-                                cams.push(name);
-                            }
-                        }
-                    }
-                }
-            }
-            cams
-        } else {
-            Vec::new()
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = ffmpeg_command();
-        cmd.args([
-            "-hide_banner",
-            "-f",
-            "avfoundation",
-            "-list_devices",
-            "true",
-            "-i",
-            "",
-        ]);
-        if let Ok(out) = cmd.output() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let mut cams = Vec::new();
-            let mut in_video_section = false;
-            for line in stderr.lines() {
-                if line.contains("AVFoundation video devices:") {
-                    in_video_section = true;
-                    continue;
-                }
-                if line.contains("AVFoundation audio devices:") {
-                    break;
-                }
-                if in_video_section {
-                    if let Some((_, right)) = line.rsplit_once(']') {
-                        let name = right.trim().to_string();
-                        if !name.is_empty() && !cams.contains(&name) {
-                            cams.push(name);
-                        }
-                    }
-                }
-            }
-            if !cams.is_empty() {
-                return cams;
-            }
-        }
-        vec!["0".to_string()]
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let mut cams = Vec::new();
-        for idx in 0..8 {
-            let dev = format!("/dev/video{idx}");
-            if std::path::Path::new(&dev).exists() {
-                cams.push(dev);
-            }
-        }
-        cams
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    {
-        Vec::new()
-    }
 }
 
 pub struct MediaHandle {
@@ -1299,7 +1205,7 @@ fn au_has_nal_type(au: &[u8], types: &[u8]) -> bool {
 }
 
 /// True if the Annex-B access unit contains an IDR slice (NAL type 5).
-fn au_has_idr(au: &[u8]) -> bool {
+pub(crate) fn au_has_idr(au: &[u8]) -> bool {
     au_has_nal_type(au, &[5])
 }
 
@@ -1924,332 +1830,58 @@ pub fn resolve_capture_camera_device(
     cams.iter().find(|c| !failed.iter().any(|f| f == *c)).cloned()
 }
 
-fn spawn_ffmpeg_stderr_logger(tag: &'static str, stderr: Option<std::process::ChildStderr>) {
-    let Some(mut err) = stderr else {
-        return;
-    };
-    thread::spawn(move || {
-        use std::io::Read;
-        let mut buf = [0u8; 512];
-        let mut chunks = 0u32;
-        while let Ok(n) = err.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            chunks += 1;
-            if chunks <= 20 {
-                let text = String::from_utf8_lossy(&buf[..n]).trim().to_string();
-                if !text.is_empty() {
-                    crate::voip_log::line(tag, format!("ffmpeg: {text}"));
-                }
-            }
-        }
-    });
-}
-
-/// Output encoder and low-latency muxer flags shared by webcam H.264 capture and regression checks.
-pub fn build_camera_ffmpeg_output_args() -> &'static [&'static str] {
-    &[
-        "-vf",
-        "fps=24,scale='min(640,iw)':'min(480,ih)':force_original_aspect_ratio=decrease:flags=lanczos,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-tune",
-        "zerolatency",
-        "-profile:v",
-        "baseline",
-        "-level",
-        "3.1",
-        "-b:v",
-        "750k",
-        "-maxrate",
-        "950k",
-        "-bufsize",
-        "380k",
-        "-x264-params",
-        "keyint=24:min-keyint=12:bframes=0:ref=1:cabac=0:sliced-threads=0:scenecut=0:aud=1:repeat-headers=1",
-        "-flush_packets",
-        "1",
-        "-f",
-        "h264",
-        "pipe:1",
-    ]
-}
-
-/// Spawn a background webcam capture thread via `ffmpeg -f dshow` (on Windows) that encodes live 320x240 15fps
-/// Constrained Baseline H.264 access units for RTP transmission AND decodes a local PIP preview for the call window.
+/// Start the camera of the first leg of a call: its units go to `cam_au_tx` and to the other legs,
+/// its preview to the window.
 fn spawn_camera_capture_thread(
-    stop: Arc<AtomicBool>,
-    cam_enabled: Arc<AtomicBool>,
-    want_keyframe: Arc<AtomicBool>,
+    wishes: crate::camera_capture::Wishes,
     cam_au_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
     gui_tx: Option<crate::app_core::events::GuiTx>,
 ) {
+    use crate::camera_capture::Output;
+    forget_shared_camera();
     thread::spawn(move || {
-        use std::io::Read;
-        use std::process::Stdio;
-
-        let mut current_dev = String::new();
-        let mut child_opt: Option<std::process::Child> = None;
-        let mut failed_devs: Vec<String> = Vec::new();
-        let mut read_buf = [0u8; 8192];
-        let mut stream_acc: Vec<u8> = Vec::with_capacity(65536);
-        let mut warned_missing = false;
-        let mut refreshed_empty_cams = false;
-
-        // Optional local preview decoder (`ffmpeg` H.264 -> 240x180 RGBA)
-        let (prev_tx, prev_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(15);
-        if let Some(gtx) = gui_tx.clone() {
-            let stop_p = stop.clone();
-            thread::spawn(move || {
-                run_local_preview_decoder(stop_p, prev_rx, gtx);
-            });
-        }
-
-        while !stop.load(Ordering::Relaxed) {
-            if !cam_enabled.load(Ordering::Relaxed) {
-                if let Some(mut c) = child_opt.take() {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                }
-                thread::sleep(Duration::from_millis(80));
-                continue;
+        let tell = |text: &str| {
+            if let Some(gtx) = &gui_tx {
+                let _ = gtx.send(crate::app_core::events::GuiEvent::StatusUpdate(text.into()));
             }
-
-            if !is_ffmpeg_available() {
-                if !warned_missing {
-                    warned_missing = true;
-                    crate::voip_log::line(
-                        "VCAM",
-                        "ffmpeg not found in PATH or standard install dirs; camera capture unavailable",
-                    );
-                    if let Some(ref gtx) = gui_tx {
-                        let _ = gtx.send(crate::app_core::events::GuiEvent::StatusUpdate(
-                            "⚠️ Không tìm thấy ffmpeg trong PATH để bật Camera (cài bằng: winget install Gyan.FFmpeg)".into(),
-                        ));
+        };
+        let mut out = |output: Output| match output {
+            Output::Unit { au, whole } => {
+                if let Ok(mut sh) = SHARED_CAM_H264.lock() {
+                    sh.0 = sh.0.wrapping_add(1);
+                    if whole {
+                        sh.2 = au.clone();
                     }
+                    sh.1 = au.clone();
                 }
-                thread::sleep(Duration::from_millis(500));
-                continue;
+                let _ = cam_au_tx.try_send(au);
             }
-
-            let desired = {
-                let sel = selected_camera_device();
-                let (_, mut cams) = list_media_devices(false);
-                if cams.is_empty() && !refreshed_empty_cams {
-                    refreshed_empty_cams = true;
-                    cams = list_media_devices(true).1;
-                }
-                resolve_capture_camera_device(&sel, &cams, &failed_devs).unwrap_or_default()
-            };
-            if desired.is_empty() {
-                if !warned_missing {
-                    warned_missing = true;
-                    crate::voip_log::line("VCAM", "no available camera device found");
-                    if let Some(ref gtx) = gui_tx {
-                        let _ = gtx.send(crate::app_core::events::GuiEvent::StatusUpdate(
-                            "⚠️ Không tìm thấy thiết bị Camera khả dụng trên máy".into(),
-                        ));
-                    }
-                }
-                thread::sleep(Duration::from_millis(250));
-                continue;
-            }
-
-            if child_opt.is_none() || current_dev != desired {
-                if let Some(mut c) = child_opt.take() {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                }
-                current_dev = desired.clone();
-                stream_acc.clear();
-
-                let mut cmd = ffmpeg_command();
-                cmd.args(["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay"]);
-                #[cfg(target_os = "windows")]
-                cmd.args([
-                    "-f",
-                    "dshow",
-                    "-rtbufsize",
-                    "8M",
-                    "-i",
-                    &format!("video={current_dev}"),
-                ]);
-                #[cfg(target_os = "macos")]
-                cmd.args([
-                    "-f",
-                    "avfoundation",
-                    "-framerate",
-                    "30",
-                    "-i",
-                    &format!("{current_dev}:none"),
-                ]);
-                #[cfg(target_os = "linux")]
-                cmd.args(["-f", "v4l2", "-i", &current_dev]);
-                cmd.args(build_camera_ffmpeg_output_args())
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-
-                match cmd.spawn() {
-                    Ok(mut c) => {
-                        warned_missing = false;
-                        spawn_ffmpeg_stderr_logger("VCAM", c.stderr.take());
-                        crate::voip_log::line(
-                            "VCAM",
-                            format!("started webcam capture: {current_dev}"),
-                        );
-                        let _ = want_keyframe.swap(false, Ordering::Relaxed);
-                        child_opt = Some(c);
-                    }
-                    Err(e) => {
-                        crate::voip_log::line(
-                            "VCAM",
-                            format!("webcam spawn failed ({current_dev}): {e}"),
-                        );
-                        if !current_dev.is_empty() && !failed_devs.contains(&current_dev) {
-                            failed_devs.push(current_dev.clone());
-                        }
-                        thread::sleep(Duration::from_millis(500));
-                        continue;
-                    }
+            Output::Preview(image) => {
+                if let Some(gtx) = &gui_tx {
+                    emit_sticker_image_ready(gtx, "call_local_video".to_string(), image);
                 }
             }
-
-            let Some(child) = &mut child_opt else {
-                continue;
-            };
-            let Some(stdout) = &mut child.stdout else {
-                child_opt = None;
-                continue;
-            };
-            match stdout.read(&mut read_buf) {
-                Ok(0) | Err(_) => {
-                    let _ = child.kill();
-                    let status = child.wait().ok();
-                    child_opt = None;
-                    if stream_acc.is_empty()
-                        && !current_dev.is_empty()
-                        && !failed_devs.contains(&current_dev)
-                    {
-                        crate::voip_log::line(
-                            "VCAM",
-                            format!(
-                                "webcam device produced 0 bytes (exit={status:?}), marking failed: {current_dev}"
-                            ),
-                        );
-                        failed_devs.push(current_dev.clone());
-                    } else if !stop.load(Ordering::Relaxed) && cam_enabled.load(Ordering::Relaxed) {
-                        crate::voip_log::line(
-                            "VCAM",
-                            format!("webcam ffmpeg stream closed unexpectedly (dev={current_dev}, exit={status:?})"),
-                        );
-                    }
-                    thread::sleep(Duration::from_millis(250));
-                }
-                Ok(n) => {
-                    stream_acc.extend_from_slice(&read_buf[..n]);
-                    while let Some(pos) = find_aud_delimiter(&stream_acc, 6) {
-                        let chunk = stream_acc[..pos].to_vec();
-                        stream_acc.drain(..pos);
-                        let clean = strip_leading_aud(&chunk);
-                        if !clean.is_empty() {
-                            if let Ok(mut sh) = SHARED_CAM_H264.lock() {
-                                sh.0 = sh.0.wrapping_add(1);
-                                if au_has_idr(&clean) {
-                                    sh.2 = clean.clone();
-                                }
-                                sh.1 = clean.clone();
-                            }
-                            let _ = prev_tx.try_send(clean.clone());
-                            let _ = cam_au_tx.try_send(clean);
-                        }
-                    }
-                    if stream_acc.len() > 524_288 {
-                        stream_acc.clear();
-                    }
-                }
+            Output::Opened(name) => crate::voip_log::line("VCAM", format!("camera opened: {name}")),
+            Output::Failed(name, error) => {
+                crate::voip_log::line("VCAM", format!("camera failed ({name}): {error}"));
             }
-        }
-        if let Some(mut c) = child_opt.take() {
-            let _ = c.kill();
-        }
+            Output::NoCamera { any: false } => tell("⚠️ Không tìm thấy thiết bị Camera khả dụng trên máy"),
+            Output::NoCamera { any: true } => tell(
+                "⚠️ Không mở được Camera. Kiểm tra quyền dùng camera của máy, hoặc ứng dụng khác đang dùng camera.",
+            ),
+        };
+        let mut cameras = crate::camera_capture::SystemCameras;
+        crate::camera_capture::run(&wishes, &mut cameras, &selected_camera_device, &mut out);
+        forget_shared_camera();
     });
 }
 
-fn find_aud_delimiter(buf: &[u8], start_from: usize) -> Option<usize> {
-    if buf.len() < start_from + 6 {
-        return None;
-    }
-    (start_from..=buf.len() - 6).find(|&i| {
-        buf[i] == 0
-            && buf[i + 1] == 0
-            && buf[i + 2] == 0
-            && buf[i + 3] == 1
-            && (buf[i + 4] & 0x1F) == 9
-    })
-}
-
-fn strip_leading_aud(au: &[u8]) -> Vec<u8> {
-    if au.len() >= 6 && au[0..4] == [0, 0, 0, 1] && (au[4] & 0x1F) == 9 {
-        normalize_annexb_au_4byte(&au[6..])
-    } else {
-        normalize_annexb_au_4byte(au)
-    }
-}
-
-/// Normalize an H.264 Annex-B Access Unit so that:
-/// 1) Both 3-byte (`00 00 01`) and 4-byte (`00 00 00 01`) start codes are parsed.
-/// 2) AUD (`nal_type == 9`) and SEI (`nal_type == 6`) NAL units are stripped.
-/// 3) Every remaining NAL unit (`SPS=7`, `PPS=8`, `IDR=5`, `Slice=1`) is prefixed with a 4-byte `00 00 00 01` start code.
-fn normalize_annexb_au_4byte(au: &[u8]) -> Vec<u8> {
-    let mut nal_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0usize;
-    let mut cur_start: Option<usize> = None;
-    while i + 3 <= au.len() {
-        let sc_len = if i + 4 <= au.len() && au[i..i + 4] == [0, 0, 0, 1] {
-            4
-        } else if au[i..i + 3] == [0, 0, 1] {
-            3
-        } else {
-            0
-        };
-        if sc_len > 0 {
-            if let Some(s) = cur_start {
-                if i > s {
-                    nal_ranges.push((s, i));
-                }
-            }
-            cur_start = Some(i + sc_len);
-            i += sc_len;
-        } else {
-            i += 1;
-        }
-    }
-    if let Some(s) = cur_start {
-        if au.len() > s {
-            nal_ranges.push((s, au.len()));
-        }
-    }
-    if nal_ranges.is_empty() {
-        return au.to_vec();
-    }
-    let mut out = Vec::with_capacity(au.len() + nal_ranges.len() * 2);
-    for (s, e) in nal_ranges {
-        let nal = &au[s..e];
-        if nal.is_empty() {
-            continue;
-        }
-        let nal_type = nal[0] & 0x1F;
-        if nal_type == 6 || nal_type == 9 {
-            continue;
-        }
-        out.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        out.extend_from_slice(nal);
-    }
-    out
+/// Drop what the camera gave to the other legs, so that no picture of a call reaches the next one.
+fn forget_shared_camera() {
+    let mut shared = SHARED_CAM_H264.lock().unwrap_or_else(|e| e.into_inner());
+    shared.1.clear();
+    shared.2.clear();
+    SHARED_KEYFRAME.store(false, Ordering::Relaxed);
 }
 
 static GROUP_SRTP_KEY: Mutex<Option<(String, bool)>> = Mutex::new(None);
@@ -2397,50 +2029,6 @@ fn emit_sticker_image_failed(gui_tx: &Option<VideoFrameTx>, key: String) {
     }
 }
 
-fn run_local_preview_decoder(
-    stop: Arc<AtomicBool>,
-    rx: std::sync::mpsc::Receiver<Vec<u8>>,
-    gui_tx: VideoFrameTx,
-) {
-    let Ok(mut decoder) = ctdozlite_native_video_codec::VideoDecoder::new() else {
-        crate::voip_log::line("LPDEC", "native OpenH264 local preview init failed");
-        return;
-    };
-    let mut logged_start = false;
-    while !stop.load(Ordering::Relaxed) {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(au) => match decoder.decode(&au) {
-                Ok(Some(frame)) => {
-                    if !logged_start {
-                        logged_start = true;
-                        crate::voip_log::line(
-                            "LPDEC",
-                            format!(
-                                "native OpenH264 local preview decoder started ({}x{})",
-                                frame.width, frame.height
-                            ),
-                        );
-                    }
-                    let Some(img) = image::RgbaImage::from_raw(
-                        frame.width as u32,
-                        frame.height as u32,
-                        frame.rgba,
-                    ) else {
-                        continue;
-                    };
-                    emit_sticker_image_ready(&gui_tx, "call_local_video".to_string(), img);
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    let _ = decoder.reset();
-                }
-            },
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-}
-
 /// Result counters of every UDP send. They used to be dropped silently (`let _ = try_send_to`) while the
 /// RTP sequence number still advanced. The peer's RTCP reported ~78% loss of our audio and video, in
 /// bursts that hit both streams at once; whether any of that is a failed local send is **unknown** until
@@ -2576,13 +2164,12 @@ fn run_media_loop(
     }
     let gui_tx_extra = gui_tx.clone();
     if slot_idx == 0 {
-        spawn_camera_capture_thread(
-            stop.clone(),
-            cam_enabled.clone(),
-            want_keyframe.clone(),
-            cam_au_tx,
-            gui_tx,
-        );
+        let wishes = crate::camera_capture::Wishes {
+            stop: stop.clone(),
+            on: cam_enabled.clone(),
+            whole_picture: want_keyframe.clone(),
+        };
+        spawn_camera_capture_thread(wishes, cam_au_tx, gui_tx);
     }
     let mut primary_video_ingress = ctdozlite_native_video_ingress::ingress::VideoIngress::new();
     let host = audio_host();
@@ -2929,18 +2516,26 @@ fn run_media_loop(
             } else {
                 None
             };
+            // The camera answers a wish for a whole picture; until its first one, the stand-in does.
+            let from_camera = last_cam_idr.is_some();
+            if slot_idx > 0 && from_camera {
+                if want_keyframe.swap(false, Ordering::Relaxed) {
+                    SHARED_KEYFRAME.store(true, Ordering::Relaxed);
+                }
+            } else if slot_idx == 0 && cam_on && SHARED_KEYFRAME.swap(false, Ordering::Relaxed) {
+                want_keyframe.store(true, Ordering::Relaxed);
+            }
             let au_opt = if live_au.is_some() {
-                let _ = want_keyframe.swap(false, Ordering::Relaxed);
                 live_au
             } else if vid_elapsed >= Duration::from_millis(VIDEO_TX_INTERVAL_MS) {
                 let force_kf = vid_frame_no == 0
                     || vid_gop_pos >= H264_PSLICES.len()
                     || vid_frame_no.is_multiple_of(VIDEO_IDR_INTERVAL_FRAMES)
-                    || want_keyframe.swap(false, Ordering::Relaxed);
+                    || (!from_camera && want_keyframe.swap(false, Ordering::Relaxed));
                 select_outbound_video_au(
                     cam_on,
                     None,
-                    last_cam_idr.is_some(),
+                    from_camera,
                     force_kf,
                     &mut vid_gop_pos,
                     &mut vid_idr_parity,

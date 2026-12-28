@@ -110,7 +110,7 @@ cargo build --release --locked --bin 1807zalo
 Linux(Ubuntu/Debian), 정기적으로 테스트하지 않음:
 
 ```bash
-sudo apt install -y build-essential cmake pkg-config libasound2-dev libxcb-render0-dev \
+sudo apt install -y build-essential cmake pkg-config libclang-dev libasound2-dev libxcb-render0-dev \
   libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard
 CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```

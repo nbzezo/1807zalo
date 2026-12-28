@@ -874,3 +874,27 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: thư mục tạm của macOS nằm sau liên kết `/var`, mà ứng dụng từ chối liên kết trong thư mục tệp ghi chú. Dữ liệu thật nằm trong `~/Library`, không đi qua liên kết này.
   - Vị trí: `tests/note_files.rs`, `tests/note_image.rs`, `tests/notes_tasks_integration.rs`, `tests/task_files.rs`.
   - Trạng thái: **đã sửa** 28/12/2026 (test dùng đường dẫn thật); đã tái hiện và kiểm trên Linux, chờ chạy trên macOS.
+- [x] **Trợ lý AI gắn với một hội thoại vẫn thấy hội thoại khác** (ghi 28/12/2026, thấy khi so với bản gốc)
+  - Nguyên nhân: khi chạy `--mcp --thread`, danh sách hội thoại, tin hẹn giờ, quy tắc trả lời tự động và số đếm không lọc theo hội thoại.
+  - Vị trí: `handle_mcp_request_bound` trong `src/api_mcp.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test.
+- [x] **Xem trước tệp tải từ bất kỳ máy chủ nào** (ghi 28/12/2026, thấy khi so với bản gốc)
+  - Nguyên nhân: đường dẫn trong tin nhắn được mở mà không kiểm máy chủ.
+  - Vị trí: `build_preview_request` trong `src/session.rs`, `FetchDocPreview` trong `src/app_core/worker.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test.
+- [x] **Nhật ký lỗi đăng nhập không che hết mật khẩu và mã phiên** (ghi 28/12/2026, thấy khi so với bản gốc)
+  - Nguyên nhân: chỉ che dạng `khoá=giá trị`, bỏ sót giá trị trong ngoặc kép (JSON) và sau `Authorization: Bearer`.
+  - Vị trí: `scrub_secrets` trong `src/login_error.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test.
+- [x] **Yêu cầu API khai độ dài gần giới hạn số nguyên làm phép cộng tràn** (ghi 28/12/2026, thấy khi so với bản gốc)
+  - Nguyên nhân: cộng độ dài trước khi so với giới hạn.
+  - Vị trí: `read_http_request` trong `src/api_mcp.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test.
+- [x] **`--mcp --thread` thiếu mã hội thoại thì mở mọi hội thoại** (ghi 28/12/2026, thấy khi rà soát)
+  - Nguyên nhân: thiếu mã, hoặc viết `--thread=<mã>`, được coi như không có tuỳ chọn.
+  - Vị trí: `thread_argument` trong `src/api_mcp.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test.
+- [x] **Gọi nhóm có thể gửi lại một hình của cuộc gọi trước** (ghi 28/12/2026, thấy khi rà soát)
+  - Nguyên nhân: hình camera dùng chung giữa các luồng của cuộc gọi nhóm không được xoá khi cuộc gọi kết thúc.
+  - Vị trí: `forget_shared_camera` trong `src/media.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026; chưa có test riêng và chưa thử cuộc gọi nhóm thật, vì máy tự kiểm không có camera và tài khoản.

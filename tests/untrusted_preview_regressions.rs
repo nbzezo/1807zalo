@@ -116,3 +116,22 @@ fn a_converter_that_hangs_is_stopped() {
     assert!(!run("exec sleep 20"));
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
 }
+
+#[test]
+fn a_preview_is_fetched_from_servers_of_zalo_only() {
+    let session = zalo_rust::session::Session::new(false, false, false).unwrap();
+    for url in ["https://b-f1-zpc.zdn.vn/a/b.pdf", "https://files-1.dlfl.vn/x/report.docx"] {
+        assert!(session.build_preview_request(url).is_ok(), "{url}");
+    }
+    for url in [
+        "http://b-f1-zpc.zdn.vn/a/b.pdf",
+        "https://example.com/a.pdf",
+        "https://zdn.vn.example.com/a.pdf",
+        "https://zdn.vn@example.com/a.pdf",
+        "http://127.0.0.1:8765/a.pdf",
+        "file:///etc/passwd",
+        "",
+    ] {
+        assert!(session.build_preview_request(url).is_err(), "{url}");
+    }
+}

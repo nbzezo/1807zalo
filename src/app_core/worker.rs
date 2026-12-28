@@ -10077,8 +10077,12 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     Ok(Some(bytes)) => Ok(bytes),
                     Err(e) if e == crate::local_backup::CANCELLED => Err(e),
                     from_drive => {
-                        let client = { session_clone.lock().await.clone().http };
-                        download_preview_bytes(&client, &url).await.map_err(|e| from_drive.err().unwrap_or(e))
+                        let request = session_clone.lock().await.build_preview_request(&url);
+                        let fetched = match request {
+                            Ok(request) => download_preview_bytes(request).await,
+                            Err(e) => Err(e),
+                        };
+                        fetched.map_err(|e| from_drive.err().unwrap_or(e))
                     }
                 };
                 match res {
@@ -12263,14 +12267,12 @@ async fn fetch_and_parse_zinstant_card(
 }
 
 async fn download_preview_bytes(
-    client: &reqwest::Client,
-    url: &str,
+    request: reqwest::RequestBuilder,
 ) -> Result<Vec<u8>, String> {
-    let mut resp = client
-        .get(url)
+    let mut resp = request
         .send()
         .await
-        .map_err(|e| format!("Không thể tải tập tin: {e}"))?;
+        .map_err(|e| format!("Không thể tải tập tin: {}", e.without_url()))?;
     if !resp.status().is_success() {
         return Err(format!("Máy chủ trả về mã HTTP {}", resp.status()));
     }

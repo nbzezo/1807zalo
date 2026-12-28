@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use zalo_rust::api_mcp::{
     handle_mcp_request, handle_mcp_request_bound, handle_rest_request, read_http_request,
-    run_local_http_server,
+    run_local_http_server, thread_argument,
 };
 use zalo_rust::session::{LoginInfo, Session};
 use zalo_rust::store::{self, MessageStore, StoredMessage, StoredThread};
@@ -477,4 +477,24 @@ async fn read_http_request_rejects_oversized_and_malformed_content_length() {
         .unwrap();
     drop(client2);
     assert_eq!(read_http_request(&mut server2).await.unwrap_err().0, 400);
+}
+
+#[tokio::test]
+async fn a_content_length_near_the_integer_limit_is_too_large() {
+    for length in [usize::MAX, usize::MAX - 40, 65_537] {
+        let request = format!("POST / HTTP/1.1\r\nContent-Length: {length}\r\n\r\nbody");
+        let error = read_http_request(&mut request.as_bytes()).await.unwrap_err();
+        assert_eq!(error.0, 413, "{length}");
+    }
+}
+
+#[test]
+fn a_thread_option_without_an_id_is_refused() {
+    let parse = |args: &[&str]| thread_argument(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    assert_eq!(parse(&["--mcp"]).unwrap(), None);
+    assert_eq!(parse(&["--mcp", "--thread", "12"]).unwrap().as_deref(), Some("12"));
+    assert_eq!(parse(&["--thread=12", "--mcp"]).unwrap().as_deref(), Some("12"));
+    for bad in [&["--mcp", "--thread"][..], &["--thread", "--mcp"], &["--thread="], &["--thread", " "]] {
+        assert!(parse(bad).is_err(), "{bad:?}");
+    }
 }

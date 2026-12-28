@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use zalo_rust::account_manager::AccountStamp;
 use zalo_rust::app_core::model::calls::{
-    answer, camera_at_ring, camera_name, is_video_key, video_key, ActiveCall, Callee, CameraReadiness, Me, ANSWERING,
+    answer, camera_name, is_video_key, video_key, ActiveCall, Callee, CameraReadiness, Me, ANSWERING,
     IN_CALL, REMOTE_VIDEOS, RINGS,
 };
 use zalo_rust::app_core::worker::WorkerCmd;
@@ -107,10 +107,9 @@ fn the_camera_turns_on_only_when_there_is_one() {
     assert!(call.turn_camera(|| unreachable!("nothing is needed to turn it off")));
     assert!(!call.cam_enabled && call.is_video);
     let camera = ["Cam".to_owned()];
-    assert_eq!(CameraReadiness::of(false, &camera), CameraReadiness::MissingFfmpeg);
-    assert_eq!(CameraReadiness::of(true, &[]), CameraReadiness::NoCameraDevice);
-    assert!(camera_at_ring(true, true, &[], true), "it may still be found");
-    assert!(!camera_at_ring(true, true, &[], false) && !camera_at_ring(false, true, &camera, false));
+    assert_eq!(CameraReadiness::of(&camera, false), CameraReadiness::Ready);
+    assert_eq!(CameraReadiness::of(&[], true), CameraReadiness::Ready, "it may still be found");
+    assert_eq!(CameraReadiness::of(&[], false), CameraReadiness::NoCameraDevice);
     assert_eq!(camera_name("", &camera, false), "Cam");
 }
 

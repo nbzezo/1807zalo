@@ -3,12 +3,14 @@ name: Native video codec
 on:
   pull_request:
     paths:
+      - 'crates/native-video-capture/**'
       - 'crates/native-video-codec/**'
       - 'crates/native-video-ingress/**'
       - '.github/workflows/native-video-codec.yml'
   push:
     branches: [main]
     paths:
+      - 'crates/native-video-capture/**'
       - 'crates/native-video-codec/**'
       - 'crates/native-video-ingress/**'
       - '.github/workflows/native-video-codec.yml'
@@ -32,7 +34,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install assembler (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y nasm
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev
       - name: Install assembler (macOS)
         if: runner.os == 'macOS'
         run: command -v nasm >/dev/null 2>&1 || brew install nasm
@@ -40,3 +42,5 @@ jobs:
         run: cargo test --locked --manifest-path crates/native-video-codec/Cargo.toml
       - name: Test ingress
         run: cargo test --locked --manifest-path crates/native-video-ingress/Cargo.toml
+      - name: Test camera
+        run: cargo test --locked --manifest-path crates/native-video-capture/Cargo.toml

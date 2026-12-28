@@ -81,6 +81,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | β13 | Số chưa đọc trên thanh tác vụ Windows, khung thông tin nhóm mới, biểu tượng tệp, đọc tin ở thiết bị khác; lần đầu có bản macOS, phát hành riêng sau bản Windows | Đã phát hành [v0.29.0-beta.13](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.13) ngày 28/12/2026 từ `4d8687d` cho Windows. Bản macOS không dựng được từ mã này: test tệp ghi chú không hợp với thư mục tạm của macOS |
 | Chính thức | v0.29.0: gộp vào `main` theo yêu cầu của người dùng 28/12/2026 | Đã phát hành [v0.29.0](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0) ngày 28/12/2026 từ `3e32f04` cho Windows |
 | v0.29.1 | Báo kết bạn, thêm và tag người mới, con trỏ sau khi tag, biểu tượng mới, quản lý nhóm, nhóm chung, hàng thành viên | Đã phát hành [v0.29.1](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.1) ngày 28/12/2026 từ `edf3aa9` cho Windows. Các lệnh quản lý nhóm chưa thử với nhóm thật vì phiên này không có tài khoản Zalo |
+| Sau v0.29.1 | Bốn lỗi bảo mật; camera khi gọi video không cần `ffmpeg`. Camera chỉ thử với hình giả, vì máy tự kiểm không có camera; người dùng thử cuộc gọi thật trên Windows ở bản beta | Xong mã 28/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 

@@ -151,3 +151,29 @@ fn login_failure_log_appends_and_rotates() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(text.lines().count(), 1, "rotated: {}", text.len());
 }
+
+#[test]
+fn quoted_and_authorization_secrets_are_scrubbed() {
+    let text = r#"proxy refused: {"zpw_sek": "SEK999", 'password':'P W8', "token":""} Authorization: Bearer TOK777 Proxy-Authorization: Basic QkFTSUM= imei="IMEI5" end"#;
+    let failure = LoginFailure::classify(&anyhow::anyhow!("{text}"));
+    let line = LoginFailure { kind: LoginFailureKind::Rejected { code: 7 }, detail: text.into() }.log_line();
+    for secret in ["SEK999", "P W8", "TOK777", "QkFTSUM", "IMEI5"] {
+        assert!(!failure.detail.contains(secret), "{}", failure.detail);
+        assert!(!line.contains(secret), "{line}");
+    }
+    let nested = r#"body "{\"zpw_sek\":\"SEK999\",\"code\":5}" and {"password":"P\"W8","code":6}"#;
+    let line = LoginFailure { kind: LoginFailureKind::Rejected { code: 7 }, detail: nested.into() }.log_line();
+    assert!(!line.contains("SEK999") && !line.contains("W8"), "{line}");
+    assert!(line.contains("5}") && line.contains("6}"), "only the values are hidden: {line}");
+    for (text, kept) in [
+        ("access_token=S1 refresh-token=S2 ok", " ok"),
+        ("Cookie: a=S1; other=S2 next", " next"),
+        ("Authorization: Digest username=\"u\", response=\"S1\"\nnext", "next"),
+        (r#"{"token":["S1","S2"],"cookie":{"a":{"b":"S1"}},"code":6}"#, "\"code\":6}"),
+    ] {
+        let line = LoginFailure { kind: LoginFailureKind::Rejected { code: 7 }, detail: text.into() }.log_line();
+        assert!(!line.contains("S1") && !line.contains("S2") && line.ends_with(kept), "{line}");
+    }
+    let open = LoginFailure { kind: LoginFailureKind::Rejected { code: 7 }, detail: "password=\"đang mở".into() };
+    assert!(open.log_line().ends_with("password=<redacted>"), "{}", open.log_line());
+}

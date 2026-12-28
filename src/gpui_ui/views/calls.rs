@@ -12,7 +12,7 @@ use crate::account_bind;
 use crate::account_manager::AccountStamp;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::calls::{
-    self, camera_at_ring, ActiveCall, Callee, CameraReadiness, Me, Person, LOCAL_VIDEO, REMOTE_VIDEOS,
+    self, ActiveCall, Callee, CameraReadiness, Me, Person, LOCAL_VIDEO, REMOTE_VIDEOS,
     SECOND_REMOTE_VIDEO,
 };
 use crate::app_core::settings::AppSettings;
@@ -135,10 +135,7 @@ impl Calls {
             }
             GuiEvent::IncomingCall { call_id, caller_id, caller_name, is_video, is_group, .. } => {
                 let known = self.page().and_then(|page| page.read(cx).name_of(&caller_id));
-                let camera = is_video && {
-                    let (_, cameras, looking) = media::list_media_devices_nonblocking(false);
-                    camera_at_ring(true, media::is_ffmpeg_available(), &cameras, looking)
-                };
+                let camera = is_video && camera_now() == CameraReadiness::Ready;
                 let caller = Callee { id: caller_id, name: known.unwrap_or(caller_name), is_video, is_group };
                 self.active = Some(ActiveCall::ringing(caller, camera, cx.background_executor().now()));
                 self.ringing = Some(call_id);
@@ -178,9 +175,7 @@ impl Calls {
 
     /// Whether the camera can be used. The user is told when it cannot.
     fn camera(&self, starting: bool, cx: &mut Context<Self>) -> CameraReadiness {
-        let has_ffmpeg = media::is_ffmpeg_available();
-        let cameras = if has_ffmpeg { media::list_media_devices(false).1 } else { Vec::new() };
-        let readiness = CameraReadiness::of(has_ffmpeg, &cameras);
+        let readiness = camera_now();
         if readiness == CameraReadiness::NoCameraDevice {
             let _ = media::list_media_devices_nonblocking(true);
         }
@@ -401,6 +396,12 @@ impl Calls {
         self.turning = false;
         self.follow_window(cx);
     }
+}
+
+/// Whether the camera can be used, as far as is known; starts looking for one if nothing is.
+fn camera_now() -> CameraReadiness {
+    let (_, cameras, looking) = media::list_media_devices_nonblocking(false);
+    CameraReadiness::of(&cameras, looking)
 }
 
 fn forget_pictures(own_too: bool, cx: &mut App) {

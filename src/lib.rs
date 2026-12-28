@@ -17,6 +17,7 @@ pub mod cloud_library;
 pub mod call;
 pub mod call_card;
 pub mod call_recording;
+pub mod camera_capture;
 pub mod chat;
 pub mod chat_motion;
 pub mod clock;

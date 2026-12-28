@@ -116,18 +116,16 @@ pub fn is_video_key(key: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraReadiness {
     Ready,
-    MissingFfmpeg,
     NoCameraDevice,
 }
 
 impl CameraReadiness {
-    pub fn of(has_ffmpeg: bool, cameras: &[String]) -> Self {
-        if !has_ffmpeg {
-            Self::MissingFfmpeg
-        } else if cameras.is_empty() {
-            Self::NoCameraDevice
-        } else {
+    /// Cameras that are still being looked for count: the call says so when there is none.
+    pub fn of(cameras: &[String], looking: bool) -> Self {
+        if looking || !cameras.is_empty() {
             Self::Ready
+        } else {
+            Self::NoCameraDevice
         }
     }
 
@@ -135,12 +133,6 @@ impl CameraReadiness {
     pub fn problem(self, starting: bool) -> Option<&'static str> {
         let text = match (self, starting) {
             (Self::Ready, _) => return None,
-            (Self::MissingFfmpeg, true) => {
-                "⚠️ Không tìm thấy ffmpeg để bật Camera (cài bằng: winget install Gyan.FFmpeg hoặc đặt FFMPEG_PATH)"
-            }
-            (Self::MissingFfmpeg, false) => {
-                "⚠️ Cần cài đặt ffmpeg để bật Camera (winget install Gyan.FFmpeg hoặc đặt FFMPEG_PATH)"
-            }
             (Self::NoCameraDevice, true) => "⚠️ Không phát hiện thiết bị Camera trên máy — đang gọi không hình",
             (Self::NoCameraDevice, false) => {
                 "⚠️ Không tìm thấy thiết bị Camera nào trên máy (kiểm tra kết nối hoặc bấm Quét lại)"
@@ -148,11 +140,6 @@ impl CameraReadiness {
         };
         Some(text)
     }
-}
-
-/// Whether the camera of an incoming call starts on. Devices that are still being looked for count.
-pub fn camera_at_ring(is_video: bool, has_ffmpeg: bool, cameras: &[String], looking: bool) -> bool {
-    is_video && has_ffmpeg && (looking || !cameras.is_empty())
 }
 
 /// Name of the camera in use.

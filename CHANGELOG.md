@@ -12,8 +12,16 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Thay đổi
 
+- **Camera khi gọi video**: Không cần cài `ffmpeg` nữa. Ứng dụng tự dùng camera của máy, và đổi sang camera khác nếu camera đang chọn không mở được.
 - **Tin hẹn giờ quá hạn**: Tin trễ hơn 1 tiếng vì ứng dụng không mở sẽ không tự gửi nữa. Tin nằm trong danh sách hẹn giờ với lý do, bấm "Gửi ngay" nếu vẫn cần.
 - **Khoá API của AI**: Trên Windows, khoá được mã hoá khi lưu. Khoá đã lưu trước đây được mã hoá ở lần lưu cài đặt tiếp theo.
+
+### Bảo mật
+
+- **Trợ lý AI gắn với một hội thoại** (`--mcp --thread`): Không còn thấy tên, tin hẹn giờ và số lượng của hội thoại khác. Thiếu mã hội thoại sau `--thread` thì ứng dụng dừng và báo, thay vì mở mọi hội thoại.
+- **Xem trước tệp**: Chỉ tải tệp từ máy chủ của Zalo.
+- **Nhật ký lỗi đăng nhập**: Che thêm mật khẩu và mã phiên nằm trong dấu ngoặc kép hoặc sau `Authorization`.
+- **API trên máy**: Yêu cầu khai độ dài quá lớn bị từ chối ngay.
 
 ### Sửa lỗi
 

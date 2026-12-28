@@ -1745,6 +1745,16 @@ impl Session {
         )
     }
 
+    /// `GET` request for the preview of a file of a chat: only from servers of Zalo, redirects
+    /// included, since the address comes from the sender.
+    pub fn build_preview_request(&self, url: &str) -> std::result::Result<reqwest::RequestBuilder, String> {
+        if !crate::endpoints::is_zalo_media_url(url) {
+            return Err("Tệp không nằm trên máy chủ của Zalo nên không xem trước được, hãy tải về để mở.".into());
+        }
+        let client = self.media_store_client(false).map_err(|_| "Không tạo được kết nối tải tập tin.".to_string())?;
+        Ok(client.get(url.trim()).timeout(std::time::Duration::from_secs(60)))
+    }
+
     /// Build a `GET` request for a trusted Zalo download URL (`msgUrl`, `BackupReady.url`, etc.)
     /// using the redirect-safe download client and an explicit request `timeout`.
     ///

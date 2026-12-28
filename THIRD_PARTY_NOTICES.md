@@ -49,6 +49,24 @@ Copyright 2022 - 2025 Zed Industries, Inc.
 Copyright 2024 - 2026 Longbridge <https://longbridge.com>
 ```
 
+## nokhwa và v4l (camera khi gọi video)
+
+Nguồn: <https://github.com/l1npengtul/nokhwa>, giấy phép Apache-2.0, `Copyright 2022 l1npengtul <l1npengtul@protonmail.com> / The Nokhwa Contributors`. Toàn văn giấy phép ở `LICENSE-APACHE`.
+
+Trên Linux có thêm <https://github.com/raymanfx/libv4l-rs>, giấy phép MIT:
+
+```text
+MIT License
+
+Copyright (c) 2020 Christopher N. Hesse.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## Phông chữ đi kèm
 
 Be Vietnam Pro và Open Sans dùng giấy phép SIL Open Font License 1.1; toàn văn ở `src/assets/fonts/BeVietnamPro-OFL.txt` và `src/assets/fonts/OpenSans-OFL.txt`.

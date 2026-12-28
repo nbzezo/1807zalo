@@ -30,6 +30,10 @@ fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> 
 }
 
 fn main() -> Result<()> {
+    // The camera is read by a second process of this program; it needs nothing else of it.
+    if ctdozlite_native_video_capture::run_helper_if_requested(&std::env::args().collect::<Vec<_>>())? {
+        return Ok(());
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("1807zalo v{}", env!("CARGO_PKG_VERSION"));
@@ -132,11 +136,7 @@ fn main() -> Result<()> {
         }
     }
     let offline_mode = args.iter().any(|a| a == "--offline");
-    let thread_arg: Option<String> = args
-        .iter()
-        .position(|a| a == "--thread")
-        .and_then(|i| args.get(i + 1))
-        .cloned();
+    let thread_arg = api_mcp::thread_argument(&args)?;
     let agent_mode = args.iter().any(|a| a == "--agent");
     let agent_send = args.iter().any(|a| a == "--agent-send");
     let agent_poll: u64 = args

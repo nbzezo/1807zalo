@@ -243,6 +243,22 @@ fn load_account_threads(uin: &str, store: &MessageStore, max_msgs: usize) -> Vec
     threads
 }
 
+/// The thread of `--thread <id>` or `--thread=<id>`. Without an id the program must not go on: it
+/// would show every thread to a client that was meant to see one.
+pub fn thread_argument(args: &[String]) -> Result<Option<String>> {
+    for (at, arg) in args.iter().enumerate() {
+        let id = match arg.strip_prefix("--thread") {
+            Some("") => args.get(at + 1).map_or("", String::as_str),
+            Some(rest) if rest.starts_with('=') => &rest[1..],
+            _ => continue,
+        };
+        let id = id.trim();
+        anyhow::ensure!(!id.is_empty() && !id.starts_with('-'), "--thread cần mã hội thoại, ví dụ: --thread 123456");
+        return Ok(Some(id.to_owned()));
+    }
+    Ok(None)
+}
+
 /// Handle a single MCP JSON-RPC 2.0 request object and return the JSON-RPC response (`None` for notifications).
 pub async fn handle_mcp_request(
     session: &Arc<Mutex<Session>>,
@@ -326,18 +342,20 @@ pub async fn handle_mcp_request_bound(
                     } else {
                         HistoryAccess::ReadScheduled
                     };
+                    let scope = bound.clone();
                     match with_history(
                         session_account(session).await,
                         db_path,
                         access,
                         move |store, uin| {
+                            let scope = scope.as_deref();
                             if threads {
-                                Ok(serde_json::to_string_pretty(&load_account_threads(
-                                    uin, store, 20,
-                                ))?)
+                                let mut list = load_account_threads(uin, store, 20);
+                                list.retain(|t| scope.is_none_or(|tid| t.id == tid));
+                                Ok(serde_json::to_string_pretty(&list)?)
                             } else {
                                 let scheduled =
-                                    scheduler::list_pending_scheduled_on(&store.conn, None)?;
+                                    scheduler::list_pending_scheduled_on(&store.conn, scope)?;
                                 Ok(serde_json::to_string_pretty(&scheduled)?)
                             }
                         },
@@ -350,6 +368,16 @@ pub async fn handle_mcp_request_bound(
                         Ok(Some(content)) => content,
                         _ => "[]".into(),
                     }
+                }
+                "zalo://autoreply" if bound.is_some() => {
+                    return Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {
+                            "code": -32000,
+                            "message": "wrong_thread: autoreply is global-only (run unbound --mcp)"
+                        }
+                    }));
                 }
                 "zalo://autoreply" => {
                     let rules = load_autoreply_rules();
@@ -719,13 +747,17 @@ async fn execute_tool_call(
                     .unwrap_or_default();
                 (logged_in, uin, display_name)
             };
+            let scope = bound.clone();
             let counts = with_history(
                 uin.clone(),
                 db_path,
                 HistoryAccess::ReadMessages,
-                |store, _| {
-                    let threads = store.all_threads().map_or(0, |v| v.len());
-                    let scheduled = scheduler::list_pending_scheduled_on(&store.conn, None)
+                move |store, _| {
+                    let mine = |id: &str| scope.as_ref().is_none_or(|tid| id == tid);
+                    let threads = store
+                        .all_threads()
+                        .map_or(0, |v| v.iter().filter(|t| mine(&t.thread_id)).count());
+                    let scheduled = scheduler::list_pending_scheduled_on(&store.conn, scope.as_deref())
                         .map_or(0, |v| v.len());
                     Ok((threads, scheduled))
                 },
@@ -772,6 +804,7 @@ async fn execute_tool_call(
             };
             let items: Vec<Value> = threads
                 .into_iter()
+                .filter(|t| bound.as_ref().is_none_or(|tid| t.id == *tid))
                 .take(limit)
                 .map(|t| {
                     json!({
@@ -1628,7 +1661,7 @@ pub async fn read_http_request<R: AsyncReadExt + Unpin>(
             if let Some(end) = find_header_end(&buf) {
                 let head = String::from_utf8_lossy(&buf[..end]).into_owned();
                 let cl = parse_content_length(&head)?;
-                if end + 4 + cl > MAX_HTTP_REQUEST_BYTES {
+                if cl > MAX_HTTP_REQUEST_BYTES || end + 4 + cl > MAX_HTTP_REQUEST_BYTES {
                     return Err((413, "Request entity too large"));
                 }
                 header_end = Some(end);

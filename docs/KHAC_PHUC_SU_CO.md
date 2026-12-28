@@ -27,9 +27,9 @@ Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn �
 - **Nguyên nhân:** Máy không có font nào chứa đủ chữ tiếng Việt.
 - **Cách khắc phục:** Ứng dụng mang theo font Open Sans và Be Vietnam Pro, nên chữ Việt vẫn hiện đúng. Nếu chữ ngôn ngữ khác hoặc emoji hiện thành ô vuông trên bản Linux tối giản, hãy cài gói `fonts-noto-core` và `fonts-noto-color-emoji`.
 
-### 2.3. Không giải mã được hình ảnh cuộc gọi video
-- **Nguyên nhân:** Tính năng gọi video H.264 sử dụng `ffmpeg` để thu hình từ thiết bị camera và giải mã luồng video nhận về.
-- **Cách khắc phục:** Kiểm tra `ffmpeg -version` trong terminal và đảm bảo `ffmpeg` đã nằm trong `PATH` của hệ thống.
+### 2.3. Người kia không thấy hình của bạn khi gọi video
+- **Nguyên nhân:** Máy chưa cho ứng dụng dùng camera, hoặc ứng dụng khác đang dùng camera.
+- **Cách khắc phục:** Trên Windows, mở **Cài đặt → Quyền riêng tư và bảo mật → Camera** rồi bật cho ứng dụng trên máy tính. Trên macOS, mở **Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Camera** rồi bật 1807zalo. Tắt ứng dụng khác đang dùng camera, rồi tắt và bật lại camera trong cuộc gọi. Không cần cài `ffmpeg`.
 
 ### 2.4. Cửa sổ không mở được hoặc hiển thị sai
 - **Nguyên nhân:** Cửa sổ vẽ bằng card đồ họa (DirectX 11 trên Windows, Vulkan hoặc OpenGL trên Linux, Metal trên macOS). Trình điều khiển quá cũ hoặc bị lỗi có thể làm cửa sổ không hiện.
