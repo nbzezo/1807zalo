@@ -473,6 +473,10 @@ impl Workspace {
                 self.groups_renamed(names, cx);
                 Changed::Nothing
             }
+            GuiEvent::UnreadMarksSynced { marks, .. } => {
+                self.data.take_unread_marks(&marks);
+                Changed::Nothing
+            }
             GuiEvent::PinnedSnapshotSynced { pinned_ids, .. } => {
                 self.change_settings(cx, |settings, threads| {
                     settings.pinned_threads = sanitize_pinned_thread_ids(&pinned_ids);

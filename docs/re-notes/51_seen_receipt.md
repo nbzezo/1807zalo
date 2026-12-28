@@ -23,3 +23,6 @@ Chưa đối chiếu với gói tin thật của Zalo PC.
   (`zca-js` 2.4.0, `dist/models/SeenMessage.js`). `cmd 502` `seens` = `[{idTo, msgId, realMsgId}]` không nói
   ai đọc nên không dùng. Chưa đối chiếu với gói tin thật; `sync_debug.log` ghi `read elsewhere, N conversations`.
 - `sync_debug.log` có dòng `seen: accepted …` hoặc `seen: failed …`, không kèm mã người dùng.
+- Đọc dấu chưa đọc đặt tay: `GET {conversation}/api/conv/getUnreadMark` (lệnh 12011 của Zalo PC), trả về
+  `convsGroup` và `convsUser` = `[{id, …}]`. Thiếu một trong hai danh sách thì bỏ cả câu trả lời. Hỏi sau khi
+  đăng nhập và sau mỗi lần làm mới danh sách. Chưa đối chiếu với gói tin thật.

@@ -1622,6 +1622,17 @@ fn persist_poll_result_if_current(gen: &PollGen, uin: &str, epoch: u64, list: &[
     }
 }
 
+/// Tell the window which conversations are marked as unread by hand. It drops the answer when the
+/// account changed meanwhile.
+async fn sync_unread_marks(s: &Session, gui_tx: &GuiTx, uin: &str, epoch: u64) {
+    match crate::unread::fetch_manual_unread_marks(s).await {
+        Ok(marks) => {
+            let _ = gui_tx.send(GuiEvent::UnreadMarksSynced { account: uin.to_owned(), epoch, marks });
+        }
+        Err(e) => crate::logger::log_error("worker::sync_unread_marks", &e.to_string()),
+    }
+}
+
 /// Everything after a confirmed login, by QR or by password: install the session, then fill the
 /// conversation list from the server and the history.
 async fn finish_login(
@@ -1763,6 +1774,8 @@ async fn finish_login(
             );
         }
     }
+
+    sync_unread_marks(&s, gui_tx, &uin, login_epoch).await;
 
     let s_kw = s.clone();
     let tx_kw = gui_tx.clone();
@@ -6715,6 +6728,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             errors,
                             manual,
                         });
+                        sync_unread_marks(&s, &gui_tx_clone, &refresh_uin_for_result, req_epoch).await;
                     }
                 }
             });
@@ -6900,7 +6914,6 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                             .hash(&mut h);
                                         th.unread.last_seen_id.hash(&mut h);
                                         th.unread.unread_ids.len().hash(&mut h);
-                                        th.unread.marked_unread.hash(&mut h);
                                         for m in &th.messages {
                                             if let Some(ref loc) = m.location {
                                                 m.id.hash(&mut h);

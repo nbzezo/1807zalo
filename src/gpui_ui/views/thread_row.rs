@@ -24,7 +24,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::thread_row::{reserved_right, row_preview, row_time};
 use crate::ui_core::tokens::fixed;
 use crate::ui_core::type_scale::{self, TextRole};
-use crate::unread::is_thread_muted;
+use crate::unread::{has_unread_mention, is_thread_muted};
 
 /// Room around a row: left, and right without a scroll bar.
 pub(super) const ROW_LEFT: f32 = 3.0;
@@ -130,6 +130,7 @@ impl Workspace {
         let density = self.settings.read(cx).conversation_density;
         let unread = self.data.unread_counts.get(&thread.id).copied().unwrap_or(0);
         let reactions = self.data.reaction_unread_counts.get(&thread.id).copied().unwrap_or(0);
+        let tagged = thread.is_group && has_unread_mention(&thread.messages, unread, &self.account.uin);
         let radius = density.sidebar_avatar_radius(shape.rail);
         let around = if selected { row_pal.bg_selected } else { row_pal.bg_sidebar };
         let online = !thread.is_group && self.data.user_online_map.get(&thread.id).is_some_and(|(online, _)| *online);
@@ -169,14 +170,14 @@ impl Workspace {
         if shape.rail {
             let name = nfc(&shown);
             hints.push(if unread > 0 {
-                format!("{name}\n{unread} tin nhắn chưa đọc")
+                format!("{name}\n{unread} tin nhắn chưa đọc{}", if tagged { ", có nhắc đến bạn" } else { "" })
             } else {
                 name.into_owned()
             });
         }
         let hint = (!hints.is_empty()).then(|| hints.join("\n").into());
         let (said_time, said_preview) = if shape.rail { ("", "") } else { (time.as_str(), said) };
-        let name = accessible_row_label(&shown, thread.is_group, unread, said_time, said_preview);
+        let name = accessible_row_label(&shown, thread.is_group, unread, tagged, said_time, said_preview);
         let id = format!("thread-{}", thread.id);
         let height = density.sidebar_row_height(shape.rail);
         let open = Self::on_click(cx, move |view, _, cx| view.open_thread(index, cx));
@@ -243,7 +244,10 @@ impl Workspace {
             labels_width += 28.0;
         }
 
-        let (unread_width, reaction_width) = (pill_width(unread, 0.0, window), pill_width(reactions, 10.0, window));
+        let count_width = pill_width(unread, 0.0, window);
+        let tag_width = if tagged { badge_pill_width(caption_width("@", window)) + 2.0 } else { 0.0 };
+        let unread_width = count_width + tag_width;
+        let reaction_width = pill_width(reactions, 10.0, window);
         let taken =
             if unread > 0 { unread_width + 2.0 } else { 0.0 } + if reactions > 0 { reaction_width + 6.0 } else { 0.0 };
         let compose = &self.compose;
@@ -272,6 +276,9 @@ impl Workspace {
         if unread > 0 {
             let count = pill(badge_count_label(unread, 99), row_pal.primary, row_pal.primary_fg);
             content.push(pill_at(8.0, count));
+            if tagged {
+                content.push(pill_at(8.0 + count_width + 2.0, pill("@", row_pal.danger, white())));
+            }
         }
         if reactions > 0 {
             let right = if unread > 0 { unread_width + 14.0 } else { 8.0 };

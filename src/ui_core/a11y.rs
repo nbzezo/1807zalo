@@ -14,6 +14,7 @@ pub fn accessible_row_label(
     name: &str,
     is_group: bool,
     unread: usize,
+    tagged: bool,
     time: &str,
     preview: &str,
 ) -> String {
@@ -26,6 +27,9 @@ pub fn accessible_row_label(
     }
     if unread > 0 {
         parts.push(format!("{unread} tin chưa đọc"));
+    }
+    if tagged {
+        parts.push("có nhắc đến bạn".to_owned());
     }
     let time = time.trim();
     if !time.is_empty() {

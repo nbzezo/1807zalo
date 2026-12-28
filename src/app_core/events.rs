@@ -696,6 +696,12 @@ pub enum GuiEvent {
         epoch: u64,
         mute_map: HashMap<String, i64>,
     },
+    /// The conversations marked as unread by hand, on any device.
+    UnreadMarksSynced {
+        account: String,
+        epoch: u64,
+        marks: Vec<crate::unread::ManualUnreadMark>,
+    },
     PinnedSnapshotSynced {
         account: String,
         epoch: u64,

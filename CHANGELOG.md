@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Có người nhắc bạn**: Nhóm có tin chưa đọc tag bạn hoặc "@All" hiện thêm dấu "@" cạnh số tin, kể cả khi nhóm đang tắt thông báo.
+- **Đánh dấu chưa đọc**: Dấu đặt trên điện thoại hiện cả ở đây, và dấu đã đặt không mất khi mở lại ứng dụng. Mở hội thoại thì dấu được gỡ trên cả hai.
+
 ### Thay đổi
 
 - **Tin hẹn giờ quá hạn**: Tin trễ hơn 1 tiếng vì ứng dụng không mở sẽ không tự gửi nữa. Tin nằm trong danh sách hẹn giờ với lý do, bấm "Gửi ngay" nếu vẫn cần.
