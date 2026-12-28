@@ -74,13 +74,39 @@ pub struct GroupMemberEvent {
 /// Prefix of the row ids built by [`GroupMemberEvent::message_id`].
 const NOTICE_ID_PREFIX: &str = "sys_grp_";
 
-/// True when `id` names a membership notice row built by this module. The stored message type
-/// is not enough: v0.28.1 and earlier saved these rows as `chat.text`.
-pub fn is_notice_id(id: &str) -> bool {
-    id.starts_with(NOTICE_ID_PREFIX)
+/// Prefix of the row ids of [`crate::friend_events`].
+pub(crate) const FRIEND_NOTICE_PREFIX: &str = "sys_fr_";
+
+/// What a notice row tells of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    Joined,
+    Left,
+    Renamed,
+    Friend,
+    Other,
 }
 
-fn object_or_json(v: &Value) -> Option<Cow<'_, Value>> {
+/// What the notice row `id` tells of, as its id says.
+pub fn notice_kind(id: &str) -> NoticeKind {
+    if id.starts_with(FRIEND_NOTICE_PREFIX) {
+        return NoticeKind::Friend;
+    }
+    match id.strip_prefix(NOTICE_ID_PREFIX).and_then(|rest| rest.split('_').next()) {
+        Some("join") => NoticeKind::Joined,
+        Some("leave" | "remove" | "block") => NoticeKind::Left,
+        Some("rename") => NoticeKind::Renamed,
+        _ => NoticeKind::Other,
+    }
+}
+
+/// True when `id` names a notice row built from a control event. The stored message type
+/// is not enough: v0.28.1 and earlier saved these rows as `chat.text`.
+pub fn is_notice_id(id: &str) -> bool {
+    id.starts_with(NOTICE_ID_PREFIX) || id.starts_with(FRIEND_NOTICE_PREFIX)
+}
+
+pub(crate) fn object_or_json(v: &Value) -> Option<Cow<'_, Value>> {
     match v {
         Value::Object(_) => Some(Cow::Borrowed(v)),
         Value::String(s) if s.trim_start().starts_with('{') => serde_json::from_str::<Value>(s.trim())
@@ -91,7 +117,7 @@ fn object_or_json(v: &Value) -> Option<Cow<'_, Value>> {
     }
 }
 
-fn str_field(v: &Value, key: &str) -> String {
+pub(crate) fn str_field(v: &Value, key: &str) -> String {
     match v.get(key) {
         Some(Value::String(s)) => s.trim().to_string(),
         Some(Value::Number(n)) => n.to_string(),
@@ -99,7 +125,7 @@ fn str_field(v: &Value, key: &str) -> String {
     }
 }
 
-fn control_items(data_node: &Value) -> Vec<&Value> {
+pub(crate) fn control_items(data_node: &Value) -> Vec<&Value> {
     let mut out = Vec::new();
     if let Some(arr) = data_node.get("controls").and_then(Value::as_array) {
         out.extend(arr.iter());

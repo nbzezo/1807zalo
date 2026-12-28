@@ -71,7 +71,7 @@ pub const TAB_GROUPS: [&[(SettingsTab, &str)]; 3] = [
         (SettingsTab::Sync, lucide::REFRESH),
         (SettingsTab::Backup, lucide::SHIELD_CHECK),
         (SettingsTab::DataStorage, lucide::FOLDER_OPEN),
-        (SettingsTab::Update, lucide::SPARKLES),
+        (SettingsTab::Update, lucide::PACKAGE_CHECK),
     ],
 ];
 

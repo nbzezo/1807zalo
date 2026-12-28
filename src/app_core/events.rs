@@ -419,6 +419,37 @@ pub enum GuiEvent {
         group_id: String,
         members: Vec<crate::chat::SidebarMember>,
     },
+    /// Somebody joined or left these groups of the `origin` account.
+    GroupMembersChanged {
+        origin: crate::account_manager::AccountStamp,
+        group_ids: Vec<String>,
+    },
+    /// A group was read for the page that manages it.
+    GroupRead {
+        origin: crate::account_manager::AccountStamp,
+        group_id: String,
+        result: Result<crate::group_admin::GroupAdmin, String>,
+    },
+    /// A change to a group was made, or not.
+    GroupChanged {
+        origin: crate::account_manager::AccountStamp,
+        group_id: String,
+        act: crate::group_admin::GroupAct,
+        result: Result<(), String>,
+    },
+    /// Who is in the groups of the account.
+    RostersRead {
+        origin: crate::account_manager::AccountStamp,
+        result: Result<Vec<crate::group_admin::Roster>, String>,
+    },
+    /// The server told of a change of friendship of the `origin` account.
+    FriendshipChanged {
+        origin: crate::account_manager::AccountStamp,
+        user_id: String,
+        status: crate::chat::FriendshipStatus,
+        /// What the user is told, unless the status is known already.
+        notice: Option<String>,
+    },
     /// Answer to `WorkerCmd::LookupPhone` for `phone`.
     PhoneLookupFinished {
         origin: crate::account_manager::AccountStamp,

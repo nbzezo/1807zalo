@@ -101,6 +101,14 @@ impl Workspace {
         }
     }
 
+    /// The members changed: read those known again, even if an older question is still on its way.
+    pub(super) fn ask_members_again(&mut self, id: &str) {
+        if self.data.group_members_map.contains_key(id) {
+            self.data.fetching_group_members.remove(id);
+            self.ask_members(id);
+        }
+    }
+
     fn send_invite(&mut self, cx: &mut Context<Self>) {
         if !self.invite.as_ref().is_some_and(GroupInvite::is_ready) || !self.can_change_threads(cx) {
             return;

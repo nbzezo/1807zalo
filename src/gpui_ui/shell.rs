@@ -40,6 +40,7 @@ use super::views::corner_popup::{Asked, CornerPopup};
 use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
 use super::views::folder_manager::{FolderManager, FolderManagerClosed};
+use super::views::group_admin::GroupQuestionWindow;
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::{Alert, Seat};
 use super::views::invite_dialog::InviteDialog;
@@ -1743,6 +1744,7 @@ impl Shell {
             Overlay::DeleteThreadConfirm,
             Overlay::ClearHistoryConfirm,
             Overlay::LeaveGroupConfirm,
+            Overlay::GroupConfirm,
             Overlay::GroupInvite,
         ];
         self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).asks_about_tasks())
@@ -2144,6 +2146,10 @@ impl Shell {
             ThreadAsk::Delete(ask) => asks(Overlay::DeleteThreadConfirm, RemovalAsk::Delete(ask), cx),
             ThreadAsk::Clear(ask) => asks(Overlay::ClearHistoryConfirm, RemovalAsk::Clear(ask), cx),
             ThreadAsk::Leave(ask) => asks(Overlay::LeaveGroupConfirm, RemovalAsk::Leave(ask), cx),
+            ThreadAsk::Group(question) => {
+                let asks = cx.new(|cx| GroupQuestionWindow::new(question, workspace, window, cx));
+                self.show_window(Overlay::GroupConfirm, asks, window, cx);
+            }
             ThreadAsk::Invite => {
                 let dialog = cx.new(|cx| InviteDialog::new(workspace, window, cx));
                 self.show_window(Overlay::GroupInvite, dialog, window, cx);
@@ -2580,7 +2586,8 @@ impl Shell {
             | Overlay::MentionProfile
             | Overlay::DeleteThreadConfirm
             | Overlay::ClearHistoryConfirm
-            | Overlay::LeaveGroupConfirm => self.end_about(overlay),
+            | Overlay::LeaveGroupConfirm
+            | Overlay::GroupConfirm => self.end_about(overlay),
             Overlay::GroupInvite => {
                 if let Some(workspace) = &self.workspace {
                     workspace.update(cx, |view, _| view.end_invite());
@@ -2757,6 +2764,7 @@ impl Shell {
             | Overlay::DeleteThreadConfirm
             | Overlay::ClearHistoryConfirm
             | Overlay::LeaveGroupConfirm
+            | Overlay::GroupConfirm
             | Overlay::GroupInvite => self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element()),
             Overlay::ReminderList => self.reminders.clone().map(IntoElement::into_any_element),
             Overlay::LabelManager => self.label_window.clone().map(IntoElement::into_any_element),
@@ -2973,9 +2981,13 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_lock))
             .on_action(cx.listener(Self::toggle_task_capture))
             .on_action(cx.listener(|shell, _: &DuplicateTask, _, cx| shell.task_action(cx, Workspace::copy_task_key)))
-            .on_action(cx.listener(|shell, _: &PreviousThread, window, cx| shell.step(Direction::Prev, false, window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &PreviousThread, window, cx| shell.step(Direction::Prev, false, window, cx)),
+            )
             .on_action(cx.listener(|shell, _: &NextThread, window, cx| shell.step(Direction::Next, false, window, cx)))
-            .on_action(cx.listener(|shell, _: &PreviousUnread, window, cx| shell.step(Direction::Prev, true, window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &PreviousUnread, window, cx| shell.step(Direction::Prev, true, window, cx)),
+            )
             .on_action(cx.listener(|shell, _: &NextUnread, window, cx| shell.step(Direction::Next, true, window, cx)))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::search_chat))
@@ -2995,7 +3007,9 @@ impl Render for Shell {
                 shell.on_page_keys(window, cx, |page, _, cx| page.find_on_page(cx));
             }))
             .on_action(cx.listener(|shell, _: &SaveOnPage, window, cx| {
-                shell.on_page_keys(window, cx, |page, window, cx| page.save_on_page(window, cx) || page.save_task_key(window, cx));
+                shell.on_page_keys(window, cx, |page, window, cx| {
+                    page.save_on_page(window, cx) || page.save_task_key(window, cx)
+                });
             }))
             .on_action(cx.listener(|shell, _: &QuickNote, _, cx| shell.on_page(cx, Workspace::quick_note)))
             .on_action(cx.listener(Self::on_quit))

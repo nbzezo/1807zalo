@@ -97,6 +97,8 @@ pub struct ThreadDataState {
     pub checking_friend_status: HashSet<String>,
     pub group_members_map: HashMap<String, Vec<crate::chat::SidebarMember>>,
     pub fetching_group_members: HashSet<String>,
+    /// When the members of a group were last read, in seconds.
+    pub group_members_read: HashMap<String, i64>,
     /// Group poll cards (session-only), keyed by poll id.
     pub polls: HashMap<String, PollCardState>,
     /// Earlier versions of edited messages, by message id, for their dialog.
@@ -145,6 +147,7 @@ impl ThreadDataState {
         }
         let active = active.map(str::to_owned);
         cap_hash_map(&mut self.group_members_map, 48, active.as_ref());
+        cap_hash_map(&mut self.group_members_read, 48, active.as_ref());
         cap_hash_map(&mut self.edit_history_cache, 48, None);
         cap_hash_map(&mut self.polls, 96, None);
         cap_hash_map(&mut self.user_online_map, 384, active.as_ref());

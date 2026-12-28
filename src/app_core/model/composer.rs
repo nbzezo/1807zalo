@@ -893,11 +893,12 @@ pub struct MentionCandidate {
     pub is_all: bool,
 }
 
-/// The members of a group whose name has `query` in it, after the whole group.
+/// The members of a group whose name has `query` in it, and the whole group when its name begins so.
+/// It comes first only for "@" and "@All": elsewhere a member is meant, and Enter takes the first.
 pub fn group_candidates(query: &str, members: Option<&[SidebarMember]>) -> Vec<MentionCandidate> {
     let query = query.trim();
     let folded = crate::chat::strip_vn_for_sticker_kw(query);
-    let everyone = query.is_empty() || ["all", "tat ca", "nhom"].iter().any(|word| word.contains(&folded));
+    let everyone = query.is_empty() || ["all", "tat ca", "nhom"].iter().any(|word| word.starts_with(&folded));
     let all = everyone.then(|| MentionCandidate {
         uid: MENTION_ALL_UID.to_owned(),
         name: "All".to_owned(),
@@ -913,7 +914,11 @@ pub fn group_candidates(query: &str, members: Option<&[SidebarMember]>) -> Vec<M
         role: member.role.clone(),
         is_all: false,
     });
-    all.into_iter().chain(named).collect()
+    if "all".starts_with(&folded) {
+        all.into_iter().chain(named).collect()
+    } else {
+        named.chain(all).collect()
+    }
 }
 
 /// The person of a private chat, when `query` is in their name.

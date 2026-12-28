@@ -1180,6 +1180,8 @@ pub struct PolledControlEvents {
     pub group_members: Vec<crate::group_events::GroupMemberEvent>,
     /// Group names carried by group control events; empty on an initial-cursor poll.
     pub group_names: Vec<crate::group_events::GroupNameEvent>,
+    /// Changes of friendship; empty on an initial-cursor poll, which replays old ones.
+    pub friends: Vec<crate::friend_events::FriendEvent>,
     /// True on an initial-cursor poll when historical `my_settings` events contained
     /// `archived_chat_status`, signalling the worker to run an authoritative GET instead of
     /// applying historical replay values directly.
@@ -1240,6 +1242,7 @@ pub fn decode_polled_control_events(
             archived_chat_status: Vec::new(),
             group_members: Vec::new(),
             group_names: Vec::new(),
+            friends: Vec::new(),
             archived_status_needs_resync: !archived_chat_status.is_empty(),
             mute_needs_resync: crate::chat::has_mute_control_items(data_node),
         };
@@ -1256,6 +1259,7 @@ pub fn decode_polled_control_events(
         archived_chat_status,
         group_members: crate::group_events::extract_group_member_controls(data_node),
         group_names: crate::group_events::extract_group_name_controls(data_node),
+        friends: crate::friend_events::extract_friend_controls(data_node),
         archived_status_needs_resync: false,
         mute_needs_resync: false,
     }

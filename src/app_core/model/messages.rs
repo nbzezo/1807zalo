@@ -18,6 +18,8 @@ use crate::tombstone::MessageKey;
 use crate::ui_core::chat_rows::message_key;
 use crate::unread::{active_mute_until, is_thread_muted};
 
+/// How long the members of a group are taken for current while names are tagged.
+const MEMBERS_KEPT_SECS: i64 = 60;
 const RECALLED: &str = "[Tin nhắn đã thu hồi]";
 
 /// A reaction of someone else to a message of the user.
@@ -344,12 +346,29 @@ impl ThreadDataState {
         if let Some(online) = online {
             self.user_online_map.insert(user_id.clone(), online);
         }
+        if status == FriendshipStatus::Friend {
+            self.mark_friend(&user_id, true);
+        }
         self.friend_status_map.insert(user_id, status);
+    }
+
+    /// Whether `user_id` is a friend from now on.
+    pub fn mark_friend(&mut self, user_id: &str, is_friend: bool) {
+        if let Some(t) = self.thread_mut(user_id).filter(|t| t.presentation.is_friend != Some(is_friend)) {
+            t.presentation.is_friend = Some(is_friend);
+            self.thread_list_cache = None;
+        }
+    }
+
+    /// Whether to ask who is in the group now: nobody did in the last minute.
+    pub fn members_are_old(&self, group_id: &str, now: i64) -> bool {
+        self.group_members_read.get(group_id).is_none_or(|read| now.saturating_sub(*read) >= MEMBERS_KEPT_SECS)
     }
 
     /// The members of a group came. None at all means that they could not be read: those known stay.
     pub fn set_members(&mut self, group_id: String, members: Vec<SidebarMember>) {
         self.fetching_group_members.remove(&group_id);
+        self.group_members_read.insert(group_id.clone(), crate::login::unix_now());
         let known = |data: &Self| data.threads.iter().find(|t| t.id == group_id).map(|t| t.presentation.members.clone());
         let members = if members.is_empty() { known(self).unwrap_or_default() } else { members };
         if let Some(t) = self.thread_mut(&group_id) {

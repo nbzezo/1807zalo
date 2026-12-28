@@ -31,7 +31,7 @@ fn windows_lays_out_the_icons() {
     let text = platform.text_system();
     text.add_fonts(FONTS.map(|(_, file)| file.into()).into()).unwrap();
     let id = text.font_id(&font("lucide")).unwrap();
-    for icon in [lucide::SEARCH, lucide::SETTINGS, lucide::CLOUD, lucide::USERS, lucide::SEND, lucide::SMILE] {
+    for icon in [lucide::SEARCH, lucide::SETTINGS, lucide::CLOUD, lucide::USERS, lucide::SEND, lucide::PACKAGE_CHECK, lucide::HANDSHAKE] {
         let line = text.layout_line(icon, px(16.0), &[FontRun { len: icon.len(), font_id: id }]);
         assert_eq!(line.runs.len(), 1, "{icon:?}");
         assert_eq!(line.runs[0].font_id, id, "{icon:?} comes from another font");

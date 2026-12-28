@@ -45,10 +45,27 @@ pub const PINNED_SHOWN: usize = 4;
 /// Members the panel lists itself. The others are on a page of their own.
 pub const MEMBERS_SHOWN: usize = 5;
 
+/// Shared groups the panel lists before "Xem tất cả".
+pub const COMMON_SHOWN: usize = 3;
+
+/// A page that fills the panel in place of the details.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InfoPage {
+    Members,
+    /// What the leaders of a group change.
+    Manage,
+    /// Who was kept out of it.
+    Blocked,
+}
+
 /// A part of the panel that folds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     Members,
+    /// Groups shared with the person.
+    Common,
+    /// People who ask to join the group.
+    Waiting,
     Board,
     Media,
     Files,
@@ -66,6 +83,8 @@ impl Section {
     pub fn title(self, is_group: bool) -> &'static str {
         match self {
             Self::Members => "Thành viên nhóm",
+            Self::Common => "Nhóm chung",
+            Self::Waiting => "Chờ duyệt vào nhóm",
             Self::Board if is_group => "Bảng tin nhóm",
             Self::Board => "Bảng tin hội thoại",
             Self::Media => "Ảnh/Video",
@@ -80,6 +99,7 @@ impl Section {
     /// What stands in place of a list with nothing in it.
     pub fn empty(self) -> &'static str {
         match self {
+            Self::Common => "Chưa có nhóm chung",
             Self::Files => "Chưa có File được chia sẻ trong hội thoại này",
             Self::Links => "Chưa có Link được chia sẻ trong hội thoại này",
             _ => "Chưa có Ảnh/Video được chia sẻ trong hội thoại này",
@@ -91,6 +111,8 @@ impl Section {
         match (self, all) {
             (Self::Media, false) => 4,
             (Self::Media, true) => 40,
+            (Self::Common, false) => COMMON_SHOWN,
+            (Self::Common, true) => usize::MAX,
             (_, false) => 3,
             (_, true) => 30,
         }
@@ -129,12 +151,10 @@ pub struct ThreadInfo {
     whole: HashSet<(String, Section)>,
     /// Conversations whose "Ghi chú, ghim, bình chọn" row was opened.
     notes: HashSet<String>,
-    /// Groups whose workspace was opened with "Quản lý nhóm".
-    managed: HashSet<String>,
     pub renaming: Option<Renaming>,
     pub member_query: String,
-    /// The group whose members fill the panel.
-    member_page: Option<String>,
+    /// The page that fills the panel, and its group.
+    page: Option<(String, InfoPage)>,
 }
 
 impl ThreadInfo {
@@ -160,7 +180,7 @@ impl ThreadInfo {
     pub fn show(&mut self, open: bool) -> Option<bool> {
         self.open = open;
         if !open {
-            self.member_page = None;
+            self.page = None;
         }
         (self.overlay != Some(true)).then_some(open)
     }
@@ -182,14 +202,25 @@ impl ThreadInfo {
         flip(&mut self.whole, (thread_id.to_owned(), section));
     }
 
-    /// Fill the panel with the members of `thread_id`, or show everything again.
-    pub fn show_members(&mut self, thread_id: Option<&str>) {
-        self.member_page = thread_id.map(str::to_owned);
+    /// Fill the panel with `page` of the group `thread_id`.
+    pub fn go_to(&mut self, thread_id: &str, page: InfoPage) {
+        self.page = Some((thread_id.to_owned(), page));
         self.member_query.clear();
     }
 
+    /// Leave the page for the one it was opened from.
+    pub fn go_back(&mut self) {
+        self.page =
+            self.page.take().filter(|(_, page)| *page == InfoPage::Blocked).map(|(id, _)| (id, InfoPage::Manage));
+        self.member_query.clear();
+    }
+
+    pub fn page_of(&self, thread_id: &str) -> Option<InfoPage> {
+        self.page.as_ref().filter(|(id, _)| id == thread_id).map(|(_, page)| *page)
+    }
+
     pub fn shows_members(&self, thread_id: &str) -> bool {
-        self.member_page.as_deref() == Some(thread_id)
+        self.page_of(thread_id) == Some(InfoPage::Members)
     }
 
     /// Rows of the list of `section` to show.
@@ -203,20 +234,6 @@ impl ThreadInfo {
 
     pub fn shows_notes(&self, thread_id: &str) -> bool {
         self.notes.contains(thread_id)
-    }
-
-    pub fn is_managed(&self, thread_id: &str) -> bool {
-        self.managed.contains(thread_id)
-    }
-
-    /// "Quản lý nhóm" was clicked. Returns whether to scroll to the workspace of the group.
-    pub fn toggle_managed(&mut self, thread_id: &str) -> bool {
-        flip(&mut self.managed, thread_id.to_owned())
-    }
-
-    /// The notes, statistics and watched words of the group are shown.
-    pub fn shows_workspace(&self, thread_id: &str) -> bool {
-        self.is_managed(thread_id) || self.shows_notes(thread_id)
     }
 
     /// Text of the new name while `thread_id` is being renamed.
@@ -326,8 +343,7 @@ impl ThreadInfo {
         self.folded.retain(|(id, _)| id != thread_id);
         self.whole.retain(|(id, _)| id != thread_id);
         self.notes.remove(thread_id);
-        self.managed.remove(thread_id);
-        self.member_page.take_if(|id| id == thread_id);
+        self.page.take_if(|(id, _)| id == thread_id);
         self.renaming.take_if(|renaming| renaming.thread_id == thread_id);
     }
 }

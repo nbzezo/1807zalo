@@ -1185,6 +1185,11 @@ pub enum WorkerCmd {
         group_id: String,
         name: String,
     },
+    /// Read the leaders, settings, link and waiting people of a group.
+    ReadGroup { origin: crate::account_manager::AccountStamp, group_id: String },
+    ChangeGroup { origin: crate::account_manager::AccountStamp, group_id: String, act: crate::group_admin::GroupAct },
+    /// Read who is in these groups.
+    ReadRosters { origin: crate::account_manager::AccountStamp, group_ids: Vec<String> },
     /// Create a group (`/api/group/create/v2`).
     CreateGroup {
         uin: String,
@@ -2907,6 +2912,11 @@ fn dispatch_group_member_events(
     if events.is_empty() || !session_matches_activation(s_snap, uin, activation_gen) {
         return;
     }
+    let mut group_ids: Vec<String> = events.iter().map(|event| event.group_id.clone()).collect();
+    group_ids.sort();
+    group_ids.dedup();
+    let origin = crate::account_manager::AccountStamp::new(uin.to_string(), activation_gen);
+    let _ = gui_tx.send(GuiEvent::GroupMembersChanged { origin, group_ids });
     let contacts = known_contact_names(uin, activation_gen);
     let threads = crate::group_events::notice_threads(
         events,
@@ -2921,6 +2931,49 @@ fn dispatch_group_member_events(
         account: uin.to_string(),
         epoch: activation_gen,
         threads,
+    });
+}
+
+/// Tell of changed friendships. The conversation with the other person comes first, under the name
+/// known here or on their profile, so that a new friend is listed right away.
+fn dispatch_friend_events(
+    events: Vec<crate::friend_events::FriendEvent>,
+    s_snap: &Session,
+    uin: &str,
+    activation_gen: u64,
+    gui_tx: &GuiTx,
+) {
+    if events.is_empty() || !session_matches_activation(s_snap, uin, activation_gen) {
+        return;
+    }
+    let (session, uin, gui_tx) = (s_snap.clone(), uin.to_string(), gui_tx.clone());
+    tokio::spawn(async move {
+        let people: Vec<String> = events.iter().map(|event| event.person(&uin).to_string()).collect();
+        let profiles = crate::chat::get_mini_profiles(&session, &people).await.unwrap_or_default();
+        if !session_matches_activation(&session, &uin, activation_gen) {
+            return;
+        }
+        let contacts = known_contact_names(&uin, activation_gen);
+        let origin = crate::account_manager::AccountStamp::new(uin.clone(), activation_gen);
+        for (event, user_id) in events.iter().zip(people).filter(|(_, id)| !id.is_empty() && *id != uin) {
+            let profile = profiles.get(&user_id);
+            let field = |keys: &[&str]| profile.and_then(|profile| crate::chat::pick_str(profile, keys));
+            let known = contacts.get(&user_id).filter(|name| !crate::chat::is_placeholder_thread_name(name, &user_id));
+            let name = known.cloned().or_else(|| field(&["displayName", "zaloName", "name"]));
+            let status = event.status(&uin);
+            let notice = event.notice(&uin, name.as_deref().unwrap_or("Một người dùng Zalo"));
+            if notice.is_some() {
+                let now_ms = crate::login::unix_now().saturating_mul(1000);
+                let avatar = field(&["avatar", "avt"]).filter(|url| !url.ends_with("/default"));
+                let thread = event.thread(&uin, name.as_deref().unwrap_or(&user_id), avatar, now_ms);
+                let _ = gui_tx.send(GuiEvent::LiveThreadsUpdated {
+                    account: uin.clone(),
+                    epoch: activation_gen,
+                    threads: vec![thread],
+                });
+            }
+            let _ = gui_tx.send(GuiEvent::FriendshipChanged { origin: origin.clone(), user_id, status, notice });
+        }
     });
 }
 
@@ -4442,6 +4495,13 @@ async fn start_background_work(
                                                 );
                                             }
 
+                                            dispatch_friend_events(
+                                                crate::friend_events::extract_friend_controls(data_node),
+                                                &s_snap,
+                                                &ws_uin,
+                                                ws_gen,
+                                                &gui_tx_ws,
+                                            );
                                             dispatch_group_name_events(
                                                 &crate::group_events::extract_group_name_controls(data_node),
                                                 &s_snap,
@@ -4737,6 +4797,7 @@ async fn start_background_work(
                                             &gui_tx_ctrl,
                                         );
                                     }
+                                    dispatch_friend_events(batch.friends, &s_snap, &cur_uin, poll_gen, &gui_tx_ctrl);
                                     dispatch_group_name_events(
                                         &batch.group_names,
                                         &s_snap,
@@ -6168,6 +6229,36 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
                 let result = crate::chat::rename_group(&s, &group_id, &name).await.map_err(|e| e.to_string());
                 let _ = gui_tx.send(GuiEvent::GroupRenamed { uin, activation_gen, group_id, name, result });
+            });
+        }
+        WorkerCmd::ReadGroup { origin, group_id } => {
+            let (session, gui_tx) = (session.clone(), gui_tx.clone());
+            tokio::spawn(async move {
+                let s = session.lock().await.clone();
+                if session_matches_stamp(&s, &origin) {
+                    let result = crate::chat::read_group(&s, &group_id).await.map_err(|e| e.to_string());
+                    let _ = gui_tx.send(GuiEvent::GroupRead { origin, group_id, result });
+                }
+            });
+        }
+        WorkerCmd::ChangeGroup { origin, group_id, act } => {
+            let (session, gui_tx) = (session.clone(), gui_tx.clone());
+            tokio::spawn(async move {
+                let s = session.lock().await.clone();
+                if session_matches_stamp(&s, &origin) {
+                    let result = crate::chat::change_group(&s, &group_id, &act).await.map_err(|e| e.to_string());
+                    let _ = gui_tx.send(GuiEvent::GroupChanged { origin, group_id, act, result });
+                }
+            });
+        }
+        WorkerCmd::ReadRosters { origin, group_ids } => {
+            let (session, gui_tx) = (session.clone(), gui_tx.clone());
+            tokio::spawn(async move {
+                let s = session.lock().await.clone();
+                if session_matches_stamp(&s, &origin) {
+                    let result = crate::chat::read_rosters(&s, &group_ids).await.map_err(|e| e.to_string());
+                    let _ = gui_tx.send(GuiEvent::RostersRead { origin, result });
+                }
             });
         }
         WorkerCmd::CreateGroup { uin, activation_gen, name, user_ids } => {
@@ -8715,7 +8806,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     return;
                 }
                 let answer = checked(crate::chat::accept_friend_request(&s, &user_id).await);
-                tell_friend_step(&gui_tx_clone, &origin, FriendStep::Accept, (user_id, &user_name), &answer);
+                tell_friend_step(&gui_tx_clone, &origin, FriendStep::Accept, (user_id.clone(), &user_name), &answer);
+                if answer.is_ok() {
+                    let begun = vec![crate::friend_events::FriendEvent::begun(&user_id)];
+                    dispatch_friend_events(begun, &s, &origin.uin, origin.epoch, &gui_tx_clone);
+                }
             });
         }
         WorkerCmd::RejectFriend { origin, user_id, user_name } => {
@@ -8764,7 +8859,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
                 // Check if there is an incoming request we can accept directly
                 if crate::chat::accept_friend_request(&s, &user_id).await.is_ok() {
-                    return tell_friend_step(&gui_tx_clone, &origin, FriendStep::Accept, (user_id, &user_name), &Ok(()));
+                    let begun = vec![crate::friend_events::FriendEvent::begun(&user_id)];
+                    tell_friend_step(&gui_tx_clone, &origin, FriendStep::Accept, (user_id, &user_name), &Ok(()));
+                    return dispatch_friend_events(begun, &s, &origin.uin, origin.epoch, &gui_tx_clone);
                 }
                 let greeting = "Xin chào, kết bạn với mình nhé!";
                 let answer = checked(crate::chat::send_friend_request(&s, &user_id, greeting).await);

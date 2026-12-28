@@ -31,7 +31,7 @@ use crate::app_core::worker::WorkerCmd;
 use crate::app_lock::mask_notification_content;
 use crate::chat::{
     apply_pinned_threads, apply_server_group_names, is_clear_reaction, matches_account_activation,
-    sanitize_pinned_thread_ids, SplitPriorityUpdateEffect, Thread,
+    sanitize_pinned_thread_ids, FriendshipStatus, SplitPriorityUpdateEffect, Thread,
 };
 use crate::gpui_ui::main_window;
 use crate::history_sync::PhoneSyncReport;
@@ -416,12 +416,26 @@ impl Workspace {
                 self.data.set_members(group_id, members);
                 Changed::Nothing
             }
+            GuiEvent::GroupMembersChanged { origin, group_ids } if ours(&origin) => {
+                for id in &group_ids {
+                    self.ask_members_again(id);
+                    self.group_moved(id, cx);
+                }
+                Changed::Nothing
+            }
+            GuiEvent::FriendshipChanged { origin, user_id, status, notice } if ours(&origin) => {
+                self.friendship_changed(user_id, status, notice, seat, cx);
+                Changed::Nothing
+            }
             GuiEvent::FriendsLoaded { ids, .. } if !ids.is_empty() => {
                 self.data.set_friends(&ids, &self.account.send2me_id);
                 self.friend_ids = ids;
                 Changed::Nothing
             }
             GuiEvent::FriendStatusChecked { origin, user_id, status, online, is_oa } if ours(&origin) => {
+                if status == FriendshipStatus::Friend && !is_oa {
+                    self.count_friend(&user_id, true);
+                }
                 self.data.set_friend_status(user_id, status, online, is_oa);
                 Changed::Nothing
             }
@@ -570,6 +584,47 @@ impl Workspace {
         } else {
             Changed::These(merged.touched)
         }
+    }
+
+    /// Keep the list of friends in step. An empty one was not read yet and stays so, because it
+    /// would leave out everybody else.
+    fn count_friend(&mut self, user_id: &str, is_friend: bool) {
+        if !is_friend {
+            self.friend_ids.remove(user_id);
+        } else if !self.friend_ids.is_empty() {
+            self.friend_ids.insert(user_id.to_owned());
+        }
+    }
+
+    /// The server told how somebody stands to the user now. The same comes over two ways, so the
+    /// user is told once.
+    fn friendship_changed(
+        &mut self,
+        user_id: String,
+        status: FriendshipStatus,
+        notice: Option<String>,
+        seat: Seat,
+        cx: &mut Context<Self>,
+    ) {
+        let is_friend = status == FriendshipStatus::Friend;
+        self.count_friend(&user_id, is_friend);
+        self.data.mark_friend(&user_id, is_friend);
+        self.data.checking_friend_status.remove(&user_id);
+        let is_withheld = seat.masked || self.withholds_person(&user_id, cx);
+        let is_known = self.data.friend_status_map.insert(user_id, status) == Some(status);
+        let Some(notice) = notice.filter(|_| !is_known) else { return };
+        let told = if is_withheld { "🔔 Bạn có thông báo mới".to_owned() } else { notice };
+        let settings = self.settings.read(cx);
+        if settings.enable_notifications {
+            let unread = self.data.unread_counts.values().sum();
+            cx.emit(WorkspaceEvent::Alert(Alert {
+                sound: settings.play_notification_sound,
+                flash: true,
+                banners: vec![("Kết bạn".to_owned(), told.clone())],
+                tray: tray_text(settings, is_withheld, &told, unread),
+            }));
+        }
+        cx.emit(WorkspaceEvent::Told(told));
     }
 
     fn reacted(&mut self, events: &[ReactionEvent], seat: Seat, cx: &mut Context<Self>) -> Changed {

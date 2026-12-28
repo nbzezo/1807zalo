@@ -23,6 +23,7 @@ mod feed;
 pub mod file_chooser;
 pub mod folder_dialog;
 pub mod folder_manager;
+pub mod group_admin;
 pub mod group_workspace;
 pub mod hidden_pin;
 mod inbox;

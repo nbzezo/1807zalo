@@ -15,6 +15,7 @@ use crate::account_manager::{account_epoch, AccountStamp};
 use crate::account_reset::BEING_WIPED;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::composer::DraftWrite;
+use crate::app_core::model::group_admin::GroupQuestion;
 use crate::app_core::model::inbox::is_hidden_locked;
 use crate::app_core::model::removal::{
     self, group_left, ClearEnd, ClearQuestion, DeleteEnd, DeleteQuestion, LeaveQuestion, Screen, NOT_READY, NOT_SENT,
@@ -40,6 +41,8 @@ pub enum ThreadAsk {
     Delete(DeleteQuestion),
     Clear(ClearQuestion),
     Leave(LeaveQuestion),
+    /// A change to a group that is hard to take back.
+    Group(GroupQuestion),
     /// Friends are picked for a group, see [`Workspace::invite_to_group`] and
     /// [`Workspace::new_group`].
     Invite,
@@ -228,9 +231,17 @@ impl Workspace {
             Some(Err(text)) => cx.emit(WorkspaceEvent::Failed(text)),
             None => {}
         }
-        if !success {
-            return Changed::Nothing;
+        if success {
+            self.group_gone(id, cx)
+        } else {
+            Changed::Nothing
         }
+    }
+
+    /// The account is no longer in the group `id`: what this machine has of it goes.
+    pub(super) fn group_gone(&mut self, id: &str, cx: &mut Context<Self>) -> Changed {
+        self.group_admin.desk.forget(id);
+        self.group_admin.rosters.outdated();
         let origin = self.stamp();
         self.take_marked(cx);
         let (job, opened) = self.change_screen(|removals, screen| removals.leave(id, screen, origin));
@@ -287,6 +298,14 @@ impl Workspace {
                 if same_turn(&of, activation_gen) =>
             {
                 self.group_left(&group_id, success, error, cx)
+            }
+            GuiEvent::GroupRead { origin, group_id, result } if ours(&origin) => self.group_read(&group_id, result, cx),
+            GuiEvent::GroupChanged { origin, group_id, act, result } if ours(&origin) => {
+                self.group_changed(&group_id, &act, result, cx)
+            }
+            GuiEvent::RostersRead { origin, result } if ours(&origin) => {
+                self.rosters_came(result, cx);
+                Changed::Nothing
             }
             GuiEvent::GroupInviteDone { uin: of, activation_gen, group_id, result }
                 if same_turn(&of, activation_gen) =>

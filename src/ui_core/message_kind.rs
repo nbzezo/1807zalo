@@ -2,6 +2,19 @@
 
 use crate::app_core::ami_stickers::AMI_FAT_CAT_CATE_ID;
 use crate::chat::ChatMessage;
+use crate::group_events::{notice_kind, NoticeKind};
+use crate::ui_core::lucide;
+
+/// The icon before a line that tells what happened in the conversation.
+pub fn notice_icon(msg: &ChatMessage) -> &'static str {
+    match notice_kind(&msg.id) {
+        NoticeKind::Joined => lucide::USER_PLUS,
+        NoticeKind::Left => lucide::USER_MINUS,
+        NoticeKind::Renamed => lucide::PENCIL,
+        NoticeKind::Friend => lucide::HANDSHAKE,
+        NoticeKind::Other => lucide::INFO,
+    }
+}
 
 pub fn strip_recall_prefix(s: &str) -> &str {
     let trimmed = s.trim();
