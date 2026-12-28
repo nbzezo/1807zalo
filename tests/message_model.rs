@@ -13,6 +13,7 @@ use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::chat::{ChatMessage, LinkMetadata, MuteControlEvent, SeenEvent, Thread, TypingEvent};
 use zalo_rust::message_model::{DeliveryState, MessageKind};
 use zalo_rust::reactions::ReactionEvent;
+use zalo_rust::unread::{live_read_points, ReadPoint};
 
 const UIN: &str = "1000000000001";
 const LIVE: Delivery =
@@ -407,6 +408,51 @@ fn a_receipt_marks_sent_messages_up_to_its_time() {
     f.data.take_seen(&[SeenEvent { thread_id: "1".into(), uid: "1".into(), seen_ts: 2_000 }]);
     let read: Vec<bool> = f.data.threads[0].messages.iter().map(|m| m.delivery == DeliveryState::Read).collect();
     assert_eq!(read, [false, true, false]);
+}
+
+fn point(thread_id: &str, is_group: bool, message_id: &str) -> ReadPoint {
+    ReadPoint { thread_id: thread_id.into(), is_group, message_id: message_id.into() }
+}
+
+#[test]
+fn a_conversation_read_on_another_device_is_read_here() {
+    let mut f = Fixture::new();
+    let came = vec![message("101", "một", 2_000_000), message("102", "hai", 3_000_000)];
+    f.merge(LIVE, vec![thread("2", "Bình", came)]);
+    assert_eq!(f.data.unread_counts.get("2"), Some(&2));
+
+    let moved = f.data.read_elsewhere(&[point("2", false, "101")]);
+    assert_eq!(moved, [("2".to_owned(), "101".to_owned(), false)]);
+    assert_eq!(f.data.unread_counts.get("2"), Some(&1), "what came later is still unread");
+    let moved = f.data.read_elsewhere(&[point("2", false, "102")]);
+    assert_eq!(moved, [("2".to_owned(), "102".to_owned(), true)]);
+    assert_eq!(f.data.unread_counts.get("2"), None);
+
+    let old = [point("2", false, "101"), point("2", false, "102"), point("9", false, "200")];
+    assert!(f.data.read_elsewhere(&old).is_empty(), "read points never move back");
+    f.merge(LIVE, vec![thread("2", "Bình", vec![message("103", "ba", 4_000_000)])]);
+    assert_eq!(f.data.unread_counts.get("2"), Some(&1), "the next message counts again");
+}
+
+#[test]
+fn read_points_come_in_batches_and_group_receipts() {
+    let batch = serde_json::json!({ "data": {
+        "msgs": [],
+        "clearUnreads": [
+            { "idTo": "2", "lastMsgId": "102", "isGroup": 0 },
+            { "idTo": 77, "lastMsgId": 205, "isGroup": 1 },
+            { "idTo": "3", "lastMsgId": "0" },
+            { "idTo": "4", "lastMsgId": "9", "type": 2, "sct": 1 },
+        ],
+    } });
+    assert_eq!(live_read_points(&batch, UIN), [point("2", false, "102"), point("g77", true, "205")]);
+    let receipts = serde_json::json!({ "groupSeens": [
+        { "groupId": "77", "msgId": "206", "seenUids": ["5", UIN] },
+        { "groupId": "78", "msgId": "300", "seenUids": ["5"] },
+    ] });
+    assert_eq!(live_read_points(&receipts, UIN), [point("g77", true, "206")], "others reading it say nothing");
+    assert!(live_read_points(&receipts, "").is_empty());
+    assert!(live_read_points(&serde_json::json!({ "seens": [{ "idTo": "2", "msgId": "102" }] }), UIN).is_empty());
 }
 
 #[test]

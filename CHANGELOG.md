@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Số tin chưa đọc**: Tin đã đọc trên Zalo PC hoặc điện thoại thì ứng dụng cũng tính là đã đọc.
+
 ## [0.29.0-beta.12] - 2026-12-28
 
 Bản thử nghiệm thứ mười hai: ô tìm kiếm tự xoá sau khi nhắn tin, quét và chép link đủ địa chỉ, Alt + Enter để xuống dòng.

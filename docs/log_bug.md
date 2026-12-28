@@ -841,3 +841,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: chỉ phần chữ nhận thao tác quét, và phần chép lấy đúng chữ đang hiện.
   - Vị trí: `src/gpui_ui/views/selected_text.rs`, `link_card` trong `message_cards.rs`.
   - Trạng thái: **đã sửa** 28/12/2026, có test. Quét trọn link thì chép đủ địa chỉ; quét một phần thì chép đúng phần đã quét. Ảnh xem trước của link không quét được, vì không có chữ.
+- [x] **Đọc tin trên Zalo PC rồi nhưng ứng dụng vẫn hiện chưa đọc** (ghi 28/12/2026, người dùng báo ở v0.29.0-beta.11)
+  - Nguyên nhân: Zalo gửi về "đã đọc tới tin nào", nhưng ứng dụng chỉ dùng nó khi đồng bộ với điện thoại; lúc đang chạy thì bỏ qua. Lỗi có từ bản egui.
+  - Vị trí: `read_points`, `live_read_points` trong `src/unread.rs`; `ThreadDataState::read_elsewhere` trong `src/app_core/model/threads.rs`; phần nhận gói tin trong `src/app_core/worker.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test. Chưa thử với tài khoản thật.

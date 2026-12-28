@@ -518,6 +518,11 @@ pub enum GuiEvent {
         origin: crate::account_manager::AccountStamp,
         events: Vec<crate::chat::SeenEvent>,
     },
+    /// The `origin` account read these conversations on another device.
+    ReadElsewhere {
+        origin: crate::account_manager::AccountStamp,
+        points: Vec<crate::unread::ReadPoint>,
+    },
     SendFailed {
         origin: crate::account_manager::AccountStamp,
         /// Client ID of the send, empty when it has no local echo.

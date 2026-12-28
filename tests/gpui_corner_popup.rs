@@ -33,6 +33,7 @@ use zalo_rust::note_reminders::{NoteReminderClaim, ReminderTarget};
 use zalo_rust::reactions::ReactionEvent;
 use zalo_rust::ui_core::corner_popup::{CLOSE_HINT, REPLY_NAME};
 use zalo_rust::ui_core::popup_state::IncomingPopupState;
+use zalo_rust::unread::ReadPoint;
 
 const UIN: &str = "1000000000001";
 const OPEN: &str = "popup-open";
@@ -294,6 +295,33 @@ fn a_message_elsewhere_opens_a_window_that_goes_by_itself(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn what_is_read_on_another_device_leaves_the_corner(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let mut screen = open(true, AppSettings::default(), AppLockConfig::default(), cx);
+    let read = |uin: &str, message_id: &str| GuiEvent::ReadElsewhere {
+        origin: AccountStamp::new(uin.to_owned(), account_epoch()),
+        points: vec![ReadPoint { thread_id: "102".into(), is_group: false, message_id: message_id.into() }],
+    };
+    screen.writes("102", "1021", "Bình", "Mai họp lúc 9 giờ");
+    screen.writes("102", "1022", "Bình", "Ở phòng 3");
+    screen.event(read("2000000000002", "1022"));
+    assert_eq!(screen.unread(), 2, "another account read its own messages");
+    screen.event(read(UIN, "1021"));
+    assert_eq!(screen.unread(), 1);
+    assert!(screen.window().is_some(), "one is still new");
+    screen.event(read(UIN, "1022"));
+    assert_eq!(screen.unread(), 0);
+    assert!(screen.window().is_none() && screen.popup().is_none());
+
+    screen.writes("102", "1023", "Bình", "Nhớ mang loa");
+    screen.click(REPLY_NAME);
+    screen.typed("Đợi chút");
+    screen.event(read(UIN, "1023"));
+    assert_eq!(screen.unread(), 0);
+    assert_eq!(screen.popup().unwrap().reply_draft, "Đợi chút", "an answer being typed stays");
+}
+
+#[gpui::test]
 fn an_answer_is_sent_like_any_message_and_its_chat_is_read(cx: &mut TestAppContext) {
     let mut commands = worker();
     let mut screen = open(true, AppSettings::default(), AppLockConfig::default(), cx);
@@ -382,7 +410,8 @@ fn the_rest_of_a_message_is_offered_at_its_end(cx: &mut TestAppContext) {
     let _commands = worker();
     let mut screen = open(true, AppSettings::default(), AppLockConfig::default(), cx);
     let words = "Tàu chạy lúc tám giờ nên có mặt trước nửa tiếng ";
-    for (index, text) in [words.repeat(4), "a".repeat(400), "👨‍👩‍👧 đi chơi ".repeat(30)].iter().enumerate() {
+    for (index, text) in [words.repeat(4), "a".repeat(400), "👨‍👩‍👧 đi chơi ".repeat(30)].iter().enumerate()
+    {
         screen.writes("103", &format!("104{index}"), "Chi", text);
         for name in ["Xem thêm", "Thu gọn"] {
             let mut card = screen.card();

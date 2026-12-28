@@ -213,6 +213,37 @@ impl ThreadDataState {
         crate::unread::advance_thread_read_point(thread)
     }
 
+    /// Follow what the account read on another device. A read point never moves back, and what came
+    /// after it stays unread. Returns the read points that moved, by the id the list uses, and
+    /// whether nothing is left to read there.
+    pub fn read_elsewhere(&mut self, points: &[crate::unread::ReadPoint]) -> Vec<(String, String, bool)> {
+        let mut moved = Vec::new();
+        for point in points {
+            let id = self.moved_ids.get(&point.thread_id).cloned();
+            let Some(thread) = self.threads.iter_mut().find(|t| point.is_of(t) || id.as_deref() == Some(t.id.as_str()))
+            else {
+                continue;
+            };
+            let before = thread.unread.last_seen_id.clone();
+            thread.unread.advance_seen(&point.message_id);
+            if thread.unread.last_seen_id == before {
+                continue;
+            }
+            let is_unread = |m: &&ChatMessage| crate::unread::tray_unread_message(m, &point.message_id);
+            let left = thread.messages.iter().filter(is_unread).count();
+            let id = thread.id.clone();
+            let known = self.unread_counts.get(&id).copied().unwrap_or(0);
+            if left == 0 {
+                self.unread_counts.remove(&id);
+                self.reaction_unread_counts.remove(&id);
+            } else if left < known {
+                self.unread_counts.insert(id.clone(), left);
+            }
+            moved.push((id, point.message_id.clone(), left == 0));
+        }
+        moved
+    }
+
     /// The receipt for the incoming messages of a conversation not reported yet in this session.
     pub fn seen_report(&self, thread_id: &str) -> Option<SeenReport> {
         let thread = self.threads.iter().find(|t| t.id == thread_id)?;

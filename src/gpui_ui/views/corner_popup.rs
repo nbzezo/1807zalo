@@ -143,6 +143,14 @@ impl CornerPopup {
         }
     }
 
+    /// Its conversation was read on another device. An answer being typed stays.
+    pub fn was_read(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        let is_done = |popup: &IncomingPopupState| popup.thread_id == thread_id && !popup.is_held();
+        if let Some(read) = self.shown.take_if(|popup| is_done(popup)) {
+            self.show(next_after_close(read, false, |id| id != thread_id), cx);
+        }
+    }
+
     /// The app is being locked or goes to the tray: nothing stays on screen, but an unfinished reply
     /// comes back later.
     pub fn put_away(&mut self, cx: &mut Context<Self>) {

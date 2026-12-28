@@ -402,6 +402,16 @@ impl Workspace {
                 self.data.take_seen(&events);
                 Changed::Nothing
             }
+            GuiEvent::ReadElsewhere { origin, points } if ours(&origin) => {
+                let moved = self.data.read_elsewhere(&points);
+                for (thread_id, message_id, is_read) in moved {
+                    if is_read {
+                        self.corner.update(cx, |corner, cx| corner.was_read(&thread_id, cx));
+                    }
+                    save_read_point(&uin, &thread_id, message_id);
+                }
+                Changed::Nothing
+            }
             GuiEvent::GroupMembersLoaded { group_id, members } => {
                 self.data.set_members(group_id, members);
                 Changed::Nothing

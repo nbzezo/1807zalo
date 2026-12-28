@@ -17,4 +17,9 @@ Chưa đối chiếu với gói tin thật của Zalo PC.
   dấu chưa đọc trên điện thoại, theo người dùng báo ngày 2026-12-25.
 - Bỏ dấu chưa đọc đặt tay: `/api/conv/removeUnreadMark` cần thêm `convsUserData` / `convsGroupData` =
   `[{id, ts}]`.
+- Chiều nhận, khi tài khoản đọc ở máy khác: gói tin mang `clearUnreads` = `[{idTo, lastMsgId, isGroup}]`
+  (hình dạng theo mã Zalo PC, xem `read_points` trong `src/unread.rs`). Với nhóm còn có `cmd 522`,
+  `groupSeens` = `[{groupId, msgId, seenUids}]`; `seenUids` có uid của chính mình khi mình đọc ở máy khác
+  (`zca-js` 2.4.0, `dist/models/SeenMessage.js`). `cmd 502` `seens` = `[{idTo, msgId, realMsgId}]` không nói
+  ai đọc nên không dùng. Chưa đối chiếu với gói tin thật; `sync_debug.log` ghi `read elsewhere, N conversations`.
 - `sync_debug.log` có dòng `seen: accepted …` hoặc `seen: failed …`, không kèm mã người dùng.

@@ -211,38 +211,70 @@ fn string(value: &Value, key: &str) -> Option<String> {
     })
 }
 
-/// Original desktop consumer ignores subchat cursors (`type=2`, `sct=1/2/3`).
-pub fn merge_read_points(threads: &mut [Thread], data: &Value) {
+/// How far the account read a conversation, on any of its devices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadPoint {
+    pub thread_id: String,
+    pub is_group: bool,
+    pub message_id: String,
+}
+
+impl ReadPoint {
+    fn new(id: &str, is_group: bool, message_id: String) -> Option<Self> {
+        if numeric_id(&message_id).is_none_or(|id| id == "0") || id.is_empty() || id == "0" {
+            return None;
+        }
+        let thread_id = if is_group { crate::chat::group_wire_id(id) } else { id.to_owned() };
+        Some(Self { thread_id, is_group, message_id })
+    }
+
+    pub fn is_of(&self, thread: &Thread) -> bool {
+        thread.id == self.thread_id
+            || (self.is_group
+                && thread.is_group
+                && thread.id.trim_start_matches('g') == self.thread_id.trim_start_matches('g'))
+    }
+}
+
+/// Read points in a batch from the server. Original desktop consumer ignores subchat cursors
+/// (`type=2`, `sct=1/2/3`).
+pub fn read_points(data: &Value) -> Vec<ReadPoint> {
     let entries = data
         .get("clearUnreads")
         .or_else(|| data.get("clearUnreadInfo"))
         .or_else(|| data.get("statusMap").and_then(|v| v.get("clearUnreads")))
         .and_then(Value::as_array);
-    for entry in entries.into_iter().flatten() {
+    let point = |entry: &Value| {
         if entry.get("type").and_then(Value::as_i64) == Some(2) && entry.get("sct").is_some() {
-            continue;
-        }
-        let (Some(id), Some(point)) = (string(entry, "idTo"), string(entry, "lastMsgId")) else {
-            continue;
-        };
-        if numeric_id(&point).is_none_or(|id| id == "0") || id.is_empty() || id == "0" {
-            continue;
+            return None;
         }
         let group = entry
             .get("isGroup")
             .is_some_and(|v| v.as_bool() == Some(true) || v.as_i64() == Some(1));
-        let tid = if group {
-            crate::chat::group_wire_id(&id)
-        } else {
-            id
-        };
-        if let Some(thread) = threads.iter_mut().find(|t| {
-            t.id == tid
-                || (group
-                    && t.is_group
-                    && t.id.trim_start_matches('g') == tid.trim_start_matches('g'))
-        }) {
-            thread.unread.advance_seen(&point);
+        ReadPoint::new(&string(entry, "idTo")?, group, string(entry, "lastMsgId")?)
+    };
+    entries.into_iter().flatten().filter_map(point).collect()
+}
+
+/// Read points in a live packet: those of [`read_points`], and the receipts of groups (`cmd 522`,
+/// `groupSeens`) that `account` itself gave on another device.
+pub fn live_read_points(payload: &Value, account: &str) -> Vec<ReadPoint> {
+    let data = payload.get("data").filter(|data| data.is_object()).unwrap_or(payload);
+    let mut points = read_points(data);
+    let is_own = |uid: &Value| !account.is_empty() && uid.as_str() == Some(account);
+    let receipts = data.get("groupSeens").and_then(Value::as_array);
+    points.extend(receipts.into_iter().flatten().filter_map(|seen| {
+        let by = seen.get("seenUids").and_then(Value::as_array)?;
+        by.iter().any(is_own).then_some(())?;
+        ReadPoint::new(&string(seen, "groupId")?, true, string(seen, "msgId")?)
+    }));
+    points
+}
+
+pub fn merge_read_points(threads: &mut [Thread], data: &Value) {
+    for point in read_points(data) {
+        if let Some(thread) = threads.iter_mut().find(|t| point.is_of(t)) {
+            thread.unread.advance_seen(&point.message_id);
             thread.unread.fresh = true;
         }
     }

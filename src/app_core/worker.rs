@@ -4566,6 +4566,19 @@ async fn start_background_work(
                                                     }
                                                 }
                                             }
+                                            let points = crate::unread::live_read_points(&ev.payload, &ws_uin);
+                                            if !points.is_empty() && session_matches_activation(&s_snap, &ws_uin, ws_gen) {
+                                                crate::logger::log_sync(&format!(
+                                                    "WS {}_{}: read elsewhere, {} conversations",
+                                                    ev.cmd,
+                                                    ev.sub_cmd,
+                                                    points.len()
+                                                ));
+                                                let _ = gui_tx_ws.send(GuiEvent::ReadElsewhere {
+                                                    origin: crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),
+                                                    points,
+                                                });
+                                            }
                                         }
                                         Ok(None) => ended = true,
                                         Err(()) => {}
@@ -6498,6 +6511,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         .collect();
 
                     let mut poll_err: Option<anyhow::Error> = None;
+                    let mut read_elsewhere = Vec::new();
                     for _ in 0..3 {
                         if !session_matches_activation(&s, &account_uin, poll_epoch)
                         {
@@ -6524,6 +6538,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                     &lp_resp,
                                     Some(&account_uin),
                                 );
+                                read_elsewhere.extend(crate::unread::live_read_points(&lp_resp, &account_uin));
                                 let data_node =
                                     lp_resp.get("data").unwrap_or(&lp_resp);
                                 let sync_evs =
@@ -6700,6 +6715,12 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                         &temp_threads,
                                     );
                                 }
+                            }
+                            if !read_elsewhere.is_empty() && session_matches_activation(&s, &account_uin, poll_epoch) {
+                                let _ = gui_tx_clone.send(GuiEvent::ReadElsewhere {
+                                    origin: crate::account_manager::AccountStamp::new(account_uin.clone(), poll_epoch),
+                                    points: read_elsewhere,
+                                });
                             }
                         }
                     }
