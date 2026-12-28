@@ -1,6 +1,0 @@
-# P2b – đầu ra đỏ trước khi sửa (main 344eacb + tests/thread_upsert_cache.rs)
-# cargo test --locked --test thread_upsert_cache
-test the_thread_upsert_path_runs_its_statements_through_the_statement_cache ... FAILED
-test repeated_thread_upserts_merge_the_row_as_before ... ok
-thread 'the_thread_upsert_path_runs_its_statements_through_the_statement_cache' (1056) panicked at tests/thread_upsert_cache.rs:24:9:
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

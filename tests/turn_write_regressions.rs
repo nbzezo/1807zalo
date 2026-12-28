@@ -48,8 +48,8 @@ fn gui_polls_never_save_inside_the_network_call() {
     let w = worker();
     assert!(!w.contains("crate::chat::poll_new_messages(\n"), "first poll after login fetches only");
     assert!(!w.contains("crate::chat::poll_gui_messages(&s"), "refresh fetches only");
-    assert_eq!(w.matches("crate::chat::poll_new_messages_without_saving(").count(), 2);
-    assert_eq!(w.matches("persist_poll_result_if_current(&poll_gen, &uin, login_epoch, &list);").count(), 2);
+    assert_eq!(w.matches("crate::chat::poll_new_messages_without_saving(").count(), 1);
+    assert_eq!(w.matches("persist_poll_result_if_current(&poll_gen, &uin, login_epoch, &list);").count(), 1);
     let helper = w.split("fn persist_poll_result_if_current(").nth(1).expect("helper");
     let helper = &helper[..helper.find("\n}\n").expect("end")];
     assert!(helper.contains("crate::turn::write_if_current("));

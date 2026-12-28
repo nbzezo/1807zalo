@@ -34,20 +34,6 @@ impl MediaCategory {
         }
     }
 
-    pub fn from_filename(name: &str) -> Self {
-        let ext = name
-            .rsplit_once('.')
-            .map(|(_, e)| e.trim().to_ascii_lowercase())
-            .unwrap_or_default();
-        match ext.as_str() {
-            "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "heic" | "jxl" | "avif" | "ico" => {
-                Self::Photos
-            }
-            "mp4" | "mov" | "webm" | "mkv" | "m4v" | "avi" => Self::Videos,
-            "aac" | "amr" | "m4a" | "mp3" | "ogg" | "opus" | "wav" | "flac" => Self::Voices,
-            _ => Self::Files,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]

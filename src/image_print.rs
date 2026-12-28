@@ -6,8 +6,6 @@ use std::collections::HashSet;
 pub const MAX_PRINT_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum width or height accepted when decoding a printable image.
 pub const MAX_PRINT_IMAGE_DIM: u32 = 12_000;
-/// Legacy default margin (in millimetres) kept for backwards compatibility.
-pub const FIT_IN_PAGE_MARGIN_MM: f32 = 8.0;
 /// Gap between adjacent tiles (in millimetres) when printing multiple photos per sheet.
 pub const MULTI_UP_GUTTER_MM: f32 = 4.0;
 

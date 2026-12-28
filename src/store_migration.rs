@@ -192,6 +192,31 @@ pub fn remove_backups_for(db_path: &Path) -> Result<()> {
     first.map_or(Ok(()), Err)
 }
 
+/// Delete the database file `db_path` and its journals, waiting up to a second for short work on
+/// it to end (Windows keeps an open file).
+///
+/// # Errors
+/// Returns the removal error; when the database itself could not go, its journals are untouched.
+pub fn remove_database(db_path: &Path) -> Result<()> {
+    crate::db_keeper::release();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut path = db_path.as_os_str().to_owned();
+        path.push(suffix);
+        let mut tries = 10;
+        while let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                break;
+            }
+            tries -= 1;
+            if tries == 0 {
+                return Err(e).with_context(|| path.to_string_lossy().into_owned());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    Ok(())
+}
+
 /// The pre-upgrade copy of `db_path` at version `from`: an existing complete copy is reused
 /// (a step that keeps failing must not copy the whole history on every open), otherwise one is
 /// written by [`write_backup`].

@@ -1,3 +1,0 @@
-      1 error: could not compile `zalo1807` (test "api_call_regressions") due to 1 previous error
-      1 error[E0432]: unresolved import `zalo_rust::api_call`
-      3 error[E0599]: no method named `into_anyhow` found for enum `ApiError` in the current scope

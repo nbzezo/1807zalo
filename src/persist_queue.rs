@@ -41,6 +41,36 @@ pub fn note_settled(n: u64) {
     cvar.notify_all();
 }
 
+/// Whether the last write of messages failed, so that some are only in RAM.
+static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Note how the last write of messages went.
+pub fn note_failing(failing: bool) {
+    FAILING.store(failing, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether messages could not be written and are still only in RAM.
+pub fn is_failing() -> bool {
+    FAILING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Shown when the database of the account is damaged.
+pub const DAMAGED_TEXT: &str = "Tệp lịch sử trên máy bị hỏng nên tin mới chưa lưu được. Hãy khôi phục từ một bản sao lưu trong Cài đặt.";
+
+/// What to tell the user about a failed write of messages.
+pub fn failure_text(error: &anyhow::Error) -> &'static str {
+    use rusqlite::ErrorCode;
+    let code = error.chain().find_map(|e| e.downcast_ref::<rusqlite::Error>()).and_then(rusqlite::Error::sqlite_error_code);
+    match code {
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => DAMAGED_TEXT,
+        Some(ErrorCode::DiskFull) => "Ổ đĩa đã đầy nên tin mới chưa lưu được trên máy. Hãy giải phóng dung lượng, ứng dụng sẽ tự thử lại.",
+        Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen) => {
+            "Không ghi được vào thư mục dữ liệu nên tin mới chưa lưu được trên máy. Hãy kiểm tra quyền ghi, ứng dụng sẽ tự thử lại."
+        }
+        _ => "Chưa lưu được tin mới trên máy. Ứng dụng sẽ tự thử lại.",
+    }
+}
+
 /// Submissions done with so far; a change means stored messages may have changed.
 pub fn settled() -> u64 {
     *SETTLED.0.lock().unwrap_or_else(|e| e.into_inner())

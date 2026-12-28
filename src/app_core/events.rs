@@ -883,6 +883,11 @@ pub enum GuiEvent {
         origin: crate::account_manager::AccountStamp,
         moved: Vec<crate::message_home::Rehomed>,
     },
+    /// Messages could not be written to the database. `tell`: what the user has not been told yet.
+    PersistFailed {
+        origin: crate::account_manager::AccountStamp,
+        tell: Option<&'static str>,
+    },
     /// An account that is signed in but not shown received new messages.
     BackgroundAccountActivity(crate::background_accounts::BackgroundActivity),
     AccountSwitched {

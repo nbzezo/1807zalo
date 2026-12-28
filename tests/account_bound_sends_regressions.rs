@@ -45,11 +45,19 @@ fn every_send_command_carries_its_account() {
 #[test]
 fn send_tasks_recheck_the_account_after_taking_the_session() {
     let worker = src("src/app_core/worker.rs");
-    for label in ["sticker send", "quote send", "forward", "attachment send", "attachment caption", "voice send"] {
+    for label in ["sticker send", "forward", "attachment send", "attachment caption", "voice send"] {
         assert!(worker.contains(&format!("stale_origin(&s, &origin, \"{label}\")")), "{label}");
     }
     let text = between(&worker, "async fn session_for_send(", "\n}\n");
     assert!(text.contains("stale_origin(&s, origin, \"text send\")"), "text send checks right before the request");
+    let quote = between(&worker, "WorkerCmd::SendQuote {\n            origin,", "WorkerCmd::Forward {");
+    let (record, lane, check, send) = (
+        quote.find("begin_outbox(&origin,").unwrap(),
+        quote.find("send_queue::lanes().submit(").unwrap(),
+        quote.find("session_for_send(&session_clone, &origin, &gen).await else {").unwrap(),
+        quote.find("send_quote_message_with_client_id(").unwrap(),
+    );
+    assert!(record < lane && lane < check && check < send, "a reply is recorded, queued and checked like a text");
     let att = between(&worker, "stale_origin(&s, &origin, \"attachment send\") {", "}");
     assert!(att.contains("break;"), "remaining attachments stop at the first stale step");
     assert!(!worker.contains("(guard.clone(), crate::account_manager::active_stamp())"), "sends use the command's stamp");

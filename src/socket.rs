@@ -778,14 +778,6 @@ async fn send_sync_cmd_and_wait_with_conn(
     }
 }
 
-/// Emit `SYNC_MESSAGE.REQUEST_MOBILE_WAKE_UP` (`cmd 592`, `subCmd 0`) over the live WebSocket
-/// to wake up the user's phone Zalo client for cross-device message sync.
-pub fn send_mobile_wakeup(sync_id: &str) -> bool {
-    let req_id = next_sync_req_id(CMD_SYNC_MOBILE_WAKE_UP);
-    let body = build_mobile_wakeup_body(sync_id, &req_id);
-    send_ws_frame(CMD_SYNC_MOBILE_WAKE_UP, 0, 1, Some(&body))
-}
-
 /// Emit `SYNC_MESSAGE.REQUEST_MOBILE_WAKE_UP` (`cmd 592`) and await its correlated WS ACK
 /// within [`WS_SYNC_WAKEUP_TIMEOUT_MS`] (`3_000 ms`).
 pub async fn send_mobile_wakeup_and_wait(
@@ -827,16 +819,6 @@ pub async fn send_sync_message_ws_request_and_wait_with_conn(
         true,
     )
     .await
-}
-
-/// Emit `SYNC_MESSAGE.REQUEST` (`cmd 590`) and await its correlated WS ACK within
-/// [`WS_SYNC_REQUEST_TIMEOUT_MS`] (`10_000 ms`), surfacing server error codes (`211`, `1034`) immediately.
-pub async fn send_sync_message_ws_request_and_wait(
-    payload: &Value,
-) -> std::result::Result<WsSyncAck, WsSyncAckError> {
-    send_sync_message_ws_request_and_wait_with_conn(payload)
-        .await
-        .map(|(_, ack)| ack)
 }
 
 /// Mã lý do giải phóng phiên Sync V2 (`cmd 591`, `app.asar` `DisposeReason` enum).
@@ -1000,6 +982,9 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Largest frame accepted after inflating.
+const MAX_INFLATED_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Inflate a decrypted payload.
 ///
 /// [O] The server sends **gzip** (`1f 8b 08 …`) for `encrypt` 2/3; the JS side calls a generic
@@ -1025,7 +1010,8 @@ fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
     for idx in order {
         let (name, make) = attempts[idx];
         let mut out = Vec::new();
-        match make(buf).read_to_end(&mut out) {
+        match make(buf).take(MAX_INFLATED_BYTES + 1).read_to_end(&mut out) {
+            Ok(_) if out.len() as u64 > MAX_INFLATED_BYTES => bail!("{name}: output too large"),
             Ok(_) if !out.is_empty() => {
                 trace(format!("inflate ok via {name}: {} -> {} bytes", buf.len(), out.len()));
                 return Ok(out);
@@ -1035,7 +1021,10 @@ fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
         }
     }
     let mut out = Vec::new();
-    flate2::read::DeflateDecoder::new(buf).read_to_end(&mut out)?;
+    flate2::read::DeflateDecoder::new(buf).take(MAX_INFLATED_BYTES + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > MAX_INFLATED_BYTES {
+        bail!("deflate: output too large");
+    }
     if out.is_empty() {
         return Err(last_err.unwrap_or_else(|| anyhow!("empty inflate output")));
     }
@@ -1296,23 +1285,6 @@ pub fn spawn_with_status(
     sess: Session,
 ) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
     spawn_with_role(sess, SocketRole::Active)
-}
-
-/// Like [`spawn`], for an account that is signed in but not shown in the UI.
-///
-/// The socket only receives: it never becomes the target of [`send_ws_frame`], so
-/// outbound frames of the active account cannot leak onto another account's connection.
-pub fn spawn_passive(sess: Session) -> mpsc::UnboundedReceiver<WsEvent> {
-    spawn_with_role(sess, SocketRole::Passive).0
-}
-
-/// [`spawn_with_status`] for a caller that already reserved `owner` with
-/// [`reserve_active_owner`], e.g. under the lock that publishes the session it belongs to.
-pub fn spawn_reserved(
-    sess: Session,
-    owner: u64,
-) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
-    spawn_task(sess, SocketRole::Active, Some(owner), std::sync::Arc::new(ReconnectSignal::new()))
 }
 
 /// Source of backoff wait ids: unique and increasing for the whole process, never reset.

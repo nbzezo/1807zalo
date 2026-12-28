@@ -1,3 +1,0 @@
-# cargo test --locked --no-fail-fast (Linux, nền origin/main a369a77 + L1b)
-Tổng: passed=1867 failed=0 ignored=14
-EXIT 0

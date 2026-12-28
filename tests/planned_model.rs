@@ -160,6 +160,8 @@ fn a_shorter_list_after_a_send_is_announced() {
     assert_eq!((count, next.id), (2, 1));
     assert_eq!(strip_text(count, next), "🕒 Hẹn giờ gửi (2) · Tiếp theo lúc 18:00 · 26/12/2026: \"a\"");
     assert_eq!(waiting_lines(next).1, "a");
+    let late = ScheduledMessage { status: "failed".into(), ..next.clone() };
+    assert_eq!(strip_text(1, &late), "⚠️ Hẹn giờ gửi (1) · Chưa gửi được: \"a\"");
     assert!(planned.scheduled_came(&sent, vec![item(2, "102", "b")]));
     assert!(planned.waiting_for("101").is_none());
     assert!(!planned.scheduled_came(&asked, Vec::new()), "cancelled by the user");

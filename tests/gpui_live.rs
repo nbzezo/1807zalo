@@ -1118,6 +1118,24 @@ fn stored_messages_are_deleted_after_the_question(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn messages_that_were_not_written_are_told_and_written_again(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    arrive(&events, cx, "1002");
+    saved(&mut commands);
+    let origin = stamp();
+    let failed = |tell| events.send(GuiEvent::PersistFailed { origin: origin.clone(), tell }).is_ok();
+    assert!(failed(Some("Chưa lưu được")) && failed(None));
+    take_events(cx);
+    assert_eq!(toasts(&shell, cx), ["Chưa lưu được"]);
+    assert!(saved(&mut commands).is_empty(), "not at once");
+    cx.executor().advance_clock(std::time::Duration::from_secs(16));
+    cx.run_until_parked();
+    let again = saved(&mut commands);
+    assert!(again.contains(&"101".to_owned()), "{again:?}");
+}
+
+#[gpui::test]
 fn nothing_is_deleted_while_another_account_opens(cx: &mut TestAppContext) {
     let mut commands = worker();
     let (shell, _events, cx) = open_shell(AppSettings::default(), cx);

@@ -250,6 +250,8 @@ pub struct Workspace {
     pub(super) delete_marks: DeleteMarks,
     /// What of the conversations was already written.
     pub(super) ledger: PersistLedger,
+    /// Writes everything again after a failed write.
+    pub(super) save_again: Option<gpui::Task<()>>,
     /// Conversations whose data is being deleted.
     pub(super) removals: Removals,
     /// The open "Thêm thành viên" dialog.
@@ -410,6 +412,7 @@ impl Workspace {
             switching: false,
             delete_marks: DeleteMarks::default(),
             ledger: PersistLedger::default(),
+            save_again: None,
             removals: Removals::default(),
             invite: None,
             group_admin: GroupAdminState::default(),
@@ -742,6 +745,9 @@ impl Workspace {
     /// The stored messages are being deleted, or that did not work.
     pub fn set_wiping(&mut self, wiping: bool) {
         self.wiping = wiping;
+        if !wiping {
+            self.ledger.reset();
+        }
         if !wiping && std::mem::take(&mut self.unsaved) {
             self.save(Changed::All);
         }

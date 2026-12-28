@@ -712,64 +712,6 @@ impl ChatMessage {
         voice_playback_url_from(self.link_url.as_deref(), self.history_source.as_ref())
     }
 
-    /// Repair cached media metadata without changing captions or signed URL bytes.
-    pub fn hydrate_media_metadata(&mut self) -> bool {
-        if self.text == "[Tin nhắn đã thu hồi]" {
-            return false;
-        }
-        let before = (
-            self.link_url.clone(),
-            self.link_thumb.clone(),
-            self.link_src.clone(),
-        );
-        let source_kind = self.history_source.as_ref().and_then(|source| {
-            let kind = source
-                .get("msgType")
-                .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
-            match kind {
-                Some(2) | Some(11) => Some("Hình ảnh Zalo"),
-                Some(3) => Some("Thoại Zalo"),
-                Some(4) | Some(13) => Some("Sticker Zalo"),
-                Some(18) => Some("Video Zalo"),
-                Some(19) => Some("Tập tin Zalo"),
-                _ => None,
-            }
-        });
-        if let Some(source) = &self.history_source {
-            if let Some(attachment) = source
-                .get("meta")
-                .and_then(|m| m.get("attachsList"))
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-            {
-                let (url, _, _, thumb, _) = extract_link_info(attachment);
-                if self.link_url.is_none() {
-                    self.link_url = url;
-                }
-                if self.link_thumb.is_none() {
-                    self.link_thumb = thumb;
-                }
-            }
-        }
-        let label_kind = match self.text.trim() {
-            "[Photo]" | "[Hình ảnh]" => Some("Hình ảnh Zalo"),
-            "[Video]" => Some("Video Zalo"),
-            _ => None,
-        };
-        if let Some(kind) = source_kind.or(label_kind) {
-            self.link_src = Some(kind.into());
-            if kind == "Hình ảnh Zalo" && self.link_thumb.is_none() {
-                self.link_thumb = self.link_url.clone();
-            }
-        }
-        before
-            != (
-                self.link_url.clone(),
-                self.link_thumb.clone(),
-                self.link_src.clone(),
-            )
-    }
-
     /// Compute the static PNG URL for a Zalo sticker (`compact-app-pc.b7bec208c4c8f73e09f8.js:7739583` & `18589292`).
     pub fn sticker_image_url(&self) -> Option<String> {
         let sid = self.sticker_id?;
@@ -787,14 +729,6 @@ impl ChatMessage {
         }
     }
 
-    pub fn sticker_cache_key(&self) -> Option<String> {
-        let sid = self.sticker_id?;
-        if sid == 0 {
-            return None;
-        }
-        let cid = self.sticker_cate_id.unwrap_or(0);
-        Some(format!("stk_{cid}_{sid}"))
-    }
 }
 
 /// Sửa tin đã gửi: Zalo không có endpoint edit-in-place nên 1807zalo
@@ -890,38 +824,6 @@ impl VanishSetting {
             .filter(|&r| r > 0)
     }
 
-    /// Tin đã hết hạn tại `now_ms` chưa.
-    pub fn is_expired(&self, msg_ts_ms: i64, now_ms: i64) -> bool {
-        match self.expire_at_ms(msg_ts_ms) {
-            Some(exp) => now_ms >= exp,
-            None => false,
-        }
-    }
-}
-
-/// Đọc cấu hình vanish của thread. `None` = tắt.
-pub fn vanish_of(thread: &Thread) -> Option<&VanishSetting> {
-    thread.vanish.as_ref().filter(|v| v.enabled())
-}
-
-/// Đặt chế độ tự xoá cho thread. `duration_sec <= 0` = tắt.
-/// Trả về `true` khi cấu hình thực sự đổi.
-pub fn set_thread_vanish(thread: &mut Thread, duration_sec: i64, now_sec: i64) -> bool {
-    if duration_sec <= 0 {
-        let changed = thread.vanish.as_ref().is_some_and(|v| v.enabled());
-        thread.vanish = None;
-        return changed;
-    }
-    let changed = thread
-        .vanish
-        .as_ref()
-        .map(|v| (v.duration_sec, v.started_at_sec))
-        != Some((duration_sec, now_sec));
-    thread.vanish = Some(VanishSetting {
-        duration_sec,
-        started_at_sec: now_sec,
-    });
-    changed
 }
 
 /// Tin có đang hiển thị dưới dạng đã biến mất không.
@@ -955,31 +857,6 @@ pub fn apply_vanish_expiry(msg: &mut ChatMessage) -> bool {
     msg.media_size = None;
     msg.location = None;
     true
-}
-
-/// Quét 1 thread, lật mọi tin đã hết hạn tại `now_ms`.
-/// Trả về id các tin vừa lật (để persist + báo GUI).
-pub fn sweep_thread_vanish(thread: &mut Thread, now_ms: i64) -> Vec<String> {
-    let Some(v) = vanish_of(thread) else {
-        return Vec::new();
-    };
-    let duration_ms = v.duration_sec.saturating_mul(1000);
-    let start_ms = v.started_at_sec.saturating_mul(1000);
-    let mut expired = Vec::new();
-    for m in thread.messages.iter_mut() {
-        if is_vanished_message(m) {
-            continue;
-        }
-        let ts = crate::clock::normalize_ts_ms(m.ts);
-        if ts < start_ms {
-            continue;
-        }
-        if now_ms.saturating_sub(ts) >= duration_ms {
-            apply_vanish_expiry(m);
-            expired.push(m.id.clone());
-        }
-    }
-    expired
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -1034,21 +911,7 @@ pub struct SidebarMember {
     pub role: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SidebarFontStyle {
-    Regular,
-    Semibold,
-}
-
 impl Thread {
-    pub fn sidebar_font_style(&self) -> SidebarFontStyle {
-        if self.unread.has_badge() {
-            SidebarFontStyle::Semibold
-        } else {
-            SidebarFontStyle::Regular
-        }
-    }
-
     pub fn refresh_sidebar_presentation(&mut self) {
         if let Some(message) = self
             .messages
@@ -1086,148 +949,6 @@ impl Thread {
         }
     }
 
-    pub fn sidebar_preview(&self) -> String {
-        let latest = self
-            .messages
-            .iter()
-            .max_by_key(|m| crate::clock::normalize_ts_ms(m.ts))
-            .filter(|m| {
-                crate::clock::normalize_ts_ms(m.ts)
-                    > crate::clock::normalize_ts_ms(self.presentation.last_message_ts)
-                    || self.presentation.last_sender.is_empty()
-            });
-        let (sender, outgoing) = latest
-            .map(|m| (m.sender.as_str(), m.is_outgoing))
-            .unwrap_or((
-                &self.presentation.last_sender,
-                self.presentation.last_outgoing,
-            ));
-        let sender = self
-            .presentation
-            .members
-            .iter()
-            .find(|member| member.id == sender && !member.name.trim().is_empty())
-            .map(|member| member.name.as_str())
-            .unwrap_or(sender);
-        let text = self.preview.replace('\n', " ");
-        if text.is_empty() {
-            return text;
-        }
-        if outgoing {
-            if text.starts_with("Bạn: ") {
-                text
-            } else {
-                format!("Bạn: {text}")
-            }
-        } else if self.is_group
-            && !sender.trim().is_empty()
-            && !sender.trim().chars().all(|c| c.is_ascii_digit())
-        {
-            let prefix = format!("{}: ", sender.trim());
-            if text.starts_with(&prefix) {
-                text
-            } else {
-                format!("{prefix}{text}")
-            }
-        } else {
-            text
-        }
-    }
-
-    pub fn sidebar_activity_ts(&self) -> i64 {
-        self.messages
-            .iter()
-            .map(|m| crate::clock::normalize_ts_ms(m.ts))
-            .chain(std::iter::once(crate::clock::normalize_ts_ms(
-                self.presentation.last_message_ts,
-            )))
-            .max()
-            .unwrap_or(0)
-    }
-
-    pub fn sidebar_timestamp(&self, now_ms: i64) -> String {
-        let ts = self.sidebar_activity_ts();
-        if ts > 0 {
-            crate::clock::sidebar_time_at(ts, now_ms)
-        } else {
-            self.time.clone()
-        }
-    }
-
-    /// Parse only group roster metadata observed in the original getmg-v2 consumer.
-    pub fn apply_group_sidebar_metadata(&mut self, info: &Value) {
-        if let Some(count) = info
-            .get("totalMember")
-            .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
-        {
-            self.presentation.member_count = Some(count);
-        }
-        let mut ids = Vec::new();
-        if let Some(list) = info.get("memVerList").and_then(Value::as_array) {
-            for item in list.iter().filter_map(Value::as_str) {
-                let id = item.split('_').next().unwrap_or_default();
-                if !id.is_empty() && !ids.iter().any(|s| s == id) {
-                    ids.push(id.to_owned());
-                }
-            }
-        } else if let Some(map) = info.get("memberVerMap").and_then(Value::as_object) {
-            ids.extend(map.keys().cloned());
-        }
-        let mut leaders = Vec::new();
-        if let Some(creator) = pick_str(info, &["creatorId"]) {
-            leaders.push(creator);
-        }
-        if let Some(admins) = info.get("adminIds").and_then(Value::as_array) {
-            leaders.extend(admins.iter().filter_map(Value::as_str).map(str::to_owned));
-        }
-        let mut ordered = Vec::new();
-        for id in leaders.into_iter().chain(ids.iter().cloned()) {
-            if ids.contains(&id) && !ordered.contains(&id) {
-                ordered.push(id);
-            }
-        }
-        ids = ordered;
-        let top = info.get("topMember").and_then(Value::as_array);
-        if let Some(top) = top {
-            for profile in top {
-                if let Some(id) = pick_str(profile, &["id", "userId", "uid"]) {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
-                }
-            }
-        }
-        if !ids.is_empty() {
-            let previous = std::mem::take(&mut self.presentation.members);
-            self.presentation.members =
-                ids.into_iter()
-                    .map(|id| {
-                        let profile = top.and_then(|list| {
-                            list.iter().find(|p| {
-                                pick_str(p, &["id", "userId", "uid"]).as_ref() == Some(&id)
-                            })
-                        });
-                        let mut member = previous.iter().find(|m| m.id == id).cloned().unwrap_or(
-                            SidebarMember {
-                                id,
-                                ..Default::default()
-                            },
-                        );
-                        if let Some(profile) = profile {
-                            if let Some(name) =
-                                pick_str(profile, &["displayName", "zaloName", "name"])
-                            {
-                                member.name = name;
-                            }
-                            if let Some(avatar) = pick_str(profile, &["avatar", "avt"]) {
-                                member.avatar = Some(avatar);
-                            }
-                        }
-                        member
-                    })
-                    .collect();
-        }
-    }
 }
 
 pub fn sidebar_sender_id(message: &ChatMessage) -> Option<String> {
@@ -4322,6 +4043,9 @@ pub async fn send_attachment_in_layout(
                         "chat::send_video_forward",
                         &format!("forward request failed: {e}"),
                     );
+                    if !crate::outgoing::link_fallback_allowed(&e) {
+                        return Err(e);
+                    }
                 }
             }
         }
@@ -4590,11 +4314,6 @@ pub fn parse_voice_send_response(
         link_src: Some("Thoại Zalo".into()),
         ..Default::default()
     })
-}
-/// Đoán ngôn ngữ nguồn để dịch (target mặc định vi). Trả None khi text đã
-/// đúng ngôn ngữ đích hoặc quá ngắn/không có chữ → không cần dịch.
-pub fn guess_translate_source(text: &str) -> Option<&'static str> {
-    translate_source_for_target(text, "vi")
 }
 
 /// So sánh mã ngôn ngữ user nhập (case/space-insensitive, rỗng = vi).
@@ -6944,17 +6663,6 @@ pub(crate) async fn send_quote_message_with_client_id(
     }
 }
 
-/// Forward a message or sticker to another conversation (`forwardMultiMessage` @ `compact-app-pc.js:14323900`).
-pub async fn forward_message(
-    s: &Session,
-    target_id: &str,
-    target_is_group: bool,
-    msg: &ChatMessage,
-) -> Result<Value> {
-    forward_message_with_client_id(s, target_id, target_is_group, msg, next_client_message_id())
-        .await
-}
-
 /// Filter thread candidates for forwarding by search keyword matching name or ID case-insensitively.
 pub fn filter_forward_candidates<'a>(threads: &'a [Thread], query: &str) -> Vec<&'a Thread> {
     let q = query.trim().to_lowercase();
@@ -7082,10 +6790,10 @@ pub async fn forward_message_with_client_id(
         } else {
             clean_text.trim()
         };
-        if let Ok(resp) =
-            send_link_message_with_client_id(s, target_id, text, &meta, target_is_group, now).await
-        {
-            return Ok(resp);
+        match send_link_message_with_client_id(s, target_id, text, &meta, target_is_group, now).await {
+            Ok(resp) => return Ok(resp),
+            Err(e) if !crate::outgoing::link_fallback_allowed(&e) => return Err(e),
+            Err(_) => {}
         }
     }
 
@@ -7109,8 +6817,10 @@ pub async fn forward_message_with_client_id(
                             send_attachment(s, target_id, target_is_group, &temp_path, caption)
                                 .await;
                         let _ = std::fs::remove_file(&temp_path);
-                        if let Ok((resp_v, _)) = res {
-                            return Ok(resp_v);
+                        match res {
+                            Ok((resp_v, _)) => return Ok(resp_v),
+                            Err(e) if !crate::outgoing::link_fallback_allowed(&e) => return Err(e),
+                            Err(_) => {}
                         }
                     }
                 }
@@ -13106,9 +12816,7 @@ pub async fn wake_phone_sync_v2(s: &Session) -> Result<String> {
     let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
     let sync_id = crate::param_cipher::random_base62(32);
     crate::history_sync::set_active_v2_sync_id(Some(sync_id.clone()));
-    // Sync V2 BẮT BUỘC có keypair thật từ WASM libzproto (host bằng wasmtime,
-    // không cần Node.js). Fail rõ ở đây thay vì gửi request rác.
-    // The loader's error already says how to fix a missing Zalo PC / WASM.
+    // Sync V2 BẮT BUỘC có keypair thật. Fail rõ ở đây thay vì gửi request rác.
     crate::history_sync::generate_sync_v2_keys_for(uin)
         .map_err(|e| anyhow::anyhow!("Không sinh được khóa Sync V2: {e}"))?;
     crate::logger::log_sync(&format!(
@@ -13303,61 +13011,6 @@ pub fn build_sync_v2_payload(
     )
 }
 
-/// Send a Sync V2 request over HTTP `/api/transfer-sync-v2/request-sync` (`cmd 12888`, `file` domain).
-///
-/// Deprecated: Zalo PC dispatches Sync V2 via WebSocket `cmd 590`; this HTTP endpoint
-/// returns HTTP 404 Not Found on `tt-files-wpa.chat.zalo.me`.
-#[deprecated(
-    note = "Zalo PC uses WS cmd 590; /api/transfer-sync-v2/request-sync returns HTTP 404 on the file domain"
-)]
-pub async fn request_phone_sync_v2_http(
-    s: &Session,
-    req_id: &str,
-    sync_data: &Value,
-) -> Result<Value> {
-    if s.login.is_none() {
-        anyhow::bail!("chưa đăng nhập");
-    }
-    let body = json!({
-        "reqId": req_id,
-        "data": sync_data.to_string()
-    });
-    let params = s.encoded_params(&body)?;
-    let get_path = format!(
-        "/api/transfer-sync-v2/request-sync?{}&params={params}",
-        s.common_params()
-    );
-    let timeout = std::time::Duration::from_millis(SYNC_HTTP_TIMEOUT_MS);
-    match tokio::time::timeout(timeout, s.get_endpoint("file", &get_path)).await {
-        Ok(Ok(resp)) => {
-            let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-            if matches!(
-                dec.get("error_code").and_then(Value::as_i64),
-                Some(0 | 211 | 1034)
-            ) {
-                return Ok(dec);
-            }
-        }
-        Ok(Err(err)) => {
-            if err
-                .downcast_ref::<crate::session::SessionError>()
-                .is_some_and(|se| matches!(se.code, 211 | 1034))
-            {
-                return Err(err);
-            }
-        }
-        Err(_) => {}
-    }
-    let post_path = format!("/api/transfer-sync-v2/request-sync?{}", s.common_params());
-    let resp = tokio::time::timeout(
-        timeout,
-        s.post_endpoint_form("file", &post_path, format!("params={params}")),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("timeout /api/transfer-sync-v2/request-sync"))??;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
-}
-
 /// Build the JSON payload for `POST /api/syncmsg/confirm` (`cmd 12111`, `"auth"` domain).
 pub fn build_confirm_sync_msg_body(sync_id: &str, confirmed: bool, imei: &str) -> Value {
     json!({
@@ -13498,91 +13151,7 @@ pub async fn decrypt_global_noise_ids(
     Ok(combined)
 }
 
-/// Build the JSON payload for `GET /api/gid/encrypt` (`cmd 12053`, `"profile"` domain).
-pub fn build_encrypt_global_noise_ids_body(noise_uids: &[String]) -> Value {
-    json!({
-        "noiseUids": noise_uids
-    })
-}
-
-/// Parse a decrypted `/api/gid/encrypt` response into a `noise_uid -> global_id` map.
-pub fn parse_encrypt_global_noise_ids_response(
-    dec: &Value,
-) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
-    let data = dec.get("data").unwrap_or(dec);
-    if let Some(obj) = data.as_object() {
-        for (noise_uid, val) in obj {
-            let global = match val {
-                Value::String(s) => s.trim().to_string(),
-                Value::Number(n) => n.to_string(),
-                _ => continue,
-            };
-            if !noise_uid.trim().is_empty() && !global.is_empty() && global != "0" {
-                out.insert(noise_uid.trim().to_string(), global);
-            }
-        }
-    }
-    out
-}
-
-/// Encrypt noise UIDs to global noised IDs via `GET /api/gid/encrypt` (`cmd 12053`,
-/// `"profile"` domain), chunked at 100 IDs per request with a `10_000 ms` timeout.
-pub async fn encrypt_global_noise_ids(
-    s: &Session,
-    noise_uids: &[String],
-) -> Result<std::collections::HashMap<String, String>> {
-    if s.login.is_none() {
-        anyhow::bail!("chưa đăng nhập");
-    }
-    let mut combined = std::collections::HashMap::new();
-    if noise_uids.is_empty() {
-        return Ok(combined);
-    }
-    let timeout = std::time::Duration::from_millis(SYNC_HTTP_TIMEOUT_MS);
-    for chunk in noise_uids.chunks(SYNC_GID_CHUNK_SIZE) {
-        let body = build_encrypt_global_noise_ids_body(chunk);
-        let params = s.encoded_params(&body)?;
-        let path = format!("/api/gid/encrypt?{}&params={params}", s.common_params());
-        let resp = tokio::time::timeout(timeout, s.get_endpoint("profile", &path))
-            .await
-            .map_err(|_| anyhow::anyhow!("timeout /api/gid/encrypt"))??;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-        if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
-            if code != 0 {
-                let msg = dec
-                    .get("error_message")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                anyhow::bail!("/api/gid/encrypt error_code={code}: {msg}");
-            }
-        }
-        combined.extend(parse_encrypt_global_noise_ids_response(&dec));
-    }
-    Ok(combined)
-}
-
-/// Bidirectional map between canonical PC conversation/user IDs and global noised IDs (`/api/znoise`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ZNoiseIdMap {
-    pub local_to_global: std::collections::HashMap<String, String>,
-    pub global_to_local: std::collections::HashMap<String, String>,
-}
-
-fn strip_sync_group_prefix(id: &str) -> Option<&str> {
-    if let Some(rest) = id
-        .strip_prefix("group/")
-        .or_else(|| id.strip_prefix("group_"))
-    {
-        return (!rest.is_empty()).then_some(rest);
-    }
-    if !id.starts_with("group") {
-        if let Some(rest) = id.strip_prefix('g') {
-            return (!rest.is_empty()).then_some(rest);
-        }
-    }
-    None
-}
+pub use crate::sync_proto::ZNoiseIdMap;
 
 fn is_canonical_sync_thread_id(id: &str) -> bool {
     let trimmed = id.trim();
@@ -13601,64 +13170,6 @@ fn is_global_noised_sync_id(raw: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         && body.bytes().any(|b| b.is_ascii_alphabetic())
-}
-
-impl ZNoiseIdMap {
-    /// Insert a `(local, global)` ID mapping pair in both directions.
-    pub fn insert_pair(&mut self, local: &str, global: &str) {
-        let local = local.trim();
-        let global = global.trim();
-        if local.is_empty() || global.is_empty() {
-            return;
-        }
-        self.local_to_global
-            .insert(local.to_string(), global.to_string());
-        self.global_to_local
-            .insert(global.to_string(), local.to_string());
-        if let Some(bare_global) = strip_sync_group_prefix(global) {
-            self.global_to_local
-                .entry(bare_global.to_string())
-                .or_insert_with(|| strip_sync_group_prefix(local).unwrap_or(local).to_string());
-        }
-        if let Some(bare_local) = strip_sync_group_prefix(local) {
-            self.local_to_global
-                .entry(bare_local.to_string())
-                .or_insert_with(|| global.to_string());
-        }
-    }
-
-    /// Merge another [`ZNoiseIdMap`] into `self`.
-    pub fn merge(&mut self, other: ZNoiseIdMap) {
-        for (local, global) in other.local_to_global {
-            self.insert_pair(&local, &global);
-        }
-    }
-
-    /// Resolve a global noised ID back to its local ID, returning the trimmed input if unknown.
-    pub fn resolve_to_local<'a>(&'a self, id: &'a str) -> &'a str {
-        let trimmed = id.trim();
-        self.global_to_local
-            .get(trimmed)
-            .or_else(|| {
-                trimmed
-                    .strip_prefix('g')
-                    .and_then(|bare| self.global_to_local.get(bare))
-            })
-            .map_or(trimmed, String::as_str)
-    }
-
-    /// Resolve a local ID to its global noised ID if known.
-    pub fn resolve_to_global(&self, local_id: &str) -> Option<&str> {
-        let trimmed = local_id.trim();
-        self.local_to_global
-            .get(trimmed)
-            .or_else(|| {
-                trimmed
-                    .strip_prefix('g')
-                    .and_then(|bare| self.local_to_global.get(bare))
-            })
-            .map(String::as_str)
-    }
 }
 
 /// Build the JSON payload for `GET /api/znoise` (`cmd 12390`, `"zwid"` domain).
@@ -13934,33 +13445,6 @@ pub async fn resolve_thread_partitions(s: &Session, threads: &[Thread]) -> Vec<S
     partitions
 }
 
-/// Gửi `cmd 590` (SYNC_MESSAGE.REQUEST) SAU KHI user đã xác nhận trên điện
-/// thoại. Keys phải đã sinh bởi [`wake_phone_sync_v2`] (giữ trong RAM).
-pub fn send_sync_v2_request(s: &Session, sync_id: &str) -> Result<bool> {
-    send_sync_v2_request_with_queries(s, sync_id, &[])
-}
-
-/// Gửi `cmd 590` với queries partition thật (`oneone/<globalNoisedId>` hoặc `group/<globalNoisedId>`).
-/// Chỉ gửi đúng `cmd 590` để mở phiên Sync V2 (không kèm `cmd 592` hay HTTP `/request-sync`).
-pub fn send_sync_v2_request_with_queries(
-    s: &Session,
-    sync_id: &str,
-    noised_ids: &[String],
-) -> Result<bool> {
-    let sync_data = build_sync_v2_payload(s, sync_id, noised_ids)?;
-    crate::logger::log_sync(&format!(
-        "590 payload: {}",
-        sync_data.to_string().chars().take(600).collect::<String>()
-    ));
-    let sent_ws = crate::socket::send_sync_message_ws_request(&sync_data);
-    crate::logger::log_sync(&format!(
-        "590 gửi: sync={} ws_590={}",
-        sync_id.chars().take(8).collect::<String>(),
-        sent_ws
-    ));
-    Ok(sent_ws)
-}
-
 /// Cancel an active mobile message sync request (`cancelTransferMessage` @ `app.asar:14372356`, cmd `12700`, #68).
 pub async fn cancel_phone_sync(s: &Session, public_key: &str) -> Result<Value> {
     if s.login.is_none() {
@@ -14033,10 +13517,6 @@ impl Sync2MobileStatus {
         }
     }
 
-    /// Return the wire integer representation (`1..=10`).
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
 }
 
 /// Mobile sync control event received via WebSocket (`cmd 601`/`602`/`603`) or `lp_control`

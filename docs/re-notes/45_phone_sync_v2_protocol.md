@@ -18,7 +18,7 @@ All protocol details were cross-referenced against `ZaloPC/reference_src/app` vi
 | `pc-dist/shared-worker.0cd2e653e67efaa4bf4b.js` | `L9885-9909` | `pauseBatchWait` / `resumeBatchWait` across mobile `Idle` -> `Active` with `10_000 ms` minimum floor. |
 | `pc-dist/shared-worker.0cd2e653e67efaa4bf4b.js` | `L6985-7045`, `L12317-12418` | Complete `xi` -> `ji` `msgType` mapping and `syncMessage2SVMessage` normalization entrypoint; `libzproto_wasm_bg` call-site. |
 
-Note: WASM binary parity for `libzproto_wasm_bg` is verified via sanitized golden vectors (`GV-055` / `GV-056`) and can be cross-checked against `ZprotoHost` (`wasmtime`) when a local `.wasm` is supplied.
+Note: WASM binary parity for `libzproto_wasm_bg` is verified via sanitized golden vectors (`GV-055` / `GV-056`).
 
 ## WebSocket Commands (`590`, `591`, `592`)
 

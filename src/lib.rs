@@ -122,6 +122,7 @@ pub mod store;
 pub mod store_migration;
 /// Ordered background SQLite writes requested by the UI thread.
 pub mod store_jobs;
+pub mod db_keeper;
 pub mod due_gate;
 pub mod store_reads;
 pub mod store_writes;
@@ -158,7 +159,6 @@ pub mod typing_state;
 pub mod unread;
 pub mod vn_search;
 pub mod voip_log;
-pub mod zproto_host;
 
 /// Writable storage selection and private atomic session writes.
 pub mod data_dir;

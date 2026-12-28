@@ -104,19 +104,6 @@ fn refresh_session_snapshot_unlocked(data_dir: &Path, uin: &str) -> Result<bool>
     Ok(true)
 }
 
-/// Copy the live `session.json` over the snapshot of `uin` when it is newer.
-///
-/// The profile name, avatar and phone number are filled in after login, so a snapshot
-/// taken earlier would keep labelling the account by its id. Returns `true` when the
-/// snapshot was (re)written.
-///
-/// # Errors
-/// Returns an error when the live session cannot be read or the snapshot cannot be written.
-pub fn refresh_session_snapshot(uin: &str) -> Result<bool> {
-    let _wipe_guard = lock_credential_wipe();
-    refresh_session_snapshot_unlocked(Path::new("."), uin)
-}
-
 /// Legacy shared image cache, still used while no account is signed in.
 const SHARED_MEDIA_CACHE_DIR: &str = "stickers_cache";
 
@@ -370,16 +357,6 @@ fn parse_xdg_download_dir(contents: &str, home: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Folder that receives files downloaded by `uin`, nested under the user's download root
-/// so attachments of different accounts never mix.
-pub fn account_download_dir(base: &Path, uin: &str) -> PathBuf {
-    if is_safe_uin(uin) {
-        base.join(uin)
-    } else {
-        base.to_path_buf()
-    }
-}
-
 /// True when `path` is an isolated per-account session snapshot (`accounts/<uin>.json`),
 /// excluding thread cache snapshots (`*_threads.json`) and subdirectories.
 fn is_account_credential_snapshot_file(path: &Path) -> bool {
@@ -446,11 +423,6 @@ pub fn wipe_all_saved_session_credentials_in(data_dir: &Path) -> Result<usize> {
         }
     }
     Ok(removed)
-}
-
-/// Wipe all saved session credentials and `app_lock.json` in the active data directory.
-pub fn wipe_all_saved_session_credentials() -> Result<usize> {
-    wipe_all_saved_session_credentials_in(Path::new("."))
 }
 
 /// List all saved accounts in the `accounts/` directory.
@@ -974,6 +946,7 @@ pub fn delete_saved_account_in(data_dir: &Path, uin: &str) -> Result<()> {
         anyhow::bail!("Đang nhập lịch sử vào tài khoản này; hãy chờ nhập xong rồi xoá tài khoản");
     }
     let mut errors = Vec::<String>::new();
+    crate::db_keeper::release();
 
     let session_file = dir.join(format!("{uin}.json"));
     if let Err(e) = remove_file_if_exists(&session_file) {

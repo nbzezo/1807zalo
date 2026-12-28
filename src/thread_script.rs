@@ -268,7 +268,7 @@ fn build_engine(
                 let lim = limit.clamp(1, 200) as usize;
                 let mut rows: Vec<(i64, String, String, String, bool)> = Vec::new();
                 if let Ok(store) = crate::store::MessageStore::open(&db) {
-                    if let Ok(all) = store.messages_for_all(tid) {
+                    if let Ok(all) = store.messages_for(tid, lim) {
                         for m in all {
                             rows.push((m.ts, m.msg_id, m.sender_name, m.text, m.is_outgoing));
                         }
@@ -443,6 +443,14 @@ pub fn run_script(
     script: &ThreadScript,
     event: &ScriptEvent,
 ) -> anyhow::Result<ScriptRunOutput> {
+    // Ghi mốc chạy cho script interval (worker dùng để tính tới hạn); ghi trước khi chạy để
+    // script lỗi chờ đúng chu kỳ thay vì chạy lại mỗi phút.
+    if matches!(parse_trigger(&script.trigger, &script.trigger_arg), TriggerKind::OnInterval(_)) {
+        if let Ok(mut store) = crate::store::MessageStore::open(db_path) {
+            let now = crate::login::unix_now().to_string();
+            let _ = store.thread_kv_set(thread_id, &last_run_key(script.id), &now);
+        }
+    }
     if script.code.trim().is_empty() {
         anyhow::bail!("script rỗng");
     }
@@ -487,13 +495,6 @@ pub fn run_script(
         }
         if !out.output.is_empty() {
             let _ = store.push_script_log(thread_id, &script.name, "info", &format!("→ {}", out.output));
-        }
-    }
-    // Ghi mốc chạy cho script interval (worker dùng để tính tới hạn).
-    if matches!(parse_trigger(&script.trigger, &script.trigger_arg), TriggerKind::OnInterval(_)) {
-        if let Ok(mut store) = crate::store::MessageStore::open(db_path) {
-            let now = crate::login::unix_now().to_string();
-            let _ = store.thread_kv_set(thread_id, &last_run_key(script.id), &now);
         }
     }
     Ok(out)

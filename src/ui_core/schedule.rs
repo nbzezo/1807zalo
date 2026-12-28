@@ -106,6 +106,9 @@ pub fn waiting_lines(item: &ScheduledMessage) -> (String, String) {
 
 /// The strip above the message box of a conversation that messages wait for.
 pub fn strip_text(count: usize, next: &ScheduledMessage) -> String {
+    if next.status == "failed" {
+        return format!("⚠️ Hẹn giờ gửi ({count}) · Chưa gửi được: \"{}\"", truncate_chars(&next.text, 36));
+    }
     let when = format_schedule_time(next.deliver_at);
     format!("🕒 Hẹn giờ gửi ({count}) · Tiếp theo lúc {when}: \"{}\"", truncate_chars(&next.text, 36))
 }

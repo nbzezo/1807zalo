@@ -126,8 +126,8 @@ fn generation_changes_never_await_a_poll_lock() {
         between(&w, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {"),
         between(&w, "WorkerCmd::Logout => {", "WorkerCmd::ForgetLockAndSignOutAll => {"),
         between(between(&w, "async fn request_qr_login(", "\n}\n"), "\n    let handle = tokio::spawn(async move {\n", "crate::qr::request_qr("),
-        between(&w, "match crate::qr::confirm(&s_snap, &q).await {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone)"),
-        between(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone)"),
+        between(&w, "match crate::qr::confirm(&s_snap, &q).await {", "finish_login(s, &session_clone, ticket, &gui_tx_clone)"),
+        between(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "finish_login(s, &session_clone, ticket, &gui_tx_clone)"),
     ];
     for body in bodies {
         assert!(!body.contains("GENERATION_CELL") && !body.contains("POLL_STATE.current()"), "a generation change touches a poll generation");
@@ -199,10 +199,11 @@ fn every_generation_change_replaces_both_states_inside_the_session_lock() {
         let at = section.find(reset).unwrap_or_else(|| panic!("`{reset}` inside the section"));
         assert!(activate < at && at < success, "`{reset}` ordered with installation");
     }
+    let finish = between(&w, "async fn finish_login(", "let mut list: Vec<Thread> = Vec::new();");
+    assert!(finish.contains("install_login(session, ticket, s.clone(), gui_tx).await"), "publishes through install_login");
     for (start, what) in [("match crate::qr::confirm(&s_snap, &q).await {", "QR login"), ("WorkerCmd::LoginPassword { phone, pass } => {", "password login")] {
-        let login = between(&w, start, "let mut list: Vec<Thread> = Vec::new();");
-        assert!(login.contains("install_login(&session_clone, ticket, s.clone(), &gui_tx_clone).await"), "{what}: publishes through install_login");
-        for outside in ["replace_poll_generation", "set_active_uin", "save_to_file", "*session_clone.lock().await =", "GuiEvent::LoginSuccess", "save_current_account_snapshot", "reset_for_account_switch"] {
+        let login = format!("{}{finish}", between(&w, start, "finish_login(s, &session_clone, ticket, &gui_tx_clone).await;"));
+        for outside in ["replace_poll_generation", "set_active_uin", "save_to_file", "*session_clone.lock().await =", "*session.lock().await =", "GuiEvent::LoginSuccess", "save_current_account_snapshot", "reset_for_account_switch"] {
             assert!(!login.contains(outside), "{what}: `{outside}` outside the install section");
         }
     }
@@ -302,16 +303,15 @@ fn message_poll_and_refresh_drop_results_of_a_superseded_generation() {
 fn logins_and_phone_sync_use_the_current_generation() {
     let w = worker();
     assert!(!w.contains("let poll_clone = "), "no stale per-task clone of a fixed poll mutex");
-    for (start, what) in [("WorkerCmd::LoginPassword { phone, pass } => {", "password"), ("match crate::qr::confirm(&s_snap, &q).await {", "QR")] {
-        let login = between(&w, start, "sync_mute_snapshot_for_session(");
-        assert!(!login.contains("POLL_STATE.current()"), "{what}: the initial poll uses the generation captured at installation");
-        let poll = between(login, "if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {", "crate::chat::poll_new_messages_without_saving(");
-        assert!(poll.contains("let mut ps = poll_gen.lock().await;"), "{what}: initial poll locks the installed generation");
-        assert!(login.contains("&s, &mut ps, &mut list,") && !login.contains("PollState"), "{what}: initial poll uses no private cursor");
-        let rest = between(&w, start, "WorkerCmd::SyncPhoneMessages {");
-        assert!(rest.contains("Some(&poll_gen),") && rest.contains("Some(poll_gen.clone()),"), "{what}: mute and archived sync are bound to the installed generation");
-        assert!(!rest.contains("session_matches_activation("), "{what}: publication checks the generation too");
-    }
+    // Both logins run this one function (tests/login_lock_regressions.rs).
+    let rest = between(&w, "async fn finish_login(", "\n}\n");
+    let login = between(rest, "async fn finish_login(", "sync_mute_snapshot_for_session(");
+    assert!(!rest.contains("POLL_STATE.current()"), "the initial poll uses the generation captured at installation");
+    let poll = between(login, "if login_still_current(session, &poll_gen, &uin, login_epoch).await {", "crate::chat::poll_new_messages_without_saving(");
+    assert!(poll.contains("let mut ps = poll_gen.lock().await;"), "initial poll locks the installed generation");
+    assert!(login.contains("&s, &mut ps, &mut list,") && !login.contains("PollState"), "initial poll uses no private cursor");
+    assert!(rest.contains("Some(&poll_gen),") && rest.contains("Some(poll_gen.clone()),"), "mute and archived sync are bound to the installed generation");
+    assert!(!rest.contains("session_matches_activation("), "publication checks the generation too");
     let sync = between(&w, "let _run_guard = PhoneSyncRunGuard(Some(run_token));", "send_phone_prompt,");
     let capture = between(sync, "let (s, gen) = {", "};");
     assert!(capture.contains("session_clone.lock().await") && capture.contains("POLL_STATE.current()"));

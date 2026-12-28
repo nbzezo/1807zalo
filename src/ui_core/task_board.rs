@@ -454,9 +454,6 @@ impl Default for TaskColumns {
 
 impl TaskColumns {
     pub const RELATED_WIDTH: f32 = 120.0;
-    pub const DUE_WIDTH: f32 = 116.0;
-    pub const PRIORITY_WIDTH: f32 = 84.0;
-    pub const STATE_WIDTH: f32 = 96.0;
     pub const LABELS_WIDTH: f32 = 110.0;
     /// Gap between two cells.
     pub const GAP: f32 = 10.0;

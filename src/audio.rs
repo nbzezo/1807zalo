@@ -254,7 +254,6 @@ pub struct VoiceRecorder {
     pcm: Arc<Mutex<Vec<f32>>>,
     resamp: Arc<Mutex<RecResampler>>,
     last_peak: Arc<Mutex<f32>>,
-    error: Arc<Mutex<Option<String>>>,
     started_at: std::time::Instant,
     /// Length of a recording that no longer runs, see [`Self::hold`].
     held: Option<std::time::Duration>,
@@ -296,18 +295,8 @@ impl VoiceRecorder {
             stop: stop.clone(),
             last_peak: last_peak.clone(),
         };
-        let error = Arc::new(Mutex::new(None::<String>));
-        // Mỗi nhánh match cần err-callback riêng (closure không Copy).
-        let mk_err = |err_cb: Arc<Mutex<Option<String>>>| {
-            move |e: cpal::StreamError| {
-                if let Ok(mut g) = err_cb.lock() {
-                    if g.is_none() {
-                        *g = Some(
-                            mic_friendly_error("Lỗi micro khi đang thu", &e.to_string()).to_string(),
-                        );
-                    }
-                }
-            }
+        let on_error = |e: cpal::StreamError| {
+            crate::logger::log_error("audio::voice_recorder", &e.to_string());
         };
         // Build theo đúng sample format thiết bị quảng cáo (mic chỉ nhận
         // integer sẽ fail nếu ép f32), convert về f32 rồi xử lý chung.
@@ -317,7 +306,7 @@ impl VoiceRecorder {
                 input_dev.build_input_stream(
                     &in_cfg_std,
                     move |data: &[f32], _| ingest_interleaved(&st, data, in_channels, |v| v),
-                    mk_err(error.clone()),
+                    on_error,
                     None,
                 )
             }
@@ -328,7 +317,7 @@ impl VoiceRecorder {
                     move |data: &[i16], _| {
                         ingest_interleaved(&st, data, in_channels, |v| v as f32 / 32768.0)
                     },
-                    mk_err(error.clone()),
+                    on_error,
                     None,
                 )
             }
@@ -341,7 +330,7 @@ impl VoiceRecorder {
                             (v as f32 - 32768.0) / 32768.0
                         })
                     },
-                    mk_err(error.clone()),
+                    on_error,
                     None,
                 )
             }
@@ -362,7 +351,6 @@ impl VoiceRecorder {
             pcm,
             resamp,
             last_peak,
-            error,
             started_at: std::time::Instant::now(),
             held: None,
         })
@@ -376,7 +364,6 @@ impl VoiceRecorder {
             pcm: Arc::new(Mutex::new(samples)),
             resamp: Arc::new(Mutex::new(RecResampler::new(16_000))),
             last_peak: Arc::new(Mutex::new(0.0)),
-            error: Arc::new(Mutex::new(None)),
             started_at: std::time::Instant::now(),
             held: None,
         }
@@ -405,11 +392,6 @@ impl VoiceRecorder {
     /// Whether it was stopped by [`Self::hold`].
     pub fn is_held(&self) -> bool {
         self.held.is_some()
-    }
-
-    /// Lỗi bất đồng bộ từ mic callback (nếu có).
-    pub fn take_error(&self) -> Option<String> {
-        self.error.lock().ok().and_then(|mut g| g.take())
     }
 
     /// Hủy thu, bỏ dữ liệu (nút X). `Drop` xóa meter của recorder.
@@ -647,34 +629,3 @@ fn run_pass_through(stop: Arc<AtomicBool>) -> Result<()> {
     Ok(())
 }
 
-/// List available input (microphone) device names.
-pub fn list_input_devices() -> Result<Vec<String>> {
-    let host = crate::media::audio_host();
-    let mut out = Vec::new();
-    for d in host.input_devices()? {
-        if let Ok(name) = d.name() {
-            out.push(name);
-        }
-    }
-    Ok(out)
-}
-
-/// List available output (speaker) device names.
-pub fn list_output_devices() -> Result<Vec<String>> {
-    let host = crate::media::audio_host();
-    let mut out = Vec::new();
-    for d in host.output_devices()? {
-        if let Ok(name) = d.name() {
-            out.push(name);
-        }
-    }
-    Ok(out)
-}
-
-/// Open the default mic and speaker and run pass-through for `seconds` (smoke test).
-pub fn run_loopback(seconds: u64) -> Result<()> {
-    let session = AudioHandle::start()?;
-    std::thread::sleep(std::time::Duration::from_secs(seconds));
-    drop(session);
-    Ok(())
-}

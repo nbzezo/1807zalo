@@ -7,8 +7,9 @@ use crate::{persist_queue, single_instance, store_jobs, updater};
 
 /// Wait for queued writes to reach the disk, and tell the user when some did not.
 pub fn settle_writes() {
-    let threads_settled = persist_queue::wait_settled(Duration::from_secs(3));
+    let threads_settled = persist_queue::wait_settled(Duration::from_secs(3)) && !persist_queue::is_failing();
     let jobs_flushed = store_jobs::shared().flush(Duration::from_secs(5));
+    crate::db_keeper::release();
     if let Some(line) = store_jobs::exit_report(threads_settled, jobs_flushed) {
         crate::logger::log_error("gui::exit", line);
         warn(store_jobs::EXIT_UNSAVED_TITLE, store_jobs::EXIT_UNSAVED_TEXT);

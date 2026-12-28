@@ -213,6 +213,31 @@ fn an_interrupted_swap_finishes_on_the_next_start_and_can_be_discarded_before() 
 }
 
 #[test]
+fn messages_that_arrive_before_the_restart_survive_the_restore() {
+    let m = Machine::new();
+    m.add_message("m1", "trong bản sao lưu");
+    let (file, _) = m.backup(false);
+    m.restore(&file, PASSWORD).unwrap();
+    m.add_message("m2", "đến sau khi khôi phục");
+    m.sql("INSERT INTO outbox(client_id, thread_id, is_group, text, created_at) VALUES('c', 't1', 0, 'x', 1)");
+
+    assert_eq!(apply_pending_in(m.root.path()), 1);
+    assert_eq!(m.query("SELECT group_concat(msg_id, '|') FROM (SELECT msg_id FROM messages ORDER BY msg_id)"), "m1|m2");
+    assert_eq!(m.query("SELECT CAST(COUNT(*) AS TEXT) FROM outbox"), "0", "nothing is sent by itself");
+}
+
+#[test]
+fn an_unreadable_database_does_not_block_the_restore() {
+    let m = Machine::new();
+    m.add_message("m1", "trong bản sao lưu");
+    let (file, _) = m.backup(false);
+    m.restore(&file, PASSWORD).unwrap();
+    std::fs::write(m.db(), "không phải SQLite").unwrap();
+    assert_eq!(apply_pending_in(m.root.path()), 1);
+    assert_eq!(m.query("SELECT text FROM messages"), "trong bản sao lưu");
+}
+
+#[test]
 fn password_rules() {
     assert_eq!(missing_password_chars("ngắn"), 6);
     assert_eq!(missing_password_chars(PASSWORD), 0);

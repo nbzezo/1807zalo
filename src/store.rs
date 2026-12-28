@@ -859,7 +859,8 @@ impl MessageStore {
         })
     }
 
-    /// Apply per-connection SQLite PRAGMAs (`WAL`, `NORMAL`, `foreign_keys`, bounded cache).
+    /// Apply per-connection SQLite PRAGMAs (`WAL`, `NORMAL`, `foreign_keys`, bounded cache, deleted
+    /// content overwritten with zeros).
     ///
     /// WAL lets the UI read while the worker commits a large history batch; in
     /// rollback-journal mode those reads waited out the full busy timeout and froze
@@ -868,7 +869,7 @@ impl MessageStore {
         // Best effort: switching the journal needs a lock another writer may hold, and
         // the mode is persistent, so a later open applies it. `:memory:` stays "memory".
         let _ = conn.execute_batch(
-            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2000; PRAGMA mmap_size = 0; PRAGMA wal_autocheckpoint = 400;",
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2000; PRAGMA mmap_size = 0; PRAGMA wal_autocheckpoint = 400; PRAGMA secure_delete = ON;",
         );
     }
 
@@ -1334,6 +1335,7 @@ impl MessageStore {
     fn ensure_fts_schema(conn: &Connection) {
         if Self::table_exists(conn, FTS_TABLE).unwrap_or(false) {
             Self::ensure_fts_update_trigger(conn);
+            Self::ensure_fts_secure_delete(conn);
             return;
         }
         let result = (|| -> Result<()> {
@@ -1371,6 +1373,27 @@ impl MessageStore {
         })();
         if let Err(error) = result {
             crate::logger::log_error("store::fts", &format!("FTS5 index unavailable: {error}"));
+            return;
+        }
+        Self::ensure_fts_secure_delete(conn);
+    }
+
+    /// Have the full-text index drop the words of a deleted message at once instead of at some
+    /// later merge. The index remembers the setting. Failure is logged and retried on the next open.
+    fn ensure_fts_secure_delete(conn: &Connection) {
+        let run = || -> Result<()> {
+            let on: bool = conn.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {FTS_TABLE}_config WHERE k = 'secure-delete' AND v = 1)"),
+                [],
+                |r| r.get(0),
+            )?;
+            if !on {
+                conn.execute_batch(&format!("INSERT INTO {FTS_TABLE}({FTS_TABLE}, rank) VALUES('secure-delete', 1);"))?;
+            }
+            Ok(())
+        };
+        if let Err(error) = run() {
+            crate::logger::log_error("store::fts", &format!("FTS secure delete not set: {error}"));
         }
     }
 
@@ -2729,38 +2752,6 @@ impl MessageStore {
         .unwrap_or_default()
     }
 
-    /// Liệt kê script đang bật của các thread cho trước (worker tick: chỉ thread có script mới chạy).
-    pub fn list_enabled_scripts_for(&self, thread_ids: &[String]) -> Vec<crate::thread_script::ThreadScript> {
-        if thread_ids.is_empty() { return Vec::new(); }
-        let placeholders = thread_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!(
-            "SELECT id, thread_id, name, code, trigger, trigger_arg, enabled, created_at, updated_at
-             FROM thread_scripts WHERE enabled != 0 AND thread_id IN ({placeholders}) ORDER BY id ASC"
-        );
-        let mut stmt = match self.conn.prepare(&sql) {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
-        };
-        let params_vec: Vec<&dyn rusqlite::ToSql> =
-            thread_ids.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
-        stmt.query_map(params_vec.as_slice(), |r| {
-            let enabled: i64 = r.get(6).unwrap_or(1);
-            Ok(crate::thread_script::ThreadScript {
-                id: r.get(0).unwrap_or(0),
-                thread_id: r.get(1).unwrap_or_default(),
-                name: r.get(2).unwrap_or_default(),
-                code: r.get(3).unwrap_or_default(),
-                trigger: r.get(4).unwrap_or_default(),
-                trigger_arg: r.get(5).unwrap_or_default(),
-                enabled: enabled != 0,
-                created_at: r.get(7).unwrap_or(0),
-                updated_at: r.get(8).unwrap_or(0),
-            })
-        })
-        .ok()
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
-    }
     /// Liệt kê mọi script đang bật trong DB (worker tick interval: DB per-acc nên không lẫn acc).
     pub fn all_enabled_scripts(&self) -> Vec<crate::thread_script::ThreadScript> {
         let mut stmt = match self.conn.prepare(
@@ -2919,17 +2910,6 @@ impl MessageStore {
         Ok(())
     }
 
-    pub fn bridge_sent_has(&self, tg_key: &str) -> bool {
-        let _ = Self::ensure_script_schema(&self.conn);
-        self.conn
-            .query_row(
-                "SELECT 1 FROM bridge_sent WHERE tg_key = ?1",
-                rusqlite::params![tg_key],
-                |_| Ok(()),
-            )
-            .is_ok()
-    }
-
     /// Delete one bridge mapping (file itself removed by caller).
     pub fn bridge_file_delete(&mut self, msg_id: &str) -> Result<()> {
         let _ = Self::ensure_script_schema(&self.conn);
@@ -3055,16 +3035,6 @@ impl MessageStore {
         if msg_id.is_empty() { return Ok(false); }
         let rows = self.conn.execute("DELETE FROM saved_items WHERE msg_id = ?1", params![msg_id])?;
         Ok(rows > 0)
-    }
-
-    /// Tin có đang lưu không?
-    pub fn is_message_saved(&self, msg_id: &str) -> bool {
-        if msg_id.is_empty() { return false; }
-        self.conn.query_row(
-            "SELECT 1 FROM saved_items WHERE msg_id = ?1",
-            params![msg_id],
-            |_| Ok(()),
-        ).is_ok()
     }
 
     /// Ghi chú / hạn cho tin đã lưu. Tin chưa lưu → upsert luôn.
@@ -4602,6 +4572,37 @@ impl MessageStore {
             .ok()
             .filter(|(d, _)| *d > 0)
     }
+
+    /// Which of the newest `limit` messages of a conversation have to vanish at `now_ms`, and when
+    /// the next one will.
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn vanishing(&self, thread_id: &str, limit: usize, now_ms: i64) -> Result<(Vec<String>, Option<i64>)> {
+        let (mut expired, mut next) = (Vec::new(), None::<i64>);
+        let Some((duration_sec, started_at_sec)) = self.load_thread_vanish(thread_id) else {
+            return Ok((expired, next));
+        };
+        let setting = crate::chat::VanishSetting { duration_sec, started_at_sec };
+        let mut stmt = self.conn.prepare(
+            "SELECT msg_id, ts FROM (
+                 SELECT msg_id, COALESCE(ts, 0) AS ts, text, raw_json FROM messages
+                 WHERE thread_id = ?1 ORDER BY messages.ts DESC LIMIT ?2
+             ) WHERE TRIM(COALESCE(text, '')) != ?3 AND TRIM(COALESCE(raw_json, '')) != ?4",
+        )?;
+        let wanted = params![thread_id, limit as i64, crate::chat::VANISH_EXPIRED_TEXT, VANISH_TOMBSTONE_JSON];
+        let rows = stmt.query_map(wanted, |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (id, ts) = row?;
+            match setting.expire_at_ms(crate::clock::normalize_ts_ms(ts)) {
+                Some(at) if at <= now_ms => expired.push(id),
+                Some(at) => next = Some(next.map_or(at, |next| next.min(at))),
+                None => {}
+            }
+        }
+        Ok((expired, next))
+    }
+
     /// Upsert a batch of threads and messages inside a single SQLite transaction.
     ///
     /// Returns the number of newly inserted message rows (`INSERT OR IGNORE` hits).
@@ -7362,37 +7363,6 @@ fn pbkdf2_hmac_sha512(password: &[u8], salt: &[u8], iterations: u32, output: &mu
     }
     let len = output.len().min(64);
     output[..len].copy_from_slice(&t[..len]);
-}
-
-/// Decrypt message payload string using the 32-character XOR key.
-pub fn decode_zalo_cipher_payload(raw: &str, key: &str) -> String {
-    if raw.is_empty() || key.is_empty() {
-        return raw.to_string();
-    }
-    let s = if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
-        if let Some(st) = val.as_str() {
-            st.to_string()
-        } else {
-            raw.to_string()
-        }
-    } else {
-        raw.to_string()
-    };
-
-    let key_chars: Vec<char> = key.chars().collect();
-    let k_len = key_chars.len();
-    let xored: String = s
-        .chars()
-        .enumerate()
-        .map(|(i, c)| {
-            let k = key_chars[i % k_len] as u32;
-            let code = c as u32 ^ k;
-            char::from_u32(code).unwrap_or(c)
-        })
-        .collect();
-
-    let (text, _meta) = extract_zalo_message_text_and_meta(&xored, 1);
-    text
 }
 
 fn decode_zalo_cipher_payload_with_meta(

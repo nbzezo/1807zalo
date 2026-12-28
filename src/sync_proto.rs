@@ -479,6 +479,13 @@ impl ZNoiseIdMap {
         }
     }
 
+    /// Merge another [`ZNoiseIdMap`] into `self`.
+    pub fn merge(&mut self, other: ZNoiseIdMap) {
+        for (local, global) in other.local_to_global {
+            self.insert_pair(&local, &global);
+        }
+    }
+
     /// Resolve a global noised ID to its local canonical ID, returning the trimmed input if unmapped.
     #[must_use]
     pub fn resolve_to_local<'a>(&'a self, id: &'a str) -> &'a str {
@@ -492,26 +499,6 @@ impl ZNoiseIdMap {
             })
             .map_or(trimmed, String::as_str)
     }
-
-    /// Resolve a local canonical ID to its global noised ID if known.
-    #[must_use]
-    pub fn resolve_to_global(&self, local_id: &str) -> Option<&str> {
-        let trimmed = local_id.trim();
-        self.local_to_global
-            .get(trimmed)
-            .or_else(|| {
-                trimmed
-                    .strip_prefix('g')
-                    .and_then(|bare| self.local_to_global.get(bare))
-            })
-            .map(String::as_str)
-    }
-}
-
-/// Ensure a group conversation ID has a single leading `g` prefix at Zalo wire boundaries.
-#[must_use]
-pub fn ensure_group_conv_id(id: &str) -> String {
-    crate::chat::group_wire_id(id)
 }
 
 /// Return `true` when `thread_id` is a canonical numeric UID or bare numeric `<gid>`

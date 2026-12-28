@@ -1061,11 +1061,6 @@ pub fn generate_sync_public_key_for(uin: &str) -> String {
     String::new()
 }
 
-/// Wrapper giữ tương thích chữ ký cũ, tự đọc theo `active_uin()`.
-pub fn generate_sync_public_key() -> String {
-    let uin = crate::account_manager::active_uin();
-    generate_sync_public_key_for(&uin)
-}
 /// Synchronize 1-1 and group messages from the user's phone and Zalo cloud (`Đồng bộ tin nhắn từ điện thoại`, #68).
 ///
 /// Workflow:
@@ -2962,11 +2957,6 @@ impl TempDirGuard {
             .into())
     }
 
-    /// Wrap an existing directory path so it is deleted when this guard drops.
-    pub fn from_path(path: std::path::PathBuf) -> Self {
-        Self { path }
-    }
-
     /// Return the path of the guarded temporary directory.
     pub fn path(&self) -> &std::path::Path {
         &self.path
@@ -3235,14 +3225,26 @@ pub fn decrypt_and_parse_v1_backup(
     })
 }
 
-/// Download, decrypt, decompress and ingest a mobile backup container (`.db.crypt`)
-/// into `accounts/<uin>_history.db` and hydrate `accounts/<uin>_threads.json`.
-pub async fn import_mobile_backup_container(
-    s: &Session,
-    url: &str,
-    encrypted_key: &str,
-) -> Result<usize> {
-    import_mobile_backup_container_with_checksum(s, url, encrypted_key, None).await
+/// What [`import_mobile_backup_container_with_checksum`] took in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MobileImport {
+    pub messages: usize,
+    /// Conversations with rows that could not be read.
+    pub unread: usize,
+    /// Conversations the server gave no id for.
+    pub unknown: usize,
+}
+
+impl MobileImport {
+    /// Status line; `total` counts the messages of the whole sync run.
+    pub fn note(&self, total: usize) -> String {
+        match self.unread + self.unknown {
+            0 => format!("🎉 Đã giải mã & đồng bộ thành công {total} tin nhắn từ điện thoại vào ứng dụng!"),
+            missed => format!(
+                "⚠️ Đã nhập {total} tin nhắn từ điện thoại, nhưng còn thiếu tin của {missed} hội thoại không đọc được. Hãy đồng bộ lại từ điện thoại."
+            ),
+        }
+    }
 }
 
 /// Download, verify checksum, decrypt, decompress, and ingest a V1 mobile backup container
@@ -3252,7 +3254,7 @@ pub async fn import_mobile_backup_container_with_checksum(
     url: &str,
     encrypted_key: &str,
     checksum: Option<&str>,
-) -> Result<usize> {
+) -> Result<MobileImport> {
     use base64::Engine;
     use rsa::Pkcs1v15Encrypt;
     use serde_json::json;
@@ -3372,12 +3374,8 @@ pub async fn import_mobile_backup_container_with_checksum(
                     use std::os::unix::fs::OpenOptionsExt;
                     open_opts.mode(0o600);
                 }
-                let Ok(mut temp_file) = open_opts.open(&temp_db_path) else {
-                    continue;
-                };
-                if std::io::Write::write_all(&mut temp_file, db_bytes).is_err() {
-                    continue;
-                }
+                let mut temp_file = open_opts.open(&temp_db_path)?;
+                std::io::Write::write_all(&mut temp_file, db_bytes)?;
                 drop(temp_file);
                 if let Ok(conn) = open_untrusted_v1_sqlite(&temp_db_path) {
                     if let Ok(mut stmt) =
@@ -3431,8 +3429,9 @@ pub async fn import_mobile_backup_container_with_checksum(
         let resp = s
             .post_endpoint_form("zwid", &znoise_path, format!("params={enc_params}"))
             .await?;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-        if let Some(data) = dec.get("data") {
+        let dec = Session::check_api_error(s.maybe_decrypt(resp, s.session_key_bytes()).await)?;
+        let data = dec.get("data").ok_or_else(|| anyhow::anyhow!("máy chủ không trả mã hội thoại"))?;
+        {
             if let Some(arr) = data.get("fids").and_then(|v| v.as_array()) {
                 for (fid, thread_id_val) in f_slice.iter().zip(arr.iter()) {
                     if let Some(tid) = thread_id_val.as_str() {
@@ -3467,7 +3466,7 @@ pub async fn import_mobile_backup_container_with_checksum(
         .unwrap_or_else(|| "Tôi".into());
 
     let _batch_guard = SYNC_V2_BATCH_LOCK.lock().await;
-    let total_imported = tokio::task::spawn_blocking(move || -> Result<usize> {
+    let imported = tokio::task::spawn_blocking(move || -> Result<MobileImport> {
         let _temp_guard = temp_dir_guard;
         crate::chat::with_account_storage_lock(|| {
         let db_path = crate::store::db_path_for_account(&uin);
@@ -3478,8 +3477,10 @@ pub async fn import_mobile_backup_container_with_checksum(
         let mut cached_threads = crate::chat::load_threads_cache_for(&uin);
         let mut pending_messages: Vec<crate::store::StoredMessage> = Vec::new();
 
+        let (mut unknown, mut unread) = (0_usize, 0_usize);
         for (name, temp_db_path, file_fid, is_group_db) in &extracted_files {
             let Some(thread_id) = id_map.get(name).cloned() else {
+                unknown += 1;
                 continue;
             };
 
@@ -3500,6 +3501,7 @@ pub async fn import_mobile_backup_container_with_checksum(
             }
 
             let Ok(conn) = open_untrusted_v1_sqlite(temp_db_path) else {
+                unread += 1;
                 continue;
             };
 
@@ -3507,6 +3509,7 @@ pub async fn import_mobile_backup_container_with_checksum(
                 "SELECT SenderId, CliMsgId, GlbMsgId, MsgStatus, MsgType, TimeStamp, MsgContent, BinNet \
                  FROM ChatContent ORDER BY TimeStamp ASC",
             ) else {
+                unread += 1;
                 continue;
             };
 
@@ -3522,10 +3525,12 @@ pub async fn import_mobile_backup_container_with_checksum(
                     row.get::<_, Option<Vec<u8>>>(7)?,
                 ))
             }) else {
+                unread += 1;
                 continue;
             };
 
-            for r in rows.flatten() {
+            let mut damaged = false;
+            for r in rows.filter_map(|r| r.map_err(|_| damaged = true).ok()) {
                 let (
                     sender_id_num,
                     cli_msg_id,
@@ -3592,6 +3597,7 @@ pub async fn import_mobile_backup_container_with_checksum(
                     raw_json: normalized.raw_json,
                 });
             }
+            unread += usize::from(damaged);
         }
 
         store.conn.execute_batch("BEGIN")?;
@@ -3617,16 +3623,19 @@ pub async fn import_mobile_backup_container_with_checksum(
 
         let _ = store.hydrate_threads(&mut cached_threads, 50);
         crate::chat::save_threads_cache_for(&uin, &cached_threads);
-        Ok(total_imported)
+        Ok(MobileImport { messages: total_imported, unread, unknown })
         })
     })
     .await??;
 
     drop(_batch_guard);
-    let _ = crate::chat::clean_sync(s, &pub_key_b64).await;
-    clear_sync_keys();
+    // The server copy goes only once everything readable in it is here.
+    if imported.unread == 0 {
+        let _ = crate::chat::clean_sync(s, &pub_key_b64).await;
+        clear_sync_keys();
+    }
 
-    Ok(total_imported)
+    Ok(imported)
 }
 
 fn open_untrusted_v1_sqlite(path: &std::path::Path) -> rusqlite::Result<rusqlite::Connection> {
@@ -4128,10 +4137,6 @@ pub fn mark_sync_v2_last_seen() {
     SYNC_V2_LAST_SEEN.store(true, Ordering::SeqCst);
 }
 
-pub fn is_sync_v2_last_seen() -> bool {
-    SYNC_V2_LAST_SEEN.load(Ordering::SeqCst)
-}
-
 pub fn sync_v2_inflight_count() -> usize {
     SYNC_V2_RUN_STATE
         .lock()
@@ -4292,15 +4297,6 @@ static SYNC_V2_DISCOVERED_CONVS: std::sync::LazyLock<
 static PENDING_SYNC_MEDIA_ACTIONS: std::sync::LazyLock<
     std::sync::Mutex<Vec<serde_json::Value>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
-
-/// Queue a media sync action for post-sync submission via `/api/sync_action/media` (`16213`).
-pub fn queue_sync_media_action(action: serde_json::Value) {
-    if let Ok(mut list) = PENDING_SYNC_MEDIA_ACTIONS.lock() {
-        if list.len() < 512 {
-            list.push(action);
-        }
-    }
-}
 
 /// Drain all queued post-sync media actions for submission.
 pub fn drain_sync_media_actions() -> Vec<serde_json::Value> {
@@ -4565,13 +4561,6 @@ pub fn record_sync_v2_session(sync_id: &str, session_id: &str) {
     SYNC_V2_PENDING_LAST_AT_SECS.store(0, Ordering::SeqCst);
 }
 
-pub fn has_sync_v2_session(sync_id: &str) -> bool {
-    SYNC_V2_SESSIONS
-        .lock()
-        .map(|m| m.iter().any(|(k, _)| k == sync_id))
-        .unwrap_or(false)
-}
-
 pub fn remove_sync_v2_session(sync_id: &str) {
     if let Ok(mut m) = SYNC_V2_SESSIONS.lock() {
         m.retain(|(k, _)| k != sync_id);
@@ -4738,11 +4727,6 @@ fn decode_and_persist_sync_v2_plaintexts_blocking(
     chat::save_threads_cache_for(uin, &cached_threads);
     Ok((imported, Vec::new()))
     })
-}
-
-/// Download, decrypt, decompress, normalize, and persist a Sync V2 message batch (`batchType == 1`).
-pub async fn import_sync_v2_messages(s: &Session, url: &str, is_last: bool) -> Result<usize> {
-    import_sync_v2_messages_inner(s, url, None, is_last).await
 }
 
 /// Download and decrypt a Sync V2 message batch (`batchType == 1`) inside `tokio::task::spawn_blocking`,

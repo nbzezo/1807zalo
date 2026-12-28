@@ -55,11 +55,57 @@ pub fn resolve_key(settings_key: &str) -> (String, KeySource) {
     resolve_key_for(settings_key, None)
 }
 
+/// The key saved in `app_settings.json`, opened; empty when there is none.
+pub fn saved_settings_key() -> String {
+    std::fs::read_to_string("app_settings.json")
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("llm_api_key").and_then(|k| k.as_str()).map(open_stored_key))
+        .unwrap_or_default()
+}
+
+/// Read the saved form of the key: sealed by [`stored_key::serialize`], or plain text from an
+/// older version. A key sealed on another machine cannot be opened and has to be typed again.
+pub fn open_stored_key(raw: &str) -> String {
+    if !crate::session_vault::is_vault_envelope(raw) {
+        return raw.to_owned();
+    }
+    match crate::session_vault::open_session_json(raw) {
+        Ok(opened) => opened.plaintext.to_string(),
+        Err(e) => {
+            crate::logger::log_error("auth::open_stored_key", &e.to_string());
+            String::new()
+        }
+    }
+}
+
+/// How `app_settings.json` holds the key: sealed for this Windows user, plain elsewhere.
+///
+/// shortcut: Linux and macOS stay plain because sealing there runs a keychain program at every
+/// save of the settings, seal once per change when those builds are released.
+pub mod stored_key {
+    pub fn serialize<S: serde::Serializer>(key: &str, out: S) -> Result<S::Ok, S::Error> {
+        if cfg!(windows) && !key.is_empty() {
+            let sealed = crate::session_vault::seal_session_json(key.as_bytes())
+                .and_then(|bytes| Ok(String::from_utf8(bytes)?));
+            match sealed {
+                Ok(sealed) => return out.serialize_str(&sealed),
+                Err(e) => crate::logger::log_error("auth::stored_key", &e.to_string()),
+            }
+        }
+        out.serialize_str(key)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(raw: D) -> Result<String, D::Error> {
+        <String as serde::Deserialize>::deserialize(raw).map(|raw| super::open_stored_key(&raw))
+    }
+}
+
 pub fn describe_source(s: KeySource) -> &'static str {
     match s {
         KeySource::Env => "env",
         KeySource::Keychain => "OS keychain (ctdozlite/llm-api-key)",
-        KeySource::Settings => "app_settings.json (khuyên dời sang keychain)",
+        KeySource::Settings => "app_settings.json",
         KeySource::None => "chưa có",
     }
 }
