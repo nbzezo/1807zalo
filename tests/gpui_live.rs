@@ -3883,6 +3883,9 @@ fn the_owner_of_a_group_manages_it_from_its_page(cx: &mut TestAppContext) {
     click_name(cx, "Link tham gia nhóm");
     assert!(changes(&mut commands).is_empty(), "a new link is on its way");
 
+    // The error stays until it is closed, and on Windows it lies over the head of the page.
+    let told = shell.read_with(cx, |shell, _| shell.toasts().clone());
+    told.update(cx, |toasts, cx| toasts.clear(cx));
     click_name(cx, "Danh sách chặn");
     click_name(cx, "Bỏ chặn");
     assert_eq!(changes(&mut commands), [GroupAct::Unblock("906".into())]);
