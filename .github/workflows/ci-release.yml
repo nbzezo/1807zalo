@@ -6,6 +6,8 @@ name: Release (.deb / .rpm / .AppImage / .tar.gz / .exe / .dmg)
 #   - workflow_dispatch: builds installers; publishes only when `publish` is ticked
 # Automatic releases ship Windows only. Linux and macOS packages are built on request,
 # through the `linux` / `macos` inputs of a manual run.
+# macOS never holds the release back: its runners can queue for a long time, so the .dmg files
+# are tested and built on their own and join the published release when they are ready.
 # The publish step waits for approval in the `release` environment.
 on:
   push:
@@ -445,7 +447,8 @@ jobs:
 
   macos-dmg:
     name: macOS (Apple Silicon arm64 + Intel x86_64 + Universal .dmg)
-    needs: [prepare, test]
+    # Runs the suite itself, so it does not wait for the Linux one.
+    needs: prepare
     if: needs.prepare.outputs.build_macos == 'true'
     runs-on: macos-latest
     env:
@@ -567,13 +570,12 @@ jobs:
           path: dist/*.dmg
   release:
     name: Publish GitHub Release
-    needs: [prepare, test, linux-packages, linux-legacy-glibc231, linux-check, windows-exe, macos-dmg]
-    # Windows must succeed; Linux and macOS must succeed when they were requested (skipped otherwise).
+    needs: [prepare, test, linux-packages, linux-legacy-glibc231, linux-check, windows-exe]
+    # Windows must succeed; Linux must succeed when it was requested (skipped otherwise).
     if: >-
       always() && needs.prepare.outputs.publish == 'true' && needs.prepare.result == 'success' &&
       needs.test.result == 'success' && needs.windows-exe.result == 'success' &&
-      (needs.prepare.outputs.build_linux != 'true' || (needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.linux-check.result == 'success')) &&
-      (needs.prepare.outputs.build_macos != 'true' || needs.macos-dmg.result == 'success')
+      (needs.prepare.outputs.build_linux != 'true' || (needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.linux-check.result == 'success'))
     runs-on: ubuntu-latest
     # Add yourself as a required reviewer of this environment (Settings -> Environments ->
     # release) so every release waits for an explicit Approve before the tag is created.
@@ -592,6 +594,8 @@ jobs:
         with:
           path: release_assets
           merge-multiple: true
+      - name: Leave macOS to its own job
+        run: rm -f release_assets/*.dmg
       - name: Generate SHA256SUMS.txt & latest.json update manifest
         run: |
           set -euo pipefail
@@ -660,3 +664,44 @@ jobs:
           files: release_assets/*
           generate_release_notes: true
           body_path: release-notes.md
+
+  release-macos:
+    name: Add macOS to the release
+    needs: [prepare, release, macos-dmg]
+    if: >-
+      always() && needs.prepare.outputs.publish == 'true' && needs.release.result == 'success' &&
+      needs.macos-dmg.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare.outputs.tag_name }}
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 1807zalo-macos-dmg
+          path: macos
+      - name: Upload the .dmg files, then list them in SHA256SUMS.txt & latest.json
+        run: |
+          set -euo pipefail
+          gh release download "$TAG_NAME" --dir published --pattern SHA256SUMS.txt --pattern latest.json
+          base="https://github.com/$GH_REPO/releases/download/$TAG_NAME"
+          cp published/latest.json latest.json
+          sed '/\.dmg$/d' published/SHA256SUMS.txt > SHA256SUMS.txt
+          for path in macos/*.dmg; do
+            name="$(basename "$path")"
+            sum="$(sha256sum "$path" | cut -d' ' -f1)"
+            echo "$sum  $name" >> SHA256SUMS.txt
+            jq --arg name "$name" --arg sum "$sum" --argjson size "$(stat -c %s "$path")" --arg url "$base/$name" \
+              '.assets = [.assets[] | select(.name != $name)] + [{name: $name, sha256: $sum, size: $size, browser_download_url: $url}]' \
+              latest.json > next.json
+            mv next.json latest.json
+          done
+          cat SHA256SUMS.txt latest.json
+          gh release upload "$TAG_NAME" macos/*.dmg --clobber
+          gh release upload "$TAG_NAME" SHA256SUMS.txt latest.json --clobber
