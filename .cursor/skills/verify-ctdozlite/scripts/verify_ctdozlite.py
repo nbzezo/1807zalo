@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end verification harness for the compiled `ctdozlite` binary."""
+"""End-to-end verification harness for the compiled `1807zalo` binary."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def cmd_launch(binary: pathlib.Path, evidence_dir: pathlib.Path, data_dir: pathl
         raise RuntimeError(f"Binary not found: {binary}")
     evidence_dir.mkdir(parents=True, exist_ok=True)
     if data_dir is None:
-        data_dir = pathlib.Path(tempfile.mkdtemp(prefix="ctdozlite-verify-data-"))
+        data_dir = pathlib.Path(tempfile.mkdtemp(prefix="1807zalo-verify-data-"))
     else:
         data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -148,11 +148,11 @@ def cmd_launch(binary: pathlib.Path, evidence_dir: pathlib.Path, data_dir: pathl
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(
-                f"ctdozlite exited prematurely with {proc.returncode}; see {log_path}"
+                f"1807zalo exited prematurely with {proc.returncode}; see {log_path}"
             )
         try:
             status, body = http_json(port, "GET", "/health", token=token, timeout=1.0)
-            if status == 200 and body.get("app") == "ctdozlite" and body.get("ok") is True:
+            if status == 200 and body.get("app") == "1807zalo" and body.get("ok") is True:
                 ready_payload = body
                 break
         except Exception as exc:  # noqa: BLE001
@@ -192,7 +192,7 @@ def cmd_doctor(evidence_dir: pathlib.Path) -> dict[str, Any]:
         raise RuntimeError(f"Expected 401 without Bearer token, got {unauth_status}: {unauth_body}")
 
     health_status, health_body = http_json(port, "GET", "/health", token=token)
-    if health_status != 200 or health_body.get("app") != "ctdozlite":
+    if health_status != 200 or health_body.get("app") != "1807zalo":
         raise RuntimeError(f"Doctor /health check failed ({health_status}): {health_body}")
 
     status_code, status_body = http_json(port, "GET", "/api/v1/status", token=token)
@@ -214,7 +214,7 @@ def cmd_doctor(evidence_dir: pathlib.Path) -> dict[str, Any]:
 def cmd_drive_cli(evidence_dir: pathlib.Path) -> dict[str, Any]:
     info = load_state(evidence_dir)
     binary = pathlib.Path(info["binary"])
-    with tempfile.TemporaryDirectory(prefix="ctdozlite-cli-dir-") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="1807zalo-cli-dir-") as tmp_dir:
         tmp_path = pathlib.Path(tmp_dir)
         ver_res = subprocess.run(
             [str(binary), "--version"],
@@ -223,7 +223,7 @@ def cmd_drive_cli(evidence_dir: pathlib.Path) -> dict[str, Any]:
             text=True,
             check=False,
         )
-        if ver_res.returncode != 0 or not ver_res.stdout.strip().startswith("ctdozlite v"):
+        if ver_res.returncode != 0 or not ver_res.stdout.strip().startswith("1807zalo v"):
             raise RuntimeError(f"--version failed: rc={ver_res.returncode} out={ver_res.stdout!r}")
 
         dir_res = subprocess.run(
@@ -382,7 +382,7 @@ def cmd_cleanup(evidence_dir: pathlib.Path) -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Drive & verify compiled ctdozlite binary.")
+    parser = argparse.ArgumentParser(description="Drive & verify compiled 1807zalo binary.")
     parser.add_argument(
         "action",
         choices=["all", "launch", "doctor", "drive-cli", "drive-autoreply", "drive-mcp", "cleanup"],

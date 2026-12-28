@@ -1,6 +1,6 @@
 # MCP JSON-RPC
 
-`ctdozlite` exposes a Model Context Protocol (MCP) JSON-RPC 2.0 endpoint over `POST /api/v1/mcp` (and `--mcp` over stdio) so external agents can discover and invoke local Zalo tools safely.
+`1807zalo` exposes a Model Context Protocol (MCP) JSON-RPC 2.0 endpoint over `POST /api/v1/mcp` (and `--mcp` over stdio) so external agents can discover and invoke local Zalo tools safely.
 
 ## Sub-features
 
@@ -10,7 +10,7 @@
 
 ## How to get to it (user POV)
 
-- Send `POST http://127.0.0.1:<port>/api/v1/mcp` with JSON-RPC 2.0 requests (`tools/list`, `tools/call`), or invoke `ctdozlite --mcp` in stdio mode.
+- Send `POST http://127.0.0.1:<port>/api/v1/mcp` with JSON-RPC 2.0 requests (`tools/list`, `tools/call`), or invoke `1807zalo --mcp` in stdio mode.
 
 ## Driving it with verify_ctdozlite.py
 
@@ -26,4 +26,4 @@ Preconditions:
 ## Gotchas
 
 - `tools/call` mutations that send Zalo messages require an active logged-in session and live network access; offline verification intentionally stops at local tool discovery and local read/config paths rather than mocking network calls.
-- Over stdio (`ctdozlite --mcp`), human diagnostics go to `stderr` so `stdout` carries strict newline-delimited JSON-RPC frames.
+- Over stdio (`1807zalo --mcp`), human diagnostics go to `stderr` so `stdout` carries strict newline-delimited JSON-RPC frames.

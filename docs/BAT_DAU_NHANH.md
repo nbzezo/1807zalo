@@ -16,7 +16,7 @@ Chào mừng bạn đến với **1807zalo** (`v0.1.7`) — ứng dụng nhắn 
 
 ## 2. Bước 1 — Tải về và mở ứng dụng
 
-Bạn tải bộ cài tại **[Trang tải về 1807zalo](https://ctdoteam1110.github.io/1807zalo/#download)** hoặc trang **[GitHub Releases mới nhất](https://github.com/nbzezo/1807zalo/releases/latest)**:
+Bạn tải bộ cài tại **[Trang tải về 1807zalo](https://nbzezo.github.io/1807zalo/#download)** hoặc trang **[GitHub Releases mới nhất](https://github.com/nbzezo/1807zalo/releases/latest)**:
 
 ### Windows (Windows 10 / 11)
 - **Muốn cài vào máy như app bình thường:** Tải file `1807zalo-<phiên-bản>-setup-windows-x86_64.exe`, nhấn đúp chuột để cài và mở từ màn hình Desktop / Start Menu.

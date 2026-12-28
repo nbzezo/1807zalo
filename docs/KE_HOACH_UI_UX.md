@@ -37,7 +37,7 @@
   ```
 
   ```bash
-  cargo build --release --locked --bin ctdozlite
+  cargo build --release --locked --bin 1807zalo
   ```
 
   Lưu ý: `docs/DE_XUAT_NANG_CAP.md` ghi clippy đang có lỗi cũ. Mỗi PR chỉ cần không thêm cảnh báo mới
