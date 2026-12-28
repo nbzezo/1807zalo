@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use super::lucide;
 use super::note_board::preview;
 use super::type_scale::TextRole;
-use crate::note_blocks::{self, BlockKind, NoteBlock};
+use crate::note_blocks::{self, family_end, hidden, settle_levels, BlockKind, NoteBlock, MAX_INDENT};
+use crate::note_rich::Rich;
 use crate::personal_notes::{MessageSource, NoteColor};
 
 /// Longest text of one block on a card.
@@ -19,17 +20,37 @@ pub const EMPTY_NOTE_HINT: &str = "Viết ghi chú… gõ “/” để chèn kh
 /// Icon of a kind in the "/" and block menus.
 pub fn kind_icon(kind: BlockKind) -> Option<&'static str> {
     match kind {
-        BlockKind::Text => Some(lucide::PENCIL),
+        BlockKind::Text => Some(lucide::LETTER_T),
         BlockKind::Todo => Some(lucide::SQUARE_CHECK),
         BlockKind::Bullet => Some(lucide::LIST),
-        BlockKind::Numbered => Some(lucide::LIST_CHECKS),
+        BlockKind::Numbered => Some(lucide::LIST_ORDERED),
         BlockKind::Quote => Some(lucide::QUOTE),
         BlockKind::Callout => Some(lucide::INFO),
-        BlockKind::Code => Some(lucide::FILE_TEXT),
+        BlockKind::Code => Some(lucide::CODE),
         BlockKind::Divider => Some(lucide::MINUS),
         BlockKind::Message => Some(lucide::MESSAGE_SQUARE),
         BlockKind::Image => Some(lucide::IMAGE),
+        BlockKind::Toggle => Some(lucide::CHEVRON_RIGHT),
         BlockKind::Heading1 | BlockKind::Heading2 | BlockKind::Heading3 => None,
+    }
+}
+
+/// What a kind is for, below its name in the "/" menu.
+pub fn kind_about(kind: BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Text => "Viết như bình thường",
+        BlockKind::Heading1 => "Tiêu đề lớn",
+        BlockKind::Heading2 => "Tiêu đề vừa",
+        BlockKind::Heading3 => "Tiêu đề nhỏ",
+        BlockKind::Bullet => "Danh sách đơn giản",
+        BlockKind::Numbered => "Danh sách có thứ tự",
+        BlockKind::Todo => "Đánh dấu khi làm xong",
+        BlockKind::Toggle => "Giấu nội dung con bên trong",
+        BlockKind::Quote => "Lời của người khác",
+        BlockKind::Callout => "Điều cần để ý",
+        BlockKind::Code => "Giữ nguyên từng ký tự",
+        BlockKind::Divider => "Ngăn hai phần",
+        BlockKind::Message | BlockKind::Image => "",
     }
 }
 
@@ -38,7 +59,7 @@ pub fn kind_role(kind: BlockKind) -> (TextRole, bool) {
     match kind {
         BlockKind::Heading1 => (TextRole::Heading, true),
         BlockKind::Heading2 => (TextRole::Title, true),
-        BlockKind::Heading3 => (TextRole::Body, true),
+        BlockKind::Heading3 | BlockKind::Toggle => (TextRole::Body, true),
         BlockKind::Code => (TextRole::Mono, false),
         _ => (TextRole::Body, false),
     }
@@ -59,6 +80,7 @@ pub fn kind_hint(kind: BlockKind) -> &'static str {
         BlockKind::Divider => "",
         BlockKind::Message => "Nội dung tin nhắn",
         BlockKind::Image => "Thêm chú thích ảnh",
+        BlockKind::Toggle => "Mục gập mở",
     }
 }
 
@@ -75,7 +97,31 @@ pub fn placeholder(block: &NoteBlock, only: bool, focused: bool) -> &'static str
     }
 }
 
-/// One structural change. Positions in a text count characters.
+/// The text of `block` with its looks. Code has none.
+pub fn rich(block: &NoteBlock) -> Rich {
+    match block.kind {
+        BlockKind::Code => Rich::plain_text(&block.text),
+        _ => Rich::of(&block.text),
+    }
+}
+
+/// The text of `block` as people see it.
+pub fn shown(block: &NoteBlock) -> String {
+    match block.kind {
+        BlockKind::Code => block.text.clone(),
+        _ => note_blocks::plain(&block.text),
+    }
+}
+
+/// What to store for `rich` in a block of `kind`.
+pub fn stored(rich: &Rich, kind: BlockKind) -> String {
+    match kind {
+        BlockKind::Code => rich.text(),
+        _ => rich.markdown(),
+    }
+}
+
+/// One structural change. Positions in a text count the characters people see.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Split {
@@ -89,7 +135,18 @@ pub enum Op {
     DropKind(usize),
     /// A kind picked in the "/" menu.
     Slash(usize, BlockKind),
+    /// Past the block of the same level before or after it, with all below it.
     Move(usize, isize),
+    /// In front of the block at `to`, at another level, with all below it.
+    MoveTo {
+        index: usize,
+        to: usize,
+        indent: u8,
+    },
+    /// One level deeper (1) or back (-1), with all below it.
+    Indent(usize, i8),
+    /// Show or hide what is below.
+    Fold(usize),
     Duplicate(usize),
     Remove(usize),
     InsertBelow {
@@ -129,13 +186,35 @@ pub struct BlockEdit {
     pub open_image: Option<String>,
 }
 
-/// Nearest block with text before (`step` -1) or after (`step` 1) `index`.
+/// Nearest block with text on screen before (`step` -1) or after (`step` 1) `index`.
 fn text_neighbor(blocks: &[NoteBlock], index: usize, step: isize) -> Option<usize> {
+    let hidden = hidden(blocks);
+    let fits = |at: &usize| blocks[*at].kind.has_text() && !hidden[*at];
     if step < 0 {
-        (0..index).rev().find(|at| blocks[*at].kind.has_text())
+        (0..index).rev().find(fits)
     } else {
-        (index + 1..blocks.len()).find(|at| blocks[*at].kind.has_text())
+        (index + 1..blocks.len()).find(fits)
     }
+}
+
+/// The places a block dragged to between `above` and `below` can take: its least and its deepest
+/// level.
+pub fn drop_levels(above: Option<&NoteBlock>, below: Option<&NoteBlock>) -> (u8, u8) {
+    let most = above.map_or(0, |above| (above.indent + 1).min(MAX_INDENT));
+    (below.map_or(0, |below| below.indent).min(most), most)
+}
+
+/// Show the block at `index`: unfold what it is in. Returns whether something was folded.
+pub fn reveal(blocks: &mut [NoteBlock], index: usize) -> bool {
+    let Some(mut level) = blocks.get(index).map(|block| block.indent) else { return false };
+    let mut opened = false;
+    for block in blocks[..index].iter_mut().rev() {
+        if block.indent < level {
+            level = block.indent;
+            opened |= std::mem::take(&mut block.folded);
+        }
+    }
+    opened
 }
 
 /// Whether an empty text is no reason to turn the block into something else: it still shows a
@@ -207,6 +286,9 @@ impl BlockEdit {
     /// Make block `index` a `kind` block, adding a text block after a new divider.
     fn convert(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, kind: BlockKind) {
         let block = &mut blocks[index];
+        if kind == BlockKind::Code {
+            block.text = shown(block);
+        }
         block.kind = kind;
         if kind != BlockKind::Todo {
             block.checked = false;
@@ -217,10 +299,14 @@ impl BlockEdit {
         if kind != BlockKind::Image {
             block.image = None;
         }
+        if kind != BlockKind::Toggle {
+            block.folded = false;
+        }
         if kind == BlockKind::Divider {
             block.text.clear();
             if blocks.get(index + 1).is_none_or(|next| !next.kind.has_text()) {
-                blocks.insert(index + 1, NoteBlock::default());
+                let below = NoteBlock { indent: blocks[index].indent, ..NoteBlock::default() };
+                blocks.insert(index + 1, below);
             }
             self.focus = Some((index + 1, Some(0)));
         } else {
@@ -230,62 +316,136 @@ impl BlockEdit {
 
     fn split(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, from: usize, to: usize) {
         let block = &blocks[index];
-        let kind = block.kind;
-        if block.text.is_empty() && kind != BlockKind::Text && !holds_more_than_text(block) {
-            self.convert(blocks, index, BlockKind::Text);
+        let (kind, text) = (block.kind, rich(block));
+        if text.is_empty() && kind != BlockKind::Text && !holds_more_than_text(block) {
+            if kind.continues() && block.indent > 0 {
+                self.indent(blocks, index, -1);
+            } else {
+                self.convert(blocks, index, BlockKind::Text);
+            }
             return;
         }
-        let chars: Vec<char> = block.text.chars().collect();
-        let left: String = chars[..from.min(chars.len())].iter().collect();
-        let right: String = chars[to.min(chars.len())..].iter().collect();
-        blocks[index].text = left;
         let next_kind = if kind.continues() { kind } else { BlockKind::Text };
-        blocks.insert(index + 1, NoteBlock::new(next_kind, right));
-        self.focus = Some((index + 1, Some(0)));
+        let (left, right) = (text.slice(0, from), text.slice(to, text.len()));
+        let mut next = NoteBlock::new(next_kind, stored(&right, next_kind));
+        next.indent = block.indent;
+        let mut at = index + 1;
+        if kind == BlockKind::Toggle {
+            if block.folded {
+                at = family_end(blocks, index);
+            } else {
+                next.kind = BlockKind::Text;
+                next.indent = (block.indent + 1).min(MAX_INDENT);
+            }
+        } else if right.is_empty() && family_end(blocks, index) > at {
+            next.indent = blocks[at].indent;
+        }
+        blocks[index].text = stored(&left, kind);
+        blocks.insert(at, next);
+        self.focus = Some((at, Some(0)));
     }
 
     fn merge_up(&mut self, blocks: &mut Vec<NoteBlock>, index: usize) {
-        if index == 0 {
-            return;
+        if blocks[index].indent > 0 {
+            return self.indent(blocks, index, -1);
         }
-        if !blocks[index - 1].kind.has_text() {
-            blocks.remove(index - 1);
+        let hidden = hidden(blocks);
+        let Some(above) = (0..index).rev().find(|at| !hidden[*at]) else { return };
+        if !blocks[above].kind.has_text() {
+            blocks.remove(above);
             self.focus = Some((index - 1, Some(0)));
             return;
         }
-        let text = blocks.remove(index).text;
-        let previous = &mut blocks[index - 1];
-        let at = previous.text.chars().count();
-        previous.text.push_str(&text);
-        self.focus = Some((index - 1, Some(at)));
+        let more = rich(&blocks.remove(index));
+        let previous = &mut blocks[above];
+        let mut text = rich(previous);
+        let at = text.len();
+        text.push(more);
+        previous.text = stored(&text, previous.kind);
+        self.focus = Some((above, Some(at)));
     }
 
     fn paste(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, selection: (usize, usize), text: &str) {
         let mut pasted = note_blocks::paste_blocks(text);
         pasted.truncate(note_blocks::MAX_BLOCKS.saturating_sub(blocks.len()).max(1));
-        let Some(first) = pasted.first().cloned() else {
+        if pasted.is_empty() {
             return;
-        };
-        let chars: Vec<char> = blocks[index].text.chars().collect();
-        let from = selection.0.min(selection.1).min(chars.len());
-        let to = selection.0.max(selection.1).min(chars.len());
-        let left: String = chars[..from].iter().collect();
-        let right: String = chars[to..].iter().collect();
+        }
+        let level = blocks[index].indent;
+        for block in &mut pasted {
+            block.indent = (block.indent + level).min(MAX_INDENT);
+        }
+        let around = rich(&blocks[index]);
+        let from = selection.0.min(selection.1).min(around.len());
+        let to = selection.0.max(selection.1).min(around.len());
+        let (mut left, right) = (around.slice(0, from), around.slice(to, around.len()));
+        let end = index + pasted.len() - 1;
+        let first = pasted.remove(0);
         if left.is_empty() && right.is_empty() && !holds_more_than_text(&blocks[index]) {
             blocks[index] = first;
         } else {
-            blocks[index].text = format!("{left}{}", first.text);
+            left.push(rich(&first));
+            blocks[index].text = stored(&left, blocks[index].kind);
         }
-        let end = index + pasted.len() - 1;
-        for (offset, block) in pasted.into_iter().skip(1).enumerate() {
-            blocks.insert(index + 1 + offset, block);
-        }
+        blocks.splice(index + 1..index + 1, pasted);
         let last = &mut blocks[end];
-        let at = last.text.chars().count();
-        last.text.push_str(&right);
+        let mut text = rich(last);
+        let at = text.len();
+        text.push(right);
+        last.text = stored(&text, last.kind);
         self.slash = None;
         self.focus = Some((end, Some(at)));
         self.scroll_to = Some(end);
+    }
+
+    /// Move the block at `index` and all below it one level deeper or back. The cursor stays.
+    fn indent(&mut self, blocks: &mut [NoteBlock], index: usize, step: i8) {
+        let deeper = |block: &NoteBlock| block.indent.checked_add_signed(step).filter(|level| *level <= MAX_INDENT);
+        let family = index..family_end(blocks, index);
+        let above = index.checked_sub(1).map(|above| blocks[above].indent + 1);
+        let fits = above.is_some_and(|most| deeper(&blocks[index]).is_some_and(|level| level <= most));
+        if fits && blocks[family.clone()].iter().all(|block| deeper(block).is_some()) {
+            for block in &mut blocks[family] {
+                block.indent = block.indent.saturating_add_signed(step);
+            }
+            reveal(blocks, index);
+        }
+    }
+
+    /// Move the block at `index` and all below it past its neighbor of the same level.
+    fn step(&mut self, blocks: &mut [NoteBlock], index: usize, step: isize) {
+        let (level, end) = (blocks[index].indent, family_end(blocks, index));
+        let to = if step < 0 {
+            let above = (0..index).rev().find(|at| blocks[*at].indent <= level);
+            let Some(above) = above.filter(|at| blocks[*at].indent == level) else { return };
+            blocks[above..end].rotate_left(index - above);
+            above
+        } else {
+            if blocks.get(end).is_none_or(|below| below.indent != level) {
+                return;
+            }
+            let below = family_end(blocks, end);
+            blocks[index..below].rotate_left(end - index);
+            index + below - end
+        };
+        self.focus_end(to);
+    }
+
+    fn move_to(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, to: usize, indent: u8) {
+        let end = family_end(blocks, index);
+        if to > index && to < end {
+            return;
+        }
+        let from = blocks[index].indent;
+        let mut family: Vec<_> = blocks.drain(index..end).collect();
+        for block in &mut family {
+            block.indent = (block.indent - from + indent).min(MAX_INDENT);
+        }
+        let to = if to >= end { to - family.len() } else { to };
+        blocks.splice(to..to, family);
+        settle_levels(blocks);
+        reveal(blocks, to);
+        self.focus_end(to);
     }
 
     /// Apply `op` to `blocks`, which has the block `op` names. Keeps at least one block.
@@ -306,28 +466,37 @@ impl BlockEdit {
                 self.convert(blocks, index, kind);
             }
             Op::Move(index, step) => {
-                if let Some(target) = index.checked_add_signed(step).filter(|target| *target < blocks.len()) {
-                    blocks.swap(index, target);
-                    self.focus_end(target);
-                }
+                self.step(blocks, index, step);
             }
+            Op::MoveTo { index, to, indent } => self.move_to(blocks, index, to, indent),
+            Op::Indent(index, step) => self.indent(blocks, index, step),
+            Op::Fold(index) => blocks[index].folded = blocks[index].kind == BlockKind::Toggle && !blocks[index].folded,
             Op::Duplicate(index) => {
-                let copy = blocks[index].clone();
-                blocks.insert(index + 1, copy);
-                self.focus_end(index + 1);
+                let end = family_end(blocks, index);
+                let copy = blocks[index..end].to_vec();
+                blocks.splice(end..end, copy);
+                self.focus_end(end);
             }
             Op::Remove(index) => {
-                blocks.remove(index);
+                blocks.drain(index..family_end(blocks, index));
+                settle_levels(blocks);
                 if blocks.is_empty() {
                     blocks.push(NoteBlock::default());
                 }
-                self.focus_end(index.saturating_sub(1).min(blocks.len() - 1));
+                let hidden = hidden(blocks);
+                let near = (0..index).rev().find(|at| !hidden[*at]).unwrap_or(0);
+                self.focus_end(near);
             }
             Op::InsertBelow { index, slash } => {
-                blocks.insert(index + 1, NoteBlock::new(BlockKind::Text, if slash { "/" } else { "" }));
-                self.focus_end(index + 1);
+                let folded = blocks[index].folded;
+                let at = if folded { family_end(blocks, index) } else { index + 1 };
+                let mut new = NoteBlock::new(BlockKind::Text, if slash { "/" } else { "" });
+                let child = blocks.get(at).filter(|below| !folded && below.indent > blocks[index].indent);
+                new.indent = child.map_or(blocks[index].indent, |child| child.indent);
+                blocks.insert(at, new);
+                self.focus_end(at);
                 if slash {
-                    self.slash = Some(index + 1);
+                    self.slash = Some(at);
                     self.slash_pick = 0;
                 }
             }
@@ -348,6 +517,7 @@ impl BlockEdit {
                 self.focus_end(blocks.len() - 1);
             }
         }
+        settle_levels(blocks);
     }
 }
 
@@ -374,6 +544,8 @@ pub struct PreviewRow {
     pub checked: bool,
     /// Its number in a numbered list.
     pub number: usize,
+    pub indent: u8,
+    pub folded: bool,
     pub role: TextRole,
     pub strong: bool,
     pub max_lines: usize,
@@ -390,8 +562,12 @@ pub struct CardPreview {
 impl CardPreview {
     pub fn of(blocks: &[NoteBlock], max_blocks: usize) -> Self {
         let mut card = Self::default();
-        for ((index, block), number) in blocks.iter().enumerate().zip(note_blocks::numbering(blocks)) {
-            if block.is_empty() && block.kind != BlockKind::Todo {
+        let rows = blocks.iter().enumerate().zip(note_blocks::numbering(blocks)).zip(hidden(blocks));
+        for (((index, block), number), hidden) in rows {
+            if hidden && block.kind == BlockKind::Todo {
+                card.hidden_todos += 1;
+            }
+            if hidden || (block.is_empty() && block.kind != BlockKind::Todo) {
                 continue;
             }
             if card.rows.len() >= max_blocks {
@@ -409,6 +585,8 @@ impl CardPreview {
                 text: preview(&block.text, PREVIEW_CHARS),
                 checked: block.kind == BlockKind::Todo && block.checked,
                 number: number.unwrap_or(1),
+                indent: block.indent,
+                folded: block.folded,
                 role,
                 strong,
                 max_lines: if block.kind == BlockKind::Text { max_blocks } else { PREVIEW_LINES },

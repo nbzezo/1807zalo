@@ -6,7 +6,9 @@ use zalo_rust::note_draft::NoteDraft;
 use zalo_rust::personal_notes::{
     ChecklistItem, MessageSource, NoteColor, NoteReminder, NoteRepeat, NoteView, PersonalNote,
 };
-use zalo_rust::ui_core::note_block_edit::{placeholder, push_block, BlockEdit, CardPreview, Op, EMPTY_NOTE_HINT};
+use zalo_rust::ui_core::note_block_edit::{
+    drop_levels, placeholder, push_block, reveal, BlockEdit, CardPreview, Op, EMPTY_NOTE_HINT,
+};
 use zalo_rust::ui_core::note_source::SourceCard;
 use zalo_rust::ui_core::type_scale::TextRole;
 use zalo_rust::ui_core::{note_board, note_editor, note_tree};
@@ -313,4 +315,107 @@ fn a_source_card_names_the_sender_and_says_why_it_cannot_open() {
     assert!(SourceCard::of(&[gone], &source).problem.unwrap().contains("thu hồi"));
     let twice = Thread { messages: vec![message.clone(), message], ..thread };
     assert!(SourceCard::of(&[twice], &source).problem.unwrap().contains("Định danh tin gốc"));
+}
+
+/// Blocks written as "level kind text": `-` a list item, `>` an open toggle, `+` a folded one and
+/// `.` plain text.
+fn tree(lines: &[&str]) -> Vec<NoteBlock> {
+    let read = |line: &&str| {
+        let mut parts = line.splitn(3, ' ');
+        let indent = parts.next().unwrap().parse().unwrap();
+        let sign = parts.next().unwrap();
+        let kind = match sign {
+            "-" => BlockKind::Bullet,
+            "." => BlockKind::Text,
+            _ => BlockKind::Toggle,
+        };
+        NoteBlock { indent, folded: sign == "+", ..block(kind, parts.next().unwrap_or_default()) }
+    };
+    lines.iter().map(read).collect()
+}
+
+#[test]
+fn enter_minds_levels_and_folded_blocks() {
+    let split = |lines: &[&str], index, from| after(&tree(lines), Op::Split { index, from, to: from });
+    let (blocks, edit) = split(&["0 > a", "1 - b"], 0, 1);
+    assert_eq!((blocks, edit.focus), (tree(&["0 > a", "1 .", "1 - b"]), Some((1, Some(0)))), "open: a child");
+    let (blocks, edit) = split(&["0 + a", "1 - b", "0 - c"], 0, 1);
+    assert_eq!(
+        (blocks, edit.focus),
+        (tree(&["0 + a", "1 - b", "0 >", "0 - c"]), Some((2, Some(0)))),
+        "folded: after it"
+    );
+    assert_eq!(split(&["0 - a", "1 - b"], 0, 1).0, tree(&["0 - a", "1 -", "1 - b"]), "b stays below a");
+    assert_eq!(split(&["0 - a", "1 -"], 1, 0).0, tree(&["0 - a", "0 -"]), "an empty item goes back a level");
+    assert_eq!(split(&["0 -"], 0, 0).0, tree(&["0 ."]));
+}
+
+#[test]
+fn backspace_goes_back_level_by_level() {
+    assert_eq!(after(&tree(&["0 - a", "1 . b"]), Op::MergeUp(1)).0, tree(&["0 - a", "0 . b"]));
+    let (blocks, edit) = after(&tree(&["0 + a", "1 - x", "0 . b"]), Op::MergeUp(2));
+    assert_eq!((blocks, edit.focus), (tree(&["0 + ab", "1 - x"]), Some((0, Some(1)))), "not into what is hidden");
+}
+
+#[test]
+fn levels_change_with_all_below() {
+    let blocks = tree(&["0 - a", "0 - b", "1 - c", "0 - d"]);
+    let deeper = after(&blocks, Op::Indent(1, 1)).0;
+    assert_eq!(deeper, tree(&["0 - a", "1 - b", "2 - c", "0 - d"]));
+    assert_eq!(after(&deeper, Op::Indent(1, 1)).0, deeper, "one below the block before it at most");
+    assert_eq!(after(&deeper, Op::Indent(1, -1)).0, blocks);
+    assert_eq!(after(&blocks, Op::Indent(0, 1)).0, blocks);
+    assert_eq!(after(&blocks, Op::Indent(0, -1)).0, blocks);
+    let (blocks, _) = after(&tree(&["0 + a", "1 - x", "0 - b"]), Op::Indent(2, 1));
+    assert_eq!(blocks, tree(&["0 > a", "1 - x", "1 - b"]), "it does not vanish");
+}
+
+#[test]
+fn a_block_moves_copies_and_goes_with_all_below() {
+    let blocks = tree(&["0 - a", "1 - b", "0 - c", "1 - d", "0 - e"]);
+    let (down, edit) = after(&blocks, Op::Move(0, 1));
+    assert_eq!((down.clone(), edit.focus), (tree(&["0 - c", "1 - d", "0 - a", "1 - b", "0 - e"]), Some((2, None))));
+    assert_eq!(after(&down, Op::Move(2, -1)).0, blocks);
+    assert_eq!(after(&blocks, Op::Move(1, 1)).0, blocks, "the last one below a stays there");
+    assert_eq!(after(&blocks, Op::Duplicate(0)).0[..4], tree(&["0 - a", "1 - b", "0 - a", "1 - b"]));
+    assert_eq!(after(&blocks, Op::Remove(2)).0, tree(&["0 - a", "1 - b", "0 - e"]));
+}
+
+#[test]
+fn a_dragged_block_goes_where_the_line_is() {
+    let blocks = tree(&["0 - a", "1 - b", "0 > c", "0 - d"]);
+    let moved = |index, to, indent| after(&blocks, Op::MoveTo { index, to, indent }).0;
+    assert_eq!(moved(0, 3, 1), tree(&["0 > c", "1 - a", "2 - b", "0 - d"]));
+    assert_eq!(moved(3, 0, 0), tree(&["0 - d", "0 - a", "1 - b", "0 > c"]));
+    assert_eq!(moved(0, 1, 0), blocks, "not into itself");
+    assert_eq!(moved(3, 3, 1), tree(&["0 - a", "1 - b", "0 > c", "1 - d"]), "only its level changes");
+    assert_eq!(drop_levels(None, blocks.first()), (0, 0));
+    assert_eq!(drop_levels(blocks.first(), blocks.get(1)), (1, 1), "b stays below a");
+    assert_eq!(drop_levels(blocks.get(1), blocks.get(2)), (0, 2));
+}
+
+#[test]
+fn folding_hides_blocks_from_the_arrows_and_the_card() {
+    let blocks = tree(&["0 > a", "1 - b", "0 - c"]);
+    let (mut folded, _) = after(&blocks, Op::Fold(0));
+    assert_eq!(folded, tree(&["0 + a", "1 - b", "0 - c"]));
+    assert_eq!(after(&folded, Op::FocusNext(0)).1.focus, Some((2, Some(0))));
+    assert_eq!(after(&blocks, Op::Fold(2)).0, blocks);
+    let card = CardPreview::of(&folded, 8);
+    assert_eq!(card.rows.iter().map(|row| row.block).collect::<Vec<_>>(), [0, 2]);
+    assert!(reveal(&mut folded, 1) && !reveal(&mut folded, 1));
+    assert_eq!(folded, blocks);
+    let (blocks, _) = after(&tree(&["0 + a", "1 - b"]), Op::Convert(0, BlockKind::Text));
+    assert_eq!(blocks, tree(&["0 . a", "1 - b"]), "nothing stays hidden without its toggle");
+}
+
+#[test]
+fn marks_stay_with_their_letters_when_a_text_is_cut_or_joined() {
+    let bold = [block(BlockKind::Bullet, "xin **chào bạn** nhé")];
+    let (blocks, _) = after(&bold, Op::Split { index: 0, from: 8, to: 9 });
+    assert_eq!(blocks, [block(BlockKind::Bullet, "xin **chào**"), block(BlockKind::Bullet, "**bạn** nhé")]);
+    let (blocks, edit) = after(&[text("**a**"), text("**b**")], Op::MergeUp(1));
+    assert_eq!((blocks, edit.focus), (vec![text("**ab**")], Some((0, Some(1)))));
+    let (blocks, _) = after(&bold, Op::Convert(0, BlockKind::Code));
+    assert_eq!(blocks, [block(BlockKind::Code, "xin chào bạn nhé")]);
 }

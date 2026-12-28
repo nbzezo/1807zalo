@@ -33,6 +33,7 @@ pub mod message_menu;
 pub mod message_text;
 pub mod navigation;
 pub mod note_block_edit;
+pub mod note_undo;
 pub mod note_board;
 pub mod note_editor;
 pub mod note_source;

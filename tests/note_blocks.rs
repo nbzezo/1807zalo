@@ -79,7 +79,7 @@ fn markdown_shortcuts_and_slash_menu() {
 }
 
 #[test]
-fn inline_marks_split_and_toggle() {
+fn inline_marks_split() {
     let text = "a **b** *c* ~~d~~ `e*f`";
     assert_eq!(note_blocks::plain(text), "a b c d e*f");
     let spans = note_blocks::inline_spans(text);
@@ -89,10 +89,7 @@ fn inline_marks_split_and_toggle() {
     assert_eq!(code, "e*f");
     assert_eq!(note_blocks::plain("2 * 3 = 6"), "2 * 3 = 6", "a lone star is not a mark");
     assert_eq!(note_blocks::plain("**chưa đóng"), "**chưa đóng");
-    let (wrapped, from, to) = note_blocks::toggle_mark("xin chào", 4, 8, "**");
-    assert_eq!((wrapped.as_str(), from, to), ("xin **chào**", 6, 10));
-    let (back, from, to) = note_blocks::toggle_mark(&wrapped, from, to, "**");
-    assert_eq!((back.as_str(), from, to), ("xin chào", 4, 8));
+    assert_eq!(note_blocks::plain("**chào*"), "**chào*", "still being typed");
 }
 
 #[test]
@@ -174,7 +171,8 @@ fn task_descriptions_keep_todos_in_markdown() {
 
 #[test]
 fn pasted_lines_become_blocks() {
-    let blocks = note_blocks::paste_blocks("# Họp tuần\r\n\r\n- Chốt giá\n[x] Gửi báo giá\n```\nlet a = 1;\n\n```\nCuối\n");
+    let blocks =
+        note_blocks::paste_blocks("# Họp tuần\r\n\r\n- Chốt giá\n[x] Gửi báo giá\n```\nlet a = 1;\n\n```\nCuối\n");
     let kinds: Vec<BlockKind> = blocks.iter().map(|block| block.kind).collect();
     assert_eq!(kinds, vec![BlockKind::Heading1, BlockKind::Bullet, BlockKind::Todo, BlockKind::Code, BlockKind::Text]);
     assert_eq!(blocks[0].text, "Họp tuần");
@@ -220,12 +218,23 @@ fn zalo_message_blocks_keep_their_source() {
     let saved = notes.save(&draft, 1).expect("save");
     let loaded = notes.load(saved.id.expect("id")).expect("load").expect("note");
     assert_eq!(loaded.blocks[1], quoted);
-    assert!(!note_blocks::slash_matches("tin").contains(&BlockKind::Message), "needs a message, not offered in the / menu");
+    assert!(
+        !note_blocks::slash_matches("tin").contains(&BlockKind::Message),
+        "needs a message, not offered in the / menu"
+    );
 }
 
 #[test]
 fn enter_starts_a_block_only_in_lists_and_headings() {
-    let splits = [BlockKind::Heading1, BlockKind::Heading2, BlockKind::Heading3, BlockKind::Todo, BlockKind::Bullet, BlockKind::Numbered];
+    let splits = [
+        BlockKind::Heading1,
+        BlockKind::Heading2,
+        BlockKind::Heading3,
+        BlockKind::Todo,
+        BlockKind::Bullet,
+        BlockKind::Numbered,
+        BlockKind::Toggle,
+    ];
     for kind in BlockKind::ALL.into_iter().chain([BlockKind::Message, BlockKind::Image]) {
         assert_eq!(kind.enter_splits(), splits.contains(&kind), "{kind:?}");
     }
@@ -234,8 +243,15 @@ fn enter_starts_a_block_only_in_lists_and_headings() {
 #[test]
 fn multi_line_text_stays_one_block() {
     let blocks = vec![block(BlockKind::Text, "Dòng một\n\nDòng ba"), block(BlockKind::Bullet, "Mục")];
-    assert_eq!(note_blocks::from_legacy(&note_blocks::to_markdown(&blocks), &[]), blocks, "a task description reopens the same");
-    assert_eq!(note_blocks::paste_blocks("Một\r\nHai\r\n\r\nBa\r\n\r\n- Mục"), vec![block(BlockKind::Text, "Một\nHai\n\nBa"), block(BlockKind::Bullet, "Mục")]);
+    assert_eq!(
+        note_blocks::from_legacy(&note_blocks::to_markdown(&blocks), &[]),
+        blocks,
+        "a task description reopens the same"
+    );
+    assert_eq!(
+        note_blocks::paste_blocks("Một\r\nHai\r\n\r\nBa\r\n\r\n- Mục"),
+        vec![block(BlockKind::Text, "Một\nHai\n\nBa"), block(BlockKind::Bullet, "Mục")]
+    );
     let unclosed = note_blocks::from_legacy("a\n```\nb", &[]);
     assert_eq!(unclosed, vec![block(BlockKind::Text, "a\n```\nb")]);
 }
@@ -250,7 +266,11 @@ fn pasted_images_go_in_after_the_cursor() {
     assert_eq!(blocks[1].image.as_deref(), Some("a.png"));
 
     let mut blocks = vec![block(BlockKind::Text, "Một"), block(BlockKind::Text, "")];
-    assert_eq!(note_blocks::insert_images(&mut blocks, Some(1), vec!["c.png".into()]), Some(1), "an empty line is replaced");
+    assert_eq!(
+        note_blocks::insert_images(&mut blocks, Some(1), vec!["c.png".into()]),
+        Some(1),
+        "an empty line is replaced"
+    );
     assert_eq!(blocks.len(), 2);
     assert_eq!(note_blocks::insert_images(&mut blocks, None, vec!["d.png".into()]), Some(2), "no cursor: at the end");
     assert!(!blocks[2].is_empty(), "an image without caption still counts");
@@ -278,4 +298,94 @@ fn block_colors_round_trip_and_default_is_not_stored() {
     assert_eq!(json.matches("color").count(), 1, "{json}");
     let back: Vec<NoteBlock> = serde_json::from_str(&json).expect("parse");
     assert_eq!(back[0], colored);
+}
+
+fn at(indent: u8, block: NoteBlock) -> NoteBlock {
+    NoteBlock { indent, ..block }
+}
+
+#[test]
+fn toggles_and_levels_are_stored_so_that_older_builds_read_the_note() -> anyhow::Result<()> {
+    /// A block as builds before levels and toggles know it.
+    #[derive(serde::Deserialize)]
+    struct Older {
+        kind: String,
+        #[serde(default)]
+        text: String,
+    }
+    let folded = NoteBlock { folded: true, ..block(BlockKind::Toggle, "Chi tiết") };
+    let blocks = vec![
+        folded,
+        at(1, block(BlockKind::Bullet, "Vé")),
+        at(2, block(BlockKind::Text, "a")),
+        block(BlockKind::Toggle, ""),
+    ];
+    let json = serde_json::to_string(&blocks)?;
+    assert_eq!(serde_json::from_str::<Vec<NoteBlock>>(&json)?, blocks);
+    let older: Vec<Older> = serde_json::from_str(&json)?;
+    let older: Vec<_> = older.iter().map(|block| (block.kind.as_str(), block.text.as_str())).collect();
+    assert_eq!(older, [("Bullet", "Chi tiết"), ("Bullet", "Vé"), ("Text", "a"), ("Bullet", "")]);
+    // What such a build derives from the blocks is what the note has, so it keeps them.
+    assert_eq!(note_blocks::to_body(&blocks), "- Chi tiết\n- Vé\na\n- ");
+    let plain = serde_json::to_string(&[block(BlockKind::Text, "a")])?;
+    assert_eq!(plain, r#"[{"kind":"Text","text":"a"}]"#, "other blocks are stored as before");
+    Ok(())
+}
+
+#[test]
+fn a_task_description_keeps_its_levels() {
+    let blocks = vec![
+        block(BlockKind::Toggle, "Chuyến đi"),
+        at(1, block(BlockKind::Bullet, "Vé")),
+        at(2, block(BlockKind::Text, "giữ hoá đơn\n\nvà vé")),
+        at(1, block(BlockKind::Todo, "Gọi xe")),
+        block(BlockKind::Text, "Hết"),
+    ];
+    let text = note_blocks::to_markdown(&blocks);
+    assert_eq!(text, ">> Chuyến đi\n  - Vé\n    giữ hoá đơn\n    \n    và vé\n  [ ] Gọi xe\nHết");
+    assert_eq!(note_blocks::from_markdown(&text), blocks);
+    let nested = vec![block(BlockKind::Text, "a"), at(1, block(BlockKind::Text, "b"))];
+    assert_eq!(note_blocks::to_markdown(&nested), "a\nb", "no stray spaces");
+    assert_eq!(note_blocks::from_markdown("    - sâu")[0].indent, 0, "nothing stands above it");
+}
+
+#[test]
+fn numbers_count_on_past_what_stands_below_an_item() {
+    let one = |text: &str| block(BlockKind::Numbered, text);
+    let blocks =
+        [one("a"), at(1, one("b")), at(1, one("c")), one("d"), at(1, one("e")), block(BlockKind::Text, ""), one("f")];
+    let numbers: Vec<_> = note_blocks::numbering(&blocks).into_iter().map(|number| number.unwrap_or(0)).collect();
+    assert_eq!(numbers, [1, 1, 2, 2, 1, 0, 1]);
+}
+
+#[test]
+fn folded_blocks_hide_all_below_them() {
+    let fold = |indent, folded| NoteBlock { indent, folded, ..block(BlockKind::Toggle, "x") };
+    let blocks = [
+        fold(0, true),
+        fold(1, false),
+        at(2, block(BlockKind::Text, "")),
+        fold(0, false),
+        at(1, block(BlockKind::Text, "")),
+    ];
+    assert_eq!(note_blocks::hidden(&blocks), [false, true, true, false, false]);
+    assert_eq!(note_blocks::family_end(&blocks, 0), 3);
+    let mut loose =
+        [at(3, block(BlockKind::Text, "")), at(5, block(BlockKind::Text, "")), at(1, block(BlockKind::Text, ""))];
+    note_blocks::settle_levels(&mut loose);
+    assert_eq!(loose.map(|block| block.indent), [0, 1, 1]);
+}
+
+#[test]
+fn pasted_images_stay_out_of_folded_blocks() {
+    let mut blocks = vec![
+        NoteBlock { folded: true, ..block(BlockKind::Toggle, "x") },
+        at(1, block(BlockKind::Bullet, "a")),
+        block(BlockKind::Bullet, "b"),
+    ];
+    assert_eq!(note_blocks::insert_images(&mut blocks, Some(0), vec!["p".into()]), Some(2));
+    assert_eq!(blocks[2].indent, 0);
+    blocks[0].folded = false;
+    assert_eq!(note_blocks::insert_images(&mut blocks, Some(0), vec!["q".into()]), Some(1));
+    assert_eq!((blocks[1].indent, blocks[2].indent), (1, 1), "the first of what stands below");
 }

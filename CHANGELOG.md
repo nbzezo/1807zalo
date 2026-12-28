@@ -5,8 +5,18 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Thanh định dạng**: Chọn một đoạn chữ trong ghi chú là hiện thanh nhỏ phía trên: đổi loại khối, chữ đậm, nghiêng, gạch ngang, mã, liên kết và tùy chọn khối.
+- **Liên kết trên chữ**: Gắn địa chỉ vào một đoạn chữ bằng thanh định dạng, hoặc chọn chữ rồi dán địa chỉ. Đặt con trỏ vào liên kết để Mở, Sửa hoặc Gỡ; Ctrl+bấm để mở luôn.
+- **Mục gập mở**: Loại khối mới, giấu hoặc hiện các khối bên trong. Gõ `>>` rồi dấu cách, hoặc chọn trong menu "/".
+- **Lùi cấp**: Tab đưa khối vào trong khối phía trên, Shift+Tab đưa ra. Các khối bên trong đi theo khi di chuyển, nhân bản hoặc xóa.
+- **Kéo thả khối**: Kéo nút sáu chấm bên trái để chuyển khối, có vạch xanh báo chỗ thả.
+
 ### Thay đổi
 
+- **Trình soạn thảo ghi chú**: Chữ đậm, nghiêng, gạch ngang và mã hiện đúng kiểu ngay khi gõ, không còn thấy dấu `**`, `*`, `~~`. Menu "/" có biểu tượng và mô tả từng loại khối. Ctrl+Z và Ctrl+Y hoàn tác cả việc thêm, xóa, chuyển và đổi loại khối. Ô mô tả của Công việc dùng cùng trình soạn thảo.
+- **Mở ghi chú mới bằng bản cũ hơn**: Mục gập mở hiện thành gạch đầu dòng và các khối về cùng một cấp. Nội dung chữ giữ nguyên, nhưng sửa ghi chú đó ở bản cũ thì mất phần gập mở và lùi cấp.
 - **Giao diện "Chiều sâu"**: Khung chat và danh sách nay gần như cùng một nền, chuyển màu mượt, ở cả Sáng và Tối. Tin nhận ở nền Sáng chuyển sang trắng cho dễ nhìn.
 
 ### Sửa lỗi

@@ -441,6 +441,12 @@ Các phần dùng chung ở `src/gpui_ui/components/`; trang mới dùng chúng 
 - **Ô ghi nhanh:** khung `bg-elevated` bo 12px, rộng tối đa 560px, căn giữa; bấm để tạo ghi chú, icon checklist để tạo danh sách việc.
 - **Bảng:** cột so le (masonry), mỗi cột rộng tối thiểu 240px, cách 12px; chế độ danh sách là một cột tối đa 720px. Thẻ bo 12px, đệm 14×12, phủ màu ghi chú 15% (bản tối 18%) với viền cùng màu; ghim hiện icon ở góc. Thẻ hiện tiêu đề 15px đậm, nội dung, tối đa 5 mục checklist, lời nhắc, số tệp và tối đa 3 nhãn. Nhóm "Đã ghim" / "Khác" chỉ hiện khi có ghi chú ghim.
 - **Soạn:** ngăn kéo bên phải 460px: hàng icon Thêm ảnh / Đính kèm / Tệp hội thoại, Nhãn, Nhắc lịch, Đóng và trạng thái lưu; tiêu đề và nội dung lên đầu, rồi checklist, tệp, Màu (ô tròn 18px, màu chọn có vòng `primary`) và Ghim / Lưu trữ.
+- **Trình soạn khối** (dùng chung cho mô tả công việc):
+  - Chữ hiện đúng kiểu, dấu Markdown chỉ có trong dữ liệu. Liên kết màu `primary-text`, gạch chân.
+  - Lề trái 40px chứa nút "+" và nút sáu chấm, chỉ hiện ở khối đang trỏ hoặc đang gõ. Mỗi cấp lùi 26px, tối đa 6 cấp.
+  - Thanh định dạng: nền `bg-elevated` bo 10px, đệm 4px, nút 32px, nằm trên đoạn chữ đang chọn 6px; chỉ hiện khi đã thả chuột. Khối Mã không có thanh này.
+  - Menu "/": rộng 320px, hàng 40px với ô biểu tượng 28px, tối đa 7 hàng rồi cuộn; mở xuống dưới, thiếu chỗ thì mở lên trên, không che dòng đang gõ.
+  - Kéo khối: vạch `primary` dày 3px ở chỗ thả, thụt theo cấp sẽ nhận; thẻ tên khối đi theo con trỏ.
 
 ### Toast
 - Thông báo ngắn, tiếng Việt, hiển thị qua `Shell::toast`; không dùng hộp thoại chặn cho thông tin không cần xác nhận.

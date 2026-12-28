@@ -45,6 +45,14 @@ pub struct MarkText(pub &'static str);
 #[action(namespace = note, no_json)]
 pub struct MoveBlock(pub isize);
 
+actions!(
+    note,
+    [
+        /// Copy the block of a note with the text cursor, with all below it.
+        DuplicateBlock
+    ]
+);
+
 /// Keys as GPUI spells them, with Cmd for Ctrl on macOS where people expect it.
 pub const QUIT_KEYS: &str = "ctrl-q";
 pub const LOCK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-l" } else { "ctrl-l" };
@@ -123,6 +131,7 @@ pub(super) fn bind(cx: &mut App) {
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));
     let in_note = Some("NoteBlocks > Input");
+    cx.bind_keys([KeyBinding::new(DUPLICATE_TASK_KEYS, DuplicateBlock, Some("NoteBlocks"))]);
     cx.bind_keys(MARK_KEYS.map(|(keys, mark)| KeyBinding::new(keys, MarkText(mark), in_note)));
     cx.bind_keys(
         [("alt-shift-up", -1), ("alt-shift-down", 1)].map(|(k, by)| KeyBinding::new(k, MoveBlock(by), in_note)),

@@ -34,7 +34,7 @@ use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::segmented::Segmented;
 use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, solid};
-use crate::note_blocks::{from_legacy, NoteBlock};
+use crate::note_blocks::{from_markdown, NoteBlock};
 use crate::personal_tasks::{PersonalTask, TaskKind, TaskRepeat, TaskState};
 use crate::task_editor::TaskEditor;
 use crate::task_lists::{TaskEventKind, MAX_DEPENDENCIES};
@@ -533,12 +533,13 @@ impl Workspace {
             Some((made, blocks, _)) if *made == nonce => blocks.clone(),
             _ => {
                 let scroll = self.tasks.pane_scroll.clone();
-                let blocks = cx.new(|_| NoteBlocks::new(from_legacy(&text, &[]), scroll));
+                let blocks = cx.new(|_| NoteBlocks::new(from_markdown(&text), scroll));
                 let told = cx.subscribe_in(&blocks, window, |view, blocks, event, window, cx| match event {
                     NoteBlocksEvent::Changed => {
                         let blocks = blocks.read(cx).blocks().to_vec();
                         view.description_typed(&blocks, cx);
                     }
+                    NoteBlocksEvent::OpenLink(url) => view.open_note_link(url, cx),
                     NoteBlocksEvent::PasteFiles => {
                         if view.paste_into_task(cx) {
                             return;

@@ -44,6 +44,8 @@ mod message_place;
 mod message_row;
 pub mod message_windows;
 mod nav;
+mod note_block_bar;
+mod note_block_drag;
 pub mod note_block_marks;
 mod note_block_menus;
 mod note_block_row;

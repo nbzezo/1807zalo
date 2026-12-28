@@ -18,6 +18,7 @@ use super::notes_text::note_paper;
 use super::source_card::source_card;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
 use crate::app_core::attachments::PickMode;
+use crate::app_core::desktop::open_external_url;
 use crate::app_core::model::labels::LabelChange;
 use crate::app_core::model::note_editor::{label_named, task_from, EditorAsk};
 use crate::app_core::model::note_stickies::NOTHING_YET;
@@ -547,6 +548,7 @@ impl Workspace {
                     }
                     NoteBlocksEvent::OpenSource(source) => view.open_note_source(source.clone(), cx),
                     NoteBlocksEvent::OpenImage(relative) => view.open_note_image(relative.clone(), cx),
+                    NoteBlocksEvent::OpenLink(url) => view.open_note_link(url, cx),
                     NoteBlocksEvent::PasteFiles => {
                         view.paste_into_note(cx);
                     }
@@ -568,6 +570,13 @@ impl Workspace {
             }
         });
         div().w_full().child(content)
+    }
+
+    /// Open a link of the text of a note or task in the browser.
+    pub(super) fn open_note_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        if open_external_url(url).is_err() {
+            cx.emit(WorkspaceEvent::Failed("Không mở được liên kết.".to_owned()));
+        }
     }
 
     fn note_blocks_typed(&mut self, blocks: Vec<NoteBlock>, cx: &mut Context<Self>) {

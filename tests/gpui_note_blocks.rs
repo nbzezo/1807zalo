@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     div, point, px, AppContext, ClipboardItem, Context, Entity, EntityInputHandler, Image, ImageFormat,
-    InteractiveElement, IntoElement, Modifiers, ParentElement, Render, RenderImage, ScrollHandle,
+    InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, RenderImage, ScrollHandle,
     StatefulInteractiveElement, Styled, TestAppContext, VisualTestContext, Window,
 };
 use gpui_component::Root;
@@ -18,6 +18,7 @@ use zalo_rust::ui_core::note_block_edit::BlockEdit;
 
 const PASTE: &str = if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" };
 const UNDO: &str = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
+const REDO: &str = if cfg!(target_os = "macos") { "cmd-shift-z" } else { "ctrl-y" };
 const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
 
 struct Page {
@@ -50,6 +51,7 @@ fn open(blocks: Vec<NoteBlock>, cx: &mut TestAppContext) -> Note<'_> {
                 NoteBlocksEvent::Changed => "changed".to_owned(),
                 NoteBlocksEvent::OpenSource(source) => format!("message {}", source.message_id),
                 NoteBlocksEvent::OpenImage(path) => format!("image {path}"),
+                NoteBlocksEvent::OpenLink(url) => format!("link {url}"),
                 NoteBlocksEvent::PasteFiles => "files".to_owned(),
             });
         })
@@ -139,6 +141,36 @@ impl Note<'_> {
         self.cx.run_until_parked();
     }
 
+    /// Click the middle of the control with this name.
+    fn press(&mut self, name: &'static str) {
+        let area = self.area(name).unwrap_or_else(|| panic!("no {name}"));
+        self.click(area.center().x.as_f32(), area.center().y.as_f32());
+    }
+
+    fn area(&mut self, name: &'static str) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.cx.debug_bounds(name)
+    }
+
+    /// Pull the handle of the block at `index` to a place.
+    fn drag(&mut self, index: usize, to: (f32, f32)) {
+        self.focus(index, None);
+        let row = self.field_area(index).top().as_f32() + 9.0;
+        let handle = self.area("Tùy chọn khối").expect("a handle").center();
+        assert!((handle.y.as_f32() - row).abs() < 8.0, "{handle:?} is not beside {row}");
+        self.cx.simulate_mouse_move(handle, None, Modifiers::none());
+        self.cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+        for at in [(handle.x.as_f32() + 9.0, handle.y.as_f32() + 9.0), to, to] {
+            self.cx.simulate_mouse_move(point(px(at.0), px(at.1)), Some(MouseButton::Left), Modifiers::none());
+            self.cx.run_until_parked();
+        }
+        self.cx.simulate_mouse_up(point(px(to.0), px(to.1)), MouseButton::Left, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    fn levels(&self) -> Vec<(u8, String)> {
+        self.blocks().into_iter().map(|block| (block.indent, block.text)).collect()
+    }
+
     fn heard(&self) -> Vec<String> {
         self.events.take()
     }
@@ -157,6 +189,7 @@ fn markdown_prefixes_change_the_kind_as_they_are_typed(cx: &mut TestAppContext) 
         ("1. ", BlockKind::Numbered),
         ("[x] ", BlockKind::Todo),
         ("> ", BlockKind::Quote),
+        (">> ", BlockKind::Toggle),
         ("!> ", BlockKind::Callout),
         ("```", BlockKind::Code),
     ];
@@ -415,17 +448,21 @@ fn marks_go_around_the_selection_and_undo_takes_them_off(cx: &mut TestAppContext
     let bold = if cfg!(target_os = "macos") { "cmd-b" } else { "ctrl-b" };
     note.keys(bold);
     assert_eq!(note.shown()[0].1, "**chào bạn**");
-    assert_eq!(note.field(0), ("**chào bạn**".into(), 2..13));
+    assert_eq!(note.field(0), ("chào bạn".into(), 0..11), "the marks are not in the text people see");
     note.keys(bold);
     assert_eq!(note.shown()[0].1, "chào bạn");
-    note.keys(&format!("{UNDO} {UNDO}"));
+    note.keys(UNDO);
+    assert_eq!(note.shown()[0].1, "**chào bạn**");
+    note.keys(UNDO);
     assert_eq!(note.shown()[0].1, "chào bạn");
+    note.keys(REDO);
+    assert_eq!(note.shown()[0].1, "**chào bạn**");
     // Marks at the start of the text are not a list.
     note.sync(Some(vec![text(" ab")]), BlockEdit::default());
     note.focus(0, None);
     note.keys(SELECT_ALL);
     note.keys(if cfg!(target_os = "macos") { "cmd-i" } else { "ctrl-i" });
-    assert_eq!(note.shown(), [(BlockKind::Text, "* ab*".into())]);
+    assert_eq!(note.shown(), [(BlockKind::Text, " *ab*".into())]);
 }
 
 #[gpui::test]
@@ -441,12 +478,8 @@ fn blocks_move_with_their_text_cursor(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn clicks_tick_open_and_add(cx: &mut TestAppContext) {
-    let source = MessageSource {
-        thread_id: "7".into(),
-        message_id: "m1".into(),
-        file_id: None,
-        display_name: "An".into(),
-    };
+    let source =
+        MessageSource { thread_id: "7".into(), message_id: "m1".into(), file_id: None, display_name: "An".into() };
     let blocks = vec![
         NoteBlock::new(BlockKind::Todo, "sữa"),
         NoteBlock { source: Some(source), ..NoteBlock::new(BlockKind::Message, "mai nhé") },
@@ -479,8 +512,8 @@ fn the_handle_menu_changes_its_block(cx: &mut TestAppContext) {
     note.cx.simulate_resize(gpui::size(px(700.0), px(900.0)));
     note.focus(0, Some(0));
     note.click(28.0, 12.0);
-    // The second kind of the list.
-    note.click(60.0, 24.0 + 6.0 + 14.0 + 6.0 + 30.0 + 6.0 + 15.0);
+    note.press("Chuyển thành");
+    note.press("Tiêu đề 1");
     assert_eq!(note.shown()[0], (BlockKind::Heading1, "một".into()));
     assert_eq!(note.focused(), Some(0), "the text cursor is back in the block");
 }
@@ -568,4 +601,242 @@ fn the_text_cursor_stays_in_view(cx: &mut TestAppContext) {
     note.cx.run_until_parked();
     let area = note.field_area(MAX_BLOCKS - 1);
     assert!(area.top() >= px(0.0) && area.bottom() <= px(600.0), "{area:?}");
+}
+
+fn levels(of: &[(u8, &str)]) -> Vec<(u8, String)> {
+    of.iter().map(|(level, text)| (*level, (*text).to_owned())).collect()
+}
+
+fn item(indent: u8, text: &str) -> NoteBlock {
+    NoteBlock { indent, ..NoteBlock::new(BlockKind::Bullet, text) }
+}
+
+#[gpui::test]
+fn marks_vanish_as_they_are_typed(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("")], cx);
+    note.focus(0, None);
+    note.type_text("xin **chào** bạn");
+    assert_eq!(note.shown()[0].1, "xin **chào** bạn");
+    assert_eq!(note.field(0), ("xin chào bạn".into(), 15..15));
+    note.focus(0, Some(4));
+    note.keys("backspace");
+    assert_eq!(note.shown()[0].1, "xin**chào** bạn");
+    note.keys(UNDO);
+    assert_eq!((note.shown()[0].1.as_str(), note.field(0).1), ("xin **chào** bạn", 4..4));
+}
+
+#[gpui::test]
+fn the_keys_of_a_mark_work_before_its_letters(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("a ")], cx);
+    note.focus(0, None);
+    let bold = if cfg!(target_os = "macos") { "cmd-b" } else { "ctrl-b" };
+    note.keys(bold);
+    note.type_text("bc");
+    note.keys(bold);
+    note.type_text(" d");
+    assert_eq!(note.shown()[0].1, "a **bc** d");
+    note.compose(0, " chaof");
+    note.keys(bold);
+    assert_eq!(note.view.update(note.cx, NoteBlocks::take_blocks)[0].text, "a **bc** d chaof");
+}
+
+#[gpui::test]
+fn undo_covers_blocks_too(cx: &mut TestAppContext) {
+    let mut note = open(vec![item(0, "một hai"), text("ba")], cx);
+    note.focus(0, Some(3));
+    note.keys("enter alt-shift-down");
+    assert_eq!(note.shown().iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["một", "ba", " hai"]);
+    note.keys(UNDO);
+    assert_eq!(note.shown()[1].1, " hai");
+    note.keys(UNDO);
+    assert_eq!(note.shown().len(), 2);
+    assert_eq!((note.focused(), note.field(0)), (Some(0), ("một hai".into(), 5..5)));
+    note.keys(&format!("{REDO} {REDO}"));
+    assert_eq!(note.shown()[2].1, " hai");
+    assert_eq!(note.focused(), Some(2));
+    // A prefix that became a list is text again and stays so.
+    note.sync(Some(vec![text("")]), BlockEdit::default());
+    note.focus(0, None);
+    note.type_text("- ");
+    note.keys(UNDO);
+    note.type_text("a");
+    assert_eq!(note.shown(), [(BlockKind::Text, "- a".into())]);
+}
+
+#[gpui::test]
+fn the_bar_shows_over_selected_text(cx: &mut TestAppContext) {
+    let mut note = open(vec![text(""), text("chào bạn"), text("sau")], cx);
+    note.focus(1, None);
+    assert!(note.area("Chữ đậm").is_none());
+    note.keys(SELECT_ALL);
+    note.press("Chữ đậm");
+    assert_eq!(note.shown()[1].1, "**chào bạn**");
+    assert_eq!((note.focused(), note.field(1).1), (Some(1), 0..11), "the text stays selected");
+    note.press("Chuyển thành");
+    note.press("Trích dẫn");
+    assert_eq!(note.shown()[1], (BlockKind::Quote, "**chào bạn**".into()));
+    assert_eq!(note.field(1).1, 0..11);
+    note.press("Tùy chọn khối");
+    note.press("Nhân bản");
+    assert_eq!(note.shown().len(), 4);
+    note.keys("left");
+    assert!(note.area("Chữ đậm").is_none());
+    note.sync(Some(vec![NoteBlock::new(BlockKind::Code, "mã")]), BlockEdit::default());
+    note.focus(0, None);
+    note.keys(SELECT_ALL);
+    assert!(note.area("Chữ đậm").is_none(), "code has no marks");
+}
+
+#[gpui::test]
+fn the_bar_waits_for_the_mouse(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("chào bạn")], cx);
+    let area = note.field_area(0);
+    let at = |x: f32| point(area.left() + px(x), area.center().y);
+    note.cx.simulate_mouse_down(at(3.0), MouseButton::Left, Modifiers::none());
+    note.cx.simulate_mouse_move(at(40.0), Some(MouseButton::Left), Modifiers::none());
+    note.cx.run_until_parked();
+    assert!(!note.field(0).1.is_empty() && note.area("Chữ đậm").is_none());
+    note.cx.simulate_mouse_up(at(40.0), MouseButton::Left, Modifiers::none());
+    note.cx.run_until_parked();
+    assert!(note.area("Chữ đậm").is_some());
+}
+
+#[gpui::test]
+fn links_are_made_opened_and_removed(cx: &mut TestAppContext) {
+    let mut note = open(vec![text(""), text("xem trang")], cx);
+    note.focus(1, None);
+    note.keys(SELECT_ALL);
+    note.press("Liên kết");
+    note.type_text("sai");
+    note.keys("enter");
+    assert_eq!(note.shown()[1].1, "xem trang");
+    note.type_text(".vn");
+    note.keys("enter");
+    assert_eq!(note.shown()[1].1, "[xem trang](https://sai.vn)");
+    assert_eq!((note.focused(), note.field(1).0.as_str()), (Some(1), "xem trang"));
+    note.heard();
+    note.focus(1, Some(3));
+    note.press("Mở liên kết");
+    let area = note.field_area(1);
+    let at = point(area.left() + px(30.0), area.center().y);
+    let ctrl =
+        Modifiers { control: !cfg!(target_os = "macos"), platform: cfg!(target_os = "macos"), ..Modifiers::none() };
+    note.cx.simulate_click(at, ctrl);
+    note.cx.run_until_parked();
+    assert_eq!(note.heard(), ["link https://sai.vn", "link https://sai.vn"]);
+    note.press("Sửa liên kết");
+    note.keys("escape");
+    assert_eq!(note.focused(), Some(1), "Escape leaves the address alone");
+    note.press("Gỡ liên kết");
+    assert_eq!(note.shown()[1].1, "xem trang");
+    note.focus(1, None);
+    note.keys(SELECT_ALL);
+    note.cx.write_to_clipboard(ClipboardItem::new_string("https://a.vn/x".into()));
+    note.keys(PASTE);
+    assert_eq!(note.shown()[1].1, "[xem trang](https://a.vn/x)", "an address goes on the selected text");
+}
+
+#[gpui::test]
+fn copied_text_keeps_its_marks_here_and_loses_them_elsewhere(cx: &mut TestAppContext) {
+    let (copy, cut) = if cfg!(target_os = "macos") { ("cmd-c", "cmd-x") } else { ("ctrl-c", "ctrl-x") };
+    let mut note = open(vec![text("**a** b"), text("")], cx);
+    note.focus(0, None);
+    note.keys(SELECT_ALL);
+    note.keys(copy);
+    assert_eq!(note.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("a b"));
+    note.focus(1, None);
+    note.keys(PASTE);
+    assert_eq!(note.shown()[1].1, "**a** b");
+    note.keys(SELECT_ALL);
+    note.keys(cut);
+    assert_eq!(note.shown()[1].1, "");
+}
+
+#[gpui::test]
+fn tab_changes_the_level(cx: &mut TestAppContext) {
+    let mut note = open(vec![item(0, "a"), item(0, "b"), item(0, "c")], cx);
+    note.focus(2, Some(0));
+    note.keys("tab");
+    note.focus(1, None);
+    note.keys("tab tab");
+    assert_eq!(note.levels(), levels(&[(0, "a"), (1, "b"), (2, "c")]));
+    let step = note.field_area(1).left() - note.field_area(0).left();
+    assert!((step.as_f32() - 26.0).abs() < 0.5, "{step:?}");
+    assert_eq!((note.focused(), note.field(1).1), (Some(1), 1..1));
+    note.keys("shift-tab");
+    assert_eq!(note.levels(), levels(&[(0, "a"), (0, "b"), (1, "c")]));
+}
+
+#[gpui::test]
+fn a_toggle_hides_what_is_below(cx: &mut TestAppContext) {
+    let mut note = open(vec![NoteBlock::new(BlockKind::Toggle, "Chuyến đi"), text("sau")], cx);
+    note.focus(0, None);
+    note.keys("enter");
+    note.type_text("vé");
+    assert_eq!(note.levels(), levels(&[(0, "Chuyến đi"), (1, "vé"), (0, "sau")]));
+    let below = note.field_area(2).top();
+    note.press("Thu gọn");
+    assert!(note.blocks()[0].folded);
+    assert_eq!(note.focused(), Some(0), "the text cursor does not stay out of sight");
+    assert!(note.field_area(2).top() < below - px(15.0));
+    note.keys("down");
+    assert_eq!(note.focused(), Some(2));
+    let edit = BlockEdit { scroll_to: Some(1), ..BlockEdit::default() };
+    note.sync(None, edit);
+    assert!(!note.blocks()[0].folded, "a block that is looked for shows");
+    note.keys("up");
+    assert_eq!(note.focused(), Some(1));
+}
+
+#[gpui::test]
+fn blocks_are_dragged_with_all_below(cx: &mut TestAppContext) {
+    let mut note = open(vec![item(0, "a"), item(1, "b"), item(0, "c"), text("d")], cx);
+    note.heard();
+    let y = note.field_area(3).top().as_f32() + 2.0;
+    note.drag(0, (28.0, y));
+    assert_eq!(note.levels(), levels(&[(0, "c"), (0, "a"), (1, "b"), (0, "d")]));
+    assert_eq!(note.heard(), ["changed"]);
+    let y = note.field_area(1).top().as_f32() + 2.0;
+    note.drag(3, (28.0 + 26.0, y));
+    assert_eq!(note.levels(), levels(&[(0, "c"), (1, "d"), (0, "a"), (1, "b")]));
+    note.keys(UNDO);
+    assert_eq!(note.levels(), levels(&[(0, "c"), (0, "a"), (1, "b"), (0, "d")]));
+    note.heard();
+    note.drag(0, (28.0, 6.0));
+    assert_eq!(note.heard(), [""; 0], "it was let go where it was");
+}
+
+#[gpui::test]
+fn the_keys_work_in_the_block_menu(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("một"), text("hai")], cx);
+    note.focus(0, Some(1));
+    note.click(28.0, 12.0);
+    assert!(note.area("Xóa khối").is_some());
+    note.keys("escape");
+    assert!(note.area("Xóa khối").is_none());
+    assert_eq!((note.focused(), note.field(0).1), (Some(0), 1..1));
+    note.click(28.0, 12.0);
+    note.keys(if cfg!(target_os = "macos") { "cmd-d" } else { "ctrl-d" });
+    assert_eq!((note.shown().len(), note.focused()), (3, Some(1)));
+    note.click(28.0, 12.0 + 26.0);
+    note.keys("delete");
+    assert_eq!((note.shown().len(), note.focused()), (2, Some(0)));
+    note.click(28.0, 12.0);
+    note.click(28.0, 12.0);
+    assert!(note.area("Xóa khối").is_none(), "the handle closes it again");
+}
+
+#[gpui::test]
+fn the_slash_menu_stays_clear_of_what_is_typed(cx: &mut TestAppContext) {
+    let mut note = open((0..30).map(|_| text("a")).chain([text("")]).collect(), cx);
+    for index in [0, 30] {
+        note.focus(index, None);
+        note.keys(if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" });
+        note.type_text("/");
+        let at = note.focused().expect("a text cursor");
+        let line = note.field_area(at);
+        let first = note.area("Văn bản").expect("the menu");
+        assert!(first.top() >= line.bottom() || first.bottom() <= line.top(), "{first:?} covers {line:?}");
+        note.keys("escape");
+    }
 }

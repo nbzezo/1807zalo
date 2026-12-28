@@ -1,6 +1,8 @@
 //! Look of note text: its inline marks, the style of each block kind and the note paper.
 
-use gpui::{App, FontStyle, FontWeight, HighlightStyle, Hsla, StrikethroughStyle, StyledText, TextRun, Window};
+use gpui::{
+    App, FontStyle, FontWeight, HighlightStyle, Hsla, StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window,
+};
 use gpui_component::input::TextDecoration;
 use gpui_component::ActiveTheme;
 
@@ -14,16 +16,17 @@ use crate::ui_core::tokens::fixed;
 #[derive(Clone, Copy, PartialEq)]
 pub struct MarkInk {
     pub text: Hsla,
-    /// Marks shown as typed, and the text of a ticked to-do.
+    /// The text of a ticked to-do.
     pub faint: Hsla,
     pub code_bg: Hsla,
+    pub link: Hsla,
     /// Strike the whole text (a ticked to-do).
     pub done: bool,
 }
 
 impl MarkInk {
     pub(super) fn of_page(pal: &Palette, done: bool) -> Self {
-        Self { text: pal.text_primary, faint: pal.text_muted, code_bg: pal.code_bg, done }
+        Self { text: pal.text_primary, faint: pal.text_muted, code_bg: pal.code_bg, link: pal.link_text, done }
     }
 }
 
@@ -32,29 +35,43 @@ pub(super) fn paper(pal: &Palette, color: NoteColor) -> Option<Hsla> {
     fixed::note_paper(color).map(|paper| solid(if pal.is_dark { paper.dark_bg } else { paper.light_bg }))
 }
 
-/// The text of a run between marks, or the marks themselves.
+/// The text of a run between marks.
 fn style_of(span: &Span, ink: MarkInk, window: &Window) -> HighlightStyle {
     let marks = span.marks;
-    let color = if span.marker || ink.done { ink.faint } else { ink.text };
+    let color = match marks.link {
+        _ if ink.done => ink.faint,
+        true => ink.link,
+        false => ink.text,
+    };
     HighlightStyle {
         color: Some(color),
         font_weight: (marks.bold && !marks.code).then_some(FontWeight::SEMIBOLD),
         font_style: marks.italic.then_some(FontStyle::Italic),
         strikethrough: (marks.strike || ink.done)
             .then(|| StrikethroughStyle { thickness: pt_px(1.0, window), color: Some(color) }),
-        background_color: (marks.code && !span.marker).then_some(ink.code_bg),
+        underline: marks.link.then(|| UnderlineStyle {
+            thickness: pt_px(1.0, window),
+            color: Some(color),
+            wavy: false,
+        }),
+        background_color: marks.code.then_some(ink.code_bg),
         ..HighlightStyle::default()
     }
 }
 
-/// Styles for the text field of a block, which shows the marks as typed.
+/// Styles for the text field of a block, which shows its text without the marks.
 pub(super) fn typed_marks(text: &str, kind: BlockKind, ink: MarkInk, window: &Window) -> Vec<TextDecoration> {
     if kind == BlockKind::Code {
         return Vec::new();
     }
-    inline_spans(text)
-        .into_iter()
-        .map(|span| TextDecoration::new(span.range.clone(), style_of(&span, ink, window)))
+    let mut at = 0;
+    let spans = inline_spans(text).into_iter().filter(|span| !span.marker);
+    spans
+        .map(|span| {
+            let start = at;
+            at += span.range.len();
+            TextDecoration::new(start..at, style_of(&span, ink, window))
+        })
         .collect()
 }
 
@@ -72,6 +89,7 @@ pub(super) fn marked_text(text: &str, strong: bool, ink: MarkInk, window: &Windo
         run.font.weight = style.font_weight.unwrap_or(run.font.weight);
         run.font.style = style.font_style.unwrap_or_default();
         run.strikethrough = style.strikethrough;
+        run.underline = style.underline;
         run.background_color = style.background_color;
         if span.marks.code {
             run.font.family = mono.clone();

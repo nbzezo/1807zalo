@@ -1,7 +1,7 @@
 //! The detail pane of a task: its editor, saving on its own, and the parts around the form.
 
 use crate::chat::{ChatMessage, Thread};
-use crate::note_blocks::{from_legacy, to_markdown, BlockKind, NoteBlock};
+use crate::note_blocks::{from_markdown, to_markdown, BlockKind, NoteBlock};
 use crate::note_message::{is_attachment, MessageImport};
 use crate::personal_notes::{ChecklistItem, NoteAttachment};
 use crate::personal_tasks::{PersonalTask, RelatedKind, RelatedParty, TaskKind};
@@ -172,7 +172,7 @@ impl TaskDetail {
     pub fn description(&mut self, text: &str) -> &mut Vec<NoteBlock> {
         let nonce = self.nonce;
         let kept = self.description.take().filter(|(owner, blocks)| *owner == nonce && to_markdown(blocks) == text);
-        &mut self.description.insert(kept.unwrap_or_else(|| (nonce, from_legacy(text, &[])))).1
+        &mut self.description.insert(kept.unwrap_or_else(|| (nonce, from_markdown(text)))).1
     }
 
     /// Add a checklist line after `index`, or at the end, with the cursor in it.

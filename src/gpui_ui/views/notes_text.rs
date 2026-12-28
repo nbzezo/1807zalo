@@ -92,6 +92,7 @@ fn mark(row: &PreviewRow, ink: Ink, tick: Option<ClickHandler>) -> Option<Div> {
         }
         BlockKind::Message => glyph(lucide::MESSAGE_SQUARE),
         BlockKind::Image => glyph(lucide::IMAGE),
+        BlockKind::Toggle => glyph(if row.folded { lucide::CHEVRON_RIGHT } else { lucide::CHEVRON_DOWN }),
         BlockKind::Quote => div().flex_none().w(pt(3.0)).h(pt(line)).rounded(pt(2.0)).bg(ink.faint),
         _ => return None,
     })
@@ -107,10 +108,10 @@ fn block_row(row: &PreviewRow, ink: Ink, tick: Option<ClickHandler>, window: &Wi
         text.font_family(cx.theme().mono_font_family.clone()).text_color(ink.ink).child(row.text.clone())
     } else {
         // GPUI lays the color of a part over that of the whole text.
-        let marks = MarkInk { text: ink.ink, faint: ink.paper.blend(ink.faint), code_bg: ink.code, done: row.checked };
+        let marks = MarkInk { text: ink.ink, faint: ink.paper.blend(ink.faint), code_bg: ink.code, link: ink.ink, done: row.checked };
         text.child(marked_text(&row.text, row.strong, marks, window, cx))
     };
-    let line = div().flex().flex_none().items_start().w_full().gap(pt(6.0)).role_text(row.role).text_color(ink.ink);
+    let line = div().flex().flex_none().items_start().w_full().pl(pt(12.0 * f32::from(row.indent))).gap(pt(6.0)).role_text(row.role).text_color(ink.ink);
     let line = if row.strong { line.strong() } else { line };
     line.children(mark(row, ink, tick)).child(text)
 }

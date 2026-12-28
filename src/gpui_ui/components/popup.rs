@@ -26,7 +26,7 @@ pub(in crate::gpui_ui) const TOAST_PRIORITY: usize = 115;
 pub(super) const TOOLTIP_PRIORITY: usize = 120;
 pub(super) const BORDER: f32 = 1.0;
 /// Room around the rows of a popover, inside its border.
-pub(super) const POPOVER_PAD: f32 = 5.0;
+pub(in crate::gpui_ui) const POPOVER_PAD: f32 = 5.0;
 /// The same for right-click menus, dropdown lists and tooltips.
 pub(super) const MENU_PAD: f32 = 6.0;
 
@@ -65,7 +65,7 @@ pub fn menu_has_focus(window: &Window) -> bool {
 }
 
 /// Card of menus, popovers and tooltips.
-pub(super) fn surface(pad: f32, window: &Window, cx: &App) -> Div {
+pub(in crate::gpui_ui) fn surface(pad: f32, window: &Window, cx: &App) -> Div {
     let pal = palette(cx);
     div()
         .flex()
@@ -84,7 +84,7 @@ pub(super) fn surface(pad: f32, window: &Window, cx: &App) -> Div {
 }
 
 /// Up and Down move between the rows of `menu` and wrap around at its ends.
-pub(super) fn arrow_keys(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+pub(in crate::gpui_ui) fn arrow_keys(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let down = match event.keystroke.key.as_str() {
         "down" => true,
         "up" => false,

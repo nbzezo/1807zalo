@@ -56,6 +56,7 @@ pub mod labels;
 pub mod phone_sync_marks;
 pub mod personal_notes;
 pub mod note_blocks;
+pub mod note_rich;
 pub mod note_filter;
 pub mod personal_tasks;
 pub mod task_calendar;
