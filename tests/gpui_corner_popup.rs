@@ -218,7 +218,7 @@ impl Screen<'_> {
 
     fn lock(&mut self) {
         std::fs::write("session.json", "{}").unwrap();
-        self.cx.simulate_keystrokes("ctrl-l");
+        self.cx.simulate_keystrokes("secondary-l");
         self.settle();
         std::fs::remove_file("session.json").unwrap();
     }
@@ -342,7 +342,7 @@ fn a_half_written_answer_is_never_lost_nor_sent_to_somebody_else(cx: &mut TestAp
 fn the_card_opens_its_conversation_from_any_page(cx: &mut TestAppContext) {
     let _commands = worker();
     let mut screen = open(true, AppSettings::default(), AppLockConfig::default(), cx);
-    screen.cx.simulate_keystrokes("ctrl-3");
+    screen.cx.simulate_keystrokes("secondary-3");
     screen.settle();
     screen.writes("102", "1021", "Bình", "Đi ăn không?");
     let mut card = screen.card();

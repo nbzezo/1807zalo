@@ -246,6 +246,7 @@ impl Tasks {
         if self.loading {
             self.invalidate();
             self.retry = None;
+            self.detail.save_waits = false;
             self.error = "Thao tác đã dừng. Tải lại để xem trạng thái mới nhất.".into();
         }
     }
@@ -500,12 +501,21 @@ impl Tasks {
     }
 
     /// Decide what the detail pane does after the user worked in `editor`, which was taken out
-    /// of [`TaskDetail::editor`] to draw it and goes back in unless the pane closes.
+    /// of [`TaskDetail::editor`] to draw it and goes back in unless the pane closes. A save asked for
+    /// while another job runs waits for its end, unless that job is the same save.
     pub fn settle_pane(&mut self, account: &str, mut editor: TaskEditor, input: PaneInput, now: f64) -> PaneStep {
         let PaneInput { mut save, close, mut discard, menu_open } = input;
         let mut step = PaneStep::default();
         let busy = self.loading || self.is_picking(account);
         let stored = editor.task.id.is_some();
+        if close || discard {
+            self.detail.save_waits = false;
+        }
+        if save && self.loading {
+            self.detail.save_waits = !editor.saving() || self.detail.autosaving;
+        } else if !busy && self.confirm_delete.is_none() {
+            save |= std::mem::take(&mut self.detail.save_waits);
+        }
         let close_save = close && stored && editor.dirty() && !editor.saving() && !self.loading;
         save |= close_save;
         let auto = !save && !close && !menu_open && {
@@ -521,9 +531,10 @@ impl Tasks {
         if (save || auto) && !busy {
             step.job = self.save_job(&mut editor, auto);
         }
-        let lands = close && stored && self.detail.autosaving && self.loading && !editor.edited_since_sent();
+        let lands = (close || save) && stored && self.detail.autosaving && self.loading && !editor.edited_since_sent();
         if lands {
             self.detail.autosaving = false;
+            self.detail.save_waits = false;
         }
         let handled = lands || (close_save && step.job.is_some()) || (close && self.follow_ask.is_some());
         if !handled && close {
@@ -839,6 +850,7 @@ impl Tasks {
         let editor_save = matches!(&job, Some(TaskJob::Save { token, .. }) if self.detail.sent(token));
         let reply = match result {
             Ok(TaskReply::SaveRejected(error)) => {
+                self.detail.save_waits = false;
                 self.save_failed(&error);
                 match self.detail.editor.as_mut().filter(|_| editor_save) {
                     Some(editor) => {
@@ -850,6 +862,7 @@ impl Tasks {
                 return Vec::new();
             }
             Err(error) => {
+                self.detail.save_waits = false;
                 self.save_failed(&error);
                 if matches!(job, Some(TaskJob::Cleanup { .. })) {
                     self.files.cleanup_warning =

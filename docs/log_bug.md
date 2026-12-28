@@ -798,10 +798,10 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: Cài đặt → Giao diện → "Chế độ hiển thị", chữ xanh của mục đang chọn chỉ tương phản 2,73:1 với nền thẻ tối, dưới mức nên có là 4,5:1. Vẫn đọc được.
   - Vị trí: `modes` trong `src/gpui_ui/views/settings_look.rs`, dùng `primary` thay vì `primary_text`.
   - Trạng thái: **chưa sửa**. Lý do: người dùng yêu cầu giữ nguyên giao diện hiện tại trong đợt đổi nền; sửa sẽ đổi màu chữ này.
-- [ ] **Ctrl+S bị bỏ qua khi danh sách công việc đang tải** (ghi 27/12/2026)
+- [x] **Ctrl+S bị bỏ qua khi danh sách công việc đang tải** (ghi 27/12/2026)
   - Hiện tượng: bấm Lưu đúng lúc danh sách công việc đang tải (thường vài phần nghìn giây, lâu hơn khi máy rất bận) thì không lưu và không báo gì. Nội dung đang gõ vẫn còn, bấm lại là lưu. Lộ ra ở test cửa sổ trên máy Windows của GitHub.
   - Vị trí: `Tasks::settle_pane` trong `src/app_core/model/tasks.rs` (`busy`).
-  - Trạng thái: **chưa sửa**. Lý do: có sẵn từ trước, không mất dữ liệu; nhớ lại lệnh Lưu đụng tới tự lưu và lúc đóng khung, nên làm riêng sau β8. Test `gpui_tasks` đã chờ đủ các sự kiện.
+  - Trạng thái: **đã sửa** 28/12/2026, có test. Lệnh lưu được nhớ và chạy ngay khi việc đang tải xong. Nếu việc đó báo lỗi, khung bị đóng hoặc mở công việc khác thì lệnh lưu bị bỏ. Khi đang chọn hoặc chép tệp thì Ctrl+S vẫn chưa lưu, lý do: lưu xong khung sẽ đóng và che mất lỗi chép tệp; khung có ghi "Đang chọn hoặc sao chép tệp…".
 - [x] **Danh bạ đã nhập làm lộ người của hội thoại ẩn** (ghi 28/12/2026)
   - Hiện tượng: chưa nhập PIN mà trang "Danh bạ của bạn" vẫn hiện tên người trong hội thoại ẩn; ô tìm kiếm cũng tìm ra hội thoại đó theo tên hoặc số trong danh bạ. Phát hiện khi kiểm lại trước khi gộp, chưa có trong bản phát hành nào.
   - Vị trí: `src/gpui_ui/views/phone_book.rs`, `src/app_core/model/inbox.rs`.
@@ -820,5 +820,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Vị trí: `src/member_lookup.rs`, `src/store.rs`, `src/gpui_ui/views/message_row.rs`, `src/app_core/model/delivery.rs`.
   - Trạng thái: **đã sửa** 28/12/2026, có test. Tên của hội thoại ẩn chỉ hiện sau khi nhập PIN. Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo. Lý do: các danh sách này lưu tên dạng chữ, không kèm mã người gửi.
 - [ ] **Bộ test cửa sổ chưa đạt trên macOS** (ghi 28/12/2026)
-  - Hiện tượng: lần đầu bộ test chạy trọn trên máy macOS của GitHub (lượt 52200710283) thì một số test phím tắt và trang Ghi chú không đạt. Các lượt trước bị dừng giữa chừng nên chưa lộ.
-  - Trạng thái: **chưa sửa**. Lý do: Windows làm trước; phải xong trước lần phát hành macOS đầu tiên.
+  - Hiện tượng: lần đầu bộ test chạy trọn trên máy macOS của GitHub (lượt 52200710283) thì một số test phím tắt và trang Ghi chú không đạt. Các lượt trước bị dừng giữa chừng nên chưa lộ. Lượt 52215632170 (v0.29.0-beta.10) hỏng đúng 68 test đó, không có lỗi mới.
+  - Nguyên nhân: 66 test bấm phím `ctrl-…` trong khi macOS dùng `cmd-…`; một test bấm nút "Xem lịch sử đã lưu" ở chỗ cố định, mà nút cửa sổ của macOS nằm bên trái nên nút đó ở chỗ khác; một test dùng Tab thì đi vào nút đóng cửa sổ của macOS.
+  - Vị trí: `tests/gpui_notes.rs`, `gpui_live.rs`, `gpui_tasks.rs`, `gpui_update.rs`, `gpui_workspace.rs`, `gpui_backup.rs`; `lights` trong `src/gpui_ui/title_bar.rs`.
+  - Trạng thái: **đã sửa, chờ máy macOS của GitHub xác nhận** (28/12/2026). Trên macOS, phím Tab nay bỏ qua ba nút tròn của cửa sổ như các ứng dụng khác. Windows và Linux không đổi.

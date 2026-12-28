@@ -253,7 +253,8 @@ fn window_buttons(
     ]
 }
 
-/// The three round buttons of macOS. Their marks appear while the pointer is over any of them.
+/// The three round buttons of macOS. Their marks appear while the pointer is over any of them. Tab
+/// passes them, as it does in other windows there.
 fn lights(to_tray: bool, on_close: ClickHandler, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let [close, minimize, zoom] = light_hints(to_tray);
     let on_minimize: ClickHandler = Rc::new(|_, window, _| window.minimize_window());
@@ -276,6 +277,7 @@ fn lights(to_tray: bool, on_close: ClickHandler, window: &mut Window, cx: &mut A
         Press::new(id, hint)
             .tooltip(Some(hint.into()))
             .radius(9.0)
+            .untabbed()
             .on_click(Some(on_click))
             .render(window, cx)
             .cursor_default()

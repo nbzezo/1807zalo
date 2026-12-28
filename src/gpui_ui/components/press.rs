@@ -47,6 +47,7 @@ pub(in crate::gpui_ui) struct Press {
     expanded: Option<bool>,
     enabled: bool,
     faded: bool,
+    tabbed: bool,
     radius: f32,
     /// Room for the pointer around what is drawn, horizontally and vertically.
     margin: (f32, f32),
@@ -65,6 +66,7 @@ impl Press {
             expanded: None,
             enabled: true,
             faded: false,
+            tabbed: true,
             radius: 6.0,
             margin: (0.0, 0.0),
             tooltip: None,
@@ -114,6 +116,12 @@ impl Press {
         self
     }
 
+    /// Tab passes the control.
+    pub fn untabbed(mut self) -> Self {
+        self.tabbed = false;
+        self
+    }
+
     pub fn tooltip(mut self, text: Option<SharedString>) -> Self {
         self.tooltip = text;
         self
@@ -129,7 +137,7 @@ impl Press {
         let key = (self.id.clone(), "focus");
         let focus = window.use_keyed_state(key, cx, |_, cx| cx.focus_handle()).read(cx).clone();
         // A disabled control keeps the focus it has, so that keys still reach the dialog around it.
-        let focus = focus.tab_stop(self.enabled);
+        let focus = focus.tab_stop(self.enabled && self.tabbed);
         let ring = should_show_focus_ring(focus.is_focused(window), window.last_input_was_keyboard());
         let toggled = self.toggled.map(|on| if on { Toggled::True } else { Toggled::False });
         let element = div()

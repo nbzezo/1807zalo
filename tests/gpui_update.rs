@@ -339,10 +339,10 @@ fn the_card_stands_above_the_small_bar_of_a_note(cx: &mut TestAppContext) {
     app.cx.update(|_, cx| gpui_ui::theme::apply(Palette::built_in_styled(true, ThemeStyle::Depth), cx));
     app.tell(found(true));
     app.tell(is_staged(Ok(staged())));
-    app.key("ctrl-5");
-    app.key("ctrl-n");
+    app.key("secondary-5");
+    app.key("secondary-n");
     app.type_text("nhớ mua điện");
-    for page in ["ctrl-1", "ctrl-4"] {
+    for page in ["secondary-1", "secondary-4"] {
         app.key(page);
         if !app.shows("Mở lại cửa sổ") {
             app.press("Thu nhỏ");

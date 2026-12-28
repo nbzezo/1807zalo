@@ -229,6 +229,72 @@ fn closing_while_an_own_save_runs_waits_for_it() {
 }
 
 #[test]
+fn a_save_asked_for_during_another_job_follows_it() {
+    let save = || PaneInput { save: true, ..PaneInput::default() };
+    let reading = || {
+        let mut tasks = showing(vec![named(1, "A")]);
+        tasks.open_editor(TaskEditor::new(named(1, "A")));
+        retitle(&mut tasks, "B");
+        tasks.begin(ME, 1);
+        tasks.started(TaskJob::List, true);
+        assert!(settle(&mut tasks, save(), 0.0).job.is_none(), "one job at a time");
+        tasks
+    };
+    let listed = || Ok(TaskReply::Listed(vec![named(1, "A")]));
+
+    let mut tasks = reading();
+    assert!(settle(&mut tasks, PaneInput::default(), 0.1).job.is_none());
+    tasks.came(ME, listed(), true, None);
+    let job = settle(&mut tasks, PaneInput::default(), 0.2).job.expect("the save");
+    let effects = answer(&mut tasks, job, Ok(TaskReply::Saved(named(1, "B"))));
+    assert!(matches!(effects.as_slice(), [Effect::ClosePane]), "like any save by hand");
+
+    let mut tasks = reading();
+    tasks.came(ME, Err("đĩa".into()), true, None);
+    assert!(settle(&mut tasks, PaneInput::default(), 0.2).job.is_none(), "the user sees the error first");
+
+    let mut tasks = reading();
+    settle(&mut tasks, PaneInput { close: true, ..PaneInput::default() }, 0.1);
+    assert!(tasks.detail.confirm_discard);
+    tasks.came(ME, listed(), true, None);
+    assert!(settle(&mut tasks, PaneInput::default(), 0.2).job.is_none(), "the question is still open");
+
+    let mut tasks = reading();
+    tasks.open_editor(TaskEditor::new(named(2, "C")));
+    retitle(&mut tasks, "D");
+    tasks.came(ME, listed(), true, None);
+    assert!(settle(&mut tasks, PaneInput::default(), 0.2).job.is_none(), "another task was opened");
+}
+
+#[test]
+fn saving_by_hand_during_an_own_save_closes_the_pane_once() {
+    let save = || PaneInput { save: true, ..PaneInput::default() };
+    let own_save = || {
+        let mut tasks = showing(vec![named(1, "A")]);
+        tasks.open_editor(TaskEditor::new(named(1, "A")));
+        retitle(&mut tasks, "B");
+        settle(&mut tasks, PaneInput::default(), 0.0);
+        let job = settle(&mut tasks, PaneInput::default(), 2.0).job.unwrap();
+        tasks.begin(ME, 1);
+        tasks.started(job, true);
+        tasks
+    };
+    let mut tasks = own_save();
+    assert!(settle(&mut tasks, save(), 2.1).job.is_none());
+    let effects = tasks.came(ME, Ok(TaskReply::Saved(named(1, "B"))), true, None);
+    assert!(matches!(effects.as_slice(), [Effect::ClosePane]));
+
+    let mut tasks = own_save();
+    retitle(&mut tasks, "C");
+    assert!(settle(&mut tasks, save(), 2.1).job.is_none());
+    let effects = tasks.came(ME, Ok(TaskReply::Saved(named(1, "B"))), true, None);
+    assert!(effects.is_empty() && tasks.detail.editor.is_some());
+    let job = settle(&mut tasks, PaneInput::default(), 2.2).job.expect("what was typed since");
+    let TaskJob::Save { task, .. } = &job else { panic!("not a save") };
+    assert_eq!(task.content.title, "C");
+}
+
+#[test]
 fn a_rejected_save_is_told_in_the_pane_and_forgets_what_was_to_follow() {
     let child = with(2, "Con", |task| task.content.parent_id = Some(1));
     let mut tasks = showing(vec![named(1, "A"), child]);

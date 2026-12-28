@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- Bấm Ctrl+S đúng lúc danh sách công việc đang tải: thay đổi được lưu ngay khi tải xong, không bị bỏ qua nữa.
+- macOS: phím Tab bỏ qua ba nút tròn của cửa sổ.
+
 ## [0.29.0-beta.10] - 2026-12-28
 
 Bản thử nghiệm thứ mười: trình soạn thảo ghi chú mới, "Chiều sâu" chuyển màu mượt và tên đã lưu hiện trong nhóm.

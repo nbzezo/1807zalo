@@ -374,7 +374,7 @@ fn enter_sends_the_text_once_and_shift_enter_starts_a_line(cx: &mut TestAppConte
     press(cx, "enter");
     assert!(texts(&mut commands).is_empty(), "the box is empty after sending");
     cx.simulate_input("Tiếp");
-    press(cx, "ctrl-enter");
+    press(cx, "secondary-enter");
     assert_eq!(texts(&mut commands), ["Tiếp"], "the box still takes the keys");
 }
 
@@ -389,7 +389,7 @@ fn only_ctrl_enter_sends_when_the_user_wants_it(cx: &mut TestAppContext) {
     let typing =
         |command| matches!(command, WorkerCmd::SendTyping { .. } | WorkerCmd::SendMessage { .. }).then_some(());
     assert!(sent(&mut commands, typing).is_empty());
-    press(cx, "ctrl-enter");
+    press(cx, "secondary-enter");
     assert_eq!(texts(&mut commands), ["Một\nHai"]);
 }
 
@@ -1869,7 +1869,7 @@ fn the_keys_turn_the_photos_again_after_a_dialog_above_them(cx: &mut TestAppCont
     let _commands = worker();
     let (shell, _, cx) = open_photo(cx);
     let (count, at, _) = viewed(&shell, cx).expect("open");
-    press(cx, "ctrl-k");
+    press(cx, "secondary-k");
     assert!(shell.read_with(cx, |shell, _| shell.quick_switch().is_some()));
     press(cx, "escape");
     press(cx, "right");
@@ -3473,7 +3473,7 @@ fn saved_messages_are_noted_opened_and_dropped(cx: &mut TestAppContext) {
     assert_eq!(note.read_with(cx, |field, _| field.value().to_string()), "gọi lại");
     let write = |field: &Entity<gpui_component::input::InputState>, text: &str, cx: &mut VisualTestContext| {
         field.update_in(cx, |field, window, cx| field.focus(window, cx));
-        press(cx, "ctrl-a");
+        press(cx, "secondary-a");
         press(cx, "backspace");
         cx.simulate_input(text);
         cx.run_until_parked();

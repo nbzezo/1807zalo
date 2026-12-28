@@ -37,6 +37,8 @@ use zalo_rust::task_work::{ListOp, TaskJob, TaskReply, TaskWork};
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::overlay::Overlay;
 
+/// Moves the text cursor to the end of the whole text.
+const TEXT_END: &str = if cfg!(target_os = "macos") { "cmd-down" } else { "ctrl-end" };
 const UIN: &str = "1000000000001";
 /// Where the titles of the list are.
 const TITLES: f32 = 640.0;
@@ -160,16 +162,24 @@ impl App<'_> {
         self.cx.read(|cx| self.shell.read(cx).top_overlay())
     }
 
+    /// Be the worker for the next job of the tasks. Returns whether there was one.
+    fn do_job(&mut self) -> bool {
+        while let Ok(command) = self.commands.try_recv() {
+            let WorkerCmd::PersonalTask { request, job } = command else { continue };
+            let now = chrono::Utc::now().timestamp_millis();
+            let result = job.execute(&self.stored.store, &request, now).map_err(|error| error.to_string());
+            assert!(self.events.send(GuiEvent::PersonalTask { request, result }).is_ok());
+            return true;
+        }
+        false
+    }
+
     /// Be the worker until it has nothing to do.
     fn work(&mut self) {
         self.cx.run_until_parked();
         for _ in 0..20 {
             let mut worked = false;
-            while let Ok(command) = self.commands.try_recv() {
-                let WorkerCmd::PersonalTask { request, job } = command else { continue };
-                let now = chrono::Utc::now().timestamp_millis();
-                let result = job.execute(&self.stored.store, &request, now).map_err(|error| error.to_string());
-                assert!(self.events.send(GuiEvent::PersonalTask { request, result }).is_ok());
+            while self.do_job() {
                 worked = true;
             }
             // A slow computer takes the next event after a pause.
@@ -247,10 +257,15 @@ impl App<'_> {
 
     /// Open the task `id` from the list with the keyboard.
     fn open_from_list(&mut self, id: i64) {
+        self.walk_to(id);
+        self.keys("enter");
+    }
+
+    fn walk_to(&mut self, id: i64) {
         for _ in 0..30 {
             self.keys("down");
             if self.tasks(|tasks| tasks.view.cursor.is_some_and(|row| row.id == id)) {
-                return self.keys("enter");
+                return;
             }
         }
         panic!("{id} is not in the list");
@@ -540,7 +555,7 @@ fn keys_walk_the_list_open_and_complete(cx: &mut TestAppContext) {
     app.keys("down");
     assert_eq!(app.tasks(|tasks| tasks.view.cursor.map(|row| row.id)), Some(first));
     app.keys("down");
-    app.keys("ctrl-enter");
+    app.keys("secondary-enter");
     assert_eq!(app.stored.get(second).content.state, TaskState::Completed);
     assert_eq!(app.stored.get(first).content.state, TaskState::Todo);
     app.keys("/");
@@ -555,12 +570,12 @@ fn a_task_with_open_subtasks_asks_what_to_do_with_them(cx: &mut TestAppContext) 
     let kid = stored.task("Con", |task| task.content.parent_id = Some(parent));
     let mut app = open(stored, cx);
     app.keys("down");
-    app.keys("ctrl-enter");
+    app.keys("secondary-enter");
     assert!(app.tasks(|tasks| tasks.follow_ask.is_some()));
     app.keys("escape");
     assert!(app.tasks(|tasks| tasks.follow_ask.is_none()));
     assert_eq!(app.stored.get(parent).content.state, TaskState::Todo);
-    app.keys("ctrl-enter");
+    app.keys("secondary-enter");
     app.keys("tab enter");
     assert_eq!(app.stored.get(parent).content.state, TaskState::Completed);
     assert_eq!(app.stored.get(kid).content.state, TaskState::Todo, "only the task itself");
@@ -681,7 +696,7 @@ fn one_turn_of_a_repeated_task_is_completed_alone(cx: &mut TestAppContext) {
     });
     let mut app = open(stored, cx);
     app.keys("down");
-    app.keys("ctrl-enter");
+    app.keys("secondary-enter");
     let content = app.stored.get(id).content;
     assert_eq!(content.state, TaskState::Todo);
     assert_eq!(content.periods.len(), 1);
@@ -772,6 +787,25 @@ fn page_keys_wait_for_an_answer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_save_during_a_read_is_not_lost(cx: &mut TestAppContext) {
+    let mut stored = Stored::new();
+    let id = stored.task("Một", |_| {});
+    let mut app = open(stored, cx);
+    app.walk_to(id);
+    app.cx.simulate_keystrokes("enter");
+    assert!(app.do_job(), "the task is read");
+    app.cx.run_until_parked();
+    // Its comments are still being read.
+    assert!(app.has_pane() && app.tasks(|tasks| tasks.loading));
+    app.cx.simulate_input(" hai");
+    app.cx.simulate_keystrokes(SAVE_KEYS);
+    assert_eq!(app.stored.get(id).content.title, "Một");
+    app.work();
+    assert_eq!(app.stored.get(id).content.title, "Một hai");
+    assert!(!app.has_pane());
+}
+
+#[gpui::test]
 fn what_is_typed_during_a_save_is_kept(cx: &mut TestAppContext) {
     let mut app = open(Stored::new(), cx);
     app.keys(NEW_KEYS);
@@ -808,7 +842,7 @@ fn the_description_is_typed_in_blocks_and_saved(cx: &mut TestAppContext) {
     let blocks = app.cx.read(|cx| workspace.read(cx).description_blocks().cloned()).expect("drawn");
     let field = app.cx.read(|cx| blocks.read(cx).field(0).cloned()).expect("a line");
     app.cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
-    app.keys("ctrl-end");
+    app.keys(TEXT_END);
     app.type_text(" ba");
     app.wait(5);
     assert_eq!(app.stored.get(id).content.description, "Một\nHai ba");
@@ -826,11 +860,11 @@ fn text_copied_with_a_picture_of_it_is_pasted_as_text(cx: &mut TestAppContext) {
     let blocks = app.cx.read(|cx| workspace.read(cx).description_blocks().cloned()).expect("drawn");
     let field = app.cx.read(|cx| blocks.read(cx).field(0).cloned()).expect("a line");
     app.cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
-    app.keys("ctrl-end");
+    app.keys(TEXT_END);
     let picture = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);
     let entries = vec![ClipboardEntry::String(ClipboardString::new(" 1 2".into())), ClipboardEntry::Image(picture)];
     app.cx.write_to_clipboard(ClipboardItem { entries });
-    app.keys("ctrl-v");
+    app.keys("secondary-v");
     app.wait(5);
     assert_eq!(app.stored.get(id).content.description, "Bảng: 1 2");
 }

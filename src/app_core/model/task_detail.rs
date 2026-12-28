@@ -92,6 +92,8 @@ pub struct TaskDetail {
     typed_for: Option<i64>,
     /// The save on its way was started by the pane itself: it stays open after it.
     pub(super) autosaving: bool,
+    /// "Lưu" was asked for while another job ran: it follows that job.
+    pub(super) save_waits: bool,
     watched: Option<Watched>,
 }
 
@@ -101,6 +103,7 @@ impl TaskDetail {
         self.editor = Some(editor);
         self.nonce = self.nonce.wrapping_add(1);
         self.focus_title = true;
+        self.save_waits = false;
         self.confirm_discard = false;
         self.pending_dismissed = false;
         self.focus_check = None;

@@ -699,7 +699,10 @@ fn stored_messages_can_be_read_after_the_login_ended(cx: &mut TestAppContext) {
     let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
     stored.epoch = stored.epoch.wrapping_sub(1);
     app.send(GuiEvent::StoredListLoaded(stored));
-    let history = |app: &mut App| app.click(715.0, 16.0);
+    let history = |app: &mut App| {
+        let button = app.cx.debug_bounds("Xem lịch sử đã lưu").map_or(point(px(715.0), px(16.0)), |area| area.center());
+        app.click(button.x.as_f32(), button.y.as_f32());
+    };
     history(&mut app);
     assert_eq!(app.listed().len(), 3);
     assert!(app.cx.read(|cx| app.shell.read(cx).login().is_none()));

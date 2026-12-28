@@ -133,7 +133,7 @@ fn open_with<'a>(uin: &'static str, settings: AppSettings, cx: &'a mut TestAppCo
     assert!(events.send(GuiEvent::StoredListLoaded(Box::new(list))).is_ok());
     let mut screen = Screen { uin, shell: shell.unwrap(), events, cx };
     screen.settle();
-    screen.keys("ctrl-5");
+    screen.keys("secondary-5");
     assert!(screen.notes(|notes| notes.board.loaded));
     screen
 }
@@ -156,9 +156,11 @@ impl Screen<'_> {
     }
 
     fn keys(&mut self, keys: &'static str) {
+        let os = self.cx.read(|cx| cx.platform_info().os);
         for key in keys.split(' ') {
             self.cx.simulate_keystrokes(key);
-            self.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+            let keystroke = Keystroke::parse_with_os(key, os).unwrap();
+            self.cx.simulate_event(KeyUpEvent { keystroke });
         }
         self.settle();
     }
@@ -249,7 +251,7 @@ fn the_board_shows_what_is_stored_and_narrows_it(cx: &mut TestAppContext) {
     screen.typed("rau");
     screen.settle();
     assert_eq!(screen.cards(), ["Đi chợ"], "the text counts too");
-    screen.keys("ctrl-a backspace");
+    screen.keys("secondary-a backspace");
     assert_eq!(screen.cards().len(), 2);
 
     screen.click(321.0, 101.0);
@@ -263,7 +265,7 @@ fn a_new_note_is_stored_a_while_after_it_changed_and_when_it_closes(cx: &mut Tes
     let _commands = worker();
     let uin = "1000000000102";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     assert!(screen.note().is_some_and(|note| note.id.is_none()));
     screen.click(450.0, 209.0);
     screen.typed("việc");
@@ -288,7 +290,7 @@ fn an_empty_new_note_leaves_nothing_behind(cx: &mut TestAppContext) {
     let _commands = worker();
     let uin = "1000000000103";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-n escape");
+    screen.keys("secondary-n escape");
     assert!(screen.note().is_none());
     assert!(stored(uin, NoteView::All).is_empty());
 }
@@ -303,7 +305,7 @@ fn typing_goes_on_while_the_note_is_being_stored(cx: &mut TestAppContext) {
     screen.click(450.0, 209.0);
     screen.typed(" hai");
     // Both within one turn: the store has not answered when the next letters come.
-    screen.cx.simulate_keystrokes("ctrl-s");
+    screen.cx.simulate_keystrokes("secondary-s");
     screen.cx.simulate_input(" ba");
     screen.settle();
     assert_eq!(screen.note().unwrap().title, "Một hai ba");
@@ -317,10 +319,10 @@ fn another_page_opens_once_the_note_is_stored(cx: &mut TestAppContext) {
     let _commands = worker();
     let uin = "1000000000105";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.click(450.0, 209.0);
     screen.typed("chưa lưu");
-    screen.keys("ctrl-1");
+    screen.keys("secondary-1");
     assert_eq!(screen.page(), Page::Messages);
     assert_eq!(titles(&stored(uin, NoteView::All)), ["chưa lưu"]);
 }
@@ -330,7 +332,7 @@ fn signing_out_stores_what_was_typed(cx: &mut TestAppContext) {
     let _commands = worker();
     let uin = "1000000000106";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.click(450.0, 209.0);
     screen.typed("vừa gõ");
     screen.event(GuiEvent::LoggedOut);
@@ -459,11 +461,11 @@ fn every_page_can_be_searched_with_the_keyboard(cx: &mut TestAppContext) {
     put(uin, "Đi chợ", "Rau cải", |_| {});
     put(uin, "Kế hoạch", "Báo cáo quý", |_| {});
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-p");
+    screen.keys("secondary-p");
     assert!(screen.notes(|notes| notes.board.search.is_some()));
     screen.keys("escape");
     assert!(screen.notes(|notes| notes.board.search.is_none()));
-    screen.keys("ctrl-p");
+    screen.keys("secondary-p");
     screen.typed("quý");
     screen.keys("enter");
     assert!(screen.notes(|notes| notes.board.search.is_none()));
@@ -476,7 +478,7 @@ fn a_message_goes_into_a_note_that_is_there(cx: &mut TestAppContext) {
     let uin = "1000000000113";
     put(uin, "Lịch họp", "Tuần này", |_| {});
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-1");
+    screen.keys("secondary-1");
     let mut y = 100.0;
     while y < 600.0 && screen.page() == Page::Messages {
         let at = point(px(690.0), px(y));
@@ -503,9 +505,9 @@ fn leaving_the_message_brings_the_conversation_back(cx: &mut TestAppContext) {
     let _commands = worker();
     let uin = "1000000000114";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-shift-n");
+    screen.keys("secondary-shift-n");
     assert!(screen.note().is_some());
-    screen.keys("escape ctrl-1 ctrl-shift-n");
+    screen.keys("escape secondary-1 secondary-shift-n");
     assert_eq!(screen.page(), Page::Messages, "the note lies over the conversation");
     assert!(screen.note().is_some());
     screen.keys("escape");
@@ -559,7 +561,7 @@ fn the_window_closes_after_the_note_was_stored(cx: &mut TestAppContext) {
     let _commands = worker();
     let uin = "1000000000116";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.click(450.0, 209.0);
     screen.typed("phút chót");
     let held = screen.cx.read(|cx| screen.shell.read(cx).workspace().unwrap().read(cx).notes_hold_app());
@@ -605,7 +607,7 @@ fn a_message_goes_into_the_open_note_with_what_was_just_typed(cx: &mut TestAppCo
     screen.open_card();
     screen.click(450.0, 209.0);
     screen.typed(" gấp");
-    screen.keys("ctrl-1");
+    screen.keys("secondary-1");
     let mut y = 100.0;
     while y < 600.0 && screen.notes(|notes| notes.import.is_none()) {
         let at = point(px(690.0), px(y));
@@ -628,7 +630,7 @@ fn a_save_that_outlives_its_screen_does_not_hold_the_next(cx: &mut TestAppContex
     let _commands = worker();
     let uin = "1000000000119";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.click(450.0, 209.0);
     screen.typed("một");
     // The next screen opens before the store had time to answer the one before.
@@ -636,7 +638,7 @@ fn a_save_that_outlives_its_screen_does_not_hold_the_next(cx: &mut TestAppContex
     assert!(screen.events.send(GuiEvent::LoggedOut).is_ok());
     assert!(screen.events.send(again).is_ok());
     screen.settle();
-    screen.keys("ctrl-5");
+    screen.keys("secondary-5");
     assert_eq!(screen.note().unwrap().title, "một", "the note is open where it was left");
     screen.click(450.0, 209.0);
     screen.typed(" hai");
@@ -777,7 +779,7 @@ fn compose(screen: &mut Screen<'_>, field: &Entity<gpui_component::input::InputS
 
 /// "Thêm vào ghi chú" of the message in the conversation.
 fn import_message(screen: &mut Screen<'_>) {
-    screen.keys("ctrl-1");
+    screen.keys("secondary-1");
     let mut y = 100.0;
     while y < 600.0 && screen.page() == Page::Messages {
         let at = point(px(690.0), px(y));
@@ -794,7 +796,7 @@ fn a_message_nobody_edited_does_not_wait_behind_another_page(cx: &mut TestAppCon
     let _commands = worker();
     let mut screen = open("1000000000134", cx);
     import_message(&mut screen);
-    screen.keys("ctrl-6");
+    screen.keys("secondary-6");
     assert_eq!(screen.page(), Page::Tasks);
     assert!(screen.notes(|notes| notes.import.is_none()));
 }
@@ -816,7 +818,7 @@ fn a_note_that_cannot_be_stored_leaves_the_open_task_alone(cx: &mut TestAppConte
     let uin = "1000000000135";
     let mut screen = open(uin, cx);
     open_new_task(&mut screen);
-    screen.keys("ctrl-shift-n");
+    screen.keys("secondary-shift-n");
     assert!(screen.note().is_some(), "a note floats over the task");
     refuse(uin);
     let title = screen.workspace().read_with(screen.cx, |view, _| view.title_field().clone());
@@ -853,7 +855,7 @@ fn a_task_takes_the_place_of_a_floating_note(cx: &mut TestAppContext) {
     let mut screen = open(uin, cx);
     let view = screen.workspace();
     screen.cx.update(|_, cx| view.update(cx, |view, cx| view.open_page(Page::Tasks, cx)));
-    screen.keys("ctrl-shift-n");
+    screen.keys("secondary-shift-n");
     let title = screen.workspace().read_with(screen.cx, |view, _| view.title_field().clone());
     screen.cx.update(|window, cx| title.update(cx, |title, cx| title.focus(window, cx)));
     screen.typed("ghi nhanh");
@@ -877,7 +879,7 @@ fn an_open_note_goes_along_to_the_other_pages(cx: &mut TestAppContext) {
     let _commands = worker();
     let uin = "1000000000150";
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.typed("gọi cho An");
     let menu = screen.cx.debug_bounds("Tin nhắn").expect("the navigation").center();
     screen.click(menu.x.into(), menu.y.into());
@@ -890,7 +892,7 @@ fn an_open_note_goes_along_to_the_other_pages(cx: &mut TestAppContext) {
     click_message_box(&mut screen);
     screen.typed("chào An");
     assert_eq!(screen.note().unwrap().body, "gọi cho An lúc 3 giờ");
-    for page in ["ctrl-3", "ctrl-6", "ctrl-1"] {
+    for page in ["secondary-3", "secondary-6", "secondary-1"] {
         screen.keys(page);
         assert!(screen.cx.debug_bounds("Đóng (Esc)").is_some(), "its window is drawn after {page}");
     }
@@ -902,7 +904,7 @@ fn an_open_note_goes_along_to_the_other_pages(cx: &mut TestAppContext) {
 fn escape_over_a_conversation_closes_the_note_only_from_inside(cx: &mut TestAppContext) {
     let _commands = worker();
     let mut screen = open("1000000000151", cx);
-    screen.keys("ctrl-1 ctrl-shift-n");
+    screen.keys("secondary-1 secondary-shift-n");
     screen.typed("một ý");
     click_message_box(&mut screen);
     screen.keys("escape");
@@ -918,10 +920,10 @@ fn in_a_narrow_window_the_note_makes_room_for_the_page(cx: &mut TestAppContext) 
     let _commands = worker();
     let mut screen = open("1000000000152", cx);
     screen.cx.simulate_resize(gpui::size(px(760.0), px(700.0)));
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.typed("hẹp");
     assert!(!note_is_small(&screen));
-    screen.keys("ctrl-1");
+    screen.keys("secondary-1");
     assert!(screen.note().is_some() && note_is_small(&screen));
 }
 
@@ -932,7 +934,7 @@ fn a_new_note_has_a_color_and_the_title_of_its_text(cx: &mut TestAppContext) {
     let mut screen = open(uin, cx);
     let mut colors = Vec::new();
     for text in ["Mua sữa", "Gọi An", "Nộp báo cáo"] {
-        screen.keys("ctrl-n");
+        screen.keys("secondary-n");
         screen.typed(text);
         assert_eq!(screen.note().unwrap().title, text);
         screen.keys("escape");
@@ -941,7 +943,7 @@ fn a_new_note_has_a_color_and_the_title_of_its_text(cx: &mut TestAppContext) {
         colors.push(color);
     }
     // A title of the user's own stays, whatever the text becomes.
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     let title = screen.workspace().read_with(screen.cx, |view, _| view.title_field().clone());
     screen.cx.update(|window, cx| title.update(cx, |title, cx| title.focus(window, cx)));
     screen.typed("Của tôi");
@@ -1045,7 +1047,7 @@ fn a_note_on_the_desktop_opens_in_the_app_with_what_was_just_typed(cx: &mut Test
     let uin = "1000000000193";
     pin(uin, put(uin, "Đi chợ", "Rau", |_| {}));
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-1");
+    screen.keys("secondary-1");
     screen.type_there("Cá ");
     screen.press_there("Mở trong ứng dụng");
     assert_eq!(screen.page(), Page::Notes);
@@ -1214,7 +1216,7 @@ fn a_note_opened_while_its_card_is_being_written_can_be_stored(cx: &mut TestAppC
     let uin = "1000000000202";
     put(uin, "Đi chợ", "Rau", |_| {});
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-p");
+    screen.keys("secondary-p");
     screen.typed("chợ");
     // Both within one turn: the store has not answered when the page is asked for.
     let view = screen.workspace();
@@ -1244,7 +1246,7 @@ fn a_note_opened_while_a_change_is_being_undone_can_be_stored(cx: &mut TestAppCo
     screen.cx.update(|_, cx| view.update(cx, |view, cx| view.card_asked(before.id, CardAction::Pin, cx)));
     screen.settle();
     let after = screen.notes(|notes| notes.board.notes[0].revision);
-    screen.keys("ctrl-p");
+    screen.keys("secondary-p");
     screen.typed("chợ");
     screen.cx.update(|_, cx| view.update(cx, |view, cx| view.undo_note(before, after, cx)));
     screen.cx.simulate_keystrokes("enter");
@@ -1258,7 +1260,7 @@ fn a_note_opened_while_a_change_is_being_undone_can_be_stored(cx: &mut TestAppCo
 
 /// Leave a note with `title` that was not stored behind, and sign in as `next`.
 fn change_account(screen: &mut Screen<'_>, title: &str, next: &'static str) {
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.click(450.0, 209.0);
     screen.typed(title);
     let again = GuiEvent::LoginSuccess { name: "Người khác".into(), uin: next.into(), avatar: None };
@@ -1309,7 +1311,7 @@ fn what_waits_for_a_note_happens_in_order_once_it_is_stored(cx: &mut TestAppCont
     let uin = "1000000000205";
     let mut screen = open(uin, cx);
     let store = refuse(uin);
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.click(450.0, 209.0);
     screen.typed("chờ");
     let done = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -1364,7 +1366,7 @@ fn notes_of_a_hidden_conversation_come_with_its_pin_and_go_with_the_lock(cx: &mu
     let view = screen.workspace();
     screen.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
     screen.settle();
-    screen.keys("ctrl-5");
+    screen.keys("secondary-5");
     assert_eq!(screen.cards().len(), 2);
     assert_eq!(screen.desktop().len(), 1);
     screen.cx.update(|_, cx| view.update(cx, |view, cx| view.card_asked(Some(id), CardAction::Open, cx)));
@@ -1386,25 +1388,24 @@ type Lock = fn(&mut Workspace, &mut gpui::Context<Workspace>);
 fn a_hidden_note_does_not_stay_over_another_page(cx: &mut TestAppContext) {
     let _commands = worker();
     // Hiding the conversations again, and locking the whole app.
-    let locks: [(&str, Lock); 2] =
-        [("1000000000154", Workspace::lock_hidden), ("1000000000155", Workspace::lock)];
+    let locks: [(&str, Lock); 2] = [("1000000000154", Workspace::lock_hidden), ("1000000000155", Workspace::lock)];
     for (uin, lock) in locks {
         let id = put_secret(uin);
         let mut screen = open_with(uin, hiding(), cx);
         let view = screen.workspace();
         screen.cx.update(|_, cx| view.update(cx, |view, cx| view.unlock_thread("101".into(), cx)));
         screen.settle();
-        screen.keys("ctrl-5");
+        screen.keys("secondary-5");
         screen.cx.update(|_, cx| view.update(cx, |view, cx| view.card_asked(Some(id), CardAction::Open, cx)));
         screen.settle();
-        screen.keys("ctrl-3");
+        screen.keys("secondary-3");
         screen.typed(" lắm");
         assert!(screen.cx.debug_bounds("Đóng (Esc)").is_some(), "it floats over the contacts");
 
         screen.cx.update(|_, cx| view.update(cx, lock));
         screen.settle();
         assert!(screen.note().is_none() && screen.cx.debug_bounds("Đóng (Esc)").is_none());
-        for page in ["ctrl-1", "ctrl-3", "ctrl-5"] {
+        for page in ["secondary-1", "secondary-3", "secondary-5"] {
             screen.keys(page);
             assert!(screen.note().is_none() && screen.cx.debug_bounds("Đóng (Esc)").is_none(), "{page}");
         }
@@ -1417,7 +1418,7 @@ fn a_note_floating_over_a_conversation_stays_with_its_account(cx: &mut TestAppCo
     let _commands = worker();
     let (uin, next) = ("1000000000156", "1000000000157");
     let mut screen = open(uin, cx);
-    screen.keys("ctrl-1 ctrl-shift-n");
+    screen.keys("secondary-1 secondary-shift-n");
     screen.typed("của người trước");
     let again = GuiEvent::LoginSuccess { name: "Người khác".into(), uin: next.into(), avatar: None };
     assert!(screen.events.send(GuiEvent::LoggedOut).is_ok());
@@ -1436,7 +1437,7 @@ fn looking_at_an_old_note_does_not_change_it(cx: &mut TestAppContext) {
     let before = stored(uin, NoteView::All);
     let mut screen = open(uin, cx);
     screen.open_card();
-    for page in ["ctrl-1", "ctrl-6", "ctrl-5"] {
+    for page in ["secondary-1", "secondary-6", "secondary-5"] {
         screen.keys(page);
     }
     screen.wait(Duration::from_secs(3));
@@ -1452,16 +1453,17 @@ fn in_the_depth_style_the_note_floats_inside_the_sheet(cx: &mut TestAppContext) 
     let settings = serde_json::from_value(serde_json::json!({ "theme_style": "depth" })).unwrap();
     let mut screen = open_with("1000000000162", settings, cx);
     screen.cx.update(|_, cx| zalo_rust::gpui_ui::theme::apply(Palette::built_in_styled(true, ThemeStyle::Depth), cx));
-    screen.keys("ctrl-n");
+    screen.keys("secondary-n");
     screen.typed("nổi");
-    for page in ["ctrl-1", "ctrl-3", "ctrl-6"] {
+    for page in ["secondary-1", "secondary-3", "secondary-6"] {
         screen.keys(page);
         for small in [false, true] {
             assert_eq!(note_is_small(&screen), small);
             let sheet = screen.cx.debug_bounds("sheet").expect("a sheet").bottom_right();
             let close = screen.cx.debug_bounds("Đóng").expect("drawn").bottom_right();
             assert!(close.x < sheet.x && close.y < sheet.y, "{page} small={small}: {close:?} in {sheet:?}");
-            let button = screen.cx.debug_bounds(if small { "Mở lại cửa sổ" } else { "Thu nhỏ" }).expect("drawn").center();
+            let button =
+                screen.cx.debug_bounds(if small { "Mở lại cửa sổ" } else { "Thu nhỏ" }).expect("drawn").center();
             screen.click(button.x.into(), button.y.into());
         }
     }
@@ -1475,12 +1477,13 @@ fn in_the_smallest_window_with_large_text_the_message_box_stays_free(cx: &mut Te
         let mut screen = open(uin, cx);
         screen.cx.update(|_, cx| zalo_rust::gpui_ui::theme::set_zoom(zoom, cx));
         screen.cx.simulate_resize(gpui::size(px(width), px(700.0)));
-        screen.keys("ctrl-n");
+        screen.keys("secondary-n");
         screen.typed("hẹp");
-        screen.keys("ctrl-1");
+        screen.keys("secondary-1");
         let name = if note_is_small(&screen) { "Mở lại cửa sổ" } else { "Đóng" };
         let lowest = screen.cx.debug_bounds(name).expect("drawn").bottom();
-        let tools = ["Gửi hình ảnh (chọn được nhiều ảnh)", "Đính kèm File / Thư mục", "Nhãn dán & Emoji", "Thêm công cụ"];
+        let tools =
+            ["Gửi hình ảnh (chọn được nhiều ảnh)", "Đính kèm File / Thư mục", "Nhãn dán & Emoji", "Thêm công cụ"];
         let send = tools.into_iter().find_map(|tool| screen.cx.debug_bounds(tool));
         let send = send.unwrap_or_else(|| panic!("no tools of the message box at {width} x{zoom}")).top();
         assert!(lowest < send, "{width} x{zoom}: {lowest:?} against {send:?}");

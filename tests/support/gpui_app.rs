@@ -139,7 +139,8 @@ impl App<'_> {
 
     pub fn key(&mut self, key: &'static str) {
         self.cx.simulate_keystrokes(key);
-        self.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+        let os = self.cx.read(|cx| cx.platform_info().os);
+        self.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse_with_os(key, os).unwrap() });
         self.settle();
     }
 
