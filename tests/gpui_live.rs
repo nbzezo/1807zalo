@@ -380,6 +380,18 @@ fn enter_sends_the_text_once_and_shift_enter_starts_a_line(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn alt_enter_starts_a_line_as_well(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_events, cx) = open(AppSettings::default(), cx);
+    type_text(cx, "Chào");
+    press(cx, "alt-enter");
+    assert!(texts(&mut commands).is_empty());
+    cx.simulate_input("An");
+    press(cx, "enter");
+    assert_eq!(texts(&mut commands), ["Chào\nAn"]);
+}
+
+#[gpui::test]
 fn only_ctrl_enter_sends_when_the_user_wants_it(cx: &mut TestAppContext) {
     let mut commands = worker();
     let changes = serde_json::json!({ "send_message_key": "cmd_enter", "block_typing": true });
@@ -387,11 +399,13 @@ fn only_ctrl_enter_sends_when_the_user_wants_it(cx: &mut TestAppContext) {
     type_text(cx, "Một");
     press(cx, "enter");
     cx.simulate_input("Hai");
+    press(cx, "alt-enter");
+    cx.simulate_input("Ba");
     let typing =
         |command| matches!(command, WorkerCmd::SendTyping { .. } | WorkerCmd::SendMessage { .. }).then_some(());
     assert!(sent(&mut commands, typing).is_empty());
     press(cx, "secondary-enter");
-    assert_eq!(texts(&mut commands), ["Một\nHai"]);
+    assert_eq!(texts(&mut commands), ["Một\nHai\nBa"]);
 }
 
 #[gpui::test]

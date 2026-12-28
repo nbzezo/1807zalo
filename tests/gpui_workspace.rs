@@ -458,6 +458,24 @@ fn the_search_filters_names_and_escape_ends_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_whole_list_is_back_once_somebody_who_was_found_is_written_to(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.type_search("binh");
+    app.keys("down");
+    assert_eq!((app.listed(), app.selected().as_str()), (vec!["Bình".to_owned()], "Bình"), "opening keeps what was found");
+    let field = app.read(|view, _| view.compose_field().clone());
+    app.cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+    app.keys("enter");
+    assert_eq!(app.listed(), ["Bình"], "nothing was sent");
+    app.type_text("Chào anh");
+    app.keys("enter");
+    assert_eq!(app.read(|view, cx| view.search_text(cx)), "");
+    assert_eq!((app.listed().len(), app.selected().as_str()), (3, "Bình"));
+    app.type_text("tiếp");
+    assert_eq!(app.read(|view, _| view.compose_text().to_owned()), "tiếp", "the message box keeps the keys");
+}
+
+#[gpui::test]
 fn page_keys_open_pages_and_leave_an_open_window_alone(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
     app.keys(PAGE_KEYS[1]);
@@ -1404,6 +1422,27 @@ fn selecting_the_name_of_a_person_does_not_open_it(cx: &mut TestAppContext) {
     assert_eq!(app.person(), None);
     app.click(660.0, y);
     assert_eq!(app.person().as_deref(), Some("Bình"), "a click still does");
+}
+
+#[gpui::test]
+fn a_link_is_selected_from_its_icon_and_copied_whole(cx: &mut TestAppContext) {
+    const URL: &str = "https://example.com/bai/viet?id=5";
+    let mut app = open_group_with(vec![from_an(0, URL), from_an(1, "nhé")], cx);
+    let area = app.cx.debug_bounds(URL).expect("the address is drawn");
+    let (left, right) = (f32::from(area.left()), f32::from(area.right()));
+    let y = f32::from(area.center().y);
+    drag_text(&mut app, (left + 2.0, y), (right - 1.0, y));
+    assert_eq!(selected_text(&mut app), URL);
+    app.keys(COPY_KEYS);
+    assert_eq!(app.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(URL));
+    drag_text(&mut app, (left + 2.0, y), (right - 40.0, y));
+    let part = selected_text(&mut app);
+    assert!(!part.is_empty() && "example.com/bai/viet".starts_with(&part), "only what is marked: {part}");
+    drag_text(&mut app, (left + 2.0, y), (right, y + 200.0));
+    let all = selected_text(&mut app);
+    assert!(all.starts_with(URL) && all.contains("nhé"), "{all}");
+    drag_text(&mut app, (left - 20.0, y), (right - 1.0, y));
+    assert_eq!(selected_text(&mut app), "", "the frame of the message is no text");
 }
 
 #[gpui::test]

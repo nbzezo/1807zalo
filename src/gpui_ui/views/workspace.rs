@@ -307,6 +307,8 @@ pub struct Workspace {
     typed: String,
     /// Typing paused long enough to look into messages.
     pub(super) search_settled: bool,
+    /// See [`Self::end_search`].
+    search_ends: bool,
     search_task: Option<Task<()>>,
     /// What the list shows.
     pub(super) list: ListContent,
@@ -439,6 +441,7 @@ impl Workspace {
             search,
             typed: String::new(),
             search_settled: false,
+            search_ends: false,
             search_task: None,
             list: ListContent::default(),
             list_scroll: VirtualListScrollHandle::new(),
@@ -659,6 +662,20 @@ impl Workspace {
         }
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
         true
+    }
+
+    /// Something was sent to the open conversation: the list shows every conversation again.
+    pub(super) fn end_search(&mut self, cx: &mut Context<Self>) {
+        self.search_ends = true;
+        cx.notify();
+    }
+
+    /// Empty the search box if [`Self::end_search`] asked for it, and keep the open conversation in view.
+    pub(super) fn settle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.search_ends) && self.clear_search(window, cx) {
+            self.refresh(cx);
+            self.reveal_selected();
+        }
     }
 
     pub(super) fn set_filter(&mut self, filter: ThreadFilter, cx: &mut Context<Self>) {
@@ -1141,7 +1158,10 @@ impl Render for Workspace {
         self.follow_tasks(cx);
         let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {
-            let _ = view.update(cx, |view, cx| view.settle_texts(window, cx));
+            let _ = view.update(cx, |view, cx| {
+                view.settle_texts(window, cx);
+                view.settle_search(window, cx);
+            });
         });
         let columns = self.columns(window, cx);
         self.nav_width = columns.nav_width;

@@ -455,6 +455,7 @@ impl Workspace {
             Submit::EditEnded => {}
             Submit::Text { text, quoted, mentions } => {
                 self.send_shown(Outgoing::new(&id, is_group, text, quoted, mentions), cx);
+                self.end_search(cx);
             }
             Submit::Files { paths, caption, mentions } => {
                 let original_hd = self.compose.original_hd;
@@ -462,6 +463,7 @@ impl Workspace {
                 let command =
                     WorkerCmd::SendAttachments { origin, to_id: id, is_group, paths, caption, mentions, original_hd };
                 send(command);
+                self.end_search(cx);
             }
             Submit::Edit { is_group, old_msg, text: new_text, mentions } => {
                 let origin = self.stamp();
@@ -717,6 +719,7 @@ impl Workspace {
         let (caption, mentions) = (String::new(), Vec::new());
         send(WorkerCmd::SendAttachments { origin, to_id, is_group, paths, caption, mentions, original_hd });
         cx.emit(WorkspaceEvent::Told("Đang tải lên và gửi nhanh…".to_owned()));
+        self.end_search(cx);
     }
 
     /// Let files wait in the box of the conversation they were chosen for.
@@ -827,8 +830,9 @@ impl Workspace {
         if !hand_over(command) {
             record.cleanup();
             let told = "Không gửi được thoại: worker chưa sẵn sàng";
-            cx.emit(WorkspaceEvent::Failed(told.to_owned()));
+            return cx.emit(WorkspaceEvent::Failed(told.to_owned()));
         }
+        self.end_search(cx);
     }
 
     /// The server took a message.

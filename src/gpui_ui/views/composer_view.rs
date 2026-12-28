@@ -354,6 +354,7 @@ impl Workspace {
         let (left, right) = (steps(StripKey::Left), steps(StripKey::Right));
         div()
             .id("composer-text")
+            .key_context("Composer")
             .flex()
             .flex_col()
             .justify_center()

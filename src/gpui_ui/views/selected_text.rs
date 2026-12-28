@@ -5,9 +5,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, Hitbox, HitboxBehavior, Hsla,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, SharedString,
-    Styled, StyledText, TextLayout, TextRun, Window, WrappedLineLayout,
+    canvas, div, point, AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, Hitbox, HitboxBehavior,
+    Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    SharedString, Styled, StyledText, TextLayout, TextRun, Window, WrappedLineLayout,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -22,6 +22,14 @@ use crate::ui_core::text_selection::{joined, Selection, Shown, Unit};
 /// A text of a message, by its place among the others in there.
 type TextId = (MessageId, usize);
 
+/// The address that a text stands for, which is shown shorter.
+#[derive(Clone)]
+struct Address {
+    url: SharedString,
+    /// Points before the text, taken by its icon. A press there begins at the first letter.
+    lead: f32,
+}
+
 /// A text on screen.
 struct Drawn {
     id: TextId,
@@ -31,6 +39,7 @@ struct Drawn {
     seen: Bounds<Pixels>,
     /// A press on it starts a selection.
     starts: bool,
+    address: Option<Address>,
 }
 
 impl Drawn {
@@ -42,6 +51,14 @@ impl Drawn {
         let longest = lines.iter().map(|line| line.size(height).width).fold(Pixels::ZERO, Pixels::max);
         area.size.width = area.size.width.min(longest);
         area
+    }
+
+    /// What of `range` is copied: the whole address when all that is shown of it is selected.
+    fn copied(&self, range: Range<usize>) -> Option<&str> {
+        match &self.address {
+            Some(address) if range == (0..self.text.len()) => Some(&address.url),
+            _ => self.text.get(range),
+        }
     }
 
     /// The gap between two letters that is the nearest to `position`.
@@ -133,9 +150,13 @@ impl Texts {
     }
 
     /// The text under `position`, and the byte there.
-    fn hit(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
+    fn hit(&self, position: Point<Pixels>, unit: Pixels) -> Option<(usize, usize)> {
         let drawn = self.drawn.borrow();
-        let place = drawn.iter().position(|text| text.seen.contains(&position) && text.area().contains(&position))?;
+        let place = drawn.iter().position(|text| {
+            let lead = text.address.as_ref().map_or(0.0, |address| address.lead) * unit;
+            let moved = point(position.x.max(text.area().left().min(position.x + lead)), position.y);
+            text.seen.contains(&moved) && text.area().contains(&moved)
+        })?;
         Some((place, drawn.get(place)?.nearest(position)))
     }
 
@@ -163,7 +184,7 @@ impl Texts {
         let drawn = self.drawn.borrow();
         let parts = self.ranges.iter().filter_map(|marked| {
             let text = drawn.iter().find(|text| text.id == marked.id && text.text == marked.text)?;
-            Some((text.text.get(marked.range.clone())?, area_of(text.area(), unit), text.layout.line_height() / unit))
+            Some((text.copied(marked.range.clone())?, area_of(text.area(), unit), text.layout.line_height() / unit))
         });
         joined(parts)
     }
@@ -216,33 +237,46 @@ impl MessageTexts {
         }
         let text = SharedString::from(text.to_owned());
         let styled = StyledText::new(text.clone()).with_runs(parts);
-        let mark = self.mark(id, text, &styled, true, reads);
+        let mark = self.mark(id, text, &styled, (true, reads), None);
         (styled, mark)
     }
 
     /// Text that people wrote, with its emoji in color.
     pub fn written(&self, text: impl Into<SharedString>) -> Div {
-        self.draw(text.into(), true, true)
+        self.draw(text.into(), (true, true), None)
     }
 
     /// The same inside a link.
     pub fn linked(&self, text: impl Into<SharedString>) -> Div {
-        self.draw(text.into(), true, false)
+        self.draw(text.into(), (true, false), None)
+    }
+
+    /// `text` shows the address `url`, after an icon that takes `lead` points.
+    pub fn address(&self, text: String, url: &str, lead: f32) -> Div {
+        self.draw(text.into(), (true, false), Some(Address { url: url.to_owned().into(), lead }))
     }
 
     /// The same where a press does something else. A selection that began elsewhere goes over it.
     pub fn passed(&self, text: impl Into<SharedString>) -> Div {
-        self.draw(text.into(), false, false)
+        self.draw(text.into(), (false, false), None)
     }
 
-    fn draw(&self, text: SharedString, starts: bool, reads: bool) -> Div {
+    fn draw(&self, text: SharedString, how: (bool, bool), address: Option<Address>) -> Div {
         let (id, range) = self.claim(&text);
         let styled = written_with(text.clone(), range, self.ink, self.fill);
-        let mark = self.mark(id, text, &styled, starts, reads);
+        let mark = self.mark(id, text, &styled, how, address);
         div().child(styled).child(mark)
     }
 
-    fn mark(&self, id: TextId, text: SharedString, styled: &StyledText, starts: bool, reads: bool) -> AnyElement {
+    /// `starts`: a press begins a selection. `reads`: the pointer shows that this is text.
+    fn mark(
+        &self,
+        id: TextId,
+        text: SharedString,
+        styled: &StyledText,
+        (starts, reads): (bool, bool),
+        address: Option<Address>,
+    ) -> AnyElement {
         let (drawn, layout) = (self.drawn.clone(), styled.layout().clone());
         let place = canvas(
             move |_, window, _| {
@@ -251,7 +285,7 @@ impl MessageTexts {
                 if seen.is_empty() {
                     return None;
                 }
-                let text = Drawn { id, text, layout, seen, starts };
+                let text = Drawn { id, text, layout, seen, starts, address };
                 let mut drawn = drawn.borrow_mut();
                 drawn.retain(|other| other.id != text.id);
                 let letters = text.area().intersect(&text.seen);
@@ -301,8 +335,8 @@ pub(super) trait SelectsText: Sized + 'static {
     fn press_text(&mut self, event: &MouseDownEvent, over: bool, window: &Window, cx: &mut Context<Self>) {
         let texts = self.texts();
         let begins = |(place, _): &(usize, usize)| texts.drawn.borrow().get(*place).is_some_and(|text| text.starts);
-        let hit = texts.hit(event.position).filter(begins).filter(|_| over && event.button == MouseButton::Left);
         let unit = pt_px(1.0, window);
+        let hit = texts.hit(event.position, unit).filter(begins).filter(|_| over && event.button == MouseButton::Left);
         if let Some((place, at)) = hit {
             texts.pressed = true;
             let begun = texts.selection.take().filter(|_| event.modifiers.shift);
@@ -330,7 +364,8 @@ pub(super) trait SelectsText: Sized + 'static {
             texts.pressed = false;
             return cx.notify();
         }
-        let (unit, hit) = (pt_px(1.0, window), texts.hit(event.position));
+        let unit = pt_px(1.0, window);
+        let hit = texts.hit(event.position, unit);
         if let Some(mut selection) = texts.selection.take() {
             texts.with_shown(unit, |shown| selection.extend(shown, pointer(event.position, unit), hit));
             texts.selection = Some(selection);

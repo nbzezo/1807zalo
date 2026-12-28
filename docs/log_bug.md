@@ -832,3 +832,12 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: chưa từng có tiếng này, chỉ có dòng chữ "Đang đổ chuông…". Bản v0.28.4 cũng vậy.
   - Vị trí: `src/ringback.rs`, `src/gpui_ui/views/calls.rs`.
   - Trạng thái: **đã sửa** 28/12/2026, có test; chưa nghe thử. Lý do: máy tự kiểm không có loa và tài khoản Zalo.
+- [x] **Tìm người rồi nhắn tin xong, danh sách hội thoại vẫn ở kết quả tìm** (ghi 28/12/2026, người dùng báo ở v0.29.0-beta.11)
+  - Nguyên nhân: ô tìm kiếm chỉ xoá khi bấm Esc hoặc xoá tay. Bản v0.28.4 cũng vậy.
+  - Vị trí: `end_search` trong `src/gpui_ui/views/workspace.rs`, gọi từ `composer.rs` và `stickers.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test. Gửi chữ, tệp, thoại hoặc sticker thì ô tìm kiếm tự xoá. Chỉ mở hội thoại thì kết quả tìm vẫn giữ, để xem tiếp người khác.
+- [x] **Quét chọn tin nhắn là link web không ăn, chép ra thiếu địa chỉ** (ghi 28/12/2026, người dùng báo ở v0.29.0-beta.11)
+  - Hiện tượng: bấm vào biểu tượng trước link rồi kéo thì không chọn được gì, phải bấm đúng lên chữ. Chép ra được địa chỉ rút gọn, mất `https://` và phần sau dấu `?`, nên dán ra có thể không mở được.
+  - Nguyên nhân: chỉ phần chữ nhận thao tác quét, và phần chép lấy đúng chữ đang hiện.
+  - Vị trí: `src/gpui_ui/views/selected_text.rs`, `link_card` trong `message_cards.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test. Quét trọn link thì chép đủ địa chỉ; quét một phần thì chép đúng phần đã quét. Ảnh xem trước của link không quét được, vì không có chữ.

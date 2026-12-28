@@ -207,6 +207,7 @@ impl Workspace {
         }
         if let Some((id, is_group)) = self.open_chat().filter(|_| !self.stored_only) {
             send(send_command(self.stamp(), &id, is_group, item));
+            self.end_search(cx);
         }
         self.focus_box(cx);
     }

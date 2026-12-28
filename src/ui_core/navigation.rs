@@ -19,9 +19,9 @@ pub struct Shortcut {
 }
 
 /// Shortcuts that existed before PR-7; new ones must not reuse them.
-pub const EXISTING_SHORTCUTS: [&str; 11] = [
+pub const EXISTING_SHORTCUTS: [&str; 12] = [
     "Ctrl+Q", "Ctrl+L", "Ctrl+P", "Ctrl+F", "Alt+A", "Ctrl+Shift+A", "Ctrl+Shift+X", "Esc",
-    "Ctrl+Shift+P", "Enter", "Shift+Enter",
+    "Ctrl+Shift+P", "Enter", "Shift+Enter", "Alt+Enter",
 ];
 
 /// Navigation shortcuts added in PR-7.
@@ -55,7 +55,7 @@ pub const CHEAT_SHEET: [Shortcut; 16] = [
     Shortcut { keys: "Alt+Shift+↑ / Alt+Shift+↓", action: "Hội thoại chưa đọc trước / sau" },
     Shortcut { keys: "Ctrl+F", action: "Tìm trong hội thoại" },
     Shortcut { keys: "Enter", action: "Gửi tin nhắn (hoặc Ctrl+Enter, tuỳ Cài đặt)" },
-    Shortcut { keys: "Shift+Enter", action: "Xuống dòng" },
+    Shortcut { keys: "Shift+Enter / Alt+Enter", action: "Xuống dòng" },
     Shortcut { keys: "Alt+A", action: "Chụp màn hình" },
     Shortcut { keys: "Ctrl+L", action: "Khoá ứng dụng" },
     Shortcut { keys: "Ctrl+Shift+P", action: "Cài đặt quyền riêng tư" },

@@ -245,14 +245,15 @@ pub(super) fn link_card(
     });
     let apart = if title.is_some() || detail.is_some() { GAP + 3.0 } else { 0.0 };
     let size = size_of(TextRole::Label);
+    let gap = size * 0.3;
     let address = link_part("link-address", &card.url, window, cx)
         .max_w_full()
         .items_start()
-        .gap(pt(size * 0.3))
+        .gap(pt(gap))
         .role_text(TextRole::Label)
         .text_color(link)
         .child(icon(lucide::EXTERNAL_LINK, size).mt(pt(2.0)))
-        .child(words.linked(card.address.clone()).min_w_0());
+        .child(words.address(card.address.clone(), &card.url, size + gap).min_w_0());
     let address = div().flex().mt(pt(apart)).child(with_link_menu("link-menu", &card.url, address));
     div().w_full().flex().flex_col().children(picture).children(title).children(detail).child(address)
 }

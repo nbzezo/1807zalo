@@ -2,6 +2,7 @@
 //! that no two of them claim the same keys.
 
 use gpui::{actions, App, KeyBinding};
+use gpui_component::input::Enter;
 
 use crate::ui_core::navigation::{page_for_digit, Page};
 
@@ -130,6 +131,8 @@ pub(super) fn bind(cx: &mut App) {
     ]);
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));
+    let new_line = Enter { secondary: false, shift: true };
+    cx.bind_keys([KeyBinding::new("alt-enter", new_line, Some("Composer > Input"))]);
     let in_note = Some("NoteBlocks > Input");
     cx.bind_keys([KeyBinding::new(DUPLICATE_TASK_KEYS, DuplicateBlock, Some("NoteBlocks"))]);
     cx.bind_keys(MARK_KEYS.map(|(keys, mark)| KeyBinding::new(keys, MarkText(mark), in_note)));
