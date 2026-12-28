@@ -42,6 +42,7 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Chuyển tiếp tin nhắn | ✅ | | |
 | Thả cảm xúc (reaction) | ✅ | Nút thả tim nhanh `❤️` trực tiếp trên thanh hover + bảng emoji đầy đủ | [#174](https://github.com/ctdoteam1110/ctdozlite/pull/174) |
 | Nhắc tên (`@mention`) chính xác theo UTF-16 | ✅ | Đọc `pos`/`len` UTF-16 từ metadata + kiểm tra ranh giới từ (`@An` != `@Anh`), giữ fallback 5 từ tiếng Việt | [#174](https://github.com/ctdoteam1110/ctdozlite/pull/174) |
+| Dấu "@" khi có người nhắc bạn, dấu chưa đọc theo tài khoản | ✅ | Đếm từ danh sách tag của tin chưa đọc; dấu đặt tay lấy từ `getUnreadMark` (`src/unread.rs`), chưa thử với tài khoản thật | — |
 | Bình chọn nhóm (Group Polls) | ✅ | Hiển thị thẻ bình chọn và bầu chọn trực tiếp trong nhóm | [#193](https://github.com/ctdoteam1110/ctdozlite/pull/193) |
 | Thu hồi tin nhắn | ✅ | Thu hồi với mọi người & chống thu hồi cục bộ (Anti-Recall) | |
 | Xoá tin nhắn phía tôi & Tin nhắn tự xóa | ✅ | Gia cố `VANISH_TOMBSTONE_JSON` không để lộ lại media/text đã hết hạn | [#192](https://github.com/ctdoteam1110/ctdozlite/pull/192) |

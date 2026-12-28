@@ -2550,6 +2550,35 @@ fn live(threads: Vec<Thread>) -> GuiEvent {
     GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads }
 }
 
+#[gpui::test]
+fn a_mark_from_the_phone_shows_until_the_conversation_is_opened(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let listed = Thread { id: "102".into(), name: "Bình".into(), ..Thread::default() };
+    assert!(events.send(live(vec![listed])).is_ok());
+    let marks = vec![zalo_rust::unread::ManualUnreadMark { thread_id: "102".into(), is_group: false }];
+    assert!(events.send(GuiEvent::UnreadMarksSynced { account: UIN.into(), epoch: account_epoch(), marks }).is_ok());
+    take_events(cx);
+    let count = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.unread());
+    assert_eq!(count(cx), 1);
+    let mut taken_back = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.open_by_id("102", cx));
+        cx.run_until_parked();
+        let mut sent = 0;
+        while let Ok(command) = commands.try_recv() {
+            if let WorkerCmd::MarkThreadUnread { thread_id, unread, .. } = command {
+                assert!(thread_id == "102" && !unread);
+                sent += 1;
+            }
+        }
+        sent
+    };
+    assert_eq!(taken_back(cx), 1, "Zalo is told, or the mark comes back");
+    assert_eq!(count(cx), 0);
+    assert_eq!(taken_back(cx), 0, "once");
+}
+
 fn asks_about_thread(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<[String; 2]> {
     let window = shell.read_with(cx, |shell, _| shell.about_message::<RemovalWindow>())?;
     Some(window.read_with(cx, |window, _| window.texts()))

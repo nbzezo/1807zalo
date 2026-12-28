@@ -10,14 +10,10 @@ pub struct UnreadState {
     pub last_seen_id: Option<String>,
     #[serde(default)]
     pub unread_ids: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub mention_ids: BTreeSet<String>,
     #[serde(default)]
     pub muted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muted_until: Option<i64>,
-    #[serde(default)]
-    pub marked_unread: bool,
     /// Network metadata copies may update state; ordinary history copies may not.
     #[serde(skip)]
     pub fresh: bool,
@@ -64,9 +60,6 @@ pub fn merged_read_point<'a>(old: Option<&'a str>, new: &'a str) -> Option<&'a s
 }
 
 impl UnreadState {
-    pub fn has_unread_mentions(&self) -> bool {
-        !self.mention_ids.is_empty()
-    }
     pub fn count(&self) -> usize {
         self.unread_ids.len()
     }
@@ -77,24 +70,6 @@ impl UnreadState {
     /// Returns whether this thread is muted at `now_unix` seconds.
     pub fn is_muted_at(&self, now_unix: i64) -> bool {
         self.muted && self.muted_until.is_none_or(|until| until > now_unix)
-    }
-    pub fn has_badge(&self) -> bool {
-        self.count() > 0 || self.marked_unread
-    }
-    pub fn badge(&self, is_group: bool) -> Option<String> {
-        if !self.has_badge() {
-            return None;
-        }
-        if self.is_muted() || self.count() == 0 {
-            return Some(String::new());
-        }
-        Some(if is_group && self.count() > 5 {
-            "5+".into()
-        } else if self.count() > 99 {
-            "99+".into()
-        } else {
-            self.count().to_string()
-        })
     }
     pub fn merge_metadata(&mut self, incoming: &Self) -> bool {
         let before = self.clone();
@@ -112,20 +87,10 @@ impl UnreadState {
             if incoming.settings_fresh {
                 self.muted = incoming.muted;
                 self.muted_until = incoming.muted_until;
-                self.marked_unread = incoming.marked_unread;
             }
             self.fresh = true;
         } else if self.last_seen_id.is_none() && incoming.last_seen_id.is_some() {
             *self = incoming.clone();
-        }
-        if let Some(point) = self.last_seen_id.as_deref() {
-            for id in &incoming.mention_ids {
-                if self.unread_ids.contains(id)
-                    && compare_ids(id, point).is_some_and(|order| order.is_gt())
-                {
-                    self.mention_ids.insert(id.clone());
-                }
-            }
         }
         *self != before
     }
@@ -142,8 +107,6 @@ impl UnreadState {
             self.last_seen_id = Some(point.into());
             self.unread_ids
                 .retain(|id| compare_ids(id, point).is_some_and(|v| v.is_gt()));
-            self.mention_ids
-                .retain(|id| compare_ids(id, point).is_some_and(|order| order.is_gt()));
         }
     }
     /// Called only for new live messages, or a read-only server-cursor snapshot.
@@ -161,34 +124,6 @@ impl UnreadState {
             }
         }
     }
-    pub fn observe_for_account(&mut self, messages: &[ChatMessage], account: &str) {
-        self.observe(messages);
-        self.observe_mentions(messages, account);
-    }
-    /// Missing mention metadata never erases a previously verified off-screen mention.
-    pub fn observe_mentions(&mut self, messages: &[ChatMessage], account: &str) {
-        for message in messages {
-            if message.is_outgoing
-                || message.kind == crate::message_model::MessageKind::System
-                || !message.unread_policy.counts_unread()
-            {
-                self.mention_ids.remove(&message.id);
-                continue;
-            }
-            if !self.unread_ids.contains(&message.id) {
-                continue;
-            }
-            match classify_message_mention(message, account) {
-                MentionDetection::Mention => {
-                    self.mention_ids.insert(message.id.clone());
-                }
-                MentionDetection::NoMention => {
-                    self.mention_ids.remove(&message.id);
-                }
-                MentionDetection::Unknown => {}
-            }
-        }
-    }
     /// Local foreground reading does not send a receipt or mutate the account.
     pub fn read_visible(&mut self, messages: &[ChatMessage]) {
         if let Some(last) = messages
@@ -197,7 +132,6 @@ impl UnreadState {
             .max_by(|a, b| compare_ids(&a.id, &b.id).unwrap())
         {
             self.advance_seen(&last.id);
-            self.marked_unread = false;
         }
         // Only the visible cursor is advanced; off-screen unread IDs remain.
     }
@@ -229,11 +163,13 @@ impl ReadPoint {
     }
 
     pub fn is_of(&self, thread: &Thread) -> bool {
-        thread.id == self.thread_id
-            || (self.is_group
-                && thread.is_group
-                && thread.id.trim_start_matches('g') == self.thread_id.trim_start_matches('g'))
+        is_conversation(thread, &self.thread_id, self.is_group)
     }
+}
+
+fn is_conversation(thread: &Thread, id: &str, is_group: bool) -> bool {
+    thread.id == id
+        || (is_group && thread.is_group && thread.id.trim_start_matches('g') == id.trim_start_matches('g'))
 }
 
 /// Read points in a batch from the server. Original desktop consumer ignores subchat cursors
@@ -766,12 +702,17 @@ pub fn extract_mute_map(data: &Value, now_unix: i64) -> Option<HashMap<String, i
 }
 
 
-/// Complete read-only manual-mark snapshot. No conversations are created by this adapter.
+/// A conversation the account marked as unread by hand, on any of its devices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManualUnreadMark {
     pub thread_id: String,
-    pub client_message_id: String,
-    pub from_uid: String,
+    pub is_group: bool,
+}
+
+impl ManualUnreadMark {
+    pub fn is_of(&self, thread: &Thread) -> bool {
+        is_conversation(thread, &self.thread_id, self.is_group)
+    }
 }
 
 pub fn parse_manual_unread_marks(response: &Value) -> anyhow::Result<Vec<ManualUnreadMark>> {
@@ -806,32 +747,11 @@ pub fn parse_manual_unread_marks(response: &Value) -> anyhow::Result<Vec<ManualU
             let id = string(row, "id")
                 .filter(|id| !id.is_empty() && id != "0")
                 .ok_or_else(|| anyhow::anyhow!("Invalid manual unread identity"))?;
-            marks.push(ManualUnreadMark {
-                thread_id: if group {
-                    crate::chat::group_wire_id(&id)
-                } else {
-                    id
-                },
-                client_message_id: string(row, "cliMsgId").unwrap_or_default(),
-                from_uid: string(row, "fromUid").unwrap_or_default(),
-            });
+            let thread_id = if group { crate::chat::group_wire_id(&id) } else { id };
+            marks.push(ManualUnreadMark { thread_id, is_group: group });
         }
     }
     Ok(marks)
-}
-
-pub fn merge_manual_unread_marks(threads: &mut [Thread], marks: &[ManualUnreadMark]) {
-    for thread in threads {
-        let bare = crate::chat::canonical_thread_id(&thread.id, thread.is_group);
-        thread.unread.marked_unread = marks.iter().any(|mark| {
-            mark.thread_id == thread.id
-                || (thread.is_group
-                    && !bare.is_empty()
-                    && crate::chat::canonical_group_id(&mark.thread_id) == bare)
-        });
-        thread.unread.settings_fresh = true;
-        thread.unread.fresh = true;
-    }
 }
 
 /// Shipped static getMarkAsUnread, command 12011. Reading does not modify account state.
@@ -854,80 +774,35 @@ pub async fn fetch_manual_unread_marks(
     parse_manual_unread_marks(&response)
 }
 
-/// Unknown is distinct from a verified empty/nonmatching raw mentions array.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MentionDetection {
-    Mention,
-    NoMention,
-    Unknown,
-}
-
 /// Verified original desktop MENTION_ALL_ID, not a display-name/text heuristic.
 pub const MENTION_ALL_ID: &str = "-1";
 
-pub fn detect_message_mention(message: &ChatMessage, account: &str) -> bool {
-    classify_message_mention(message, account) == MentionDetection::Mention
+/// Whether an incoming message tags `account` or everyone. Only the tag list of the message counts,
+/// never a name in its text.
+pub fn mentions_account(message: &ChatMessage, account: &str) -> bool {
+    if account.is_empty() || message.is_outgoing {
+        return false;
+    }
+    let stored = || message.history_source.as_ref()?.pointer("/meta/mentionsList");
+    let decoded: Value;
+    let list = match message.wire_ref.fields.get("mentions").or_else(stored) {
+        Some(Value::String(text)) => {
+            decoded = serde_json::from_str(text).unwrap_or_default();
+            &decoded
+        }
+        Some(list) => list,
+        None => return false,
+    };
+    let is_me = |tag: &Value| string(tag, "uid").is_some_and(|uid| uid == MENTION_ALL_ID || uid == account);
+    list.as_array().is_some_and(|tags| tags.iter().any(is_me))
 }
 
-pub fn classify_message_mention(message: &ChatMessage, account: &str) -> MentionDetection {
-    if account.is_empty() || account == "0" {
-        return MentionDetection::Unknown;
-    }
-    if message.is_outgoing {
-        return MentionDetection::NoMention;
-    }
-    // Original lazy/default-login-main-startup-shared-worker-znotification.d914...:
-    // U(e) tests mentions[].uid == session UID || uid === MENTION_ALL_ID; ji="-1".
-    // Original shared-worker.06caa1ffa528545b8f43.js syncMessage2SVMessage:
-    // meta.mentionsList becomes mentions; opaque UIDs are decoded, while "-1" stays.
-    if ["uidFrom", "fromUid"]
-        .iter()
-        .any(|key| message.wire_ref.fields.get(*key).and_then(Value::as_str) == Some("0"))
-    {
-        return MentionDetection::NoMention;
-    }
-    let wire = message.wire_ref.fields.get("mentions");
-    let archive = message
-        .history_source
-        .as_ref()
-        .and_then(|source| source.pointer("/meta/mentionsList"));
-    let Some(raw) = wire.or(archive) else {
-        return MentionDetection::Unknown;
+/// Whether one of the last `unread` messages of others in a conversation tags `account`.
+pub fn has_unread_mention(messages: &[ChatMessage], unread: usize, account: &str) -> bool {
+    let counted = |m: &&ChatMessage| {
+        !m.is_outgoing && m.kind != crate::message_model::MessageKind::System && m.unread_policy.counts_unread()
     };
-    let Some(mentions) = raw.as_array() else {
-        return MentionDetection::Unknown;
-    };
-    let mut unknown = false;
-    for mention in mentions {
-        let Some(uid) = mention.get("uid") else {
-            unknown = true;
-            continue;
-        };
-        let target = uid
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| uid.as_u64().map(|uid| uid.to_string()));
-        if uid.as_str() == Some(MENTION_ALL_ID) || target.as_deref() == Some(account) {
-            return MentionDetection::Mention;
-        }
-        if target.is_none() {
-            unknown = true;
-        }
-        // An archive noised UID that does not exactly match the account is not a
-        // verified negative without the original decoder's identity mapping.
-        if archive.is_some()
-            && target
-                .as_ref()
-                .is_some_and(|uid| !uid.bytes().all(|b| b.is_ascii_digit()))
-        {
-            unknown = true;
-        }
-    }
-    if unknown {
-        MentionDetection::Unknown
-    } else {
-        MentionDetection::NoMention
-    }
+    messages.iter().rev().filter(counted).take(unread).any(|m| mentions_account(m, account))
 }
 
 /// Whether `message` is news to somebody who read the conversation up to `seen`.

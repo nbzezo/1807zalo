@@ -62,6 +62,8 @@ pub struct ThreadDataState {
     /// Ids of people who were listed under another one in this session, with that newer id.
     pub moved_ids: HashMap<String, String>,
     pub unread_counts: HashMap<String, usize>,
+    /// Conversations marked as unread by hand, until they are opened.
+    pub marked_unread: HashSet<String>,
     pub reaction_unread_counts: HashMap<String, usize>,
     /// Newest message id per thread already reported as seen in this session.
     pub seen_sent: HashMap<String, String>,
@@ -214,6 +216,29 @@ impl ThreadDataState {
         let ids = thread.messages.iter().filter(|m| !m.id.is_empty()).map(|m| m.id.clone());
         self.notified_msg_ids.extend(ids);
         crate::unread::advance_thread_read_point(thread)
+    }
+
+    /// The marks of the account came from the server: show the new ones, and drop those taken back on
+    /// another device unless messages wait there too.
+    pub fn take_unread_marks(&mut self, marks: &[crate::unread::ManualUnreadMark]) {
+        let is_marked = |thread: &&Thread| {
+            marks.iter().any(|mark| {
+                mark.is_of(thread) || self.moved_ids.get(&mark.thread_id).is_some_and(|id| *id == thread.id)
+            })
+        };
+        let marked: HashSet<String> = self.threads.iter().filter(is_marked).map(|t| t.id.clone()).collect();
+        for thread in &self.threads {
+            let id = &thread.id;
+            if marked.contains(id) {
+                self.unread_counts.entry(id.clone()).or_insert(1);
+            } else if self.marked_unread.contains(id)
+                && self.unread_counts.get(id) == Some(&1)
+                && crate::unread::unread_counts_from_read_points(std::slice::from_ref(thread)).is_empty()
+            {
+                self.unread_counts.remove(id);
+            }
+        }
+        self.marked_unread = marked;
     }
 
     /// Follow what the account read on another device. A read point never moves back, and what came

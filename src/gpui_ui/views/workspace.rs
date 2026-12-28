@@ -483,6 +483,7 @@ impl Workspace {
         let hidden = &self.settings.read(cx).hidden_threads;
         self.data.selected_thread_index = startup_selected_thread_index(&threads, hidden).unwrap_or(0);
         self.data.unread_counts = unread_counts_from_read_points(&threads);
+        self.data.marked_unread.clear();
         self.friend_ids = if friends.is_empty() { friend_ids(&threads) } else { friends };
         self.data.threads = threads;
         self.account = account;
@@ -705,6 +706,9 @@ impl Workspace {
         }
         if is_hidden_locked(settings, &self.unlocked, &id, marked_hidden) {
             return cx.emit(WorkspaceEvent::AskPin(id));
+        }
+        if self.data.marked_unread.remove(&id) {
+            self.send_unread_mark(&id, false);
         }
         self.switch_chat(index, cx);
         self.refresh(cx);

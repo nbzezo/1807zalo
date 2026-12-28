@@ -773,24 +773,31 @@ impl Workspace {
     /// Mark a conversation as read or unread, here and on the server. Reading is reported again even
     /// if this session already did, so that the menu also retries a receipt that had no effect.
     pub(super) fn mark_unread(&mut self, id: &str, unread: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(is_group) = self.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.is_group)
-        else {
+        if !self.data.threads.iter().any(|thread| thread.id == id) {
             return;
-        };
+        }
         if unread {
             self.data.unread_counts.insert(id.to_owned(), 1);
+            self.data.marked_unread.insert(id.to_owned());
             cx.emit(WorkspaceEvent::Told("Đã đánh dấu chưa đọc".to_owned()));
         } else {
             self.data.mark_read(id, &self.account.uin);
             self.data.seen_sent.remove(id);
+            self.data.marked_unread.remove(id);
             self.report_seen(id, cx);
         }
-        if let Some(tx) = WORKER_TX.get().filter(|_| !self.stored_only) {
-            let origin = self.stamp();
-            let _ = tx.send(WorkerCmd::MarkThreadUnread { origin, thread_id: id.to_owned(), is_group, unread });
-        }
+        self.send_unread_mark(id, unread);
         self.show_unread(window, cx);
         self.refresh(cx);
+    }
+
+    /// Set or take back the mark of a conversation on the server.
+    pub(super) fn send_unread_mark(&self, id: &str, unread: bool) {
+        let Some(thread) = self.data.threads.iter().find(|thread| thread.id == id) else { return };
+        if let Some(tx) = WORKER_TX.get().filter(|_| !self.stored_only) {
+            let (origin, is_group) = (self.stamp(), thread.is_group);
+            let _ = tx.send(WorkerCmd::MarkThreadUnread { origin, thread_id: id.to_owned(), is_group, unread });
+        }
     }
 
     /// Keep which message was the newest while the reader is at the end.
