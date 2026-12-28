@@ -11,8 +11,8 @@ build-dir = "book"
 [output.html]
 default-theme = "dark"
 site-url = "/docs/"
-git-repository-url = "https://github.com/ctdoteam1110/ctdozlite"
-edit-url-template = "https://github.com/ctdoteam1110/ctdozlite/edit/main/docs/{path}"
+git-repository-url = "https://github.com/nbzezo/1807zalo"
+edit-url-template = "https://github.com/nbzezo/1807zalo/edit/main/docs/{path}"
 
 [output.html.search]
 enable = true
