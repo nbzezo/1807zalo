@@ -1,9 +1,12 @@
+#[path = "support/real_temp.rs"]
+mod real_temp;
+
 use anyhow::Result;
 use zalo_rust::{note_files::NoteFiles, personal_notes::NoteAttachment};
 
 #[test]
 fn viewer_decodes_owned_copy_bounds_output_and_rejects_bad_input() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempfile::tempdir_in(real_temp::real_temp_dir())?;
     let accounts = temp.path().join("accounts");
     std::fs::create_dir(&accounts)?;
     let files = NoteFiles::new(&accounts, "owner")?;

@@ -8,6 +8,8 @@ name: Release (.deb / .rpm / .AppImage / .tar.gz / .exe / .dmg)
 # through the `linux` / `macos` inputs of a manual run.
 # macOS never holds the release back: its runners can queue for a long time, so the .dmg files
 # are tested and built on their own and join the published release when they are ready.
+# A manual run with `publish` and `macos` for a version that is out already builds only the .dmg
+# files, from the tag, and adds them to it; its other files stay as they are.
 # The publish step waits for approval in the `release` environment.
 on:
   push:
@@ -64,6 +66,7 @@ jobs:
       build_linux: ${{ steps.version.outputs.build_linux }}
       build_macos: ${{ steps.version.outputs.build_macos }}
       publish: ${{ steps.version.outputs.publish }}
+      joins: ${{ steps.version.outputs.joins }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -155,11 +158,22 @@ jobs:
             [[ "${INPUT_LINUX:-false}" == "true" ]] && build_linux="true"
             [[ "${INPUT_MACOS:-false}" == "true" ]] && build_macos="true"
           fi
+          joins="false"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$publish" == "true" ]] \
+              && git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            if [[ "$build_macos" != "true" || "$build_linux" == "true" ]]; then
+              echo "::error::v$version is out already; only macOS can still be added to it"
+              exit 1
+            fi
+            joins="true"
+            build="false"
+          fi
+          echo "joins=$joins" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "build_linux=$build_linux" >> "$GITHUB_OUTPUT"
           echo "build_macos=$build_macos" >> "$GITHUB_OUTPUT"
-          echo "build=$build publish=$publish windows=$build linux=$build_linux macos=$build_macos"
+          echo "build=$build publish=$publish windows=$build linux=$build_linux macos=$build_macos joins=$joins"
 
   # Release gate: the same suite as ci.yml, run on the exact commit being packaged.
   test:
@@ -460,6 +474,8 @@ jobs:
       OPUS_NO_PKG: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.joins == 'true' && needs.prepare.outputs.tag_name || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -471,8 +487,10 @@ jobs:
           cmake --version
       - name: Run test suite
         run: |
+          # The usual one lies behind a link, which the app refuses on the way to its files.
+          export TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
           CMAKE_TOOLCHAIN_FILE="$PWD/packaging/macos/toolchain-arm64.cmake" \
-            cargo test --locked
+            cargo test --locked --no-fail-fast
       - name: Build release binaries (Apple Silicon arm64 + Intel x86_64 + Universal) & .dmg packages
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -669,7 +687,8 @@ jobs:
     name: Add macOS to the release
     needs: [prepare, release, macos-dmg]
     if: >-
-      always() && needs.prepare.outputs.publish == 'true' && needs.release.result == 'success' &&
+      always() && needs.prepare.outputs.publish == 'true' &&
+      (needs.release.result == 'success' || needs.prepare.outputs.joins == 'true') &&
       needs.macos-dmg.result == 'success'
     runs-on: ubuntu-latest
     environment:

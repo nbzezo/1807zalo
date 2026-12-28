@@ -1,3 +1,6 @@
+#[path = "support/real_temp.rs"]
+mod real_temp;
+
 use anyhow::{Context, Result};
 use zalo_rust::{
     labels::{LabelTarget, Labels},
@@ -15,7 +18,7 @@ fn message_files_and_shared_labels_survive_owner_switch_then_cleanup_only_after_
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("fixture randomness"))?;
     let id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let root = std::env::temp_dir().join(format!("notes-tasks-integration-{id}"));
+    let root = real_temp::real_temp_dir().join(format!("notes-tasks-integration-{id}"));
     std::fs::create_dir(&root)?;
     let result = (|| -> Result<()> {
         let accounts = root.join("accounts");
