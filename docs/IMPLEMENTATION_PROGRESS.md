@@ -74,9 +74,9 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | β9 | Chuyển động (`9c28223`), phím ↑/↓, tên nhóm, cập nhật nền, danh bạ (schema SQLite 23) | Đã phát hành [v0.29.0-beta.9](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.9) ngày 28/12/2026 từ `4b8b377`, chờ người dùng dùng thử; người dùng duyệt cả việc nâng schema. Chưa thử được (cần máy và tài khoản thật): cập nhật trên Windows, đổi tên nhóm và dò số với Zalo, "Nhập từ Google" (cần bật People API, thêm quyền `contacts.readonly` và bổ sung trang quyền riêng tư) |
 | Sau β9 | Trình soạn thảo ghi chú theo bản vẽ đã duyệt: chữ hiện đúng kiểu, thanh định dạng, liên kết, menu "/" mới, mục gập mở, lùi cấp, kéo thả, hoàn tác cả khối. Lưu thêm `fold` và `indent` trong `blocks_json` (người dùng duyệt), không đổi bảng SQLite. Chưa thử: bộ gõ tiếng Việt trên Windows, vì máy tự kiểm chạy Linux | Xong 28/12/2026, vào β10 |
 | β10 | Trình soạn thảo ghi chú mới; sửa lỗi tên trong nhóm, tin thông báo ở góc, gợi ý tên tệp; "Chiều sâu" chuyển màu mượt | Đã phát hành [v0.29.0-beta.10](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.10) ngày 28/12/2026 từ `2a4b7d2`, chờ người dùng dùng thử |
-| Sau β10 | Sửa bộ test cửa sổ trên macOS (68 test) và Ctrl+S khi danh sách công việc đang tải. Chưa xác nhận trên macOS, vì chỉ máy của GitHub chạy được | Xong mã 28/12/2026 |
+| Sau β10 | Sửa bộ test cửa sổ trên macOS (68 test) và Ctrl+S khi danh sách công việc đang tải. Đã đạt trên máy macOS của GitHub | Xong mã 28/12/2026 |
 | Sau β10 | Đổi tên nhóm cho cả nhóm, tạo nhóm, tiếng chuông chờ khi gọi đi. Chưa thử với tài khoản thật, vì máy tự kiểm không có tài khoản và loa | Xong mã 28/12/2026 |
-| β11 | Tạo nhóm, đổi tên nhóm cho cả nhóm, tiếng chuông chờ khi gọi đi, Ctrl+S khi đang tải | v0.29.0-beta.11, chuẩn bị 28/12/2026 |
+| β11 | Tạo nhóm, đổi tên nhóm cho cả nhóm, tiếng chuông chờ khi gọi đi, Ctrl+S khi đang tải | Đã phát hành [v0.29.0-beta.11](https://github.com/nbzezo/1807zalo/releases/tag/v0.29.0-beta.11) ngày 28/12/2026 từ `d5ad043`, chờ người dùng dùng thử |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 

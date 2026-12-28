@@ -819,11 +819,11 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: tin trong nhóm hiện thẳng tên Zalo gửi kèm tin; tin đọc lại từ máy còn bỏ mất mã người gửi nên không tra được tên đã lưu.
   - Vị trí: `src/member_lookup.rs`, `src/store.rs`, `src/gpui_ui/views/message_row.rs`, `src/app_core/model/delivery.rs`.
   - Trạng thái: **đã sửa** 28/12/2026, có test. Tên của hội thoại ẩn chỉ hiện sau khi nhập PIN. Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo. Lý do: các danh sách này lưu tên dạng chữ, không kèm mã người gửi.
-- [ ] **Bộ test cửa sổ chưa đạt trên macOS** (ghi 28/12/2026)
+- [x] **Bộ test cửa sổ chưa đạt trên macOS** (ghi 28/12/2026)
   - Hiện tượng: lần đầu bộ test chạy trọn trên máy macOS của GitHub (lượt 52200710283) thì một số test phím tắt và trang Ghi chú không đạt. Các lượt trước bị dừng giữa chừng nên chưa lộ. Lượt 52215632170 (v0.29.0-beta.10) hỏng đúng 68 test đó, không có lỗi mới.
   - Nguyên nhân: 66 test bấm phím `ctrl-…` trong khi macOS dùng `cmd-…`; một test bấm nút "Xem lịch sử đã lưu" ở chỗ cố định, mà nút cửa sổ của macOS nằm bên trái nên nút đó ở chỗ khác; một test dùng Tab thì đi vào nút đóng cửa sổ của macOS.
   - Vị trí: `tests/gpui_notes.rs`, `gpui_live.rs`, `gpui_tasks.rs`, `gpui_update.rs`, `gpui_workspace.rs`, `gpui_backup.rs`; `lights` trong `src/gpui_ui/title_bar.rs`.
-  - Trạng thái: **đã sửa, chờ máy macOS của GitHub xác nhận** (28/12/2026). Trên macOS, phím Tab nay bỏ qua ba nút tròn của cửa sổ như các ứng dụng khác. Windows và Linux không đổi.
+  - Trạng thái: **đã sửa** 28/12/2026, máy macOS của GitHub đã xác nhận (lượt 52230031704). Trên macOS, phím Tab nay bỏ qua ba nút tròn của cửa sổ như các ứng dụng khác. Windows và Linux không đổi.
 - [x] **Đổi tên nhóm trong ứng dụng không sang điện thoại** (ghi 28/12/2026, người dùng báo)
   - Nguyên nhân: ứng dụng chỉ có tên gợi nhớ lưu trên máy, chưa từng gửi tên mới của nhóm lên Zalo. Bản v0.28.4 cũng vậy.
   - Vị trí: `src/gpui_ui/views/info_panel.rs`, `src/group_create.rs`, `rename_group` trong `src/chat.rs`.
