@@ -802,3 +802,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: bấm Lưu đúng lúc danh sách công việc đang tải (thường vài phần nghìn giây, lâu hơn khi máy rất bận) thì không lưu và không báo gì. Nội dung đang gõ vẫn còn, bấm lại là lưu. Lộ ra ở test cửa sổ trên máy Windows của GitHub.
   - Vị trí: `Tasks::settle_pane` trong `src/app_core/model/tasks.rs` (`busy`).
   - Trạng thái: **chưa sửa**. Lý do: có sẵn từ trước, không mất dữ liệu; nhớ lại lệnh Lưu đụng tới tự lưu và lúc đóng khung, nên làm riêng sau β8. Test `gpui_tasks` đã chờ đủ các sự kiện.
+- [x] **Danh bạ đã nhập làm lộ người của hội thoại ẩn** (ghi 28/12/2026)
+  - Hiện tượng: chưa nhập PIN mà trang "Danh bạ của bạn" vẫn hiện tên người trong hội thoại ẩn; ô tìm kiếm cũng tìm ra hội thoại đó theo tên hoặc số trong danh bạ. Phát hiện khi kiểm lại trước khi gộp, chưa có trong bản phát hành nào.
+  - Vị trí: `src/gpui_ui/views/phone_book.rs`, `src/app_core/model/inbox.rs`.
+  - Trạng thái: **đã sửa** (`5a5c83a`), có test trong `tests/gpui_phone_book.rs`.

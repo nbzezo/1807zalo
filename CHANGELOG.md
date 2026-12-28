@@ -5,6 +5,23 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+> **Lưu ý:** bản này nâng cấp cơ sở dữ liệu tin nhắn. Sau khi mở, các bản cũ hơn (v0.29.0-beta.8, v0.28.4) không đọc được dữ liệu đó nữa. Hãy tạo một bản sao lưu trước khi cài.
+
+### Thêm mới
+
+- **Danh bạ của bạn**: Ở trang Danh bạ, nhập danh bạ từ tệp .vcf/.csv hoặc từ Google để biết ai đang dùng Zalo, rồi nhắn tin hoặc kết bạn. Ứng dụng dò từng số, tối đa 100 số mỗi ngày, tạm dừng được và không tự gửi lời mời kết bạn. Tìm hội thoại được bằng tên và số trong danh bạ.
+- **Ưu tiên tên danh bạ**: Công tắc trong Cài đặt để hiện tên trong danh bạ trước, tên Zalo bên cạnh. Tên bạn tự đặt trong ứng dụng luôn đứng đầu.
+- **Tự động cập nhật**: Bản mới được tải và kiểm tra ở nền; xong thì một thẻ ở góc dưới bên phải cho bấm "Cập nhật và mở lại". Ứng dụng chỉ cài khi bạn bấm; tắt được ở phần cập nhật của Cài đặt.
+- **Phím ↑/↓ chuyển hội thoại**: Dùng ở trang Tin nhắn và Cloud khi không gõ trong ô nào. Trong ô tìm kiếm, hai phím này đi qua các kết quả.
+
+### Thay đổi
+
+- **Chuyển động mượt hơn**: Công tắc, bộ lọc, nền hội thoại đang mở, thả tim và Tìm nhanh có chuyển động ngắn, theo nút Bật/Tắt và thanh tốc độ hiệu ứng trong Cài đặt.
+
+### Sửa lỗi
+
+- **Tên nhóm đổi trên điện thoại**: Ứng dụng đổi theo ngay hoặc ở lần tải danh sách nhóm kế tiếp. Tên bạn tự đặt cho nhóm vẫn được giữ.
+
 ## [0.29.0-beta.8] - 2026-12-27
 
 Bản thử nghiệm thứ tám: ghi chú và công việc nổi trên mọi trang, kiểu giao diện "Chiều sâu" tùy chọn, tin thông báo ở góc và trang Dung lượng làm lại.

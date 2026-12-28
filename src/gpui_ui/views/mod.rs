@@ -60,6 +60,7 @@ mod notes_search;
 mod notes_text;
 mod notes_tree;
 pub mod passcode_form;
+mod phone_book;
 pub mod phone_lookup;
 pub mod photo_viewer;
 pub mod planned;

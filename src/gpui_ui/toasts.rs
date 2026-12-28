@@ -55,6 +55,8 @@ pub struct Toasts {
     pub signed_in: bool,
     /// The page below has its buttons at the top: the toasts come up from the bottom.
     pub from_below: bool,
+    /// Height of what already takes the bottom right corner, in points.
+    pub lifted: f32,
 }
 
 fn lifetime(toast: &ToastEntry<ToastAction>) -> Option<u64> {
@@ -73,6 +75,7 @@ impl Toasts {
             countdown: None,
             signed_in: false,
             from_below: false,
+            lifted: 0.0,
         }
     }
 
@@ -213,7 +216,7 @@ impl Render for Toasts {
         let stack = div().flex().flex_col().items_end().gap(pt(8.0)).children(cards);
         let corner = div().absolute().right(pt(16.0)).left(pt(16.0)).child(stack);
         let corner = if self.from_below {
-            corner.bottom(pt(16.0))
+            corner.bottom(pt(16.0_f32.max(self.lifted + 8.0)))
         } else {
             corner.top(pt(if self.signed_in { TOP_SIGNED_IN } else { TOP }))
         };

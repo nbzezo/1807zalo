@@ -383,8 +383,9 @@ impl Workspace {
             let settings = self.settings.read(cx);
             (is_thread_muted(&settings.muted_threads, thread, unix_now()), is_pinned(thread, &settings.pinned_threads))
         };
-        let face = photo(&nfc(&thread.name), group, thread.avatar.as_deref(), 64.0, cx);
-        let name = short(&thread.name, 26);
+        let (shown, second) = self.shown_names(thread, cx);
+        let face = photo(&nfc(&shown), group, thread.avatar.as_deref(), 64.0, cx);
+        let name = short(&shown, 26);
         let content = width - 14.0 - 28.0;
 
         let pencil = Press::new("info-rename", "Đổi tên gợi nhớ")
@@ -492,6 +493,7 @@ impl Workspace {
             .pb(pt(24.0))
             .child(face)
             .child(title.mt(pt(16.0)).child(pencil))
+            .children(second.map(|second| plain(TextRole::Label, pal.text_secondary, short(&second, 40)).mt(pt(6.0))))
             .children(renaming)
             .child(plain(TextRole::Label, tone.ink(&pal), about).mt(pt(8.0)))
             .child(div().flex().mt(pt(20.0)).children(rounds))

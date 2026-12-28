@@ -1,12 +1,13 @@
 //! Newer releases: the page of the settings, the strip over the messages and the two windows with
 //! the notes of a release.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, AnyElement, App, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, img, point, AnyElement, App, AvailableSpace, Bounds, ClickEvent, Context, Div, Entity,
+    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::backup_work::progress_bar;
@@ -14,22 +15,26 @@ use super::chat::STRIP_GAP;
 use super::login::LOGO;
 use super::settings::{SettingsEvent, SettingsWindow};
 use super::settings_backup::buttons;
-use super::settings_rows::{body, button, caption, card, label};
+use super::settings_rows::{body, button, caption, card, label, rows};
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::desktop::open_external_url;
 use crate::app_core::model::updates::{
-    Updates, CHECKED_FIRST, INSTALLS_AFTER, NOTES_NOT_KEPT, NO_CHECKSUM, NO_NOTES, VERSION,
+    ReadyCard, Updates, CHECKED_FIRST, INSTALLS_AFTER, NOTES_NOT_KEPT, NO_CHECKSUM, NO_NOTES, VERSION,
 };
 use crate::app_core::worker::set_receive_beta_updates;
+use crate::gpui_ui::components::button::TextButton;
+use crate::gpui_ui::components::detail_pane::Floor;
 use crate::gpui_ui::components::floating_window::FloatingWindow;
 use crate::gpui_ui::components::form_button::FormButton;
+use crate::gpui_ui::components::live::announce;
 use crate::gpui_ui::components::paint;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::text::{icon, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint, view_size, white};
+use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px, soft_stroke, soft_tint, view_edges, view_size, white};
 use crate::release_notes::{sections, CachedRelease, NoteItem};
 use crate::ui_core::lucide;
+use crate::ui_core::title_bar::HEIGHT;
 use crate::ui_core::type_scale::{self, TextRole};
 
 const SIDE: f32 = 16.0;
@@ -94,7 +99,8 @@ pub fn update_window(updates: &Entity<Updates>, clicks: UpdateClicks, window: &W
     let run =
         |click: ClickHandler| move |event: &ClickEvent, window: &mut Window, cx: &mut App| click(event, window, cx);
     let free = !model.downloading;
-    let install = FormButton::raised("update-install", "Cập nhật ngay").enabled(model.can_install());
+    let install = model.install_label().unwrap_or("Cập nhật ngay");
+    let install = FormButton::raised("update-install", install).enabled(model.can_install());
     let later = FormButton::raised("update-later", "Để sau").enabled(free);
     let skip = FormButton::raised("update-skip", "Bỏ qua bản này").enabled(free);
     let failed = clicks.page_failed.clone();
@@ -109,6 +115,7 @@ pub fn update_window(updates: &Entity<Updates>, clicks: UpdateClicks, window: &W
         let mark = paint::spinner("update-spinner", paint::SPINNER, pal.text_primary);
         div().flex().flex_col().gap(pt(6.0)).child(mark).children(line).child(body(CHECKED_FIRST))
     });
+    let background = model.background_line().map(body);
     let status = (!model.status.is_empty()).then(|| body(model.status.clone()));
     let line = div().h(pt(1.0)).w_full().bg(pal.border);
     let all = div().id("update-notes").w_full().max_h(pt((height - 300.0).max(48.0))).overflow_y_scroll();
@@ -120,6 +127,7 @@ pub fn update_window(updates: &Entity<Updates>, clicks: UpdateClicks, window: &W
         .child(row)
         .children(lacks)
         .children(download)
+        .children(background)
         .children(status)
         .child(line)
         .child(div().role_text(TextRole::Title).child("Có gì mới?"))
@@ -128,6 +136,86 @@ pub fn update_window(updates: &Entity<Updates>, clicks: UpdateClicks, window: &W
         FloatingWindow::new("update-window", "Đã có phiên bản mới", content, run(clicks.later)).with_bare_title();
     let card = card.as_wide_as((width - 32.0).clamp(120.0, 560.0) - 12.0);
     Some(div().absolute().inset_0().occlude().bg(pal.scrim).child(card).into_any_element())
+}
+
+/// Width of the card about a release that is ready, and its distance from the edge of the window and
+/// from what is below it.
+const CARD_WIDTH: f32 = 340.0;
+const CARD_MARGIN: f32 = 16.0;
+const CARD_GAP: f32 = 12.0;
+
+/// What the buttons of the card about a release that is ready do.
+pub struct CardClicks {
+    pub install: ClickHandler,
+    pub later: ClickHandler,
+    pub notes: ClickHandler,
+}
+
+/// Card about a release that is ready to be installed. It takes neither the keys nor the rest of the
+/// window.
+fn update_card(card: ReadyCard, clicks: CardClicks, window: &Window, cx: &App) -> Div {
+    let pal = palette(cx);
+    let run =
+        |click: ClickHandler| move |event: &ClickEvent, window: &mut Window, cx: &mut App| click(event, window, cx);
+    let title = div().role_text(TextRole::Title).text_color(pal.text_primary).child(card.title.clone());
+    let failed = (!card.error.is_empty()).then(|| label(card.error).text_color(pal.danger_text));
+    let foot = if card.installing {
+        div().flex().pt(pt(4.0)).child(paint::spinner("ready-spinner", paint::SPINNER, pal.primary))
+    } else {
+        let notes = TextButton::new("ready-notes", None, "Xem có gì mới").on_click(run(clicks.notes));
+        let later = FormButton::filled("ready-later", "Để sau").role(TextRole::Label).height(30.0);
+        let install = FormButton::primary("ready-install", card.install, true).role(TextRole::Label).height(30.0);
+        let right = div().flex().justify_end().gap(pt(8.0));
+        let right = right.child(later.on_click(run(clicks.later))).child(install.on_click(run(clicks.install)));
+        div().flex().flex_col().gap(pt(10.0)).child(div().flex().child(notes)).child(right)
+    };
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(pt(8.0))
+        .w(pt(CARD_WIDTH.min((view_size(window).0 - 2.0 * CARD_MARGIN).max(160.0))))
+        .p(pt(15.0))
+        .occlude()
+        .bg(pal.bg_elevated)
+        .border(pt(1.0))
+        .border_color(pal.border)
+        .rounded(pt(12.0))
+        .shadow(popup_shadow(&pal, window))
+        .child(announce("ready-news", card.title, false))
+        .child(title)
+        .child(body(card.text).text_color(pal.text_secondary))
+        .children(failed)
+        .child(foot)
+}
+
+/// [`update_card`] at the bottom right, above what `floor` knows of by the time the card is laid out. `taken` gets how much of the window's lower edge it takes.
+pub(in crate::gpui_ui) fn placed_card(
+    card: ReadyCard,
+    clicks: CardClicks,
+    floor: Option<Floor>,
+    taken: Rc<Cell<f32>>,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let card = update_card(card, clicks, window, cx);
+    let place = move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let mut card = card.into_any_element();
+        let size = card.layout_as_root(AvailableSpace::min_size(), window, cx);
+        let (_, _, right, bottom) = view_edges(window);
+        let gap = floor.as_ref().map_or(0.0, Floor::gap);
+        let (right, bottom) = (pt_px(right - gap - CARD_MARGIN, window), pt_px(bottom, window));
+        let above = floor.and_then(|floor| floor.top()).map(|top| top - pt_px(CARD_GAP, window));
+        let foot = above.unwrap_or(bottom - pt_px(gap + CARD_MARGIN, window));
+        let top = (foot - size.height).max(pt_px(HEIGHT, window));
+        card.prepaint_at(point(right - size.width, top), window, cx);
+        let takes = (bottom - top) / pt_px(1.0, window);
+        if (taken.replace(takes) - takes).abs() > 0.5 {
+            window.on_next_frame(|window, _| window.refresh());
+        }
+        card
+    };
+    canvas(place, |_, mut card, window, cx| card.paint(window, cx)).absolute().size_0()
 }
 
 /// Window with the notes of the running release.
@@ -166,7 +254,7 @@ impl Workspace {
         let text = updates.banner(self.settings.read(cx))?;
         let info = updates.newer()?;
         let (version, about) = (info.latest_version.clone(), info.release_notes.trim().to_owned());
-        let may_install = !updates.downloading && updates.has_file();
+        let may_install = !updates.is_busy() && updates.has_file();
         let pal = palette(cx);
         let ink = pal.accent_online;
         let words = label(text).text_color(ink).truncate().id("update-strip");
@@ -208,6 +296,17 @@ impl SettingsWindow {
     pub(super) fn update_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let version = self.version(window, cx);
         let beta = self.settings.read(cx).receive_beta_updates;
+        let auto = self.settings.read(cx).auto_download_updates;
+        let flip = |view: &mut Self, on: bool, _: &mut Window, cx: &mut Context<Self>| {
+            view.change(cx, |settings| settings.auto_download_updates = on);
+            let settings = view.settings.clone();
+            view.updates(cx).update(cx, |updates, cx| {
+                updates.auto_changed(settings.read(cx));
+                cx.notify();
+            });
+        };
+        let auto_about = "Tải sẵn bản mới trong nền. Ứng dụng chỉ cài khi bạn bấm Cập nhật và mở lại";
+        let auto = self.toggle_row("Tự động cập nhật", Some(auto_about), auto, flip, cx);
         let title = "Nhận bản cập nhật thử nghiệm";
         let about = "Bao gồm các bản dựng thử nghiệm trước khi phát hành chính thức";
         let flip = |view: &mut Self, on: bool, _: &mut Window, cx: &mut Context<Self>| {
@@ -215,7 +314,8 @@ impl SettingsWindow {
             set_receive_beta_updates(on);
             view.on_updates(cx, Updates::channel_changed);
         };
-        let channel = card(cx).child(self.toggle_row(title, Some(about), beta, flip, cx));
+        let beta = self.toggle_row(title, Some(about), beta, flip, cx);
+        let channel = rows([auto.into_any_element(), beta.into_any_element()], cx);
         let sections =
             [self.section("Phiên bản ứng dụng", None, version, cx), self.section("Kênh cập nhật", None, channel, cx)];
         sections.map(IntoElement::into_any_element).into()
@@ -239,7 +339,8 @@ impl SettingsWindow {
         let updates = updates.read(cx);
         let newer = updates.newer().is_some();
         let (summary, info) = (updates.summary(), updates.info.clone());
-        let (checking, downloading) = (updates.checking, updates.downloading);
+        let (checking, downloading) = (updates.checking, updates.is_busy());
+        let (ready, background) = (updates.install_label(), updates.background_line());
         let install = newer && updates.has_file();
         let (download, failure) = (updates.download(), updates.failure().map(str::to_owned));
 
@@ -256,17 +357,18 @@ impl SettingsWindow {
 
         let main = match &info {
             Some(info) if install => {
-                let text = if downloading {
-                    "Đang cập nhật…".to_owned()
-                } else {
-                    format!("Cập nhật v{}", info.latest_version)
+                let text = match (background, ready) {
+                    (Some(text), _) => text,
+                    _ if downloading => "Đang cập nhật…".to_owned(),
+                    (None, Some(text)) => text.to_owned(),
+                    (None, None) => format!("Cập nhật v{}", info.latest_version),
                 };
                 let button = FormButton::solid("page-install", text, pal.accent_online).enabled(!downloading);
                 let button = button
                     .role(TextRole::Label)
                     .height(30.0)
-                    .when(!downloading, |button| button.letter(lucide::DOWNLOAD))
-                    .when(downloading, |button| button.width(132.0));
+                    .when(!downloading && ready.is_none(), |button| button.letter(lucide::DOWNLOAD))
+                    .when(updates.downloading, |button| button.width(132.0));
                 button.on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::InstallUpdate)))
             }
             _ => {

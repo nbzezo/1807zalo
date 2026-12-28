@@ -29,6 +29,7 @@ use crate::app_core::model::hidden_pin::{show_all, PinTask};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
+use crate::app_core::model::phone_book::PhoneBook;
 use crate::app_core::model::phone_lookup::{new_conversation, stored_vanish};
 use crate::app_core::model::print_work::PrintAsk;
 use crate::app_core::model::profile_sheet::{chat_opened, new_chat};
@@ -45,6 +46,7 @@ use crate::chat::{
     SplitPriorityOptimisticState, Thread, VanishSetting,
 };
 use crate::gpui_ui::components::context_menu::MenuState;
+use crate::gpui_ui::components::detail_pane::Floor;
 use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::files::Files;
 use crate::gpui_ui::main_window;
@@ -59,7 +61,9 @@ use crate::native_notifications::AuthorizationState;
 use crate::persist_queue::PersistLedger;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::document_viewer::{Document, DocumentView};
-use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
+use crate::ui_core::navigation::{
+    animated_left_nav_width, bare_arrow_steps_allowed, next_conversation, thread_steps_allowed, Direction, Page,
+};
 use crate::ui_core::photo_viewer::GalleryPhoto;
 use crate::ui_core::thread_row::window_title;
 use crate::ui_core::toast::ToastKind;
@@ -118,7 +122,7 @@ pub enum WorkspaceEvent {
     BackupSettings,
     /// Close the app and start it again, to put a restored backup in place.
     StartAgain,
-    /// Download the new release and put it in place.
+    /// Put the new release in place, after its download unless it is here already.
     InstallUpdate,
     /// The menu of the account was asked for.
     AccountMenu,
@@ -221,6 +225,8 @@ pub struct Workspace {
     /// The message box, and the drafts of the other conversations.
     pub(super) compose: ComposeBox,
     pub(super) stickers: StickerBox,
+    /// Where the message box and the small bars of a note and a task start.
+    pub(super) floor: Floor,
     /// Drafts of this account from the screen before this one, newer than the stored ones.
     pub(super) kept_drafts: Option<LoadedDrafts>,
     pub(super) friend_ids: HashSet<String>,
@@ -278,6 +284,8 @@ pub struct Workspace {
     pub(super) filter: ThreadFilter,
     pub(super) page: Page,
     pub(super) contacts: ContactsPage,
+    /// The address book the user imported for this account.
+    pub(super) phone_book: PhoneBook,
     pub(super) feed: FeedPage,
     pub(super) library: LibraryPage,
     pub(super) tasks: TasksPage,
@@ -384,6 +392,7 @@ impl Workspace {
             picked_labels: Vec::new(),
             compose: ComposeBox::new(window, cx),
             stickers: StickerBox::new(window, cx),
+            floor: Floor::default(),
             kept_drafts: None,
             friend_ids: HashSet::new(),
             archived: ArchivedMembershipState::default(),
@@ -416,6 +425,7 @@ impl Workspace {
             filter: ThreadFilter::All,
             page: Page::Messages,
             contacts: ContactsPage::new(window, cx),
+            phone_book: PhoneBook::default(),
             feed: FeedPage::new(window, cx),
             library: LibraryPage::new(window, cx),
             tasks: TasksPage::new(window, cx),
@@ -482,6 +492,7 @@ impl Workspace {
         self.withhold_hidden_items(cx);
         self.follow_stickies(cx);
         self.read_planned(cx);
+        self.read_phone_book(cx);
         for (event, seat) in std::mem::take(&mut self.early) {
             self.receive(event, seat, window, cx);
         }
@@ -599,6 +610,7 @@ impl Workspace {
             own_uin: &self.account.uin,
             unlocked: &self.unlocked,
             filter: self.filter,
+            book: &self.phone_book.book,
         }
     }
 
@@ -927,6 +939,18 @@ impl Workspace {
         }
     }
 
+    /// An arrow key in the search box of the list, which has one line, goes through what it found.
+    pub(super) fn step_from_search(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        if bare_arrow_steps_allowed(self.page(), false, true, true) {
+            cx.stop_propagation();
+            self.step(direction, false, cx);
+        }
+    }
+
+    pub fn floor(&self) -> &Floor {
+        &self.floor
+    }
+
     /// The page on screen. "Cloud của tôi" counts only while its conversation is open.
     pub fn page(&self) -> Page {
         if self.page == Page::Cloud && self.cloud() != Some(self.data.selected_thread_index) {
@@ -1067,6 +1091,7 @@ impl Workspace {
         }
         let nav_width = animated_left_nav_width(progress, breakpoints.is_narrow_w);
         let gap = sheet_gap(palette(cx).is_deep, breakpoints);
+        self.floor.set_gap(gap);
         let widths = conversation_sidebar_widths(width - gap, breakpoints.sidebar_is_rail, nav_width);
         let wanted = self.list_width.filter(|_| !breakpoints.sidebar_is_rail).unwrap_or(widths.default_w);
         let list_width = wanted.min(widths.max_w).max(widths.min_w);
@@ -1110,6 +1135,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         pictures::start_frame(cx);
         self.chat.texts.clear_drawn();
+        self.floor.clear();
         self.group_work.frame += 1;
         self.withhold_hidden_items(cx);
         self.follow_tasks(cx);

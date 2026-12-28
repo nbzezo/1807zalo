@@ -1,8 +1,8 @@
 //! Page model and Ctrl+1..6 page shortcuts (P9b, U8 first slice). Pure logic only.
 
 use zalo_rust::ui_core::navigation::{
-    page_for_digit, thread_steps_allowed, Page, CHEAT_SHEET, EXISTING_SHORTCUTS,
-    NAVIGATION_SHORTCUTS, PAGE_SHORTCUT,
+    bare_arrow_steps_allowed, page_for_digit, thread_steps_allowed, Page, BARE_ARROW_SHORTCUT, CHEAT_SHEET,
+    EXISTING_SHORTCUTS, NAVIGATION_SHORTCUTS, PAGE_SHORTCUT,
 };
 
 #[test]
@@ -47,4 +47,22 @@ fn page_shortcut_is_new_and_listed() {
         .any(|s| s.keys == PAGE_SHORTCUT.keys));
     assert!(CHEAT_SHEET.contains(&PAGE_SHORTCUT));
     assert!(PAGE_SHORTCUT.action.contains("Công việc"));
+}
+
+#[test]
+fn plain_arrows_step_conversations_only_when_no_text_field_owns_the_keyboard() {
+    for page in [Page::Messages, Page::Cloud] {
+        assert!(bare_arrow_steps_allowed(page, false, false, false));
+        // Composer, rename field or any other focused text field keeps its arrow keys.
+        assert!(!bare_arrow_steps_allowed(page, false, true, false));
+        // The single-line sidebar search walks its results.
+        assert!(bare_arrow_steps_allowed(page, false, true, true));
+        // An open overlay or popup owns the keys, even with the search field focused.
+        assert!(!bare_arrow_steps_allowed(page, true, false, false));
+        assert!(!bare_arrow_steps_allowed(page, true, true, true));
+    }
+    for page in [Page::Contacts, Page::Feed, Page::Notes, Page::Tasks] {
+        assert!(!bare_arrow_steps_allowed(page, false, false, false), "{page:?}");
+    }
+    assert!(CHEAT_SHEET.contains(&BARE_ARROW_SHORTCUT));
 }

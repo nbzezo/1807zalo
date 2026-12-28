@@ -126,7 +126,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 
 ### 3.4. Lưu trữ 3 tầng, Cô lập đa tài khoản & Cổng kiểm tra chất lượng
 1. **Snapshot JSON (`accounts/<uin>_threads.json`)**: Lưu dạng **summary-only** (chỉ metadata hội thoại, không nhúng mảng `messages`) qua một luồng ghi tuần tự FIFO `persist-threads`, tránh phình RAM/đĩa và loại bỏ race condition khi đổi tài khoản.
-2. **SQLite WAL v22 (`accounts/<uin>_history.db`)**: Lược đồ `PRAGMA user_version = 22` gắn khóa chủ sở hữu `owner_uin` trong bảng `storage_meta`, khử trùng bằng `msg_id`/`cli_msg_id` cùng cơ chế tự phục hồi bản ghi trùng hoặc lệch sender.
+2. **SQLite WAL v23 (`accounts/<uin>_history.db`)**: Lược đồ `PRAGMA user_version = 23` gắn khóa chủ sở hữu `owner_uin` trong bảng `storage_meta`, khử trùng bằng `msg_id`/`cli_msg_id` cùng cơ chế tự phục hồi bản ghi trùng hoặc lệch sender.
 3. **Bảo mật & cô lập trạng thái**: `src/session_vault.rs` mã hoá tệp phiên khi lưu (Windows DPAPI; macOS/Linux AEAD gắn theo máy/user); luồng UI/worker lọc sự kiện theo cặp `(account, epoch)` và tách `AppSettings` (ghim, nhãn, thư mục tải) theo từng UIN.
 4. **Storage Manager (`src/storage_manager.rs`)**: Thống kê dung lượng root / media / cache / system, hỗ trợ dọn dẹp và di chuyển thư mục dữ liệu (`relocate_storage_root`).
 5. **Invariants & Testing (`scripts/check_invariants.py`, `tests/`)**:

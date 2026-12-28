@@ -13,7 +13,7 @@ use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::attachments::PreparedAttachment;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{
-    admit, batch_mut, changes_message_data, save_threads, watch_vanishing, Admitted, Turn,
+    admit, batch_mut, changes_message_data, publish_known_threads, save_threads, watch_vanishing, Admitted, Turn,
 };
 use crate::app_core::model::composer::FailedEdit;
 use crate::app_core::model::corner_popup::announce_reactions;
@@ -30,8 +30,8 @@ use crate::app_core::settings::{format_simple_tray_notification, AppSettings, Tr
 use crate::app_core::worker::WorkerCmd;
 use crate::app_lock::mask_notification_content;
 use crate::chat::{
-    apply_pinned_threads, is_clear_reaction, matches_account_activation, sanitize_pinned_thread_ids,
-    SplitPriorityUpdateEffect, Thread,
+    apply_pinned_threads, apply_server_group_names, is_clear_reaction, matches_account_activation,
+    sanitize_pinned_thread_ids, SplitPriorityUpdateEffect, Thread,
 };
 use crate::gpui_ui::main_window;
 use crate::history_sync::PhoneSyncReport;
@@ -427,6 +427,14 @@ impl Workspace {
                 self.change_settings(cx, |settings, threads| apply_mute_events(settings, threads, events));
                 Changed::All
             }
+            GuiEvent::PhoneBook { origin, event } if ours(&origin) => {
+                self.phone_book_came(event, cx);
+                Changed::Nothing
+            }
+            GuiEvent::GroupNamesSynced { names, .. } => {
+                self.groups_renamed(names, cx);
+                Changed::Nothing
+            }
             GuiEvent::PinnedSnapshotSynced { pinned_ids, .. } => {
                 self.change_settings(cx, |settings, threads| {
                     settings.pinned_threads = sanitize_pinned_thread_ids(&pinned_ids);
@@ -627,6 +635,24 @@ impl Workspace {
         self.read_planned(cx);
         self.read_saved(cx);
         cx.notify();
+    }
+
+    /// Show the names the server has for groups now, and store them. Names the user gave stay, with
+    /// the new one to go back to.
+    fn groups_renamed(&mut self, names: Vec<(String, String)>, cx: &mut Context<Self>) {
+        let uin = self.account.uin.clone();
+        let learned = own_names::new_group_names(self.settings.read(cx), &uin, &self.data.threads, &names);
+        if !learned.is_empty() {
+            self.change_settings(cx, |settings, _| own_names::learn(settings, &uin, learned));
+        }
+        if apply_server_group_names(&mut self.data.threads, &names) && !self.stored_only {
+            publish_known_threads(&Turn::new(&uin, account_epoch(), self.switching), &self.data.threads);
+        }
+        if !self.wiping {
+            let db = crate::store::db_path_for_account(&uin);
+            crate::store_jobs::shared()
+                .submit(db, "gpui::group_names", move |store| store.sync_group_names(&names).map(|_| ()));
+        }
     }
 
     /// Put the names the user gave on conversations that were just listed.

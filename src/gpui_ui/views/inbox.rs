@@ -9,6 +9,7 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, ScrollStrategy, SharedString, Size, Stateful,
     StatefulInteractiveElement, Styled, Window,
 };
+use gpui_component::input::{MoveDown, MoveUp};
 use gpui_component::{v_virtual_list, Selectable};
 
 use super::label_filter::{label_filter, LabelPick};
@@ -34,6 +35,7 @@ use crate::message_search::SearchState;
 use crate::store::{parse_search_query, SearchHas};
 use crate::ui_core::count_pill::{badge_count_label, badge_pill_width};
 use crate::ui_core::lucide;
+use crate::ui_core::navigation::Direction;
 use crate::ui_core::type_scale::{self, TextRole};
 use crate::ui_core::workspace_layout::{filter_tab_metrics, filter_tabs_fit, filter_tabs_room, FILTER_TABS_MORE_W};
 
@@ -270,7 +272,13 @@ impl Workspace {
                 .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
                 .child(sign("«", 14.0));
         let search = SearchBox::new(&self.search, "Tìm kiếm", SEARCH_HINT);
-        let search = div().flex().gap(pt(6.0)).child(div().flex_1().min_w_0().child(search));
+        let search = div()
+            .flex_1()
+            .min_w_0()
+            .capture_action(cx.listener(|view, _: &MoveUp, _, cx| view.step_from_search(Direction::Prev, cx)))
+            .capture_action(cx.listener(|view, _: &MoveDown, _, cx| view.step_from_search(Direction::Next, cx)))
+            .child(search);
+        let search = div().flex().gap(pt(6.0)).child(search);
         div()
             .flex()
             .flex_col()

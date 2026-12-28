@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 
 /// Newest `user_version` this build writes. A database above it is refused.
-pub const SCHEMA_VERSION: i64 = 22;
+pub const SCHEMA_VERSION: i64 = 23;
 
 /// Whether the database of `conn` has been through the whole ladder.
 ///
@@ -55,7 +55,8 @@ pub struct Step {
 /// filled with the messages already stored; step 19 its mark for files that stay on this machine;
 /// step 20 lists the files of the messages stored as `chat.text`;
 /// step 21 adds the table of the user's own copies of chat files;
-/// step 22 lets files wait again that were refused because of a host known since.
+/// step 22 lets files wait again that were refused because of a host known since;
+/// step 23 adds the tables of the imported address book and its lookup queue.
 pub const STEPS: &[Step] = &[
     Step { version: 1, rewrites_data: true, name: "drop_send_bubble_rows" },
     Step { version: 2, rewrites_data: true, name: "heal_sync_v2_rows" },
@@ -77,6 +78,7 @@ pub const STEPS: &[Step] = &[
     Step { version: 20, rewrites_data: false, name: "drive_live_files" },
     Step { version: 21, rewrites_data: false, name: "drive_sources" },
     Step { version: 22, rewrites_data: false, name: "drive_known_host" },
+    Step { version: 23, rewrites_data: false, name: "contact_book" },
 ];
 
 /// Whether step `step` runs for a database found at `user_version` `from`.

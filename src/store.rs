@@ -1555,6 +1555,7 @@ impl MessageStore {
             }
             21 => {}
             22 => conn.execute_batch(crate::drive_store::RETRY_KNOWN_HOST)?,
+            23 => conn.execute_batch(crate::contact_book::SCHEMA)?,
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())
@@ -3126,6 +3127,27 @@ impl MessageStore {
             })
         })
         .ok()
+    }
+
+    /// Replace stored group names with the server's current ones, in one transaction. The upsert
+    /// of a conversation never swaps one real name for another, so a rename needs this. A group
+    /// with a local alias (`contact_name`) keeps it. Returns how many rows changed.
+    pub fn sync_group_names(&mut self, names: &[(String, String)]) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut changed = 0;
+        {
+            let mut update = tx.prepare(
+                "UPDATE threads SET name = ?2
+                 WHERE thread_id = ?1 AND is_group != 0 AND contact_name = 0 AND name IS NOT ?2",
+            )?;
+            for (id, name) in names {
+                if let Some(name) = crate::chat::server_group_name(id, name) {
+                    changed += update.execute(params![crate::chat::canonical_group_id(id), name])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
     }
 
     /// Lưu/đè nháp composer của 1 thread (text rỗng + không reply → xoá row).

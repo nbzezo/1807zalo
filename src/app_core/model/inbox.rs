@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crate::app_core::settings::{AppSettings, ChatFolder};
 use crate::chat::{ArchivedMembershipState, InboxTabFilter, StrangerBoxSummary, Thread};
 use crate::clock::normalize_ts_ms;
+use crate::contact_book::AddressBook;
 use crate::message_search::{append_db_hits, DbHit, MAX_HITS};
 use crate::ui_core::thread_visibility::show_in_middle_list;
 use crate::vn_search::{fold_vn_search, matches_vn_query, NameQuery};
@@ -71,6 +72,8 @@ pub struct Inbox<'a> {
     /// Hidden conversations opened with the PIN in this session.
     pub unlocked: &'a HashSet<String>,
     pub filter: ThreadFilter,
+    /// Its names and numbers are searched too.
+    pub book: &'a AddressBook,
 }
 
 /// The text of the search box, prepared once for the whole list.
@@ -265,6 +268,14 @@ impl Inbox<'_> {
         is_hidden_locked(self.settings, self.unlocked, &thread.id, thread.presentation.hidden)
     }
 
+    /// How well the address book matches. It tells nothing about a conversation that is locked.
+    fn book_rank(&self, thread: &Thread, query: &ListQuery) -> Option<u8> {
+        if self.hidden_locked(thread) {
+            return None;
+        }
+        self.book.search_rank(&thread.id, &query.name, &query.text)
+    }
+
     fn passes_active_folder(&self, thread: &Thread) -> bool {
         let name = self.settings.active_chat_folder.trim();
         name.is_empty()
@@ -361,7 +372,10 @@ impl Inbox<'_> {
         self.passes_filter(thread, searching, hidden, archived)
             && self.passes_active_folder(thread)
             && has_messages
-            && (!searching || query.name.matches(&thread.name) || thread.id.contains(&query.text))
+            && (!searching
+                || query.name.matches(&thread.name)
+                || thread.id.contains(&query.text)
+                || self.book_rank(thread, query).is_some())
     }
 
     /// Places in `threads` of the rows, in order: best match of the name, pinned, newest.
@@ -372,7 +386,9 @@ impl Inbox<'_> {
             .enumerate()
             .filter(|(index, thread)| self.shows(*index, thread, query, pin_entered))
             .map(|(index, thread)| {
-                let rank = query.name.rank(&thread.name).unwrap_or(u8::MAX);
+                let own = query.name.rank(&thread.name);
+                let book = self.book_rank(thread, query);
+                let rank = own.into_iter().chain(book).min().unwrap_or(u8::MAX);
                 (index, rank, is_pinned(thread, &self.settings.pinned_threads), newest_message_ts(thread))
             })
             .collect();

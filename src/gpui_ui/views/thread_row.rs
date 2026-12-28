@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 
+use super::phone_book::second_name;
 use super::workspace::Workspace;
 use crate::app_core::model::inbox::{is_hidden_locked, is_pinned, MsgHit};
 use crate::chat::Thread;
@@ -121,6 +122,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let thread = self.data.threads.get(index)?;
+        let (shown, second) = self.shown_names(thread, cx);
         let is_open = index == self.data.selected_thread_index;
         let selected = shape.fill.map_or(is_open, |FillOver(under)| under == Some(index));
         let pal = palette(cx);
@@ -140,7 +142,7 @@ impl Workspace {
             .flatten();
         let badge = typing.is_some().then(|| self.typing_badge(radius, around, cx));
         let picture = avatar_box(shape.rail, radius)
-            .child(photo(&thread.name, thread.is_group, thread.avatar.as_deref(), 2.0 * radius, cx))
+            .child(photo(&shown, thread.is_group, thread.avatar.as_deref(), 2.0 * radius, cx))
             .when(shape.rail && unread > 0, |el| {
                 let (x, y) = (radius * 0.28, radius * 0.28);
                 el.child(corner_pill(badge_count_label(unread, 9), x, y, row_pal.danger, around))
@@ -165,7 +167,7 @@ impl Workspace {
             hints.push(format!("Phân loại: {label_names}"));
         }
         if shape.rail {
-            let name = nfc(&thread.name);
+            let name = nfc(&shown);
             hints.push(if unread > 0 {
                 format!("{name}\n{unread} tin nhắn chưa đọc")
             } else {
@@ -174,7 +176,7 @@ impl Workspace {
         }
         let hint = (!hints.is_empty()).then(|| hints.join("\n").into());
         let (said_time, said_preview) = if shape.rail { ("", "") } else { (time.as_str(), said) };
-        let name = accessible_row_label(&thread.name, thread.is_group, unread, said_time, said_preview);
+        let name = accessible_row_label(&shown, thread.is_group, unread, said_time, said_preview);
         let id = format!("thread-{}", thread.id);
         let height = density.sidebar_row_height(shape.rail);
         let open = Self::on_click(cx, move |view, _, cx| view.open_thread(index, cx));
@@ -203,9 +205,12 @@ impl Workspace {
         let title = line(TextRole::Body, top + 12.0)
             .left(pt(name_left))
             .right(pt(reserved_right(time_width, pinned, silent)))
-            .truncate()
+            .flex()
+            .items_center()
+            .gap(pt(6.0))
             .text_color(name_ink)
-            .child(written(nfc(&thread.name).into_owned()));
+            .child(div().max_w_full().truncate().child(written(nfc(&shown).into_owned())))
+            .children(second.map(|second| second_name(second, row_pal.text_muted)));
         let group = thread.is_group.then(|| {
             let place = div().absolute().left(pt(65.0 - 6.25)).top(pt(top + 19.5 - 6.25));
             place.text_color(row_pal.primary).child(icon(lucide::USERS, 12.5))

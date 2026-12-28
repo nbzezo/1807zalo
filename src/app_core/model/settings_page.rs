@@ -35,10 +35,11 @@ pub enum Switch {
     SuggestMentions,
     GifSearch,
     StickerKeywords,
+    BookNames,
 }
 
 impl Switch {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::CloseToTray,
         Self::RememberLogin,
         Self::EchoCancellation,
@@ -65,6 +66,7 @@ impl Switch {
         Self::SuggestMentions,
         Self::GifSearch,
         Self::StickerKeywords,
+        Self::BookNames,
     ];
 
     pub fn title(self) -> &'static str {
@@ -95,6 +97,7 @@ impl Switch {
             Self::SuggestMentions => "Gợi ý nhắc tên",
             Self::GifSearch => "Tìm kiếm ảnh động GIF",
             Self::StickerKeywords => "Tìm nhãn dán theo từ khóa",
+            Self::BookNames => "Ưu tiên tên danh bạ",
         }
     }
 
@@ -119,6 +122,9 @@ impl Switch {
             Self::SuggestMentions => "Gợi ý thành viên khi gõ @",
             Self::GifSearch => "Gợi ý và tìm kiếm ảnh động theo từ khóa",
             Self::StickerKeywords => "Gợi ý và tìm kiếm nhãn dán nhanh",
+            Self::BookNames => {
+                "Hiện tên trong danh bạ đã nhập trước, tên Zalo bên cạnh. Tên gợi nhớ bạn tự đặt luôn đứng đầu"
+            }
             _ => return None,
         })
     }
@@ -151,6 +157,7 @@ impl Switch {
             Self::SuggestMentions => settings.suggest_mentions,
             Self::GifSearch => settings.enable_gif_search,
             Self::StickerKeywords => settings.enable_sticker_keyword_search,
+            Self::BookNames => settings.prefer_phone_book_names,
         }
     }
 
@@ -183,6 +190,7 @@ impl Switch {
             Self::SuggestMentions => &mut settings.suggest_mentions,
             Self::GifSearch => &mut settings.enable_gif_search,
             Self::StickerKeywords => &mut settings.enable_sticker_keyword_search,
+            Self::BookNames => &mut settings.prefer_phone_book_names,
         };
         *value = on;
         match self {
