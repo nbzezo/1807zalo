@@ -48,7 +48,7 @@ fn a_friend_without_room_for_the_tag_is_named_in_the_status() {
 fn a_sender_known_only_by_id_gets_the_name_and_picture_of_the_member() {
     let contacts = [Thread { avatar: Some("https://a/1.jpg".into()), ..thread("55", "Mai", false) }];
     let mut members = MemberLookup::default();
-    members.ensure("1", "g1", &contacts, &[]);
+    members.ensure("1", "g1", &contacts, &[], &Default::default());
     let group = thread("g1", "Gia đình", true);
     let by_id = message("1", "55", 1);
     assert!(!sender_is_name(&by_id));

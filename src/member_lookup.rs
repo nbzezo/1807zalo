@@ -6,21 +6,25 @@
 //! strings. A different account or group always rebuilds; [`MemberLookup::clear`] drops
 //! everything on an account switch.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use crate::chat::{SidebarMember, Thread};
+use crate::chat::{is_placeholder_thread_name, sidebar_sender_id, ChatMessage, SidebarMember, Thread};
 
 /// Avatar by member id or display name, display name by member id.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MemberMaps {
     pub avatars: HashMap<String, String>,
     pub names: HashMap<String, String>,
+    /// Names the user knows people by, from their contacts or given in this app, by member id.
+    pub saved: HashMap<String, String>,
 }
 
 /// Build the maps: contacts first, then the group's members, which win on the same key.
-/// An empty avatar is skipped; a contact's name is kept even when empty, a member's is not.
-pub fn build_member_maps(threads: &[Thread], members: &[SidebarMember]) -> MemberMaps {
+/// An empty avatar is skipped; a contact's name is kept even when empty, a member's is not. A
+/// saved name wins over both, unless its conversation is among the `locked` ones.
+pub fn build_member_maps(threads: &[Thread], members: &[SidebarMember], locked: &HashSet<String>) -> MemberMaps {
     let mut maps = MemberMaps::default();
     for th in threads.iter().filter(|th| !th.is_group) {
         if let Some(avatar) = th.avatar.as_ref().filter(|a| !a.is_empty()) {
@@ -38,16 +42,39 @@ pub fn build_member_maps(threads: &[Thread], members: &[SidebarMember]) -> Membe
             maps.names.insert(m.id.clone(), m.name.clone());
         }
     }
+    for th in threads.iter().filter(|th| has_saved_name(th, locked)) {
+        maps.saved.insert(th.id.clone(), th.name.clone());
+        maps.names.insert(th.id.clone(), th.name.clone());
+    }
     maps
 }
 
+/// Whether the name of a conversation is one the user knows the person by.
+fn has_saved_name(thread: &Thread, locked: &HashSet<String>) -> bool {
+    !thread.is_group
+        && thread.presentation.contact_name
+        && !is_placeholder_thread_name(&thread.name, &thread.id)
+        && !locked.contains(&thread.id)
+}
+
+/// The name the user knows the person `id` by.
+pub fn saved_name<'a>(threads: &'a [Thread], id: &str, locked: &HashSet<String>) -> Option<&'a str> {
+    let thread = threads.iter().find(|thread| thread.id == id && !thread.is_group)?;
+    has_saved_name(thread, locked).then_some(thread.name.as_str())
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text != "0" && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Hash of everything [`build_member_maps`] reads.
-pub fn sources_fingerprint(threads: &[Thread], members: &[SidebarMember]) -> u64 {
+pub fn sources_fingerprint(threads: &[Thread], members: &[SidebarMember], locked: &HashSet<String>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for th in threads.iter().filter(|th| !th.is_group) {
         th.id.hash(&mut hasher);
         th.name.hash(&mut hasher);
         th.avatar.hash(&mut hasher);
+        has_saved_name(th, locked).hash(&mut hasher);
     }
     0xff_u8.hash(&mut hasher);
     for m in members {
@@ -75,13 +102,20 @@ pub struct MemberLookup {
 
 impl MemberLookup {
     /// Make the maps match `account`'s `group` with these contacts and members.
-    pub fn ensure(&mut self, account: &str, group: &str, threads: &[Thread], members: &[SidebarMember]) {
-        let sources = sources_fingerprint(threads, members);
+    pub fn ensure(
+        &mut self,
+        account: &str,
+        group: &str,
+        threads: &[Thread],
+        members: &[SidebarMember],
+        locked: &HashSet<String>,
+    ) {
+        let sources = sources_fingerprint(threads, members, locked);
         let fresh = self.key.as_ref().is_some_and(|key| {
             key.sources == sources && key.group == group && key.account == account
         });
         if !fresh {
-            self.maps = build_member_maps(threads, members);
+            self.maps = build_member_maps(threads, members, locked);
             self.builds += 1;
             self.key = Some(LookupKey {
                 account: account.to_string(),
@@ -99,6 +133,20 @@ impl MemberLookup {
     /// Display name for a member id.
     pub fn name(&self, uid: &str) -> Option<&str> {
         self.maps.names.get(uid).map(String::as_str)
+    }
+
+    /// The name the user knows the member `uid` by.
+    pub fn saved(&self, uid: &str) -> Option<&str> {
+        self.maps.saved.get(uid).map(String::as_str)
+    }
+
+    /// `msg` with the name the user knows its sender by.
+    pub fn as_saved<'a>(&self, msg: &'a ChatMessage) -> Cow<'a, ChatMessage> {
+        let id = || sidebar_sender_id(msg).or_else(|| is_number(&msg.sender).then(|| msg.sender.clone()));
+        match id().filter(|_| !msg.is_outgoing).and_then(|id| self.saved(&id)) {
+            Some(name) if name != msg.sender => Cow::Owned(ChatMessage { sender: name.to_owned(), ..msg.clone() }),
+            _ => Cow::Borrowed(msg),
+        }
     }
 
     /// Display names by member id, as the poll card takes them.

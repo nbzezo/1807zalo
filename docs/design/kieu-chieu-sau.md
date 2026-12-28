@@ -69,13 +69,13 @@ Giá trị chính (đủ bảng ở `src/ui_core/tokens.rs`), đã qua test tư�
 
 | Token | Chiều sâu sáng | Chiều sâu tối |
 |---|---|---|
-| Nền chuyển sắc (165°) | `#CFE1F0` → `#E0E7F2` → `#F7E5D8` | `#1A2D42` → `#1D2532` → `#32272C` |
-| `bg_app`, `bg_sidebar` (màu đặc dự phòng) | `#E0E7F2` | `#1D2532` |
+| Nền chuyển sắc (165°) | `#E6EEF8` → `#EEF2F8` → `#F6F1EE` | `#1A2431` → `#1B2029` → `#25202A` |
+| `bg_app`, `bg_sidebar` (màu đặc dự phòng) | `#EEF2F8` | `#1B2029` |
 | `bg_chat_canvas` | `#FFFFFF` | `#17191E` |
 | `bg_elevated` | `#FFFFFF` | `#2F343E` |
 | `bg_popover` | `#FDFDFE` | `#272B33` |
 | `bg_input` | `#EDF0F5` | `#292D35` |
-| `bubble_in_bg` | `#EDF0F5` | `#292D35` |
+| `bubble_in_bg` | `#FFFFFF` | `#292D35` |
 | `bubble_out_bg` | `#005FE8` | `#005FE8` |
 | `text_primary` / `secondary` / `muted` | `#1B1D22` / `#474E5C` / `#565E6D` | `#F1F3F6` / `#C3C9D3` / `#A4ACB9` |
 
@@ -106,7 +106,7 @@ Các trường còn lại lấy từ `LIGHT` / `DARK` rồi chỉnh cho đạt t
 
 ## 5. Bước 2: chiều sâu
 
-Kết quả nhìn thấy: nền liền mạch, vùng nội dung nổi thành tấm, ô soạn tin nổi.
+Kết quả nhìn thấy: nền liền mạch, vùng nội dung là tấm trong nhẹ gần như cùng một nền với danh sách, ô soạn tin nổi.
 
 ### 5.1. Việc làm (chỉ khi kiểu là Chiều sâu)
 
@@ -114,7 +114,7 @@ Kết quả nhìn thấy: nền liền mạch, vùng nội dung nổi thành t�
 |---|---|
 | Vẽ nền chuyển sắc một lần ở gốc cửa sổ | `shell.rs` (thay cho `.bg(bg_app)` ở gốc) |
 | Thanh tiêu đề, điều hướng, danh sách hội thoại để nền xuyên qua, bỏ đường kẻ ngăn | `title_bar.rs`, `views/nav.rs`, `views/inbox.rs` |
-| Vùng nội dung thành tấm bo 12, có bóng, cách mép phải và đáy 8 | `views/workspace.rs`, `views/chat.rs`, `views/chat_header.rs` |
+| Vùng nội dung thành tấm bo 12, trong nhẹ (55% sáng, 45% tối), không bóng (người dùng chọn 28/12/2026), cách mép phải và đáy 8 | `views/workspace.rs`, `views/chat.rs`, `views/chat_header.rs` |
 | Ô soạn tin nổi bo 18, có bóng (hiện bo 12, nền `bg_input`) | `views/composer_view.rs` |
 | Bảng thông tin nằm trong tấm, nền nhạt hơn một bậc | `views/info_panel.rs` |
 | Thang bóng ba mức `elevation(1..=3)` | `gpui_ui/theme.rs` |
@@ -125,7 +125,7 @@ Thang bóng (điểm, trước khi nhân cỡ chữ):
 | Mức | Dùng cho | Sáng | Tối |
 |---|---|---|---|
 | 1 | Ô lọc đang chọn, thẻ nhỏ | 0/1 mờ 2, đen 10% | 0/1 mờ 2, đen 40% |
-| 2 | Tấm nội dung, ô soạn tin, menu, chú giải | mức 1 + 0/8 mờ 24, đen 10% | mức 1 + 0/10 mờ 28, đen 38% |
+| 2 | Ô soạn tin, menu, chú giải | mức 1 + 0/8 mờ 24, đen 10% | mức 1 + 0/10 mờ 28, đen 38% |
 | 3 | Cửa sổ lớn: Cài đặt, tìm nhanh, chia sẻ, hồ sơ | 0/2 mờ 6 + 0/28 mờ 70, đen 30% | 0/2 mờ 8 + 0/32 mờ 80, đen 62% |
 
 Bóng của kiểu Tiêu chuẩn (`popup_shadow`, `sheet_shadow`…) giữ nguyên số.
@@ -140,7 +140,6 @@ Bóng của kiểu Tiêu chuẩn (`popup_shadow`, `sheet_shadow`…) giữ nguy�
   No-Clip cho thanh công cụ ô soạn tin và tiêu đề hội thoại.
 - Cửa sổ phóng to và khung không có bộ ghép hình trên Linux: nền và bóng không lệch.
 - Ảnh nền hội thoại (`use_avatar_as_wallpaper`) nằm trong tấm, bo theo tấm.
-- Bóng của tấm không được che phần tử nổi (thanh cảm xúc, nút cuộn xuống).
 
 ### 5.3. Đo hiệu năng (bắt buộc trước khi duyệt)
 

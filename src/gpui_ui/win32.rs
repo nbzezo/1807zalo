@@ -1,14 +1,16 @@
 //! Window changes on Windows that GPUI does not offer. They call the window procedure at once, so
 //! run them outside GPUI updates.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::app_core::app_icon::WindowIcon;
-use crate::ui_core::window_place::Area;
+use crate::ui_core::window_place::{with_borders, Area};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIcon, DestroyIcon, FlashWindowEx, GetWindowRect, IsIconic, SendMessageW, SetWindowPos, ShowWindow,
-    FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    CreateIcon, DestroyIcon, FlashWindowEx, GetClientRect, GetWindowRect, IsIconic, SendMessageW, SetWindowPos,
+    ShowWindow, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
     SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SW_HIDE, SW_RESTORE, SW_SHOWNA, WM_SETICON,
 };
@@ -30,8 +32,24 @@ fn show(window: usize, how: SHOW_WINDOW_CMD) {
     }
 }
 
-/// Move and resize a window without activating it. `area`: left, top, width and height in pixels.
-pub(super) fn place(window: usize, [x, y, width, height]: [i32; 4]) {
+/// Move and resize a window without activating it. `area`: left, top, width and height in pixels of
+/// the part that GPUI draws, inside the borders of the system.
+pub(super) fn place(window: usize, area: [i32; 4]) {
+    let (mut outer, mut inner) = (RECT::default(), RECT::default());
+    // SAFETY: Both rectangles live through the calls, and a stale handle makes them fail.
+    let known = unsafe {
+        GetWindowRect(window as HWND, &raw mut outer) != 0 && GetClientRect(window as HWND, &raw mut inner) != 0
+    };
+    let side = |outer: (i32, i32), inner: (i32, i32)| (outer.1 - outer.0) - (inner.1 - inner.0);
+    let borders = if known {
+        (
+            side((outer.left, outer.right), (inner.left, inner.right)),
+            side((outer.top, outer.bottom), (inner.top, inner.bottom)),
+        )
+    } else {
+        (0, 0)
+    };
+    let [x, y, width, height] = with_borders(area, borders);
     let how = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
     put(window, std::ptr::null_mut(), [x, y, width.max(1), height.max(1)], how);
 }
@@ -78,18 +96,31 @@ pub(super) fn set_on_top(window: usize, on_top: bool) {
     put(window, after, [0; 4], SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
 }
 
+/// Whether the system rounds the corners of small windows, as far as it was asked.
+static ROUNDS: AtomicBool = AtomicBool::new(true);
+
+/// Radius that Windows gives such a corner, in pixels at 100%.
+pub(super) fn corner_radius() -> f32 {
+    if ROUNDS.load(Ordering::Relaxed) {
+        8.0
+    } else {
+        0.0
+    }
+}
+
 /// Round the corners of a window on Windows 11. Windows 10 leaves them square.
 pub(super) fn round_corners(window: usize) {
     let how = DWMWCP_ROUND;
     // SAFETY: The value lives through the call and has the size that is given; a stale handle fails.
-    unsafe {
+    let result = unsafe {
         DwmSetWindowAttribute(
             window as HWND,
             DWMWA_WINDOW_CORNER_PREFERENCE as u32,
             (&raw const how).cast(),
             size_of_val(&how) as u32,
-        );
-    }
+        )
+    };
+    ROUNDS.store(result >= 0, Ordering::Relaxed);
 }
 
 /// Icon of the window in its title, on the taskbar and between windows; `None` is that of the program.

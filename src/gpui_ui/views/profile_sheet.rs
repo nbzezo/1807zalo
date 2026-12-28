@@ -1,6 +1,7 @@
 //! Sheet of a person met in a conversation. What it offers is decided in
 //! [`crate::app_core::model::profile_sheet`].
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
@@ -39,6 +40,16 @@ const RADIUS: f32 = 16.0;
 const CANCEL_RADIUS: f32 = 14.0;
 
 impl Workspace {
+    /// `message` of the open conversation with the name the user knows its sender by.
+    pub(super) fn as_saved<'a>(&self, message: &'a ChatMessage) -> Cow<'a, ChatMessage> {
+        let in_group = self.data.selected().is_some_and(|open| open.is_group);
+        if in_group {
+            self.chat.members.as_saved(message)
+        } else {
+            Cow::Borrowed(message)
+        }
+    }
+
     /// Open the sheet of whoever `name` stands for in `message` of the open conversation.
     fn ask_person(&self, message: &ChatMessage, name: &str, uid: Option<String>, cx: &mut Context<Self>) {
         let Some(open) = self.data.selected() else { return };
@@ -50,7 +61,9 @@ impl Workspace {
             name: &account.name,
             avatar: account.avatar.as_deref(),
         };
-        let sheet = people.find(Met { thread_id: &open.id, is_group: open.is_group, message, name, uid });
+        let mut sheet = people.find(Met { thread_id: &open.id, is_group: open.is_group, message, name, uid });
+        let saved = self.chat.members.saved(&sheet.uid).filter(|_| open.is_group);
+        sheet.saved_name = saved.map(str::to_owned);
         cx.emit(WorkspaceEvent::AskMessage(MessageAsk::Person(Box::new(sheet))));
     }
 
@@ -111,7 +124,7 @@ impl ProfileWindow {
             }
             SheetAction::Chat => page.chat_with(&sheet.person(), cx),
             SheetAction::Call => {
-                let callee = Callee { id: sheet.uid.clone(), name: sheet.name.clone(), ..Callee::default() };
+                let callee = Callee { id: sheet.uid.clone(), name: sheet.shown_name().to_owned(), ..Callee::default() };
                 page.call(callee, CALLING, cx);
             }
             SheetAction::Tag => page.tag_person(&sheet.name, &sheet.uid, cx),
@@ -132,7 +145,7 @@ impl ProfileWindow {
                 mark.child(icon(lucide::SHIELD_CHECK, 9.5)),
             ]
         });
-        let picture = photo(&self.sheet.name, false, self.sheet.avatar.as_deref(), FACE, cx);
+        let picture = photo(self.sheet.shown_name(), false, self.sheet.avatar.as_deref(), FACE, cx);
         let room = div().relative().flex().flex_none().items_center().justify_center().size(pt(FACE_BOX));
         room.child(picture).children(badge.into_iter().flatten())
     }
@@ -183,7 +196,7 @@ impl Render for ProfileWindow {
         let person = div().flex().flex_col().items_center().pt(pt(17.0)).pb(pt(16.0));
         let person = person
             .child(self.face(&pal, cx))
-            .child(text(&self.sheet.name, TextRole::Title).pt(pt(10.0)).text_color(pal.text_primary))
+            .child(text(self.sheet.shown_name(), TextRole::Title).pt(pt(10.0)).text_color(pal.text_primary))
             .child(text(self.sheet.role_label, TextRole::Label).pt(pt(3.0)).text_color(pal.text_secondary));
         let close = cx.listener(|_, _, _, cx| cx.emit(WindowClosed));
         let cancel = Press::new("sheet-cancel", CANCEL).radius(CANCEL_RADIUS - 1.0);
@@ -193,7 +206,7 @@ impl Render for ProfileWindow {
         div()
             .id("profile-sheet")
             .role(Role::Dialog)
-            .aria_label(self.sheet.name.clone())
+            .aria_label(self.sheet.shown_name().to_owned())
             .absolute()
             .inset_0()
             .flex()

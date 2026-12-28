@@ -183,23 +183,38 @@ fn backdrop_color(stops: [Rgb; 3], along: f32) -> Rgb {
     [0, 1, 2].map(|i| (f32::from(from[i]) * (1.0 - part) + f32::from(to[i]) * part).round() as u8)
 }
 
-/// The contents of a page beside its navigation and lists. The depth style lifts them off the
-/// backdrop as a sheet, `gap` away from the edges of the window; the other style changes nothing.
+/// The contents of a page beside its navigation and lists. The depth style puts them on a
+/// sheet that lets the backdrop through, so both sides look like one page, `gap` away from the edges of the window; the other style changes nothing.
 ///
 /// GPUI does not clip to rounded corners: what fills a corner of the sheet has to be rounded itself
 /// or let the sheet show [`through`].
-pub(super) fn sheet(contents: Div, gap: f32, pal: &Palette, window: &Window) -> Div {
+pub(super) fn sheet(contents: Div, gap: f32, pal: &Palette) -> Div {
     if !pal.is_deep {
         return contents;
     }
-    let contents = contents.bg(pal.bg_chat_canvas);
+    let contents = contents.bg(pal.bg_chat_canvas.opacity(sheet_part(pal)));
     if gap <= 0.0 {
         return contents;
     }
-    let edge = div().absolute().inset_0().rounded(pt(SHEET_RADIUS)).border(pt(1.0)).border_color(pal.border);
-    let contents = contents.relative().rounded(pt(SHEET_RADIUS)).shadow(elevation(2, pal, window)).child(edge);
+    let line = white().opacity(if pal.is_dark { 0.08 } else { 0.9 });
+    let edge = div().absolute().inset_0().rounded(pt(SHEET_RADIUS)).border(pt(1.0)).border_color(line);
+    let contents = contents.relative().rounded(pt(SHEET_RADIUS)).child(edge);
     let contents = contents.debug_selector(|| "sheet".to_owned());
     div().flex().flex_1().min_w_0().h_full().pr(pt(gap)).pb(pt(gap)).child(contents)
+}
+
+/// How much of `bg_chat_canvas` the sheet has.
+fn sheet_part(pal: &Palette) -> f32 {
+    if pal.is_dark {
+        0.45
+    } else {
+        0.55
+    }
+}
+
+/// Color of the sheet about where the backdrop has `bg_app`, for what must not let through.
+pub(super) fn sheet_color(pal: &Palette) -> Hsla {
+    pal.bg_app.blend(pal.bg_chat_canvas.opacity(sheet_part(pal)))
 }
 
 /// Fill of a solid button under the pointer: a touch lighter in dark mode, darker in light mode,
@@ -249,8 +264,7 @@ fn colored_shadow(color: Hsla, drop: f32, blur: f32, window: &Window) -> BoxShad
     }
 }
 
-/// Shadows of the depth style: 1 for a chosen segment, 2 for the sheet, the message box and
-/// menus, 3 for the large windows over the page.
+/// Shadows of the depth style: 1 for a chosen segment, 2 for the message box and menus, 3 for the large windows over the page.
 pub(super) fn elevation(level: u8, pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     let pick = |dark: (u8, f32, f32), light: (u8, f32, f32)| {
         let (alpha, drop, blur) = if pal.is_dark { dark } else { light };

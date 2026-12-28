@@ -78,11 +78,11 @@ colors:
   light-bubble-in-border: "#C4CAD3"
   light-bubble-in-text: "#1D1D1F"
   light-bubble-in-meta: "#5C6470"
-  depth-dark-bg-app: "#1D2532"
-  depth-dark-bg-sidebar: "#1D2532"
+  depth-dark-bg-app: "#1B2029"
+  depth-dark-bg-sidebar: "#1B2029"
   depth-dark-bg-chat-canvas: "#17191E"
   depth-dark-bg-elevated: "#2F343E"
-  depth-dark-bg-hover: "#333B49"
+  depth-dark-bg-hover: "#2D3440"
   depth-dark-bg-selected: "#1C3D6B"
   depth-dark-bg-input: "#292D35"
   depth-dark-bg-input-track: "#2B313C"
@@ -116,17 +116,17 @@ colors:
   depth-dark-bubble-in-border: "#292D35"
   depth-dark-bubble-in-text: "#F1F3F6"
   depth-dark-bubble-in-meta: "#AEB5C1"
-  depth-light-bg-app: "#E0E7F2"
-  depth-light-bg-sidebar: "#E0E7F2"
+  depth-light-bg-app: "#EEF2F8"
+  depth-light-bg-sidebar: "#EEF2F8"
   depth-light-bg-chat-canvas: "#FFFFFF"
   depth-light-bg-elevated: "#FFFFFF"
-  depth-light-bg-hover: "#D3DDEB"
+  depth-light-bg-hover: "#DFE6F0"
   depth-light-bg-selected: "#CFE0FB"
   depth-light-bg-input: "#EDF0F5"
-  depth-light-bg-input-track: "#D9E1EC"
+  depth-light-bg-input-track: "#E0E6EF"
   depth-light-bg-popover: "#FDFDFE"
   depth-light-scrim: "#0F172A84"
-  depth-light-border: "#C9D3E1"
+  depth-light-border: "#D0D8E4"
   depth-light-text-primary: "#1B1D22"
   depth-light-text-secondary: "#474E5C"
   depth-light-text-muted: "#565E6D"
@@ -150,7 +150,7 @@ colors:
   depth-light-bubble-out-text: "#FFFFFF"
   depth-light-bubble-out-meta: "#E3EEFF"
   depth-light-bubble-out-read: "#8FF0FF"
-  depth-light-bubble-in-bg: "#EDF0F5"
+  depth-light-bubble-in-bg: "#FFFFFF"
   depth-light-bubble-in-border: "#C4CDD9"
   depth-light-bubble-in-text: "#1B1D22"
   depth-light-bubble-in-meta: "#566070"
@@ -346,7 +346,7 @@ Hệ thống **phẳng, phân tầng bằng tông nền**. Thứ tự từ sâu 
 Người dùng chọn ở Cài đặt → Giao diện (`theme_style`), dùng với cả hai chế độ sáng tối; "Tiêu chuẩn" là mặc định. Màu lấy từ `depth-dark-*` / `depth-light-*`; bố cục, cỡ chữ và khoảng cách giữ nguyên. Mã vẽ nhận biết qua `ThemePalette::is_deep`.
 
 - **Nền:** ba màu `DEPTH_*_BACKDROP` chạy từ góc trên trái xuống góc dưới phải (`theme::backdrop`), ghép từ hình chữ nhật đặc để máy không có card đồ họa vẫn vẽ nhanh. Thanh tiêu đề, điều hướng và các danh sách để nền hiện qua (`theme::through`), không có viền. Khi `theme.json` đổi `bg_app` của kiểu này thì nền là màu đặc đó.
-- **Tấm nội dung** (`theme::sheet`): nền `bg-chat-canvas`, bo 12px, viền 1px, cách mép phải và mép dưới 8px. Cửa sổ hẹp dưới 620px thì tấm sát mép, góc vuông. GPUI không cắt theo góc bo: thứ gì lấp góc của tấm phải tự bo.
+- **Tấm nội dung** (`theme::sheet`): `bg-chat-canvas` pha 55% (sáng) hoặc 45% (tối) lên nền chuyển sắc, không bóng, để khung chat và danh sách liền một nền; bo 12px, viền trắng mảnh 1px, cách mép phải và mép dưới 8px. Cửa sổ hẹp dưới 620px thì tấm sát mép, góc vuông. GPUI không cắt theo góc bo: thứ gì lấp góc của tấm phải tự bo.
 - **Ô soạn tin:** bo 18px, có bóng mức 2.
 - **Bóng** (`theme::elevation`): mức 1 cho nút đang chọn trong nhóm nút, mức 2 cho tấm, ô soạn tin, menu và cửa sổ chi tiết nổi, mức 3 cho Cài đặt và các cửa sổ lớn.
 

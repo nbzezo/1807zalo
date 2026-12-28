@@ -1,6 +1,6 @@
 //! Small windows that are moved and resized stay whole and inside the main window.
 
-use zalo_rust::ui_core::window_place::{Area, Edge};
+use zalo_rust::ui_core::window_place::{with_borders, Area, Edge};
 
 const ROOM: (f32, f32) = (800.0, 600.0);
 const LEAST: (f32, f32) = (200.0, 150.0);
@@ -45,4 +45,11 @@ fn a_window_in_the_middle_grows_and_shrinks_on_both_sides() {
     assert_eq!(pull(0, 1, (0.0, 500.0)), Area { y: 100.0, height: 400.0, ..middle });
     assert_eq!(pull(1, 1, (0.0, 0.0)), Area { x: 300.0, y: 225.0, width: 200.0, height: 150.0 });
     assert_eq!(pull(1, 1, (5000.0, 5000.0)), Area { x: 0.0, y: 0.0, width: 800.0, height: 600.0 });
+}
+
+/// Windows keeps 8 pixels at the left, the right and below around what the popup draws.
+#[test]
+fn the_borders_of_the_system_go_around_what_is_drawn() {
+    assert_eq!(with_borders([1000, 700, 395, 170], (16, 8)), [992, 696, 411, 178]);
+    assert_eq!(with_borders([10, 20, 30, 40], (0, 0)), [10, 20, 30, 40]);
 }

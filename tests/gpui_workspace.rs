@@ -393,6 +393,30 @@ fn arrows_in_the_search_box_step_through_what_it_found(cx: &mut TestAppContext) 
     assert_eq!(app.listed().len(), 2);
 }
 
+/// Zalo sends a group its own name of a person.
+#[gpui::test]
+fn a_group_calls_people_what_the_user_does(cx: &mut TestAppContext) {
+    let own = serde_json::json!({ UIN: { "102": { "name": "Chị Bình kho", "from_zalo": "Bình" } } });
+    let said = |number, name: &str, id: &str| ChatMessage {
+        is_outgoing: false,
+        sender: name.into(),
+        stored_sender_id: Some(id.into()),
+        ..message(number)
+    };
+    let answer = ChatMessage {
+        reply_to_id: Some("1001".into()),
+        reply_to_sender: Some("Thanh Bình".into()),
+        reply_to_text: Some("Tin số 1".into()),
+        ..said(2, "Người Lạ", "999")
+    };
+    let messages = vec![said(1, "Thanh Bình", "102"), answer];
+    let app = open_group(messages, settings(serde_json::json!({ "own_names_by_uin": own })), cx);
+    let mut shows = |name| app.cx.debug_bounds(name).is_some();
+    assert!(shows("Xem thông tin Chị Bình kho"));
+    assert!(shows("Xem thông tin Người Lạ"), "others keep their name");
+    assert!(!shows("Xem thông tin Thanh Bình"));
+}
+
 #[gpui::test]
 fn a_group_renamed_elsewhere_changes_its_name_but_not_the_one_given_here(cx: &mut TestAppContext) {
     let renamed = |group: &str, name: &str, turns: u64| GuiEvent::GroupNamesSynced {

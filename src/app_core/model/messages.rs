@@ -4,10 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use super::inbox::is_hidden_locked;
+use super::inbox::{is_hidden_locked, locked_threads};
 use super::threads::ThreadDataState;
 use crate::app_core::events::LocalHistoryRequest;
 use crate::app_core::settings::AppSettings;
+use crate::member_lookup::saved_name;
 use crate::chat::{
     extract_first_url, ChatMessage, FriendshipStatus, LinkMetadata, MuteControlEvent, SeenEvent, SidebarMember, Thread,
     TypingEvent, VanishSetting,
@@ -55,9 +56,12 @@ fn reaction_target<'a>(messages: &'a [ChatMessage], event: &ReactionEvent) -> Op
 }
 
 /// Name of who reacted: a known group member, the other person of a chat, or else the bare id.
-fn reactor_name(thread: &Thread, sender: &str) -> String {
+fn reactor_name(thread: &Thread, sender: &str, saved: Option<&str>) -> String {
     if sender.trim().is_empty() {
         return thread.name.clone();
+    }
+    if let Some(saved) = saved.filter(|_| thread.is_group) {
+        return saved.to_owned();
     }
     let member = thread.presentation.members.iter().find(|m| m.id == sender && !m.name.trim().is_empty());
     match member {
@@ -140,7 +144,10 @@ impl ThreadDataState {
             if settings.enable_notifications {
                 let hit = self.threads.iter().filter(audible).find(own);
                 if let Some((t, m)) = hit.and_then(|t| Some((t, reaction_target(&t.messages, event)?))) {
-                    let name = reactor_name(t, &event.sender_id);
+                    let name = {
+                        let locked = locked_threads(settings, &HashSet::new(), &self.threads);
+                        reactor_name(t, &event.sender_id, saved_name(&self.threads, &event.sender_id, &locked))
+                    };
                     notices.push(ReactionNotice {
                         thread_id: t.id.clone(),
                         title: t.name.clone(),

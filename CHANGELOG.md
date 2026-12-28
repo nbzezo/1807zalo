@@ -5,6 +5,16 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Giao diện "Chiều sâu"**: Khung chat và danh sách nay gần như cùng một nền, chuyển màu mượt, ở cả Sáng và Tối. Tin nhận ở nền Sáng chuyển sang trắng cho dễ nhìn.
+
+### Sửa lỗi
+
+- **Tên trong nhóm**: Người bạn đã lưu tên nay hiện đúng tên đó trong nhóm: trên tin nhắn, phần trích dẫn, danh sách thành viên, dòng đang gõ và thông báo. Trước đây trong nhóm hiện tên gốc của Zalo. Khi nhắc tên (@) vẫn dùng tên Zalo để mọi người trong nhóm nhận ra.
+- **Danh sách tệp**: Trỏ vào nút lưu của một tệp chỉ còn hiện tên tệp đó, không hiện tên mọi tệp.
+- **Tin thông báo ở góc màn hình trên Windows**: Không còn bị cắt mất phần dưới và thừa viền ở bốn góc.
+
 ## [0.29.0-beta.9] - 2026-12-28
 
 Bản thử nghiệm thứ chín: danh bạ của bạn, tự động cập nhật, phím ↑/↓ chuyển hội thoại và chuyển động mượt hơn.

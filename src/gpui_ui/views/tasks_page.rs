@@ -821,7 +821,7 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .children(nav_column.map(|column| usable(column, enabled).flex_none()))
-            .child(sheet(contents, columns.gap, &pal, window))
+            .child(sheet(contents, columns.gap, &pal))
             .children(menu)
             .children(over.map(|pane| whole(0.0, columns.height).child(pane)))
             .children(bulk.map(|bar| {

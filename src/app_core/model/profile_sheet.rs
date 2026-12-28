@@ -70,6 +70,8 @@ pub struct ProfileSheet {
     /// Empty when nobody is known by the name.
     pub uid: String,
     pub name: String,
+    /// The name the user knows the person by. A tag in the group needs the other one.
+    pub saved_name: Option<String>,
     pub avatar: Option<String>,
     pub role_label: &'static str,
     pub badge: Option<LeaderBadge>,
@@ -166,6 +168,7 @@ impl People<'_> {
             return ProfileSheet {
                 uid: String::new(),
                 name: shown.to_owned(),
+                saved_name: None,
                 avatar: None,
                 role_label: "Có nhiều người trùng tên",
                 badge: None,
@@ -236,11 +239,25 @@ impl People<'_> {
             None if is_group => "Thành viên nhóm",
             None => "Người dùng Zalo",
         };
-        ProfileSheet { uid, name, avatar, role_label, badge, thread_id: thread_id.to_owned(), in_group: is_group }
+        ProfileSheet {
+            uid,
+            name,
+            saved_name: None,
+            avatar,
+            role_label,
+            badge,
+            thread_id: thread_id.to_owned(),
+            in_group: is_group,
+        }
     }
 }
 
 impl ProfileSheet {
+    /// The name on the sheet.
+    pub fn shown_name(&self) -> &str {
+        self.saved_name.as_deref().unwrap_or(&self.name)
+    }
+
     /// Whether the conversation it was opened from is still the open one.
     pub fn belongs_to(&self, open: Option<&str>) -> bool {
         open == Some(self.thread_id.as_str())

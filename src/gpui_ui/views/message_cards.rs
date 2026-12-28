@@ -11,7 +11,7 @@ use super::rich_text::{is_web, opens, GAP};
 use super::selected_text::MessageTexts;
 use crate::app_core::textures::thumb_cache_key;
 use crate::call_card::{CallCardView, CallOutcome};
-use crate::chat::ChatMessage;
+use crate::chat::{sidebar_sender_id, ChatMessage};
 use crate::contact_card::CONTACT_LINK_SRC;
 use crate::gpui_ui::components::context_menu::{context_menu, Close, ContextMenu, MenuRow};
 use crate::gpui_ui::components::form_button::FormButton;
@@ -21,6 +21,7 @@ use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures::{self, has_content, Shown};
 use crate::gpui_ui::text::{icon, measure, measure_runs, text_width, Measured, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, transparent, white, Palette};
+use crate::member_lookup::MemberLookup;
 use crate::text_norm::truncate_chars;
 use crate::ui_core::lucide;
 use crate::ui_core::message_text::{
@@ -46,7 +47,7 @@ pub(super) struct Quote {
 impl Quote {
     const PICTURE: f32 = 36.0;
 
-    pub fn of(msg: &ChatMessage, quoted: Option<&ChatMessage>, cx: &mut App) -> Option<Self> {
+    pub fn of(msg: &ChatMessage, quoted: Option<&ChatMessage>, members: &MemberLookup, cx: &mut App) -> Option<Self> {
         let view = resolve_quote_view(msg, quoted)?;
         let mut load = |key: String, url: &str| match pictures::picture(key, url, cx) {
             Shown::Ready(image) if has_content(&image) => Ok(image),
@@ -61,7 +62,9 @@ impl Quote {
             (None, Some((key, url))) => load(key.clone(), url).ok(),
             (None, None) => None,
         };
-        Some(Self { view, sender: quoted_sender(msg).to_owned(), picture })
+        let id = quoted.filter(|quoted| !quoted.is_outgoing).and_then(sidebar_sender_id);
+        let sender = id.and_then(|id| members.saved(&id)).unwrap_or_else(|| quoted_sender(msg));
+        Some(Self { view, sender: sender.to_owned(), picture })
     }
 
     /// Room for the picture.

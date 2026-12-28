@@ -9,6 +9,13 @@ pub struct Area {
     pub height: f32,
 }
 
+/// Outer place of a window whose inner part shall be at `area` (left, top, width and height). `borders`:
+/// how much wider and higher the window is than that part, half of it on either side, as GPUI counts.
+#[must_use]
+pub fn with_borders([x, y, width, height]: [i32; 4], (across, down): (i32, i32)) -> [i32; 4] {
+    [x - across / 2, y - down / 2, width + across, height + down]
+}
+
 /// The sides that are pulled: `-1` for the left or upper one, `1` for the right or lower one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Edge {

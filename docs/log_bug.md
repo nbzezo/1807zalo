@@ -806,3 +806,19 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: chưa nhập PIN mà trang "Danh bạ của bạn" vẫn hiện tên người trong hội thoại ẩn; ô tìm kiếm cũng tìm ra hội thoại đó theo tên hoặc số trong danh bạ. Phát hiện khi kiểm lại trước khi gộp, chưa có trong bản phát hành nào.
   - Vị trí: `src/gpui_ui/views/phone_book.rs`, `src/app_core/model/inbox.rs`.
   - Trạng thái: **đã sửa** (`5a5c83a`), có test trong `tests/gpui_phone_book.rs`.
+- [x] **Trỏ vào một tệp thì hiện tên mọi tệp** (ghi 28/12/2026, người dùng báo ở v0.29.0-beta.8)
+  - Hiện tượng: trong khung thông tin, trỏ vào nút lưu lên Drive của một tệp thì chú giải của mọi tệp cùng hiện.
+  - Nguyên nhân: các nút dùng chung một mã nên dùng chung trạng thái chú giải.
+  - Vị trí: `src/gpui_ui/views/drive_work.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test trong `tests/gpui_backup.rs`.
+- [x] **Tin thông báo ở góc bị cắt và thừa viền bốn góc trên Windows** (ghi 28/12/2026, người dùng báo ở v0.29.0-beta.8)
+  - Nguyên nhân: kích thước đặt cho cửa sổ chưa cộng phần viền ẩn của Windows (16×8 điểm ảnh), và góc bo của thẻ lớn hơn góc bo của hệ thống.
+  - Vị trí: `src/gpui_ui/win32.rs`, `src/ui_core/window_place.rs`, `src/gpui_ui/views/corner_popup_card.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test phần tính kích thước. Chưa xem trên Windows thật. Lý do: máy tự kiểm chạy Linux.
+- [x] **Trong nhóm hiện tên gốc của Zalo thay vì tên đã lưu** (ghi 28/12/2026, người dùng báo ở v0.29.0-beta.8)
+  - Nguyên nhân: tin trong nhóm hiện thẳng tên Zalo gửi kèm tin; tin đọc lại từ máy còn bỏ mất mã người gửi nên không tra được tên đã lưu.
+  - Vị trí: `src/member_lookup.rs`, `src/store.rs`, `src/gpui_ui/views/message_row.rs`, `src/app_core/model/delivery.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test. Tên của hội thoại ẩn chỉ hiện sau khi nhập PIN. Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo. Lý do: các danh sách này lưu tên dạng chữ, không kèm mã người gửi.
+- [ ] **Bộ test cửa sổ chưa đạt trên macOS** (ghi 28/12/2026)
+  - Hiện tượng: lần đầu bộ test chạy trọn trên máy macOS của GitHub (lượt 52200710283) thì một số test phím tắt và trang Ghi chú không đạt. Các lượt trước bị dừng giữa chừng nên chưa lộ.
+  - Trạng thái: **chưa sửa**. Lý do: Windows làm trước; phải xong trước lần phát hành macOS đầu tiên.

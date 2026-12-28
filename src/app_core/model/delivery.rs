@@ -4,12 +4,13 @@
 use std::collections::HashSet;
 
 use super::corner_popup::counting_popup;
-use super::inbox::is_hidden_locked;
+use super::inbox::{is_hidden_locked, locked_threads};
 use super::moved_contacts::Moved;
 use super::own_names;
 use super::threads::ThreadDataState;
 use crate::app_core::settings::{AppSettings, TrayBubbleMode};
-use crate::chat::{threads_represent_same_contact, ChatMessage, Thread};
+use crate::chat::{sidebar_sender_id, threads_represent_same_contact, ChatMessage, Thread};
+use crate::member_lookup::saved_name;
 use crate::ui_core::popup_state::{self, IncomingPopupState};
 use crate::unread::{
     active_mute_until, advance_thread_read_point, apply_muted_settings_to_thread, collect_fresh_incoming_unread,
@@ -196,10 +197,13 @@ impl Mute {
 }
 
 /// Id, sender and text of a message.
-type Incoming = (String, String, String);
+type Incoming = (String, Sender, String);
+
+/// Name of who wrote a message, and their id when it is known.
+type Sender = (String, Option<String>);
 
 fn incoming(message: &ChatMessage) -> Incoming {
-    (message.id.clone(), message.sender.clone(), message.text.clone())
+    (message.id.clone(), (message.sender.clone(), sidebar_sender_id(message)), message.text.clone())
 }
 
 /// Whether an update under another id is about the person of `listed`, whom the user may have
@@ -251,10 +255,20 @@ impl Pass<'_> {
         }
     }
 
-    fn announce(&mut self, thread: &Thread, (_, sender, text): &Incoming, unread: usize, popup: &mut Popup) {
+    fn announce(
+        &mut self,
+        threads: &[Thread],
+        thread: &Thread,
+        (_, (sender, id), text): &Incoming,
+        unread: usize,
+        popup: &mut Popup,
+    ) {
         self.merged.alert = true;
         let settings = self.reader.settings;
         let locked = is_hidden_locked(settings, self.reader.unlocked_hidden, &thread.id, thread.presentation.hidden);
+        let locked_names = locked_threads(settings, self.reader.unlocked_hidden, threads);
+        let id = id.as_deref().filter(|_| thread.is_group);
+        let sender = id.and_then(|id| saved_name(threads, id, &locked_names)).unwrap_or(sender);
         let notice = Notice { thread, sender, text, unread, masked: self.reader.masked || locked };
         announce(notice, settings.tray_bubble_mode, popup, &mut self.merged);
     }
@@ -339,7 +353,9 @@ impl Pass<'_> {
         let unread = data.unread_counts.entry(known.id.clone()).or_insert(0);
         *unread += news.len();
         if !muted && !self.reader.parked && !self.how.history {
-            self.announce(known, newest, *unread, &mut data.incoming_popup);
+            let unread = *unread;
+            let Some(known) = data.threads.get(index) else { return };
+            self.announce(&data.threads, known, newest, unread, &mut data.incoming_popup);
         }
     }
 
@@ -441,7 +457,7 @@ impl Pass<'_> {
             self.merged.unread_changed = true;
             *data.unread_counts.entry(thread.id.clone()).or_insert(0) += news.len();
             if !self.reader.parked && !muted {
-                self.announce(&thread, newest, news.len(), &mut data.incoming_popup);
+                self.announce(&data.threads, &thread, newest, news.len(), &mut data.incoming_popup);
             }
         }
         data.threads.push(thread);

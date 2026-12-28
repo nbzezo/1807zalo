@@ -248,7 +248,7 @@ impl Workspace {
         let pal = palette(cx);
         let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(through(&pal, pal.bg_chat_canvas));
         let main = main.child(self.contacts_header(collapsed, window, cx)).children(head).child(body);
-        area.child(sheet(main, columns.gap, &pal, window)).into_any_element()
+        area.child(sheet(main, columns.gap, &pal)).into_any_element()
     }
 
     fn contacts_header(&self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {

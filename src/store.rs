@@ -5853,6 +5853,7 @@ impl MessageStore {
                         .ok()
                         .map(|entry| entry.message)
                 });
+                let stored_sender_id = (!sm.sender_id.is_empty()).then(|| sm.sender_id.clone());
                 let sender_resolved = if !sm.sender_name.is_empty() && !is_placeholder_sender_label(&sm.sender_name) {
                     sm.sender_name
                 } else if !t.is_group && !sm.is_outgoing && !t.name.trim().is_empty() && !crate::chat::is_placeholder_thread_name(&t.name, &t.id) {
@@ -5866,6 +5867,7 @@ impl MessageStore {
                     id: sm.msg_id,
                     client_message_id: cli_from_raw,
                     sender: sender_resolved,
+                    stored_sender_id,
                     text: final_text,
                     time,
                     is_outgoing: sm.is_outgoing,

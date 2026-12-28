@@ -3179,6 +3179,7 @@ fn person(uid: &str, name: &str, thread_id: &str, in_group: bool) -> MessageAsk 
     MessageAsk::Person(Box::new(ProfileSheet {
         uid: uid.into(),
         name: name.into(),
+        saved_name: None,
         avatar: None,
         role_label: "Thành viên nhóm",
         badge: None,

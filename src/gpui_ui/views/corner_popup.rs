@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Context, DisplayId, Entity, EventEmitter, Pixels, WeakEntity, Window,
-    WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions,
 };
 use gpui_component::Root;
 
@@ -354,6 +354,8 @@ fn open_window(popup: WeakEntity<CornerPopup>, cx: &mut App) {
     let main = shown.read(cx).main;
     let screen = CornerPopup::screen(main, cx);
     let bounds = screen.and_then(|screen| popup_bounds(shown.read(cx), screen.free, cx));
+    let background =
+        if cfg!(windows) { WindowBackgroundAppearance::Opaque } else { WindowBackgroundAppearance::Transparent };
     let options = WindowOptions {
         window_bounds: bounds.map(WindowBounds::Windowed),
         display_id: screen.map(|screen| screen.id),
@@ -364,6 +366,7 @@ fn open_window(popup: WeakEntity<CornerPopup>, cx: &mut App) {
         is_resizable: false,
         is_minimizable: false,
         window_decorations: Some(WindowDecorations::Client),
+        window_background: background,
         ..WindowOptions::default()
     };
     let opened = cx.open_window(options, move |window, cx| {

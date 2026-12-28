@@ -5,10 +5,11 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use gpui::accesskit::Role;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, font, img, point, size, AnyElement, App, AppContext, Bounds, Context, Div, Entity, FocusHandle,
-    Focusable, FontWeight, HitboxBehavior, Hsla, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Render,
-    RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, StyledText, Subscription, Task,
+    Focusable, FontWeight, HitboxBehavior, Hsla, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels,
+    Render, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, StyledText, Subscription, Task,
     TextRun, Window, WindowTextSystem, WrappedLine,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -330,7 +331,7 @@ impl CornerCard {
             .child(icon(lucide::BELL, 14.0).mt(pt(2.0)).text_color(pal.primary_hover))
             .child(div().flex_1().min_w_0().truncate().role_text(TextRole::Body).child(text))
             .child(div().flex_none().mr(pt(-7.0)).occlude().child(close.child(icon(lucide::X, 11.0).mt(pt(2.0)))));
-        frame(SIMPLE_RADIUS, pal.primary).children(self.surface(interactive, cx)).child(row)
+        frame(SIMPLE_RADIUS, pal.primary, pal, window).children(self.surface(interactive, cx)).child(row)
     }
 
     /// The part of the card that opens the conversation.
@@ -388,7 +389,7 @@ impl CornerCard {
         let strip = layout.waiting.as_ref().zip(places.waiting);
         let strip = strip.map(|((line, button), y)| self.waiting(y, line, button, pal, window, cx));
         let footer = places.footer.map(|y| self.footer(y, &popup, pal, window, cx));
-        frame(CARD_RADIUS, pal.border)
+        frame(CARD_RADIUS, pal.border, pal, window)
             .children(self.surface(interactive && !held, cx))
             .child(face(&popup, hides, pal, window, cx))
             .child(title)
@@ -521,10 +522,12 @@ fn at(x: f32, y: f32, width: f32, height: f32) -> Div {
     div().absolute().left(pt(x)).top(pt(y)).w(pt(width)).h(pt(height))
 }
 
-/// The edge of the window, over which the parts are placed from its corner.
-fn frame(radius: f32, line: gpui::Hsla) -> Div {
-    let edge = div().absolute().inset_0().rounded(pt(radius)).border(pt(1.0)).border_color(line);
-    div().relative().size_full().child(edge)
+/// The window with its edge, over which the parts are placed from its corner.
+fn frame(radius: f32, line: Hsla, pal: &Palette, window: &Window) -> Div {
+    let radius = main_window::corner_radius(pt_px(radius, window));
+    let edge = div().absolute().inset_0().rounded(radius).border(pt(1.0)).border_color(line);
+    let edge = edge.debug_selector(|| "popup-edge".to_owned());
+    div().relative().size_full().rounded(radius).bg(pal.bg_elevated).child(edge)
 }
 
 /// Picture of the conversation with the logo of the app.
@@ -594,7 +597,7 @@ impl Render for CornerCard {
             .on_action(leave_to_main_window)
             .size_full()
             .overflow_hidden()
-            .bg(pal.bg_elevated)
+            .when(cfg!(windows), |el| el.bg(pal.bg_elevated))
             .text_color(pal.text_primary)
             .child(content)
     }

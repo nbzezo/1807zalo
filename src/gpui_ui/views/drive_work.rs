@@ -474,7 +474,9 @@ impl Workspace {
                 cx.stop_propagation();
                 view.act_on_files(action.clone(), cx);
             });
-            let button = Press::new("info-upload", hint.clone()).tooltip(Some(hint)).radius(8.0);
+            let button = Press::new(gpui::SharedString::from(format!("info-upload-{msg_id}")), hint.clone())
+                .tooltip(Some(hint))
+                .radius(8.0);
             let button = button.on_click(Some(act)).render(window, cx).justify_center().size(pt(32.0));
             let button = button.bg(soft_tint(&pal, pal.primary)).text_color(pal.link_text);
             let button = button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());

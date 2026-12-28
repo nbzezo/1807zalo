@@ -289,6 +289,14 @@ pub(super) fn round_corners(window: &Window, cx: &App) {
     let _ = (window, cx);
 }
 
+/// Radius for the edge of a small window that has [`round_corners`]: that of the system where it cuts
+/// the corners, else the one the window was designed with.
+pub(super) fn corner_radius(designed: Pixels) -> Pixels {
+    #[cfg(windows)]
+    let designed = gpui::px(super::win32::corner_radius()).min(designed);
+    designed
+}
+
 /// Whether the window is minimized or hidden, so that nobody sees what it draws.
 #[cfg(windows)]
 pub(super) fn is_out_of_sight(window: &Window, cx: &App) -> bool {

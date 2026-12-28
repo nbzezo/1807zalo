@@ -41,7 +41,8 @@ use crate::gpui_ui::pictures::{self, Shown};
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
 use crate::gpui_ui::theme::{
-    drawer_shadow, palette, pt, shade, soft_stroke, soft_tint, solid, through, transparent, view_size, white, Palette,
+    drawer_shadow, palette, pt, shade, sheet_color, soft_stroke, soft_tint, solid, through, transparent, view_size,
+    white, Palette,
 };
 use crate::login::unix_now;
 use crate::text_norm::{nfc, truncate_chars};
@@ -276,7 +277,11 @@ impl Workspace {
             .children(content);
         let body = div().relative().flex_1().min_h_0().w_full().child(body).child(scrolling::bar(scroll, window, cx));
         let in_sheet = pal.is_deep && !placed.overlay;
-        let fill = if pal.is_deep { pal.bg_chat_canvas.blend(pal.bg_sidebar.opacity(0.4)) } else { pal.bg_sidebar };
+        let fill = match (pal.is_deep, in_sheet) {
+            (true, true) => pal.bg_sidebar.opacity(0.4),
+            (true, false) => sheet_color(&pal).blend(pal.bg_sidebar.opacity(0.4)),
+            (false, _) => pal.bg_sidebar,
+        };
         let panel = div().flex().flex_col().flex_none().h_full().w(pt(placed.width)).bg(fill).border(pt(1.0));
         let panel = panel.border_color(if in_sheet { transparent() } else { pal.border }).child(head).child(body);
         if in_sheet {
@@ -618,8 +623,18 @@ impl Workspace {
         let search = info::has_member_search(members.len());
         let field = search.then(|| TextField::new(&self.info.member_search, "Tìm thành viên nhóm").search());
         let query = if search { self.info.model.member_query.as_str() } else { "" };
-        let rows: Vec<Div> =
-            info::matching(&members, query).into_iter().map(|member| self.info_member(member, window, cx)).collect();
+        let saved = |member: &SidebarMember| {
+            let name = self.chat.members.saved(&member.id).unwrap_or(&member.name).to_owned();
+            SidebarMember { name, ..member.clone() }
+        };
+        let known: Vec<SidebarMember> = members.iter().map(saved).collect();
+        let found: HashSet<&str> =
+            [&members, &known].iter().flat_map(|all| info::matching(all, query)).map(|m| m.id.as_str()).collect();
+        let rows: Vec<Div> = known
+            .iter()
+            .filter(|member| found.contains(member.id.as_str()))
+            .map(|member| self.info_member(member, window, cx))
+            .collect();
         let scroll = &self.info.member_scroll;
         let list = div()
             .id("info-members")

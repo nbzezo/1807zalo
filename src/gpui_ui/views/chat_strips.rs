@@ -317,7 +317,10 @@ impl Workspace {
         let (peer, _) = self.chat.typing.shown()?;
         let open = self.data.selected()?;
         let name = if open.is_group {
-            peer.name.as_deref().or_else(|| self.chat.members.name(&peer.uid))
+            {
+                let members = &self.chat.members;
+                members.saved(&peer.uid).or(peer.name.as_deref()).or_else(|| members.name(&peer.uid))
+            }
         } else {
             Some(open.name.as_str())
         };

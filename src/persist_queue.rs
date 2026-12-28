@@ -209,6 +209,7 @@ fn message_print(m: &ChatMessage) -> Option<u64> {
         delivery,
         id,
         sender,
+        stored_sender_id: _,
         text,
         time,
         is_outgoing,

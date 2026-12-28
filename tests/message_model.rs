@@ -564,3 +564,19 @@ fn the_menu_pins_mutes_and_hides_a_conversation() {
     hide_thread(settings, threads, &mut unlocked, "1", false);
     assert!(settings.hidden_threads.is_empty() && !threads[0].presentation.hidden);
 }
+
+#[test]
+fn a_group_notice_names_the_sender_as_the_user_knows_them() {
+    leave_repository();
+    let mut f = Fixture::new();
+    f.data.threads[1].is_group = true;
+    let mut friend = thread("777", "Chị An kho", Vec::new());
+    friend.presentation.contact_name = true;
+    f.data.threads.push(friend);
+    let said = ChatMessage { stored_sender_id: Some("777".into()), ..message("101", "xin chào", 2_000_000) };
+    let mut update = thread("2", "", vec![said]);
+    update.is_group = true;
+    let merged = f.merge(LIVE, vec![update]);
+    assert_eq!(merged.banners[0].0, "Chị An kho · Bình");
+    assert_eq!(f.data.incoming_popup.as_ref().unwrap().sender, "Chị An kho");
+}

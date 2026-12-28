@@ -347,7 +347,7 @@ impl Workspace {
         let main = div().flex().flex_col().flex_1().min_w_0().h_full().bg(through(&pal, pal.bg_chat_canvas));
         let header = self.feed_header(collapsed, width, cx);
         let main = main.child(header).child(self.feed_column(width, window, cx));
-        area.child(sheet(main, columns.gap, &pal, window)).into_any_element()
+        area.child(sheet(main, columns.gap, &pal)).into_any_element()
     }
 
     fn feed_header(&self, collapsed: bool, width: f32, cx: &mut Context<Self>) -> Div {

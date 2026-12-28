@@ -650,8 +650,7 @@ impl Workspace {
             return;
         }
         let Some(note) = self.fresh_note(cx) else { return };
-        let start =
-            |view: &mut Self, _: &mut Context<Self>| view.notes.data.editor.focus = Some(EditorFocus::Body);
+        let start = |view: &mut Self, _: &mut Context<Self>| view.notes.data.editor.focus = Some(EditorFocus::Body);
         self.edit_note(note, Some(Box::new(start)), cx);
         if self.notes.data.save_state(&self.account.uin) == SaveState::Failed {
             cx.emit(WorkspaceEvent::Told(FINISH_FIRST.to_owned()));
@@ -803,7 +802,7 @@ impl Workspace {
             .when(asleep, |el| el.child(div().absolute().inset_0().occlude()));
         let contents = div().flex().flex_1().min_w_0().h_full().child(board).children(pane.take_column());
         let row = div().flex().flex_1().min_w_0().h_full().children(tree);
-        row.child(sheet(contents, columns.gap, &pal, window)).into_any_element()
+        row.child(sheet(contents, columns.gap, &pal)).into_any_element()
     }
 
     fn note_board(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {

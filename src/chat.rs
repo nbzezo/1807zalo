@@ -151,6 +151,9 @@ pub struct ChatMessage {
     pub delivery: crate::message_model::DeliveryState,
     pub id: String,
     pub sender: String,
+    /// Account of the sender, for a message read from the store without what the server sent.
+    #[serde(skip)]
+    pub stored_sender_id: Option<String>,
     pub text: String,
     pub time: String,
     pub is_outgoing: bool,
@@ -1233,11 +1236,12 @@ pub fn sidebar_sender_id(message: &ChatMessage) -> Option<String> {
             .history_source
             .as_ref()
             .and_then(|v| v.get("senderId"))
-    })?;
+    });
     let id = match raw {
-        Value::String(v) => v.clone(),
-        Value::Number(v) if v.is_u64() => v.to_string(),
-        _ => return None,
+        Some(Value::String(v)) => v.clone(),
+        Some(Value::Number(v)) if v.is_u64() => v.to_string(),
+        Some(_) => return None,
+        None => message.stored_sender_id.clone()?,
     };
     (!id.is_empty() && id != "0" && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }

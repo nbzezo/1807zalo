@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    anchored, deferred, div, point, px, relative, Anchor, AnyElement, AnyView, App, AppContext, Context, Div, ElementId,
-    Global, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
-    Window,
+    anchored, deferred, div, point, px, relative, Anchor, AnyElement, AnyView, App, AppContext, Context, Div,
+    ElementId, Global, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Task, Window,
 };
 
 use super::popup::{surface, MENU_PAD, SCREEN_MARGIN, TOOLTIP_PRIORITY};
@@ -82,6 +82,8 @@ impl Render for Card {
     }
 }
 
+/// Show `text` while the pointer rests on `element`. Windows does not tell the element that the
+/// pointer left the window, so that is looked at too.
 pub(in crate::gpui_ui) fn attach(
     element: Stateful<Div>,
     id: ElementId,
@@ -90,15 +92,14 @@ pub(in crate::gpui_ui) fn attach(
     cx: &mut App,
 ) -> Stateful<Div> {
     let hint = window.use_keyed_state((id, "hint"), cx, |_, _| Hint::default());
-    // Windows does not tell the element that the pointer left the window.
-    let shown = hint.read(cx).shown && window.is_window_hovered();
+    let shown = hint.read(cx).shown;
     let (pressed, scrolled) = (hint.clone(), hint.clone());
     element
         .on_hover(move |hovered, _, cx| hint.update(cx, |hint, cx| hint.hover(*hovered, cx)))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| pressed.update(cx, |hint, cx| hint.hide(cx)))
         .on_scroll(move |_, _, cx| scrolled.update(cx, |hint, cx| hint.scrolled(cx)))
         .when(shown, |el| {
-            let card = surface(MENU_PAD, window, cx).child(text);
+            let card = surface(MENU_PAD, window, cx).child(text.clone());
             let room_below = window.viewport_size().height - window.mouse_position().y;
             let above = room_below < pt_px(ROOM_BELOW, window);
             let (anchor, gap) = if above { (Anchor::BottomLeft, -GAP) } else { (Anchor::TopLeft, GAP) };
@@ -112,7 +113,8 @@ pub(in crate::gpui_ui) fn attach(
                     .absolute()
                     .left_0()
                     .top(relative(if above { 0.0 } else { 1.0 }))
-                    .child(deferred(popup).with_priority(TOOLTIP_PRIORITY)),
+                    .debug_selector(|| format!("hint: {text}"))
+                    .children(window.is_window_hovered().then(|| deferred(popup).with_priority(TOOLTIP_PRIORITY))),
             )
         })
 }

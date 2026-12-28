@@ -40,11 +40,11 @@ use crate::app_core::model::updates::Updates;
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::PhoneLookupResult;
-use crate::chat_motion::RowFill;
 use crate::chat::{
     cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState, SidebarMember,
     SplitPriorityOptimisticState, Thread, VanishSetting,
 };
+use crate::chat_motion::RowFill;
 use crate::gpui_ui::components::context_menu::MenuState;
 use crate::gpui_ui::components::detail_pane::Floor;
 use crate::gpui_ui::components::press::ClickHandler;
@@ -1166,7 +1166,7 @@ impl Render for Workspace {
         let (docked, over) = if info_docks { (info, Vec::new()) } else { (Vec::new(), info) };
         let row = div().flex().flex_1().min_w_0().h_full().child(page).children(docked);
         let row = row.children(note.take_column()).children(task.take_column());
-        let page = if with_list { sheet(row, columns.gap, &palette(cx), window) } else { row };
+        let page = if with_list { sheet(row, columns.gap, &palette(cx)) } else { row };
         let size = (view_size(window).0, columns.height);
         let drop_places = self.drop_places(size, cx);
         self.takes_files(div(), columns.height, window, cx)

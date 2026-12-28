@@ -7,8 +7,9 @@ mod gpui_app;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{AppContext, Entity, TestAppContext};
+use gpui::{px, size, AppContext, Entity, Modifiers, TestAppContext};
 use gpui_app::{incoming, open, worker, App, IS_EXPIRED, UIN};
 use zalo_rust::account_manager::{accounts_dir, set_active_uin};
 use zalo_rust::app_core::drive_files::DriveFilesEvent;
@@ -417,6 +418,45 @@ fn a_file_is_sent_to_drive_from_its_line(cx: &mut TestAppContext) {
     answer_store(&mut app);
     assert!(!app.shows("Lưu lên Drive"), "it waits for its turn");
     assert!(matches!(state_of_file(), drive_store::FileState::Waiting { .. }));
+}
+
+/// Every row of the list has a button, and each says its own name.
+#[gpui::test]
+fn only_the_file_under_the_pointer_tells_its_name(cx: &mut TestAppContext) {
+    let commands = worker();
+    keep_files(|files| files.priority = drive_store::Rule::Never);
+    let first = document();
+    let db = MessageStore::open(&db_path_for_account(UIN)).unwrap();
+    db.conn
+        .execute_batch(
+            "INSERT INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)
+             SELECT '2002', thread_id, sender_id, sender_name, 'Thu.docx', msg_type, ts, is_outgoing,
+                    '{\"link_url\":\"https://file.zdn.vn/2002\"}' FROM messages WHERE msg_id = '2001'",
+        )
+        .unwrap();
+    let other = ChatMessage {
+        id: "2002".into(),
+        link_title: Some("Thu.docx".into()),
+        link_url: Some("https://file.zdn.vn/2002".into()),
+        ..first.clone()
+    };
+    let mut app = open(commands, AppSettings::default(), vec![first, other], cx);
+    app.cx.simulate_resize(size(px(1400.0), px(1500.0)));
+    let view = workspace(&app);
+    app.cx.update(|_, cx| view.update(cx, |view, cx| view.show_info(true, cx)));
+    answer_store(&mut app);
+    for _ in 0..40 {
+        // The panel slides in.
+        app.cx.executor().advance_clock(Duration::from_millis(16));
+        app.cx.update(|window, cx| window.simulate_next_frame(cx));
+    }
+    let place = app.cx.debug_bounds("Lưu Bang.xlsx lên Drive").expect("a button").center();
+    app.cx.simulate_mouse_move(place, None, Modifiers::none());
+    app.cx.executor().advance_clock(Duration::from_secs(1));
+    app.settle();
+    assert!(app.shows("Lưu Thu.docx lên Drive"));
+    assert!(app.shows("hint: Lưu Bang.xlsx lên Drive"));
+    assert!(!app.shows("hint: Lưu Thu.docx lên Drive"));
 }
 
 #[gpui::test]

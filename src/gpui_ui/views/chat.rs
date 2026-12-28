@@ -1,7 +1,7 @@
 //! Messages of the open conversation: the scrolled list, its "scroll down" button and older pages.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use super::workspace::{Slide, Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::LocalHistoryRequest;
-use crate::app_core::model::inbox::is_hidden_locked;
+use crate::app_core::model::inbox::{is_hidden_locked, locked_threads};
 use crate::app_core::model::messages::wants_link_preview;
 use crate::app_core::model::threads::{JumpTarget, QuoteJump, SeenReport};
 use crate::app_core::textures::thumb_cache_key;
@@ -244,10 +244,17 @@ impl Chat {
     }
 
     /// Match the rows to the messages of `thread` that `query` finds, keeping the reading position.
-    fn sync(&mut self, threads: &[Thread], thread: &Thread, uin: &str, top: Top, (query, starred): (&str, bool)) {
+    fn sync(
+        &mut self,
+        (threads, locked): (&[Thread], &HashSet<String>),
+        thread: &Thread,
+        uin: &str,
+        top: Top,
+        (query, starred): (&str, bool),
+    ) {
         self.stale = false;
         if thread.is_group {
-            self.members.ensure(uin, &thread.id, threads, &thread.presentation.members);
+            self.members.ensure(uin, &thread.id, threads, &thread.presentation.members, locked);
         }
         self.latest_outgoing = thread
             .messages
@@ -660,7 +667,9 @@ impl Workspace {
         if self.chat.stale || self.chat.top != top {
             let query = self.chat_search.query(cx);
             let narrowed = (query.as_ref(), self.chat_search.starred_only());
-            self.chat.sync(&self.data.threads, thread, &self.account.uin, top, narrowed);
+            let threads = &self.data.threads;
+            let locked = locked_threads(self.settings.read(cx), &self.unlocked, threads);
+            self.chat.sync((threads, &locked), thread, &self.account.uin, top, narrowed);
             self.chat_search.messages_changed(&thread.messages);
         }
     }

@@ -1,5 +1,6 @@
 //! One row of the message list: a date, a notice or a bubble.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
@@ -146,12 +147,14 @@ impl Workspace {
     fn message_bubble(
         &self,
         thread: &Thread,
-        msg: &ChatMessage,
+        sent: &ChatMessage,
         shape: BubbleShape,
         words: &MessageTexts,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Div, f32, bool) {
+        let known = if thread.is_group { self.chat.members.as_saved(sent) } else { Cow::Borrowed(sent) };
+        let msg = &*known;
         let out = msg.is_outgoing;
         let settings = self.settings.read(cx);
         let density = settings.conversation_density;
@@ -200,7 +203,7 @@ impl Workspace {
         };
         let kept = kept_after_recall(msg);
         let quoted = self.chat.quoted.get(&shape.first).and_then(|index| thread.messages.get(*index));
-        let quote = Quote::of(msg, quoted, cx);
+        let quote = Quote::of(msg, quoted, &self.chat.members, cx);
         let caption = std::iter::once(msg).chain(photos).find_map(|photo| Some((photo, photo_caption(photo)?)));
         let caption = caption.filter(|_| is_photo);
         let bare = is_sticker || (is_photo && caption.is_none() && !kept && quote.is_none());
@@ -295,7 +298,7 @@ impl Workspace {
         let head = shows_sender.then(|| {
             Press::new("sender", format!("Xem thông tin {sender}"))
                 .tooltip(Some(format!("Xem thông tin {sender}").into()))
-                .on_click(Some(Self::opens_sender(msg, sender, cx)))
+                .on_click(Some(Self::opens_sender(sent, &sent.sender, cx)))
                 .render(window, cx)
                 .self_start()
                 .mb(pt(if bare { 6.0 } else { 2.0 }))

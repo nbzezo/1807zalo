@@ -274,7 +274,7 @@ impl Workspace {
             MenuChoice::ShowMap => {
                 let name = self.data.selected().map(|thread| thread.name.clone()).unwrap_or_default();
                 if let Some(place) = msg.resolved_location() {
-                    self.open_map(MapView::new(&place, sharer(msg, &name), &msg.time), cx);
+                    self.open_map(MapView::new(&place, sharer(&self.as_saved(msg), &name), &msg.time), cx);
                 }
             }
             MenuChoice::OpenGoogleMaps => {

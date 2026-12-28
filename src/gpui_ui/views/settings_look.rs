@@ -157,7 +157,9 @@ impl SettingsWindow {
             let list = divided(column()).w(gpui::relative(0.3)).bg(solid(own.bg_sidebar));
             let list = list.child(row(own.primary)).child(row(own.bg_hover)).child(row(own.bg_hover));
             let bubble = |fill| div().w(gpui::relative(0.6)).h(pt(16.0)).rounded(pt(8.0)).bg(solid(fill));
-            let chat = column().flex_1().min_w_0().bg(solid(own.bg_chat_canvas));
+            let canvas = solid(own.bg_chat_canvas);
+            let canvas = if style == ThemeStyle::Depth { solid(own.bg_app).blend(canvas.opacity(0.5)) } else { canvas };
+            let chat = column().flex_1().min_w_0().bg(canvas);
             let chat = chat.child(bubble(own.bubble_in_bg)).child(bubble(own.bubble_out_bg).self_end());
             let sample = div()
                 .flex()

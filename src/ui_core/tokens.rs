@@ -148,11 +148,11 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
 
 /// Dark palette of the depth style: blue-tinted surfaces that get lighter toward the user.
 pub const DEPTH_DARK: PaletteTokens = PaletteTokens {
-    bg_app: [0x1D, 0x25, 0x32],
-    bg_sidebar: [0x1D, 0x25, 0x32],
+    bg_app: [0x1B, 0x20, 0x29],
+    bg_sidebar: [0x1B, 0x20, 0x29],
     bg_chat_canvas: [0x17, 0x19, 0x1E],
     bg_elevated: [0x2F, 0x34, 0x3E],
-    bg_hover: [0x33, 0x3B, 0x49],
+    bg_hover: [0x2D, 0x34, 0x40],
     bg_selected: [0x1C, 0x3D, 0x6B],
     bg_input: [0x29, 0x2D, 0x35],
     bg_input_track: [0x2B, 0x31, 0x3C],
@@ -190,17 +190,17 @@ pub const DEPTH_DARK: PaletteTokens = PaletteTokens {
 
 /// Light palette of the depth style: white content on a cool, tinted window.
 pub const DEPTH_LIGHT: PaletteTokens = PaletteTokens {
-    bg_app: [0xE0, 0xE7, 0xF2],
-    bg_sidebar: [0xE0, 0xE7, 0xF2],
+    bg_app: [0xEE, 0xF2, 0xF8],
+    bg_sidebar: [0xEE, 0xF2, 0xF8],
     bg_chat_canvas: [0xFF, 0xFF, 0xFF],
     bg_elevated: [0xFF, 0xFF, 0xFF],
-    bg_hover: [0xD3, 0xDD, 0xEB],
+    bg_hover: [0xDF, 0xE6, 0xF0],
     bg_selected: [0xCF, 0xE0, 0xFB],
     bg_input: [0xED, 0xF0, 0xF5],
-    bg_input_track: [0xD9, 0xE1, 0xEC],
+    bg_input_track: [0xE0, 0xE6, 0xEF],
     bg_popover: [0xFD, 0xFD, 0xFE],
     scrim: [0x0F, 0x17, 0x2A, 0x84],
-    border: [0xC9, 0xD3, 0xE1],
+    border: [0xD0, 0xD8, 0xE4],
     text_primary: [0x1B, 0x1D, 0x22],
     text_secondary: [0x47, 0x4E, 0x5C],
     text_muted: [0x56, 0x5E, 0x6D],
@@ -224,7 +224,7 @@ pub const DEPTH_LIGHT: PaletteTokens = PaletteTokens {
     bubble_out_text: [0xFF, 0xFF, 0xFF],
     bubble_out_meta: [0xE3, 0xEE, 0xFF],
     bubble_out_read: [0x8F, 0xF0, 0xFF],
-    bubble_in_bg: [0xED, 0xF0, 0xF5],
+    bubble_in_bg: [0xFF, 0xFF, 0xFF],
     bubble_in_border: [0xC4, 0xCD, 0xD9],
     bubble_in_text: [0x1B, 0x1D, 0x22],
     bubble_in_meta: [0x56, 0x60, 0x70],
@@ -290,8 +290,8 @@ pub mod fixed {
 
     /// Window backdrop of the depth style, from the top left to the bottom right. Text has to read
     /// on all three; `bg_app` is the solid color that stands in for them.
-    pub const DEPTH_DARK_BACKDROP: [Rgb; 3] = [[0x1A, 0x2D, 0x42], [0x1D, 0x25, 0x32], [0x32, 0x27, 0x2C]];
-    pub const DEPTH_LIGHT_BACKDROP: [Rgb; 3] = [[0xCF, 0xE1, 0xF0], [0xE0, 0xE7, 0xF2], [0xF7, 0xE5, 0xD8]];
+    pub const DEPTH_DARK_BACKDROP: [Rgb; 3] = [[0x1A, 0x24, 0x31], [0x1B, 0x20, 0x29], [0x25, 0x20, 0x2A]];
+    pub const DEPTH_LIGHT_BACKDROP: [Rgb; 3] = [[0xE6, 0xEE, 0xF8], [0xEE, 0xF2, 0xF8], [0xF6, 0xF1, 0xEE]];
 
     /// A deadline of a saved message that has passed.
     pub const OVERDUE: Rgb = [0xFF, 0x00, 0x00];
@@ -307,10 +307,7 @@ pub mod fixed {
 
     /// Dot color of a conversation label.
     pub fn label_color(name: &str) -> Rgb {
-        LABELS
-            .iter()
-            .find(|(label, _)| *label == name)
-            .map_or(LABELS[LABELS.len() - 1].1, |(_, rgb)| *rgb)
+        LABELS.iter().find(|(label, _)| *label == name).map_or(LABELS[LABELS.len() - 1].1, |(_, rgb)| *rgb)
     }
 
     /// Note paper: (background, text) for light theme, then for dark theme. Pastel pairs

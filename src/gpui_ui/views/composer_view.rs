@@ -220,7 +220,7 @@ impl Workspace {
         let pal = palette(cx);
         let peer = self.data.selected().map_or("", |open| &open.name);
         let ReplyBanner { who, preview, picture: thumb, is_media, is_sticker } =
-            ReplyBanner::of(message, peer, |key| gave_up(key, cx));
+            ReplyBanner::of(&self.as_saved(message), peer, |key| gave_up(key, cx));
         let thumb = is_media.then(|| {
             let shown = thumb.map(|(key, url)| picture(key, &url, cx));
             let frame = div().flex_none().size(pt(34.0)).rounded(pt(5.0));
