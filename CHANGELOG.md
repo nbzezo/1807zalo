@@ -5,6 +5,30 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.10] - 2026-12-28
+
+Bản thử nghiệm thứ mười: trình soạn thảo ghi chú mới, "Chiều sâu" chuyển màu mượt và tên đã lưu hiện trong nhóm.
+
+**Cách dùng thử**
+
+1. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+2. Nếu đang dùng bản cũ hơn v0.29.0-beta.9, hãy tạo một bản sao lưu trước: cơ sở dữ liệu tin nhắn được nâng cấp, các bản cũ hơn không đọc được nữa.
+
+**Nên thử**
+
+- Gõ tiếng Việt có dấu trong ghi chú, cả giữa đoạn chữ đậm hoặc liên kết.
+- Chọn một đoạn chữ rồi dùng thanh định dạng; gõ "/" để chọn loại khối.
+- Tab và Shift+Tab để đổi cấp, mục gập mở, kéo nút sáu chấm để chuyển khối, Ctrl+Z.
+- Tin thông báo ở góc màn hình: có còn bị cắt hay thừa viền không.
+- Tên người bạn đã lưu trong các nhóm chat.
+
+**Lỗi và giới hạn đã biết**
+
+- Bộ gõ tiếng Việt trong trình soạn thảo mới và tin thông báo ở góc mới được kiểm tra tự động, chưa thử trên máy Windows thật.
+- Tin ghim, kết quả tìm trong nhóm và thống kê nhóm vẫn hiện tên Zalo.
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+- Bấm Ctrl+S đúng lúc danh sách công việc đang tải thì chưa lưu; bấm lại là được.
+
 ### Thêm mới
 
 - **Thanh định dạng**: Chọn một đoạn chữ trong ghi chú là hiện thanh nhỏ phía trên: đổi loại khối, chữ đậm, nghiêng, gạch ngang, mã, liên kết và tùy chọn khối.
