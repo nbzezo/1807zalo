@@ -21,7 +21,6 @@ use crate::session::Session;
 use crate::store::{self, MessageStore};
 
 pub const AUTOREPLY_FILE: &str = "autoreply_rules.json";
-pub const DEFAULT_API_PORT: u16 = 17890;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AutoReplyRule {
@@ -1275,11 +1274,6 @@ async fn execute_tool_call(
     }
 }
 
-/// Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (`1807zalo --mcp`).
-pub async fn run_mcp_stdio_server(session: Arc<Mutex<Session>>, db_path: &str) -> Result<()> {
-    run_mcp_stdio_server_bound(session, db_path, None).await
-}
-
 /// Bound variant: `--mcp --thread <id>` locks thread-scoped tools to one thread.
 pub async fn run_mcp_stdio_server_bound(
     session: Arc<Mutex<Session>>,
@@ -1479,11 +1473,14 @@ pub async fn handle_rest_request(
         ("GET", "/api/v1/autoreply") => (200, json!({ "ok": true, "rules": load_autoreply_rules() })),
         ("POST", "/api/v1/autoreply") => {
             let payload: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
-            if let Some(arr) = payload.get("rules").and_then(Value::as_array) {
-                let rules: Vec<AutoReplyRule> = arr
-                    .iter()
-                    .filter_map(|v| serde_json::from_value(v.clone()).ok())
-                    .collect();
+            if let Some(list) = payload.get("rules") {
+                let rules: Vec<AutoReplyRule> = match serde_json::from_value(list.clone()) {
+                    Ok(rules) => rules,
+                    Err(e) => {
+                        let error = format!("Quy tắc không hợp lệ, chưa lưu gì: {e}");
+                        return (400, json!({ "ok": false, "error": error }));
+                    }
+                };
                 match save_autoreply_rules(&rules) {
                     Ok(()) => (200, json!({ "ok": true, "rules": rules })),
                     Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),

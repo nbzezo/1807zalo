@@ -1,2 +1,0 @@
-cargo clippy --all-targets -- -D warnings (Linux): 0 dòng cảnh báo/lỗi
-cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings: 0 dòng cảnh báo/lỗi

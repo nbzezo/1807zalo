@@ -151,7 +151,11 @@ impl ScheduleWindow {
                     .min_w_0()
                     .gap(pt(6.0))
                     .child(line(heading).text_color(pal.primary_hover))
-                    .child(line(text).text_color(pal.text_primary)),
+                    .child(line(text).text_color(pal.text_primary))
+                    .children((!item.error_msg.is_empty()).then(|| {
+                        let why = div().w_full().role_text(TextRole::Label).text_color(pal.warning_fg);
+                        why.child(written(item.error_msg.clone()))
+                    })),
             )
             .children([send, edit, cancel])
     }

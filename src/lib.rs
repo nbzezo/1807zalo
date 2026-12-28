@@ -159,7 +159,6 @@ pub mod typing_state;
 pub mod unread;
 pub mod vn_search;
 pub mod voip_log;
-pub mod zproto_host;
 
 /// Writable storage selection and private atomic session writes.
 pub mod data_dir;

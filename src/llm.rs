@@ -166,73 +166,6 @@ pub fn chat_completions_blocking(ep: &LlmEndpoint, system: &str, user: &str) -> 
     rt.block_on(chat_completions(ep, system, user))
 }
 
-/// Discover models live from a server: OpenAI `GET /models` first,
-/// Ollama-native `/api/tags` fallback (same host, strip trailing `/v1`).
-pub async fn fetch_models(base_url: &str, api_key: &str) -> Vec<String> {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return Vec::new();
-    }
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let get = |url: String| {
-        let mut r = client.get(url);
-        if !api_key.trim().is_empty() {
-            r = r.bearer_auth(api_key.trim());
-        }
-        r
-    };
-    if let Ok(resp) = get(format!("{base}/models")).send().await {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<serde_json::Value>().await {
-                let mut ids: Vec<String> = v
-                    .get("data")
-                    .and_then(|d| d.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|m| {
-                                m.get("id").and_then(|i| i.as_str()).map(str::to_string)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                ids.sort();
-                ids.dedup();
-                if !ids.is_empty() {
-                    return ids;
-                }
-            }
-        }
-    }
-    let host = base.strip_suffix("/v1").unwrap_or(base);
-    if let Ok(resp) = get(format!("{host}/api/tags")).send().await {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<serde_json::Value>().await {
-                let mut ids: Vec<String> = v
-                    .get("models")
-                    .and_then(|d| d.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|m| {
-                                m.get("name").and_then(|i| i.as_str()).map(str::to_string)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                ids.sort();
-                ids.dedup();
-                return ids;
-            }
-        }
-    }
-    Vec::new()
-}
-
 /// Known OpenAI-compatible vendors (baseURL + env key + starter models).
 /// omp users paste these into opencode.json; zlite reads them from there.
 /// Registry here is only a shortcut for `/model add` and GUI hints.
@@ -402,13 +335,6 @@ pub const VENDOR_REGISTRY: &[VendorDef] = &[
     },
 ];
 
-/// Look up a vendor by name (case-insensitive).
-pub fn vendor_def(name: &str) -> Option<&'static VendorDef> {
-    VENDOR_REGISTRY
-        .iter()
-        .find(|v| v.name.eq_ignore_ascii_case(name.trim()))
-}
-
 /// All selectable models: opencode.json first, then vendor starters.
 /// Returns (display `provider/id`, base_url, id). No hardcoded-only list:
 /// opencode.json always wins on conflict.
@@ -443,18 +369,6 @@ pub fn list_models() -> Vec<(String, String, String)> {
         }
     }
     out
-}
-
-/// Env key convention for a provider.
-pub fn env_key_for_provider(prov: &str) -> Option<String> {
-    let p = prov.trim();
-    if p.is_empty() || p == "ollama" {
-        return None;
-    }
-    if let Some(v) = vendor_def(p) {
-        return Some(v.env_key.to_string());
-    }
-    Some(format!("{}_API_KEY", p.to_uppercase().replace('-', "_")))
 }
 
 /// Sync model info from opencode config: returns (provider/model, base_url).

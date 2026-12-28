@@ -254,7 +254,7 @@ pub struct AppSettings {
     /// LLM endpoint (OpenAI-compatible); empty falls back to opencode.json or a local Ollama.
     #[serde(default)]
     pub(crate) llm_base_url: String,
-    #[serde(default)]
+    #[serde(default, with = "crate::auth::stored_key")]
     pub(crate) llm_api_key: String,
     #[serde(default)]
     pub(crate) llm_model: String,

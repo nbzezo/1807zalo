@@ -19,13 +19,28 @@ fn check(body: &str, what: &str) {
     assert!(!body.contains("session_clone.lock().await;"), "{what}: a guard held across the login");
     assert!(body.contains("let mut s = session_clone.lock().await.clone();"), "{what}: works on a copy");
     assert!(
-        body.contains("install_login(&session_clone, ticket, s.clone(), &gui_tx_clone).await"),
+        body.contains("finish_login(s, &session_clone, ticket, &gui_tx_clone).await"),
         "{what}: publish"
     );
     assert!(!body.contains("GuiEvent::LoginSuccess"), "{what}: success is sent only inside install_login");
     assert!(!body.contains("set_active_uin("), "{what}: activation happens only inside install_login");
     assert!(!body.contains("session_matches_activation(&s,"), "{what}: checks look at the shared session");
     assert!(!body.contains("// Work on a copy"), "{what}: no ratchet-breaking comments");
+}
+
+#[test]
+fn both_logins_are_published_by_install_login_first() {
+    let w = src("src/app_core/worker.rs");
+    let finish = arm(&w, "async fn finish_login(", "\n}\n");
+    let install = finish.find("install_login(session, ticket, s.clone(), gui_tx).await").expect("publish");
+    let after = &finish[install..];
+    assert!(after.contains("else {\n        return;"), "a superseded attempt stops there");
+    for later in ["send_stored_list(", "get_friends(", "get_pinned(", "fetch_sticker_suggest_keywords("] {
+        assert!(after.contains(later) && !finish[..install].contains(later), "{later}");
+    }
+    for outside in ["session.lock()", "GuiEvent::LoginSuccess", "set_active_uin(", "save_to_file"] {
+        assert!(!finish.contains(outside), "`{outside}` belongs to install_login");
+    }
 }
 
 #[test]
@@ -37,7 +52,7 @@ fn qr_login_works_on_a_copy() {
     assert!(ticket < spawn, "the attempt starts before the task can run");
     let after_confirm = qr.split("match crate::qr::confirm(&s_snap, &q).await {").nth(1).expect("confirm");
     check(after_confirm, "QR");
-    let before_install = after_confirm.split("install_login(").next().unwrap_or_default();
+    let before_install = after_confirm.split("finish_login(").next().unwrap_or_default();
     assert!(!before_install.contains("save_to_file"), "QR: no credentials on disk before ownership is checked");
 }
 
@@ -81,7 +96,7 @@ fn password_login_without_login_info_reports_failure() {
     let report = pw[missing..]
         .find("report_login_info_missing(ticket, &gui_tx_clone);")
         .expect("reported");
-    let install = pw.find("install_login(").expect("install");
+    let install = pw.find("finish_login(").expect("install");
     assert!(missing + report < install, "the failure path leaves the session and generation untouched");
     let helper = arm(&w, "fn report_login_info_missing(", "\n}\n");
     assert!(helper.contains("send_login_event("), "a superseded attempt stays silent");

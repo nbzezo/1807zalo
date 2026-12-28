@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-08
 - **Deciders:** ctdozlite maintainers
+- **Update 2026-12-28:** the optional `ZprotoHost` fallback (`src/zproto_host.rs`, `wasm-zproto`, `wasmtime`) had no caller and was removed; the golden vectors remain the parity check.
 
 ## Context
 

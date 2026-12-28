@@ -235,7 +235,3 @@ pub fn trusted_zalo_redirect_policy() -> reqwest::redirect::Policy {
     })
 }
 
-/// Build a `reqwest` redirect policy that refuses all 30x redirects.
-pub fn no_redirect_policy() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::none()
-}

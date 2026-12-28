@@ -36,9 +36,6 @@ pub fn parse_topic_map(s: &str) -> TopicMap {
     m
 }
 
-/// Default 10 GiB buffer quota.
-pub const DEFAULT_QUOTA_BYTES: u64 = 10 * 1024 * 1024 * 1024;
-
 pub fn bridge_dir(data_dir: &std::path::Path, thread_id: &str) -> PathBuf {
     // Sanitize thread id for a directory name.
     let safe: String = thread_id
@@ -490,6 +487,14 @@ pub async fn flush_queue(tg: &TgClient, jobs: Vec<TgJob>, dry_run: bool) -> Vec<
     out
 }
 
+/// Whether a failed Telegram send is worth another try: a busy server, or a request the network
+/// lost. The bot may then post twice, which beats a message that never shows up.
+pub fn send_retryable(e: &anyhow::Error) -> bool {
+    let s = e.to_string();
+    ["429", "500", "502", "503", "timeout"].iter().any(|code| s.contains(code))
+        || e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_request() || e.is_timeout())
+}
+
 async fn send_job_with_retry(tg: &TgClient, job: &TgJob, dry_run: bool) -> Result<i64> {
     if dry_run {
         match job {
@@ -517,8 +522,7 @@ async fn send_job_with_retry(tg: &TgClient, job: &TgJob, dry_run: bool) -> Resul
         match r {
             Ok(mid) => return Ok(mid),
             Err(e) => {
-                let s = e.to_string();
-                let retryable = s.contains("429") || s.contains("500") || s.contains("502") || s.contains("503") || s.contains("timeout");
+                let retryable = send_retryable(&e);
                 if !retryable || attempt == 4 {
                     return Err(e);
                 }
@@ -676,6 +680,9 @@ pub struct TgReplyTo {
 pub struct TgMessage {
     #[serde(default)]
     pub message_id: i64,
+    /// Forum topic the message was written in.
+    #[serde(default)]
+    pub message_thread_id: Option<i64>,
     #[serde(default)]
     pub reply_to_message: Option<TgReplyTo>,
     #[serde(default)]
@@ -694,8 +701,6 @@ pub struct TgMessage {
 pub struct TgChat {
     #[serde(default)]
     pub id: i64,
-    #[serde(default)]
-    pub message_thread_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -725,6 +730,13 @@ pub fn split_tg_target(key: &str) -> (String, Option<i64>) {
     } else {
         (key.to_string(), None)
     }
+}
+
+/// The Zalo conversation paired with a Telegram message: its `chat/topic` first, then the chat.
+pub fn paired_thread<'a>(map: &'a TopicMap, msg: &TgMessage) -> Option<&'a String> {
+    msg.message_thread_id
+        .and_then(|topic| map.get(&format!("{}/{topic}", msg.chat.id)))
+        .or_else(|| map.get(&msg.chat.id.to_string()))
 }
 
 /// What happened to one Telegram update on its way to Zalo (E7/W4).
@@ -958,39 +970,11 @@ pub fn owner_allows(owner_id: i64, sender: Option<i64>, dry_run: bool) -> bool {
     }
 }
 
-/// Bridge runtime: poll Zalo (reuse agent primitives) + Telegram long-poll.
-/// Runs until Ctrl-C. `--dry-run` logs without sending either way.
-pub async fn run_bridge_loop(
-    session: crate::session::Session,
-    db_path: String,
-    data_dir: PathBuf,
-    quota_bytes: u64,
-    topic_map: TopicMap,
-    owner_id: i64,
-    dry_run: bool,
-) -> Result<()> {
-    run_bridge_loop_inner(session, db_path, data_dir, quota_bytes, topic_map, owner_id, dry_run, false).await
-}
-
-/// Full loop with explicit media switch (PR1: text-only default).
+/// Bridge loop. Cache paths are registered under the canonical data directory, so deleting a
+/// conversation finds them whatever relative form `--data-dir` had. Runs until Ctrl-C;
+/// `dry_run` logs without sending either way.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_bridge_loop_full(
-    session: crate::session::Session,
-    db_path: String,
-    data_dir: PathBuf,
-    quota_bytes: u64,
-    topic_map: TopicMap,
-    owner_id: i64,
-    dry_run: bool,
-    media: bool,
-) -> Result<()> {
-    run_bridge_loop_inner(session, db_path, data_dir, quota_bytes, topic_map, owner_id, dry_run, media).await
-}
-
-/// Bridge loop. Cache paths are registered under the canonical data directory, so deleting a
-/// conversation finds them whatever relative form `--data-dir` had.
-#[allow(clippy::too_many_arguments)]
-async fn run_bridge_loop_inner(
     session: crate::session::Session,
     db_path: String,
     data_dir: PathBuf,
@@ -1014,11 +998,6 @@ async fn run_bridge_loop_inner(
         .unwrap_or_default();
     if token.trim().is_empty() && !dry_run {
         anyhow::bail!("thiếu TELEGRAM_BOT_TOKEN (hoặc chạy --dry-run để test không gửi)");
-    }
-    // Reverse map: zalo tid -> tg target.
-    let mut rev: HashMap<String, String> = HashMap::new();
-    for (tg, zt) in &topic_map {
-        rev.insert(zt.clone(), tg.clone());
     }
     let tg = TgClient { base: "https://api.telegram.org".into(), token, client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build()? };
     let mut threads = crate::chat::load_threads_cache();
@@ -1073,6 +1052,17 @@ async fn run_bridge_loop_inner(
                 println!("[bridge dry] would ensure topic in {chat} for '{tname}'");
                 continue;
             }
+            // shortcut: a remembered topic deleted in Telegram is not made again, name another one
+            // with `chat/topic` in --tg-map.
+            let topic_key = format!("topic-{chat}-{ztid}");
+            let known = crate::store::MessageStore::open(&db_path)
+                .ok()
+                .and_then(|store| store.thread_kv_get("__bridge", &topic_key));
+            if let Some(tid) = known {
+                topic_map.remove(&chat);
+                topic_map.insert(format!("{chat}/{tid}"), ztid);
+                continue;
+            }
             if !tg.is_forum(&chat).await {
                 eprintln!("[bridge] chat {chat} is not a forum supergroup — tạo topic thất bại; hãy bật Topics trong group settings hoặc map tới topic có sẵn chat/topic");
                 continue;
@@ -1081,6 +1071,11 @@ async fn run_bridge_loop_inner(
             match tg.create_topic(&chat, &short).await {
                 Ok(tid) => {
                     println!("[bridge] created topic {tid} in {chat} for '{tname}'");
+                    let saved = crate::store::MessageStore::open(&db_path)
+                        .and_then(|mut store| store.thread_kv_set("__bridge", &topic_key, &tid.to_string()));
+                    if let Err(e) = saved {
+                        eprintln!("[bridge] topic {tid} not remembered, the next start makes another: {e}");
+                    }
                     topic_map.remove(&chat);
                     topic_map.insert(format!("{chat}/{tid}"), ztid);
                 }
@@ -1088,6 +1083,9 @@ async fn run_bridge_loop_inner(
             }
         }
     }
+    // Reverse map: zalo tid -> tg target, built after the topics above exist.
+    let rev: HashMap<String, String> =
+        topic_map.iter().map(|(tg, zt)| (zt.clone(), tg.clone())).collect();
     loop {
         let mut st = state.clone();
         let mut th = threads.clone();
@@ -1116,7 +1114,12 @@ async fn run_bridge_loop_inner(
                         continue;
                     }
                     if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
-                        match forward_zalo_to_tg(&mut store, &cache_root, quota_bytes, target, &t, m, media).await {
+                        let mut jobs = forward_zalo_to_tg(&mut store, &cache_root, quota_bytes, target, &t, m, media).await;
+                        if let Err(e) = &jobs {
+                            eprintln!("[bridge] Z->TG file of {} not fetched, sending its text: {e}", m.id);
+                            jobs = forward_zalo_to_tg(&mut store, &cache_root, quota_bytes, target, &t, m, false).await;
+                        }
+                        match jobs {
                             Ok(jobs) => {
                                 if !jobs.is_empty() {
                                     batch.push((t.id.clone(), m.id.clone(), jobs));
@@ -1187,13 +1190,7 @@ async fn run_bridge_loop_inner(
                             break 'one (key, TgOutcome::Failed);
                         }
                     }
-                    // find paired zalo thread: match by chat[/topic] key then fallback chat-only
-                    let full = match msg.chat.message_thread_id {
-                        Some(tp) => format!("{}/{}", msg.chat.id, tp),
-                        None => msg.chat.id.to_string(),
-                    };
-                    let ztid = topic_map.get(&full).or_else(|| topic_map.get(&msg.chat.id.to_string()));
-                    let Some(ztid) = ztid else { break 'one (key, TgOutcome::Skipped) };
+                    let Some(ztid) = paired_thread(&topic_map, &msg) else { break 'one (key, TgOutcome::Skipped) };
                     let body = if !msg.text.trim().is_empty() { msg.text.clone() } else if !msg.caption.trim().is_empty() { msg.caption.clone() } else { String::new() };
                     // attachments: download tg file → buffer → Zalo send_attachment
                     let mut attachment: Option<bool> = None;
@@ -1211,7 +1208,7 @@ async fn run_bridge_loop_inner(
                                 if let Ok(v) = resp.json::<serde_json::Value>().await {
                                     if let Some(fp) = v.pointer("/result/file_path").and_then(|p| p.as_str()) {
                                         let durl = format!("https://api.telegram.org/file/bot{}/{}", tg.token, fp);
-                                        if let Ok(by) = tg.client.get(&durl).send().await {
+                                        if let Ok(by) = tg.client.get(&durl).send().await.and_then(reqwest::Response::error_for_status) {
                                             if let Ok(bytes) = by.bytes().await {
                                                 // quota check via temp store handle
                                                 if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
@@ -1259,7 +1256,7 @@ async fn run_bridge_loop_inner(
                         }
                     }
                     if dry_run {
-                        println!("[bridge dry] TG->Z chat={} topic={:?} :: {}", msg.chat.id, msg.chat.message_thread_id, body.chars().take(80).collect::<String>());
+                        println!("[bridge dry] TG->Z chat={} topic={:?} :: {}", msg.chat.id, msg.message_thread_id, body.chars().take(80).collect::<String>());
                     }
                     (key, tg_send_outcome(attachment, text_sent))
                     };
@@ -1382,6 +1379,7 @@ pub async fn forward_zalo_to_tg(
         .get(&url)
         .send()
         .await
+        .and_then(reqwest::Response::error_for_status)
         .map_err(bridge_http_error)?
         .bytes()
         .await

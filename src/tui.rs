@@ -1781,7 +1781,7 @@ impl<'a> TuiApp<'a> {
                         }
                         // Unified provider: env/CTDOZ_* > opencode.json > ollama local.
                         let p = if let Some((url, id)) = ov.clone() {
-                            let (key, _) = crate::auth::resolve_key(&std::fs::read_to_string("app_settings.json").ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v| v.get("llm_api_key").and_then(|k| k.as_str()).map(str::to_string)).unwrap_or_default());
+                            let (key, _) = crate::auth::resolve_key(&crate::auth::saved_settings_key());
                             crate::llm::UnifiedProvider::from_parts(&url, &key, &id, "manual")
                         } else {
                             crate::llm::UnifiedProvider::from_settings("", "", "")
@@ -2725,11 +2725,7 @@ impl<'a> TuiApp<'a> {
         if let Some((url, id)) = self.llm_override.clone() {
             // key still via auth chain (env → keychain → settings)
             let (key, _) = crate::auth::resolve_key("");
-            let settings_key = std::fs::read_to_string("app_settings.json")
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .and_then(|v| v.get("llm_api_key").and_then(|k| k.as_str()).map(str::to_string))
-                .unwrap_or_default();
+            let settings_key = crate::auth::saved_settings_key();
             let (key, _) = if !key.trim().is_empty() {
                 (key, crate::auth::KeySource::Env)
             } else {
@@ -4185,41 +4181,17 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-fn normalize_ts_ms(ts: i64) -> i64 {
-    if ts <= 0 {
-        0
-    } else if ts < 10_000_000_000 {
-        ts * 1000
-    } else {
-        ts
-    }
-}
-
 fn message_day(ts: i64) -> Option<i64> {
-    let ms = normalize_ts_ms(ts);
+    let ms = crate::clock::normalize_ts_ms(ts);
     if ms <= 0 {
         return None;
     }
     Some((ms / 1000 + 7 * 3600).div_euclid(86_400))
 }
 
-fn civil_from_days(days: i64) -> (i32, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = (y + if m <= 2 { 1 } else { 0 }) as i32;
-    (year, m, d)
-}
-
 fn day_label(day: i64) -> String {
     let today = (crate::login::unix_now() + 7 * 3600).div_euclid(86_400);
-    let (y, m, d) = civil_from_days(day);
+    let (y, m, d) = crate::ui_core::chat_rows::civil_from_days(day);
     if day == today {
         format!("Hôm nay {d:02}/{m:02}/{y}")
     } else if day == today - 1 {

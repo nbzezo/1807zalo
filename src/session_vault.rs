@@ -391,8 +391,19 @@ mod platform {
         Zeroizing::new(s)
     }
 
+    fn read_os_vault_kek(out: std::process::Output) -> Result<Option<Zeroizing<[u8; KEY_LEN]>>> {
+        if !out.status.success() {
+            bail!("kho khóa hệ điều hành chưa mở được");
+        }
+        let text = Zeroizing::new(String::from_utf8(out.stdout)?);
+        decode_hex_key(&text)
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("khóa chủ trong kho khóa hệ điều hành bị hỏng"))
+    }
+
+    /// `Ok(None)` when there is no master key yet, `Err` when the key store could not be read.
     #[cfg(target_os = "macos")]
-    fn load_os_vault_kek() -> Option<Zeroizing<[u8; KEY_LEN]>> {
+    fn load_os_vault_kek() -> Result<Option<Zeroizing<[u8; KEY_LEN]>>> {
         let out = std::process::Command::new("/usr/bin/security")
             .args([
                 "find-generic-password",
@@ -402,13 +413,12 @@ mod platform {
                 "master-key-v1",
                 "-w",
             ])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
+            .output()?;
+        // errSecItemNotFound; anything else is a locked or refused keychain.
+        if out.status.code() == Some(44) {
+            return Ok(None);
         }
-        let text = Zeroizing::new(String::from_utf8(out.stdout).ok()?);
-        decode_hex_key(&text)
+        read_os_vault_kek(out)
     }
 
     #[cfg(target_os = "macos")]
@@ -430,7 +440,7 @@ mod platform {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn load_os_vault_kek() -> Option<Zeroizing<[u8; KEY_LEN]>> {
+    fn load_os_vault_kek() -> Result<Option<Zeroizing<[u8; KEY_LEN]>>> {
         let out = std::process::Command::new("secret-tool")
             .args([
                 "lookup",
@@ -439,13 +449,12 @@ mod platform {
                 "account",
                 "master-key-v1",
             ])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
+            .output()?;
+        // secret-tool prints nothing when the key does not exist, and the reason when it failed.
+        if !out.status.success() && out.stdout.is_empty() && out.stderr.is_empty() {
+            return Ok(None);
         }
-        let text = Zeroizing::new(String::from_utf8(out.stdout).ok()?);
-        decode_hex_key(&text)
+        read_os_vault_kek(out)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -518,13 +527,17 @@ mod platform {
     }
 
     pub fn wrap_dek(dek: &[u8; KEY_LEN]) -> Result<(String, Vec<u8>)> {
-        if let Some(kek) = load_os_vault_kek() {
+        let kek = match load_os_vault_kek() {
+            Ok(Some(kek)) => Some(kek),
+            Ok(None) => {
+                let mut fresh = Zeroizing::new([0u8; KEY_LEN]);
+                (fill_csprng(&mut *fresh).is_ok() && store_os_vault_kek(&fresh)).then_some(fresh)
+            }
+            // A new key would replace the one the other accounts are sealed with.
+            Err(_) => None,
+        };
+        if let Some(kek) = kek {
             let wrapped = wrap_with_kek(&kek, dek, BACKEND_OS_VAULT)?;
-            return Ok((BACKEND_OS_VAULT.to_string(), wrapped));
-        }
-        let mut fresh = Zeroizing::new([0u8; KEY_LEN]);
-        if fill_csprng(&mut *fresh).is_ok() && store_os_vault_kek(&fresh) {
-            let wrapped = wrap_with_kek(&fresh, dek, BACKEND_OS_VAULT)?;
             return Ok((BACKEND_OS_VAULT.to_string(), wrapped));
         }
         let machine_kek = derive_machine_kek()?;
@@ -534,7 +547,7 @@ mod platform {
 
     pub fn unwrap_dek(backend: &str, wrapped: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>> {
         if backend == BACKEND_OS_VAULT {
-            let Some(kek) = load_os_vault_kek() else {
+            let Some(kek) = load_os_vault_kek()? else {
                 bail!("không tìm thấy khóa chủ trong kho khóa hệ điều hành");
             };
             return unwrap_with_kek(&kek, wrapped, backend);

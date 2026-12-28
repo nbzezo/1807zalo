@@ -80,11 +80,6 @@ impl DateEditor {
         });
     }
 
-    /// Where the time is typed.
-    pub fn time_field(&self) -> &Entity<InputState> {
-        &self.time
-    }
-
     fn pick(&mut self, moment: Option<NaiveDateTime>, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.draft.pick(moment);
         self.show_time(window, cx);

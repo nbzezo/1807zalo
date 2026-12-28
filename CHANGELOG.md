@@ -5,6 +5,23 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Tin hẹn giờ quá hạn**: Tin trễ hơn 1 tiếng vì ứng dụng không mở sẽ không tự gửi nữa. Tin nằm trong danh sách hẹn giờ với lý do, bấm "Gửi ngay" nếu vẫn cần.
+- **Khoá API của AI**: Trên Windows, khoá được mã hoá khi lưu. Khoá đã lưu trước đây được mã hoá ở lần lưu cài đặt tiếp theo.
+
+### Sửa lỗi
+
+- **Xem trước tệp**: Tệp SVG nhận được không còn mở được tệp hay máy khác qua mạng. PDF, SVG và bảng tính bất thường không còn làm hết bộ nhớ. Tệp Office làm LibreOffice treo sẽ được dừng sau 60 giây.
+- **Gửi trùng**: Chuyển tiếp ảnh, liên kết và gửi video không gửi lại khi chưa rõ tin đã tới hay chưa.
+- **Tin trả lời**: Tin trích dẫn được gửi đúng thứ tự với tin khác và không mất khi ứng dụng tắt giữa chừng.
+- **Khôi phục**: Tin nhắn đến trong lúc chờ mở lại ứng dụng được giữ lại.
+- **Nhập tin từ điện thoại**: Ứng dụng báo rõ khi còn hội thoại không đọc được và giữ gói tin trên máy chủ, thay vì báo thành công.
+- **Đăng nhập bằng mật khẩu**: Bạn bè, hội thoại ghim và gợi ý sticker có ngay như khi đăng nhập bằng QR.
+- **Cầu Telegram**: Tin theo từng chủ đề (topic) đi đúng chỗ ở cả hai chiều, chủ đề đã tạo được dùng lại, và tin được gửi lại khi mất mạng.
+- **Kịch bản theo chu kỳ**: Kịch bản lỗi chờ tới chu kỳ sau thay vì chạy lại mỗi phút.
+- **API trả lời tự động**: Danh sách có quy tắc sai bị từ chối, không còn xoá quy tắc cũ.
+
 ## [0.29.1] - 2026-12-28
 
 Thêm quản lý nhóm và nhóm chung, sửa các lỗi về kết bạn và tag tên.

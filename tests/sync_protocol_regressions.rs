@@ -11,24 +11,6 @@ use zalo_rust::history_sync::{
 };
 use zalo_rust::socket::{extract_queue_cursor, pull_frame_with_cursor, CMD_CTRL_PULL_CTRL};
 use zalo_rust::store::{persist_threads, MessageStore, StoredMessage};
-#[cfg(feature = "wasm-zproto")]
-use zalo_rust::zproto_host::ZprotoHost;
-
-#[cfg(feature = "wasm-zproto")]
-#[test]
-fn zproto_host_rejects_different_invalid_bytes_after_loading_a_module() {
-    let wasm = [
-        b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0".as_slice(),
-        b"\x03\x03\x02\0\0\x05\x03\x01\0\x01",
-        b"\x07\x36\x03\x06memory\x02\0",
-        b"\x13__wbindgen_export_2\0\0\x13__wbindgen_export_1\0\x01",
-        b"\x0a\x07\x02\x02\0\x0b\x02\0\x0b",
-    ]
-    .concat();
-    assert!(ZprotoHost::load_from_bytes(&wasm).is_ok());
-    assert!(ZprotoHost::load_from_bytes(b"invalid wasm").is_err());
-    assert!(ZprotoHost::load_from_bytes(&wasm).is_ok());
-}
 
 #[test]
 fn photo_original_survives_history_hydration_and_persistence() {

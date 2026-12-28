@@ -72,7 +72,7 @@ Không nhắc tới thư viện giao diện nào ([ADR 0005](adr/0005-gpui-front
 - `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_list_worker` cho cửa sổ, nhận danh sách đã lưu theo cách riêng và tự theo đồng hồ khoá), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
 - `events.rs`: `GuiEvent` (kết quả gửi về giao diện) và `GuiTx` (kênh gửi, tự đánh thức giao diện qua `UiWaker` trong `waker.rs`).
 - `model/`: Trạng thái và cách xử lý của từng màn hình, không có phần vẽ. Ví dụ: `login.rs` (mã QR, mật khẩu), `lock.rs` (khoá ứng dụng: khi nào khoá, thử mật mã), `threads.rs` (hội thoại của tài khoản đang mở và phần đã đọc), `inbox.rs` (danh sách hội thoại: lọc, sắp xếp, tìm, thư mục, hộp người lạ), `stored_list.rs` (danh sách đã lưu trên máy, đọc ở luồng nền), `thread_actions.rs` (ghim, tắt thông báo, ẩn hội thoại), `composer.rs` (ô soạn tin: chữ, trả lời, sửa tin, nhắc tên, tệp chờ gửi và bản nháp của từng hội thoại), `sending.rs` (tin đang gửi: hiện ngay, xác nhận, báo lỗi, gửi lại), `phone_sync.rs` (tiến độ và câu báo kết quả đồng bộ từ điện thoại), `notes.rs` và `tasks.rs` (ghi chú, công việc), `calls.rs` (cuộc gọi).
-- `settings.rs`: Cài đặt của người dùng trong `app_settings.json`, theo từng tài khoản khi cần, và bảng màu sau khi áp màu tuỳ chọn.
+- `settings.rs`: Cài đặt của người dùng trong `app_settings.json`, theo từng tài khoản khi cần (khoá API của AI được mã hoá trên Windows, `auth::stored_key`), và bảng màu sau khi áp màu tuỳ chọn.
 - `desktop.rs`: Mở liên kết, hộp thoại chọn thư mục, đọc ảnh từ clipboard (`CF_DIB`, `NSImage` + `Cmd+V` trên macOS `#273`).
 - `attachments.rs`: Hộp thoại chọn nhiều tệp, danh sách tệp trong clipboard và ảnh xem trước của tệp chờ gửi.
 - `drive_files.rs`: Tải tệp chat lên Google Drive ở nền và lấy tệp về.
@@ -116,7 +116,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
   - Nhóm hồ sơ mạng xã hội trong `feed.rs` đã chuyển sang cách này; các nhóm khác chuyển dần.
 
 ### 3.2. Dual Sync di động (Pure-Rust iOS V2 + Android V1 fallback)
-- `src/sync_v2_crypto.rs`, `src/sync_proto.rs` và `src/sync_state.rs` triển khai **Pure-Rust iOS Sync V2** (`#274`: X25519/Curve25519, AES-GCM, bộ giải mã protobuf và state machine thuần Rust). Runtime Wasmtime cũ (`src/zproto_host.rs`) chỉ còn là feature tùy chọn (`--features wasm-zproto`, tắt mặc định).
+- `src/sync_v2_crypto.rs`, `src/sync_proto.rs` và `src/sync_state.rs` triển khai **Pure-Rust iOS Sync V2** (`#274`: X25519/Curve25519, AES-GCM, bộ giải mã protobuf và state machine thuần Rust).
 - `src/history_sync.rs` thử Sync V2 (`cmd 590`) trong 5,5 giây; nếu điện thoại Android không phản hồi sẽ tự dọn phiên (`cmd 591`) và chuyển sang Sync V1 (`pull_mobile_msg` `cmd 12000`).
 
 ### 3.3. ResourceLru 128 MB, `mem_compact.rs`, Media Sizing & Vanish Tombstone

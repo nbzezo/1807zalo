@@ -89,17 +89,6 @@ impl SyncCurveKeyPair {
         }
     }
 
-    /// Derives a keypair from a 32-byte private key slice.
-    ///
-    /// # Errors
-    /// Returns an error when `priv_key` is not 32 bytes.
-    pub fn from_private_slice(priv_key: &[u8]) -> Result<Self> {
-        let raw: [u8; 32] = priv_key
-            .try_into()
-            .map_err(|_| anyhow!("invalid Curve25519 private key length: {}", priv_key.len()))?;
-        Ok(Self::from_private_bytes(raw))
-    }
-
     /// Constructs a keypair from persisted public and private key bytes (such as `sync_identity.json`).
     ///
     /// Accepts either a 33-byte `0x05 || u[32]` public key or a raw 32-byte Montgomery u-coordinate,

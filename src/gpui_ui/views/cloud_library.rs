@@ -218,11 +218,6 @@ impl Workspace {
         &self.library.data
     }
 
-    /// Where the library is searched, for tests.
-    pub fn library_search(&self) -> &Entity<InputState> {
-        &self.library.search
-    }
-
     /// Change what the list shows, and start at its top.
     fn narrow(&mut self, change: impl FnOnce(&mut ViewQuery), cx: &mut Context<Self>) {
         let before = self.library.data.query.clone();

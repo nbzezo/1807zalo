@@ -658,12 +658,7 @@ fn prepare_database(staged: &Path, live: &Path, uin: &str, work: &Path) -> Resul
     crate::store_migration::migrate_db_file(staged_str).context("Không nâng cấp được bản sao lưu")?;
     crate::store_migration::remove_backups_for(staged)?;
     if live.is_file() {
-        let current = work.join("current.db");
-        crate::store_migration::snapshot_database(live, &current)
-            .context("Không đọc được dữ liệu hiện có trên máy")?;
-        crate::store::import_history_from_path_with_scratch(&current, staged_str, work)?;
-        crate::drive_store::merge_from(&Connection::open(staged)?, &current)?;
-        remove_file_if_exists(&current)?;
+        merge_live(staged, live, work)?;
     }
     let conn = Connection::open(staged)?;
     let owner: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
@@ -674,6 +669,25 @@ fn prepare_database(staged: &Path, live: &Path, uin: &str, work: &Path) -> Resul
     if owner.is_some_and(|owner| owner != uin) {
         bail!("Bản sao lưu thuộc tài khoản Zalo khác; hãy đăng nhập đúng tài khoản đó");
     }
+    disarm(&conn)
+}
+
+/// Add the messages and Drive files of the database in use to a staged one.
+fn merge_live(staged: &Path, live: &Path, work: &Path) -> Result<()> {
+    let staged_str = staged.to_str().context("Đường dẫn thư mục dữ liệu không hợp lệ")?;
+    let current = work.join("current.db");
+    remove_file_if_exists(&current)?;
+    crate::store_migration::snapshot_database(live, &current)
+        .context("Không đọc được dữ liệu hiện có trên máy")?;
+    crate::store::import_history_from_path_with_scratch(&current, staged_str, work)?;
+    crate::drive_store::merge_from(&Connection::open(staged)?, &current)?;
+    remove_file_if_exists(&current)?;
+    Ok(())
+}
+
+/// Stop everything in a staged database that would send by itself, and leave it as one file.
+/// Returns the parked scheduled messages.
+fn disarm(conn: &Connection) -> Result<usize> {
     conn.execute("DELETE FROM outbox", [])?;
     let parked = conn.execute(
         "UPDATE scheduled_messages SET status = 'failed', error_msg = ?1
@@ -831,6 +845,12 @@ fn apply_account(accounts_root: &Path, uin: &str) -> Result<()> {
         if matches!(busy, Ok(n) if n != 0) {
             bail!("dữ liệu đang được một tiến trình khác dùng");
         }
+        // Messages kept arriving after the restore was prepared. A database that cannot be read
+        // any more must not block the restore; it is still kept in `previous`.
+        if let Err(e) = merge_live(&ready, &live, &staged) {
+            crate::logger::log_error("local_backup::apply", &format!("newest messages not merged: {e:#}"));
+        }
+        disarm(&Connection::open(&ready)?)?;
         remove_dir_if_exists(&previous)?;
         fs::create_dir_all(&previous)?;
         if busy.is_err() {

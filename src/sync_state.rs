@@ -438,11 +438,6 @@ impl BatchWaitTimer {
         }
     }
 
-    /// Returns the expired [`BatchWaitKind`] against the current monotonic clock.
-    #[must_use]
-    pub fn expired_kind(&self) -> Option<BatchWaitKind> {
-        self.expired_kind_at(Instant::now())
-    }
 }
 
 /// Watch-channel state for awaiting `Sync2SessionRecord` from `batchType == 2`.
@@ -651,12 +646,6 @@ impl SyncV2SessionState {
         self.imported_messages
     }
 
-    /// Returns the number of batches currently buffered in `pending_batches`.
-    #[must_use]
-    pub fn pending_batches_len(&self) -> usize {
-        self.pending_batches.len()
-    }
-
     /// Returns the configured [`SyncSessionOptions`].
     #[must_use]
     pub fn options(&self) -> SyncSessionOptions {
@@ -667,11 +656,6 @@ impl SyncV2SessionState {
     #[must_use]
     pub fn batch_timer(&self) -> &BatchWaitTimer {
         &self.batch_timer
-    }
-
-    /// Returns a mutable reference to the session's [`BatchWaitTimer`].
-    pub fn batch_timer_mut(&mut self) -> &mut BatchWaitTimer {
-        &mut self.batch_timer
     }
 
     /// Returns `true` when `total_batches == Some(n)` and `responsed_batch_ids.len() >= n`.
@@ -930,11 +914,6 @@ impl SyncV2SessionState {
         let reason = kind.failure_reason();
         self.mark_failed(reason.clone());
         Some(reason)
-    }
-
-    /// Checks whether the armed timer has expired against the current monotonic clock.
-    pub fn check_timeout(&mut self) -> Option<SyncFailureReason> {
-        self.check_timeout_at(Instant::now())
     }
 
     /// Drains ready batches from `pending_batches` in preflight order.
@@ -1326,18 +1305,6 @@ impl SyncSessionRegistry {
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<SyncSessionRegistry> = OnceLock::new();
         GLOBAL.get_or_init(SyncSessionRegistry::new)
-    }
-
-    /// Computes effective [`SyncSessionOptions`] for a new session, setting
-    /// `connect_timeout_ms = 0` once any session in this user sync session has confirmed.
-    #[must_use]
-    pub fn effective_options(&self, base: SyncSessionOptions) -> SyncSessionOptions {
-        let guard = self.lock_inner();
-        if guard.any_confirmed_in_user_session {
-            base.for_subsequent_session()
-        } else {
-            base
-        }
     }
 
     /// Registers a new [`SyncV2SessionState`] keyed by `sync_id` and returns its progress watcher.

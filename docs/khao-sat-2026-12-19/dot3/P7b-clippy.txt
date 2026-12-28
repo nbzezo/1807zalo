@@ -1,2 +1,0 @@
-   Compiling zalo1807 v0.13.2 (/home/user/1807zalo)
-    Finished `dev` profile [unoptimized] target(s) in 44.22s

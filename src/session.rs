@@ -16,7 +16,6 @@ use crate::crypto;
 
 pub const ZPW_VER: &str = "697";
 pub const ZPW_TYPE: &str = "30";
-pub const CONFIG_DOMAIN: &str = "zaloapp.com";
 
 // ---------------------------------------------------------------------------
 // Client-Side Privacy Blocker (block outbound typing / delivered / seen)
@@ -977,9 +976,6 @@ impl SessionStatus {
         }
     }
 
-    pub fn is_valid(self) -> bool {
-        matches!(self, Self::Valid)
-    }
 }
 
 impl Session {
@@ -1718,12 +1714,6 @@ impl Session {
         self.domains.candidates(endpoint)
     }
 
-    /// Shared HTTP client configured with [`crate::endpoints::trusted_zalo_redirect_policy`]
-    /// so 30x redirects cannot leak `zpw_sek` / `zpw_uin` cookies to non-Zalo hosts.
-    pub fn trusted_download_client(&self) -> &Client {
-        &self.download_http
-    }
-
     /// Client for images the app loads by itself; redirects follow
     /// [`crate::external_media::redirect_policy`].
     pub fn image_client(&self) -> &Client {
@@ -2076,14 +2066,6 @@ impl Session {
         }
     }
 
-    /// Bail if the session has not completed login yet.
-    pub fn ensure_logged_in(&self) -> Result<()> {
-        if self.login.is_none() {
-            bail!("chưa đăng nhập");
-        }
-        Ok(())
-    }
-
     /// Convert a non-zero `error_code` payload into [`SessionError`].
     pub fn check_api_error(resp: Value) -> Result<Value> {
         if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
@@ -2096,34 +2078,6 @@ impl Session {
             }
         }
         Ok(resp)
-    }
-
-    /// Decrypt an encrypted response envelope using the current session key.
-    pub async fn decrypt_session(&self, resp: Value) -> Value {
-        self.maybe_decrypt(resp, self.session_key_bytes()).await
-    }
-
-    /// Encode `body` with the session cipher, `POST` form `params=...` to `url`, and decrypt.
-    pub async fn post_encoded(&self, url: &str, body: &Value) -> Result<Value> {
-        self.ensure_logged_in()?;
-        let params = self.encoded_params(body)?;
-        let resp = self.post_form(url, format!("params={params}")).await?;
-        Ok(self.decrypt_session(resp).await)
-    }
-
-    /// Same as [`Self::post_encoded`] and fails on any non-zero `error_code`.
-    pub async fn post_encoded_checked(&self, url: &str, body: &Value) -> Result<Value> {
-        Self::check_api_error(self.post_encoded(url, body).await?)
-    }
-
-    /// Encode `body`, append `common_params()` + `params=...` to `base_url`, `GET`, and decrypt.
-    pub async fn get_encoded(&self, base_url: &str, body: &Value) -> Result<Value> {
-        self.ensure_logged_in()?;
-        let params = self.encoded_params(body)?;
-        let sep = if base_url.contains('?') { '&' } else { '?' };
-        let url = format!("{base_url}{sep}{}&params={params}", self.common_params());
-        let resp = self.get(&url).await?;
-        Ok(self.decrypt_session(resp).await)
     }
 
     /// Encoded `GET` of `{base}{path}?{common}&params=...{tail}`, opened with
@@ -2241,10 +2195,6 @@ impl Session {
         Ok(open_sent_payload(resp, self.session_key_bytes()))
     }
 
-    /// Same as [`Self::get_encoded`] and fails on any non-zero `error_code`.
-    pub async fn get_encoded_checked(&self, base_url: &str, body: &Value) -> Result<Value> {
-        Self::check_api_error(self.get_encoded(base_url, body).await?)
-    }
 }
 
 /// Build `{a:1,b:"x"}` maps tersely.

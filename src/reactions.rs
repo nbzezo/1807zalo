@@ -1107,15 +1107,6 @@ impl ReactionInbox {
         changed
     }
 
-    /// Record events, then apply everything to the given messages.
-    pub fn ingest(
-        &mut self,
-        events: &[ReactionEvent],
-        messages: &mut [crate::chat::ChatMessage],
-    ) -> bool {
-        self.record(events);
-        self.apply_to(messages)
-    }
 }
 
 
@@ -1158,18 +1149,4 @@ pub struct ReactionCoverage {
     pub unresolved: Vec<ReactionEvent>,
 }
 impl ReactionCoverage {
-    pub fn record_unresolved(&mut self, event: &ReactionEvent) {
-        if !self.unresolved.iter().any(|old| {
-            old.thread_id == event.thread_id
-                && old.message_id == event.message_id
-                && old.client_message_id == event.client_message_id
-                && old.sender_id == event.sender_id
-                && same_event(old, event)
-        }) {
-            self.unresolved.push(event.clone());
-        }
-    }
-    pub fn is_complete(&self) -> bool {
-        self.unresolved.is_empty()
-    }
 }

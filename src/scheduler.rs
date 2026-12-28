@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::outgoing_mentions::OutgoingMention;
 
-pub const DEFAULT_DB_PATH: &str = "zalo_history.db";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulePreset {
     In15Minutes,
@@ -631,15 +629,6 @@ pub fn cancel_scheduled_message_on(conn: &Connection, id: i64) -> Result<bool> {
 ///
 /// # Errors
 /// Returns the SQLite error, or an error while the message is being sent.
-pub fn take_scheduled_for_send(db_path: &str, id: i64) -> Result<Option<ScheduledMessage>> {
-    let conn = open_scheduler_db(db_path)?;
-    take_scheduled_for_send_on(&conn, id)
-}
-
-/// [`take_scheduled_for_send`] on an open connection.
-///
-/// # Errors
-/// Returns the SQLite error, or an error while the message is being sent.
 pub fn take_scheduled_for_send_on(conn: &Connection, id: i64) -> Result<Option<ScheduledMessage>> {
     let row = conn
         .query_row(
@@ -656,6 +645,26 @@ pub fn take_scheduled_for_send_on(conn: &Connection, id: i64) -> Result<Option<S
     }
 }
 
+/// A scheduled message later than this is not sent on its own: after days with the app closed,
+/// "the meeting is at 8" would only confuse the recipient.
+pub const MAX_LATE_SECS: i64 = 3600;
+const TOO_LATE_TEXT: &str = "Đã quá giờ hẹn hơn 1 tiếng vì ứng dụng không mở. Bấm “Gửi ngay” nếu vẫn cần.";
+
+/// Mark waiting messages that are more than [`MAX_LATE_SECS`] late as failed, for the user to
+/// decide. Returns how many.
+pub fn expire_overdue_on(conn: &Connection, now_ts: i64) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE scheduled_messages SET status = 'failed', error_msg = ?1
+         WHERE status = 'pending' AND deliver_at < ?2",
+        params![TOO_LATE_TEXT, now_ts - MAX_LATE_SECS],
+    )?)
+}
+
+/// [`expire_overdue_on`] on a database file.
+pub fn expire_overdue(db_path: &str, now_ts: i64) -> Result<usize> {
+    expire_overdue_on(&open_scheduler_db(db_path)?, now_ts)
+}
+
 /// Atomically claim all scheduled messages whose `deliver_at <= now_ts` and `status = 'pending'`.
 pub fn claim_due_scheduled_messages(db_path: &str, now_ts: i64) -> Result<Vec<ScheduledMessage>> {
     let conn = open_scheduler_db(db_path)?;
@@ -669,10 +678,10 @@ pub fn claim_due_on(conn: &Connection, now_ts: i64) -> Result<Vec<ScheduledMessa
         let mut stmt = conn.prepare(
             "SELECT id, thread_id, thread_name, is_group, text, deliver_at, created_at, status, error_msg, mentions
              FROM scheduled_messages
-             WHERE status = 'pending' AND deliver_at <= ?1
+             WHERE status = 'pending' AND deliver_at <= ?1 AND deliver_at >= ?2
              ORDER BY deliver_at ASC, id ASC",
         )?;
-        let rows = stmt.query_map(params![now_ts], map_scheduled_row)?;
+        let rows = stmt.query_map(params![now_ts, now_ts - MAX_LATE_SECS], map_scheduled_row)?;
         let mut due = Vec::new();
         for r in rows {
             due.push(r?);

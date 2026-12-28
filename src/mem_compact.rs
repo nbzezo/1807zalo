@@ -351,10 +351,9 @@ pub fn cap_hash_set<K: Eq + Hash + Clone>(set: &mut HashSet<K>, max_entries: usi
     removed
 }
 
-/// Drop what the app can compile again and give free memory back to the OS. Only for a hidden or
+/// Give free memory back to the OS. Only for a hidden or
 /// locked window, like [`trim_process_memory`].
 pub fn give_back_memory() {
-    crate::zproto_host::release_compiled_cache();
     trim_process_memory();
 }
 

@@ -482,7 +482,7 @@ fn production_paths_use_the_conversation_policy() {
     assert!(between(&saved, "pub fn card(", "\n}").contains("let shown = crate::saved_view::view(item);"));
 
     let bridge = src("src/tg_bridge.rs");
-    let inner = between(&bridge, "async fn run_bridge_loop_inner(", "let token = std::env::var");
+    let inner = between(&bridge, "async fn run_bridge_loop_full(", "let token = std::env::var");
     assert!(inner.contains("let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);"), "cache paths registered under the canonical data dir");
     // P4d: the count is read on the store writer (`DeleteThreadConfirm`), still per conversation kind.
     let reads = src("src/store_reads.rs");

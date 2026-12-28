@@ -65,7 +65,7 @@ fn round_one_fixes() {
     let worker = src("src/app_core/worker.rs");
     assert!(!worker.contains("WorkerCmd::SyncPhoneMessages {\n                            origin: crate::account_manager::active_stamp(),"));
     assert!(worker.contains("if let (Some(wtx), true) = (WORKER_TX.get(), origin.uin == uin) {"), "a sync for another account is not queued");
-    assert_eq!(worker.matches("origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),").count(), 2);
+    assert_eq!(worker.matches("origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),").count(), 1);
     assert_eq!(worker.matches("origin: crate::account_manager::AccountStamp::new(origin_uin.clone(), origin_epoch),").count(), 2);
     for lab in ["pin thread", "mark thread unread", "mute thread", "hide thread", "add friend", "accept friend", "reject friend", "undo friend", "confirm sync msg"] {
         let late = between(&worker, &format!("stale_origin(&s, &origin, \"{lab}\") {{"), "return;");

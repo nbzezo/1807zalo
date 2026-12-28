@@ -14,6 +14,14 @@ pub const MAX_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
 const MAX_RENDERED_PAGE_PNG_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PREVIEW_ZIP_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PREVIEW_ZIP_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+/// Largest SVG text unpacked from an SVGZ file.
+const MAX_SVG_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_EMBEDDED_IMAGE_PIXELS: u64 = 40_000_000;
+/// Largest grid (last row × last column) an ODS file may ask for.
+const MAX_ODS_GRID_CELLS: u64 = 5_000_000;
+/// LibreOffice / Quick Look are stopped after this long.
+const CONVERT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 const PREVIEW_TOO_LARGE: &str = "File quá lớn để xem trước";
 /// Max spreadsheet rows extracted per sheet.
 const MAX_SHEET_ROWS: usize = 100;
@@ -305,7 +313,10 @@ fn render_pdf_bytes_hayro(pdf_bytes: &[u8], max_pages: usize) -> Vec<Vec<u8>> {
     for page in pdf.pages().iter().take(max_pages) {
         let (pw, ph) = page.render_dimensions();
         let longest = pw.max(ph).max(1.0);
-        let scale = (900.0_f32 / longest).clamp(0.45, 2.0);
+        let scale = (900.0_f32 / longest).min(2.0);
+        if pw * scale < 1.0 || ph * scale < 1.0 {
+            continue;
+        }
         let pixmap_settings = PixmapSettings {
             x_scale: scale,
             y_scale: scale,
@@ -327,11 +338,48 @@ fn render_pdf_bytes_hayro(pdf_bytes: &[u8], max_pages: usize) -> Vec<Vec<u8>> {
     out
 }
 
+/// Whether an image embedded in an SVG may be decoded: not packed again, not huge once decoded.
+fn embedded_image_allowed(data: &[u8]) -> bool {
+    if data.starts_with(&GZIP_MAGIC) {
+        return false;
+    }
+    image::ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+        .is_none_or(|(w, h)| u64::from(w) * u64::from(h) <= MAX_EMBEDDED_IMAGE_PIXELS)
+}
+
 /// Pure-Rust SVG / SVGZ rasterizer using `resvg` (no OS font scan for minimal RAM).
+///
+/// The file comes from someone else: it is unpacked up to [`MAX_SVG_BYTES`], and `<image>` may
+/// only show data embedded in it. A path would be opened, and a `\\host\share` one makes
+/// Windows sign in to that host.
 fn render_svg_bytes_resvg(svg_bytes: &[u8]) -> Option<Vec<u8>> {
+    let text = if svg_bytes.starts_with(&GZIP_MAGIC) {
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(svg_bytes)
+            .take(MAX_SVG_BYTES + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        if out.len() as u64 > MAX_SVG_BYTES {
+            return None;
+        }
+        String::from_utf8(out).ok()?
+    } else {
+        std::str::from_utf8(svg_bytes).ok()?.to_owned()
+    };
+    let embedded = resvg::usvg::ImageHrefResolver::default_data_resolver();
+    let resolvers = resvg::usvg::Resolvers {
+        image_href: resvg::usvg::ImageHrefResolver {
+            resolve_data: Box::new(move |mime, data, opt, resolvers| {
+                embedded_image_allowed(&data).then(|| embedded(mime, data, opt, resolvers))?
+            }),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
     let opt = resvg::usvg::Options::default();
-    let resolvers = resvg::usvg::Resolvers::default();
-    let tree = resvg::usvg::Tree::from_data(svg_bytes, &opt, &resolvers).ok()?;
+    let tree = resvg::usvg::Tree::from_str(&text, &opt, &resolvers).ok()?;
     let size = tree.size();
     let longest = size.width().max(size.height()).max(1.0);
     let scale = (900.0_f32 / longest).clamp(0.25, 4.0);
@@ -578,6 +626,37 @@ fn extract_ooxml_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// Run a converter; `false` when it fails or is still running after `limit` (it is stopped then).
+pub fn finishes_in_time(cmd: &mut std::process::Command, limit: std::time::Duration) -> bool {
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if start.elapsed() < limit => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            _ => break,
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // soffice.exe only starts soffice.bin, so the whole tree has to go.
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0800_0000)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
 fn convert_office_to_pdf(
     input: &std::path::Path,
     out_dir: &std::path::Path,
@@ -607,7 +686,7 @@ fn convert_office_to_pdf(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    if !cmd.status().is_ok_and(|s| s.success()) {
+    if !finishes_in_time(&mut cmd, CONVERT_TIMEOUT) {
         return None;
     }
     let candidate = out_dir.join("input.pdf");
@@ -621,15 +700,13 @@ fn render_platform_thumbnail(
     input_path: &std::path::Path,
     out_dir: &std::path::Path,
 ) -> Vec<Vec<u8>> {
-    let ok = std::process::Command::new("qlmanage")
-        .args(["-t", "-s", "1100", "-o"])
+    let mut cmd = std::process::Command::new("qlmanage");
+    cmd.args(["-t", "-s", "1100", "-o"])
         .arg(out_dir)
         .arg(input_path)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ok {
+        .stderr(std::process::Stdio::null());
+    if !finishes_in_time(&mut cmd, CONVERT_TIMEOUT) {
         return Vec::new();
     }
     let Some(name) = input_path.file_name().and_then(|n| n.to_str()) else {
@@ -1061,36 +1138,87 @@ fn format_calamine_cell(cell: &calamine::Data) -> String {
     }
 }
 
-fn render_calamine_workbook<'a, R>(wb: &mut R) -> Result<String, String>
-where
-    R: calamine::Reader<Cursor<&'a [u8]>>,
-{
-    let names = wb.sheet_names();
+/// Rows of a sheet from its used cells, in file order. Only the shown rows are kept: a full grid
+/// would hold every empty cell between two far-apart ones.
+fn sheet_rows_from_cells<E>(
+    mut next: impl FnMut() -> Result<Option<((u32, u32), calamine::Data)>, E>,
+) -> Result<Vec<String>, E> {
+    let mut rows = std::collections::BTreeMap::<u32, std::collections::BTreeMap<u32, String>>::new();
+    while let Some(((row, col), data)) = next()? {
+        let text = format_calamine_cell(&data);
+        if text.trim().is_empty() {
+            continue;
+        }
+        if rows.len() >= MAX_SHEET_ROWS && !rows.contains_key(&row) {
+            break;
+        }
+        rows.entry(row).or_default().insert(col, text);
+    }
+    let first_col = rows
+        .values()
+        .filter_map(|cells| cells.keys().next())
+        .min()
+        .copied()
+        .unwrap_or(0);
+    Ok(rows
+        .into_values()
+        .map(|cells| {
+            let mut line = Vec::new();
+            for (col, text) in cells {
+                let at = (col - first_col) as usize;
+                if at < MAX_SHEET_COLS {
+                    line.resize(at + 1, String::new());
+                    line[at] = text;
+                }
+            }
+            line.join("\t")
+        })
+        .filter(|line| !line.trim().is_empty())
+        .collect())
+}
+
+/// The shown rows of one sheet; `None` when it cannot be read.
+///
+/// shortcut: an old `.xls` still builds the full grid (65,536 × 256 at most per sheet), add a
+/// size check when calamine offers a cell reader for it.
+fn sheet_rows(wb: &mut calamine::Sheets<Cursor<&[u8]>>, name: &str) -> Option<Vec<String>> {
+    use calamine::{Reader, Sheets};
+    match wb {
+        Sheets::Xlsx(w) => {
+            let mut cells = w.worksheet_cells_reader(name).ok()?;
+            sheet_rows_from_cells(|| {
+                cells.next_cell().map(|c| c.map(|c| (c.get_position(), c.get_value().clone().into())))
+            })
+            .ok()
+        }
+        Sheets::Xlsb(w) => {
+            let mut cells = w.worksheet_cells_reader(name).ok()?;
+            sheet_rows_from_cells(|| {
+                cells.next_cell().map(|c| c.map(|c| (c.get_position(), c.get_value().clone().into())))
+            })
+            .ok()
+        }
+        Sheets::Xls(_) | Sheets::Ods(_) => {
+            let range = wb.worksheet_range(name).ok()?;
+            let mut cells = range.used_cells();
+            sheet_rows_from_cells(|| {
+                Ok::<_, ()>(cells.next().map(|(r, c, v)| ((r as u32, c as u32), v.clone())))
+            })
+            .ok()
+        }
+    }
+}
+
+fn render_calamine_workbook(wb: &mut calamine::Sheets<Cursor<&[u8]>>) -> Result<String, String> {
+    let names = calamine::Reader::sheet_names(wb);
     if names.is_empty() {
         return Err("Không tìm thấy sheet nào trong file bảng tính.".to_string());
     }
     let mut sections = Vec::new();
     for name in names {
-        let Ok(range) = wb.worksheet_range(&name) else {
+        let Some(sheet_rows) = sheet_rows(wb, &name) else {
             continue;
         };
-        let mut sheet_rows = Vec::new();
-        for row in range.rows() {
-            if sheet_rows.len() >= MAX_SHEET_ROWS {
-                break;
-            }
-            let mut cells: Vec<String> = row
-                .iter()
-                .take(MAX_SHEET_COLS)
-                .map(format_calamine_cell)
-                .collect();
-            while cells.last().is_some_and(|c| c.trim().is_empty()) {
-                cells.pop();
-            }
-            if !cells.is_empty() {
-                sheet_rows.push(cells.join("\t"));
-            }
-        }
         if !sheet_rows.is_empty() {
             sections.push(format!(
                 "{SHEET_HEADER_PREFIX}{name}{SHEET_HEADER_SUFFIX}\n{}",
@@ -1126,29 +1254,101 @@ fn check_spreadsheet_zip(bytes: &[u8], mut budget: ZipPreviewBudget) -> Result<(
     Ok(())
 }
 
+/// Refuse an ODS file whose repeat counts ask for a huge grid: calamine writes out every cell.
+fn check_ods_grid(bytes: &[u8], mut budget: ZipPreviewBudget) -> Result<(), String> {
+    use quick_xml::events::Event;
+    let Ok(mut archive) = open_office_zip(bytes) else {
+        return Ok(());
+    };
+    if !list_zip_names(&archive).iter().any(|n| n == "content.xml") {
+        return Ok(());
+    }
+    let xml = read_zip_entry(&mut archive, "content.xml", &mut budget)?;
+    let repeat = |e: &quick_xml::events::BytesStart<'_>, name: &str| {
+        e.attributes()
+            .filter_map(Result::ok)
+            .find(|a| a.key.as_ref() == name)
+            .and_then(|a| a.value.parse::<u64>().ok())
+            .unwrap_or(1)
+    };
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    let mut buf = Vec::new();
+    let (mut total, mut rows, mut width) = (0_u64, 0_u64, 0_u64);
+    let (mut row_repeat, mut col, mut row_width) = (1_u64, 0_u64, 0_u64);
+    let mut pending_rows = 0_u64;
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) if local_name_eq(&e, "table") => {
+                (rows, width, pending_rows) = (0, 0, 0);
+            }
+            Ok(Event::Start(e)) if local_name_eq(&e, "table-row") => {
+                (row_repeat, col, row_width) = (repeat(&e, "table:number-rows-repeated"), 0, 0);
+            }
+            Ok(Event::Start(e))
+                if local_name_eq(&e, "table-cell") || local_name_eq(&e, "covered-table-cell") =>
+            {
+                col = col.saturating_add(repeat(&e, "table:number-columns-repeated"));
+                row_width = col;
+            }
+            Ok(Event::Empty(e))
+                if local_name_eq(&e, "table-cell") || local_name_eq(&e, "covered-table-cell") =>
+            {
+                col = col.saturating_add(repeat(&e, "table:number-columns-repeated"));
+                if e.attributes().filter_map(Result::ok).any(|a| {
+                    let key: &str = a.key.as_ref();
+                    key.starts_with("office:") || key == "table:formula"
+                }) {
+                    row_width = col;
+                }
+            }
+            Ok(Event::End(e)) if end_name_eq(&e, "table-row") => {
+                if row_width == 0 {
+                    pending_rows = pending_rows.saturating_add(row_repeat);
+                } else {
+                    rows = rows.saturating_add(pending_rows).saturating_add(row_repeat);
+                    pending_rows = 0;
+                    width = width.max(row_width);
+                }
+                if total.saturating_add(rows.saturating_mul(width)) > MAX_ODS_GRID_CELLS {
+                    return Err(PREVIEW_TOO_LARGE.to_string());
+                }
+            }
+            Ok(Event::Empty(e)) if local_name_eq(&e, "table-row") => {
+                pending_rows =
+                    pending_rows.saturating_add(repeat(&e, "table:number-rows-repeated"));
+            }
+            Ok(Event::End(e)) if end_name_eq(&e, "table") => {
+                total = total.saturating_add(rows.saturating_mul(width));
+                (rows, width, pending_rows) = (0, 0, 0);
+            }
+            Ok(Event::Eof) | Err(_) => return Ok(()),
+            _ => {}
+        }
+        buf.clear();
+    }
+}
+
 fn extract_spreadsheet(
     bytes: &[u8],
     ext: &str,
     mut budget: ZipPreviewBudget,
 ) -> Result<String, String> {
-    use calamine::{open_workbook_auto_from_rs, open_workbook_from_rs, Ods, Xls, Xlsb, Xlsx};
+    use calamine::{
+        open_workbook_auto_from_rs, open_workbook_from_rs, OdsError, Sheets, XlsError, XlsbError,
+        XlsxError,
+    };
 
     // Format detection can try ZIP readers even when the extension is .xls.
     check_spreadsheet_zip(bytes, budget)?;
-    let res = match ext {
-        "xls" => open_workbook_from_rs::<Xls<_>, _>(Cursor::new(bytes))
-            .map_err(|e| e.to_string())
-            .and_then(|mut w| render_calamine_workbook(&mut w)),
-        "xlsb" => open_workbook_from_rs::<Xlsb<_>, _>(Cursor::new(bytes))
-            .map_err(|e| e.to_string())
-            .and_then(|mut w| render_calamine_workbook(&mut w)),
-        "ods" => open_workbook_from_rs::<Ods<_>, _>(Cursor::new(bytes))
-            .map_err(|e| e.to_string())
-            .and_then(|mut w| render_calamine_workbook(&mut w)),
-        _ => open_workbook_from_rs::<Xlsx<_>, _>(Cursor::new(bytes))
-            .map_err(|e| e.to_string())
-            .and_then(|mut w| render_calamine_workbook(&mut w)),
+    check_ods_grid(bytes, budget)?;
+    let source = Cursor::new(bytes);
+    let opened = match ext {
+        "xls" => open_workbook_from_rs(source).map(Sheets::Xls).map_err(|e: XlsError| e.to_string()),
+        "xlsb" => open_workbook_from_rs(source).map(Sheets::Xlsb).map_err(|e: XlsbError| e.to_string()),
+        "ods" => open_workbook_from_rs(source).map(Sheets::Ods).map_err(|e: OdsError| e.to_string()),
+        _ => open_workbook_from_rs(source).map(Sheets::Xlsx).map_err(|e: XlsxError| e.to_string()),
     };
+    let res = opened.and_then(|mut w| render_calamine_workbook(&mut w));
     if res.is_ok() {
         return res;
     }

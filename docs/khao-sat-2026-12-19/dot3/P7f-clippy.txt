@@ -1,7 +1,0 @@
-   Compiling zalo1807 v0.14.0 (/home/user/1807zalo)
-    Finished `dev` profile [unoptimized] target(s) in 28.73s
-
-### cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings
-   Compiling zalo1807 v0.14.0 (/home/user/1807zalo)
-    Finished `dev` profile [unoptimized] target(s) in 43.09s
-exit=0
