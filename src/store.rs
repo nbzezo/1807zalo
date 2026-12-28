@@ -3365,6 +3365,19 @@ impl MessageStore {
         Ok(due)
     }
 
+    /// When [`Self::claim_due_reminders`] will next find something, given the reminders there are.
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn next_reminder_due(&self) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(
+            "SELECT MIN(CASE WHEN claimed_at = 0 THEN due_at ELSE MAX(due_at, claimed_at + ?1) END)
+             FROM message_reminders WHERE due_at > 0",
+            params![REMINDER_RECLAIM_SECS],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Remove reminders the GUI has shown. Only claimed ones go; returns how many.
     ///
     /// # Errors

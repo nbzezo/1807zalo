@@ -93,8 +93,10 @@ async fn mcp_scheduled_tools_list_cancel_and_respect_thread_binding() {
             "zalo_schedule_message",
             json!({ "to_id": thread, "text": format!("hi {thread}"), "when": "+30m" }),
         );
+        let before = zalo_rust::due_gate::writes();
         let response = handle_mcp_request(&session, &req, db).await.unwrap();
         assert_eq!(response["result"]["isError"], false, "{response}");
+        assert!(zalo_rust::due_gate::writes() > before, "the scheduler loop looks again");
         ids.push(tool_payload(&response)["scheduled"]["id"].as_i64().unwrap());
     }
 

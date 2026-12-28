@@ -57,7 +57,7 @@ pub enum StoreWritten {
 /// # Errors
 /// Returns the validation or SQLite error of the write.
 pub fn run(kind: &StoreWriteKind, store: &mut MessageStore) -> Result<StoreWritten> {
-    Ok(match kind {
+    let written = match kind {
         StoreWriteKind::ScheduleAdd { thread_id, thread_name, is_group, text, mentions, deliver_at, now_ts } => {
             crate::scheduler::schedule_message_on(
                 &store.conn,
@@ -93,7 +93,9 @@ pub fn run(kind: &StoreWriteKind, store: &mut MessageStore) -> Result<StoreWritt
             write.run(store)?;
             StoreWritten::ScriptWritten
         }
-    })
+    };
+    crate::due_gate::note_write();
+    Ok(written)
 }
 
 /// Whether a group note saved as `saved` may clear the "not saved yet" mark of a draft that now

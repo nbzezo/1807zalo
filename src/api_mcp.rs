@@ -210,6 +210,9 @@ async fn with_history<T: Send + 'static>(
         }
         let result = operation(&mut store, &uin)?;
         store.conn.execute_batch("COMMIT")?;
+        if matches!(access, HistoryAccess::WriteScheduled) {
+            crate::due_gate::note_write();
+        }
         Ok(Some(result))
     })
     .await?
