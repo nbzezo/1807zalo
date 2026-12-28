@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext, ClipboardEntry, Context, Entity, RenderImage, ScrollHandle, Subscription, Task, Window};
+use gpui::{
+    App, AppContext, ClipboardEntry, Context, Entity, EntityInputHandler, RenderImage, ScrollHandle, Subscription,
+    Task, Window,
+};
 use gpui_component::input::{InputEvent, TextareaState};
 
 use super::chat::send;
@@ -265,7 +268,8 @@ impl Workspace {
         self.compose.names = match query.filter(|_| self.settings.read(cx).suggest_mentions) {
             Some(query) if open.is_group => {
                 let members = self.data.group_members_map.get(&open.id);
-                if members.is_none() && !self.stored_only && self.data.fetching_group_members.insert(open.id.clone()) {
+                let is_due = members.is_none() || self.data.members_are_old(&open.id, crate::login::unix_now());
+                if is_due && !self.stored_only && self.data.fetching_group_members.insert(open.id.clone()) {
                     send(WorkerCmd::FetchGroupMembers { group_id: open.id.clone() });
                 }
                 group_candidates(&query, members.map(Vec::as_slice))
@@ -293,12 +297,34 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Tag the person at `place` of the names shown.
-    pub(super) fn tag_name(&mut self, place: usize, cx: &mut Context<Self>) {
-        let cursor = self.compose.cursor_place(cx);
+    /// Tag the person at `place` of the names shown. Only the "@" and what follows it change in the
+    /// field: a new text would put the text cursor at the start until it is moved back, and whatever
+    /// an input method does in between would land there. A word it is still putting together is
+    /// finished first, or that word alone would be replaced.
+    pub(super) fn tag_name(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(who) = self.compose.names.get(place).cloned() else { return };
-        if let Some(next) = self.compose.model.confirm_mention(Some(cursor), &who.name, &who.uid) {
-            self.compose.cursor = Some(next);
+        self.take_marked(cx);
+        let compose = &mut self.compose;
+        let cursor = compose.cursor_place(cx);
+        let typed = compose.model.input_message.clone();
+        if let Some(next) = compose.model.confirm_mention(Some(cursor), &who.name, &who.uid) {
+            let text = compose.model.input_message.clone();
+            let byte = |text: &str, at: usize| text.char_indices().nth(at).map_or(text.len(), |(byte, _)| byte);
+            let end = byte(&typed, cursor);
+            let start = typed[..end].rfind('@').unwrap_or(end);
+            let name = text[start..text.len() - (typed.len() - end)].to_owned();
+            let next = byte(&text, next);
+            compose.field.update(cx, |field, cx| {
+                if field.value() == typed.as_str() {
+                    field.unmark_text(window, cx);
+                    field.set_selected_range(start..end, cx);
+                    field.replace(name, window, cx);
+                } else {
+                    field.set_value(text.clone(), window, cx);
+                }
+                field.set_selected_range(next..next, cx);
+            });
+            compose.shown = Some(text);
         }
         self.focus_box(cx);
     }

@@ -21,10 +21,11 @@ use super::message_ops::MessageAsk;
 use super::rich_text::opens;
 use super::workspace::{Columns, Slide, Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
+use crate::app_core::model::group_admin;
 use crate::app_core::model::inbox::{is_hidden_locked, is_pinned, locked_threads};
 use crate::app_core::model::own_names;
 use crate::app_core::model::thread_info::{
-    self as info, FileBadge, GroupName, Section, Shared, SharedFile, SharedLink, ThreadInfo,
+    self as info, FileBadge, GroupName, InfoPage, Section, Shared, SharedFile, SharedLink, ThreadInfo,
 };
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::{
@@ -61,18 +62,18 @@ use crate::unread::is_thread_muted;
 
 const SLIDE_SECS: f32 = 0.16;
 /// Room at the left and right of a section.
-const SIDE: f32 = 16.0;
+pub(super) const SIDE: f32 = 16.0;
 /// Room above and below what is in a section.
 const SECTION_PAD: f32 = 14.0;
 /// Between the title of a section and what it holds.
-const BELOW_HEAD: f32 = 8.0;
+pub(super) const BELOW_HEAD: f32 = 8.0;
 /// Height of a row that takes a click.
 const ROW: f32 = 26.0;
 /// Height of a row with an icon, and the width of that icon.
-const TALL_ROW: f32 = 36.0;
-const LEAD: f32 = 32.0;
-const LEAD_GAP: f32 = 12.0;
-const MEMBER_ROW: f32 = 44.0;
+pub(super) const TALL_ROW: f32 = 36.0;
+pub(super) const LEAD: f32 = 32.0;
+pub(super) const LEAD_GAP: f32 = 12.0;
+pub(super) const MEMBER_ROW: f32 = 44.0;
 /// Height of the bar at the top. With the edge of the panel it ends in one line with the header of
 /// the chat.
 const HEAD_HEIGHT: f32 = 61.0;
@@ -81,15 +82,15 @@ const MENU_WIDTH: f32 = 180.0;
 /// State of the panel that only this frontend has.
 pub(super) struct InfoPanel {
     pub model: ThreadInfo,
+    /// Where the pages of a group are scrolled to.
+    pub page_scroll: ScrollHandle,
     slide: Slide,
-    scroll: ScrollHandle,
+    pub scroll: ScrollHandle,
     member_scroll: UniformListScrollHandle,
     member_search: Entity<InputState>,
     new_name: Entity<InputState>,
     /// The choice of how long messages stay is open.
     pub picks_vanish: bool,
-    /// The workspace of the group comes into view when it is drawn next.
-    reveals_workspace: bool,
     /// What the messages hold: conversation, version of its messages, and the lists.
     shared: (String, u64, Rc<Shared>),
     _subscriptions: [Subscription; 2],
@@ -113,13 +114,13 @@ impl InfoPanel {
         });
         Self {
             model: ThreadInfo::new(open),
+            page_scroll: ScrollHandle::new(),
             slide: Slide::default(),
             scroll: ScrollHandle::new(),
             member_scroll: UniformListScrollHandle::new(),
             member_search,
             new_name,
             picks_vanish: false,
-            reveals_workspace: false,
             shared: Default::default(),
             _subscriptions: [searched, entered],
         }
@@ -146,21 +147,21 @@ impl Placed {
     }
 }
 
-fn plain(role: TextRole, ink: Hsla, text: impl Into<SharedString>) -> Div {
+pub(super) fn plain(role: TextRole, ink: Hsla, text: impl Into<SharedString>) -> Div {
     div().role_text(role).text_color(ink).whitespace_nowrap().child(written(text))
 }
 
 /// The first `most` characters of `text`.
-fn short(text: &str, most: usize) -> String {
+pub(super) fn short(text: &str, most: usize) -> String {
     truncate_chars(text, most).into_owned()
 }
 
 /// Bar between two sections.
-fn gap(pal: &Palette) -> Div {
+pub(super) fn gap(pal: &Palette) -> Div {
     div().flex_none().w_full().h(pt(6.0)).bg(pal.bg_app)
 }
 
-fn section() -> Div {
+pub(super) fn section() -> Div {
     div().flex().flex_col().flex_none().w_full().px(pt(SIDE)).py(pt(SECTION_PAD))
 }
 
@@ -174,33 +175,17 @@ struct Round {
     act: ClickHandler,
 }
 
-/// Small button at the end of the row of a member.
-fn member_tool(
-    (id, member): (&str, &str),
-    hint: &'static str,
-    (glyph, size): (&'static str, f32),
-    act: ClickHandler,
-    window: &mut Window,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let pal = palette(cx);
-    let button = Press::new(SharedString::from(format!("{id}-{member}")), hint).tooltip(Some(hint.into()));
-    let button = button.on_click(Some(act)).render(window, cx).size(pt(size + 8.0)).justify_center();
-    let button = button.text_color(pal.text_secondary).hover(|style| style.text_color(pal.text_primary));
-    button.child(icon(glyph, size))
-}
-
 const MEMBERS_AGAIN: &str = "Tải lại danh sách thành viên";
 
 /// Bar at the top of the panel.
-fn head_bar(pal: &Palette) -> Div {
+pub(super) fn head_bar(pal: &Palette) -> Div {
     let height = if pal.is_deep { HEAD_HEIGHT - 1.0 } else { HEAD_HEIGHT };
     let head = div().flex().flex_none().items_center().w_full().h(pt(height)).px(pt(14.0));
     head.border_b(pt(1.0)).border_color(pal.border)
 }
 
 /// Small button in a bar or beside the title of a section.
-fn head_tool(
+pub(super) fn head_tool(
     id: &'static str,
     name: &'static str,
     (glyph, size): (&'static str, f32),
@@ -215,7 +200,7 @@ fn head_tool(
 }
 
 /// Icon at the start of a row, as wide as the squares of the other rows.
-fn lead(glyph: &'static str) -> Div {
+pub(super) fn lead(glyph: &'static str) -> Div {
     div().flex().flex_none().justify_center().w(pt(LEAD)).child(icon(glyph, 15.0))
 }
 
@@ -254,8 +239,8 @@ impl Workspace {
     /// Escape closes the panel while it lies over the chat.
     pub fn escape_info(&mut self, cx: &mut Context<Self>) -> bool {
         let covers = self.info_covers_chat(cx);
-        if covers && self.member_page().is_some() {
-            self.info.model.show_members(None);
+        if covers && self.group_page().is_some() {
+            self.info.model.go_back();
             cx.notify();
         } else if covers {
             self.show_info(false, cx);
@@ -308,13 +293,23 @@ impl Workspace {
     ) -> Vec<AnyElement> {
         let Some(thread) = self.data.selected() else { return Vec::new() };
         let (id, pal) = (thread.id.clone(), palette(cx));
-        let (head, body) = if self.member_page().is_some() {
+        let (head, body) = if self.group_page() == Some(InfoPage::Members) {
             (self.member_page_head(&id, window, cx), self.member_page_body(window, cx))
         } else {
-            let shared = self.shared();
-            let head = self.info_head(window, cx);
-            let content = self.info_content(&id, &shared, placed.width, window, cx);
-            let scroll = &self.info.scroll;
+            let (head, content) = match self.group_page() {
+                Some(InfoPage::Blocked) => {
+                    (self.group_page_head(&id, group_admin::BLOCKED, window, cx), self.blocked_page(&id, cx))
+                }
+                Some(_) => {
+                    (self.group_page_head(&id, group_admin::TITLE, window, cx), self.manage_page(&id, window, cx))
+                }
+                None => {
+                    let shared = self.shared();
+                    (self.info_head(window, cx), self.info_content(&id, &shared, placed.width, window, cx))
+                }
+            };
+            let info = &self.info;
+            let scroll = if self.group_page().is_some() { &info.page_scroll } else { &info.scroll };
             let body = div()
                 .id("info-body")
                 .flex()
@@ -367,16 +362,17 @@ impl Workspace {
         head_bar(&pal).child(title).child(close)
     }
 
-    /// The group whose members fill the panel.
-    fn member_page(&self) -> Option<&Thread> {
-        self.data.selected().filter(|thread| thread.is_group && self.info.model.shows_members(&thread.id))
+    /// The page of the open group that fills the panel.
+    fn group_page(&self) -> Option<InfoPage> {
+        let group = self.data.selected().filter(|thread| thread.is_group)?;
+        self.info.model.page_of(&group.id)
     }
 
     fn member_page_head(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
         let count = self.data.selected().map_or(0, |thread| info::members(&self.data, thread).len());
         let back = Self::on_click(cx, |view, _, cx| {
-            view.info.model.show_members(None);
+            view.info.model.go_back();
             cx.notify();
         });
         let back = head_tool("info-members-back", "Quay lại", (lucide::CHEVRON_LEFT, 17.0), back, window, cx);
@@ -400,7 +396,7 @@ impl Workspace {
         let count = found.len();
         let rows = cx.processor(move |view, range: std::ops::Range<usize>, window, cx| {
             let shown = found.get(range).unwrap_or_default().iter();
-            shown.map(|member| view.info_member(member, window, cx).px(pt(SIDE))).collect::<Vec<_>>()
+            shown.map(|member| view.info_member(member, true, window, cx).px(pt(SIDE))).collect::<Vec<_>>()
         });
         let scroll = &self.info.member_scroll;
         let rows = uniform_list("info-member-page", count, rows).track_scroll(scroll).size_full();
@@ -428,7 +424,7 @@ impl Workspace {
 
     /// Fill the panel with all members of the group `id`.
     fn show_all_members(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.info.model.show_members(Some(id));
+        self.info.model.go_to(id, InfoPage::Members);
         self.info.member_search.update(cx, |field, cx| field.set_value("", window, cx));
         self.info.member_scroll = UniformListScrollHandle::new();
         cx.notify();
@@ -450,14 +446,13 @@ impl Workspace {
         if group {
             parts.push(self.info_members(id, window, cx).into_any_element());
             parts.push(gap(&pal).into_any_element());
+        } else if self.data.selected().is_some_and(|thread| self.can_start_group(thread)) {
+            parts.push(self.info_common(id, window, cx).into_any_element());
+            parts.push(gap(&pal).into_any_element());
         }
         parts.push(self.info_board(id, group, shared, window, cx).into_any_element());
         parts.push(gap(&pal).into_any_element());
-        if group && self.info.model.shows_workspace(id) {
-            if std::mem::take(&mut self.info.reveals_workspace) {
-                // From the board on, so that the row that opened it stays in view.
-                self.info.scroll.scroll_to_top_of_item(parts.len() - 2);
-            }
+        if group && self.info.model.shows_notes(id) {
             let work = self.group_workspace_section(id, inner + 10.0, window, cx);
             let work = div().flex_none().w_full().pl(pt(SIDE)).py(pt(14.0)).child(work);
             parts.push(work.into_any_element());
@@ -578,11 +573,8 @@ impl Workspace {
         };
         let of = id.clone();
         let last = if group {
-            let act = Self::on_click(cx, move |view, _, cx| {
-                view.info.reveals_workspace = view.info.model.toggle_managed(&of);
-                cx.notify();
-            });
-            round("info-manage", lucide::SETTINGS, ["Quản lý", "nhóm"], self.info.model.is_managed(&id), act)
+            let act = Self::on_click(cx, |view, _, cx| view.manage_group(cx));
+            round("info-manage", lucide::SETTINGS, ["Quản lý", "nhóm"], false, act)
         } else {
             let act = Self::on_click(cx, move |view, _, cx| view.sync_again(&of, info::SYNCING_ALL, cx));
             round("info-sync", lucide::SETTINGS, ["Đồng bộ", "lịch sử"], false, act)
@@ -670,7 +662,7 @@ impl Workspace {
     }
 
     /// Row across a section, lit up under the pointer beyond its edges.
-    fn info_row(
+    pub(super) fn info_row(
         &self,
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -691,7 +683,7 @@ impl Workspace {
     }
 
     /// Title of a section, which folds it. `note` follows the title.
-    fn info_section_head(
+    pub(super) fn info_section_head(
         &self,
         id: &str,
         section: Section,
@@ -749,7 +741,7 @@ impl Workspace {
         }
         let first = self.found_members("");
         let rows: Vec<Div> =
-            first.iter().take(info::MEMBERS_SHOWN).map(|member| self.info_member(member, window, cx)).collect();
+            first.iter().take(info::MEMBERS_SHOWN).map(|member| self.info_member(member, false, window, cx)).collect();
         let all = has_page.then(|| {
             let words = format!("Xem tất cả {} thành viên", members.len());
             let of = id.to_owned();
@@ -760,35 +752,6 @@ impl Workspace {
             button.child(plain(TextRole::Label, pal.text_primary, words))
         });
         part.children(rows).children(all)
-    }
-
-    fn info_member(&self, member: &SidebarMember, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let pal = palette(cx);
-        let name = nfc(&member.name).into_owned();
-        let role = info::role_name(member)
-            .map(|(role, owner)| plain(TextRole::Caption, if owner { pal.warning } else { pal.primary_hover }, role));
-        let words = div().flex().flex_col().flex_1().min_w_0();
-        let words = words.child(plain(TextRole::Body, pal.text_primary, name.clone()).truncate()).children(role);
-        let of = member.clone();
-        let write = Self::on_click(cx, move |view, _, cx| view.chat_with(&of, cx));
-        let write = member_tool(("info-write", &member.id), "Nhắn tin riêng", (lucide::SEND, 14.0), write, window, cx);
-        let of = member.id.clone();
-        let feed = self.shows_feed(cx).then(|| {
-            let act = Self::on_click(cx, move |view, _, cx| {
-                view.open_profile(&of, cx);
-            });
-            member_tool(("info-profile", &member.id), "Xem trang cá nhân", (lucide::USER, 14.0), act, window, cx)
-        });
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(pt(MEMBER_ROW))
-            .w_full()
-            .child(photo(&name, false, member.avatar.as_deref(), LEAD, cx))
-            .child(words.mx(pt(LEAD_GAP)))
-            .children(feed)
-            .child(write)
     }
 
     fn info_board(&self, id: &str, group: bool, shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Div {

@@ -14713,6 +14713,94 @@ pub async fn rename_group(s: &Session, group_id: &str, name: &str) -> Result<()>
     refused(&resp, "Không thể đổi tên nhóm").map_or(Ok(()), Err)
 }
 
+/// Read a group for the page that manages it. What only its leaders are told is asked for them alone.
+/// A part that cannot be read stays unknown; a link that the server refuses to a leader is off.
+pub async fn read_group(s: &Session, group_id: &str) -> Result<crate::group_admin::GroupAdmin> {
+    use crate::group_admin::{read_link, read_people, GroupAdmin, Rank};
+    let Some(login) = &s.login else { anyhow::bail!("chưa đăng nhập") };
+    let id = canonical_group_id(group_id);
+    let (infos, _) = fetch_group_profiles(s, std::slice::from_ref(&id)).await?;
+    let info = infos.get(&id).ok_or_else(|| anyhow::anyhow!("Zalo không trả về nhóm này"))?;
+    let mut group = GroupAdmin::of(info);
+    let is_leader = group.rank(&login.uin) != Rank::Member;
+    let ask = |path: &'static str, body: Value| async move {
+        let resp = s.call_get_payload(&s.domains.group, path, &body, "").await?;
+        refused(&resp, "Không đọc được thông tin nhóm").map_or(Ok(resp), Err)
+    };
+    let ask_leader = |path, body| async move { if is_leader { Some(ask(path, body).await) } else { None } };
+    let (link, waiting, blocked) = tokio::join!(
+        ask("/api/group/link/detail", json!({ "grid": id, "imei": s.imei })),
+        ask_leader("/api/group/pending-mems/list", json!({ "grid": id, "imei": s.imei })),
+        ask_leader(
+            "/api/group/blockedmems/list",
+            json!({ "grid": id, "page": 1, "count": 50, "imei": s.imei })
+        ),
+    );
+    let known = |part: Result<Value>| {
+        part.map_err(|e| crate::logger::log_error("chat::read_group", &e.to_string())).ok()
+    };
+    group.link = match link {
+        Ok(resp) => Some(read_link(&resp)),
+        Err(e) if is_leader && e.downcast_ref::<crate::session::SessionError>().is_some() => Some(String::new()),
+        Err(_) => None,
+    };
+    group.waiting = waiting.and_then(known).map(|resp| read_people(&resp, "users"));
+    group.blocked = blocked.and_then(known).map(|resp| read_people(&resp, "blocked_members"));
+    Ok(group)
+}
+
+/// Make a change to a group.
+pub async fn change_group(s: &Session, group_id: &str, act: &crate::group_admin::GroupAct) -> Result<()> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    const FAILED: &str = "Zalo từ chối yêu cầu";
+    if let crate::group_admin::GroupAct::Picture(path) = act {
+        let resp = upload_group_picture(s, group_id, path).await?;
+        return refused(&resp, FAILED).map_or(Ok(()), Err);
+    }
+    let ask = act.request(group_id, &s.imei).ok_or_else(|| anyhow::anyhow!("chưa có nhóm hoặc người cần đổi"))?;
+    let resp = if ask.is_post {
+        s.call_post_payload(&s.domains.group, ask.path, &ask.body).await?
+    } else {
+        s.call_get_payload(&s.domains.group, ask.path, &ask.body, "").await?
+    };
+    if let Some(why) = refused(&resp, FAILED) {
+        return Err(why);
+    }
+    anyhow::ensure!(!act.is_refused(&resp), "Zalo không cho đổi với người này");
+    Ok(())
+}
+
+async fn upload_group_picture(s: &Session, group_id: &str, path: &std::path::Path) -> Result<Value> {
+    let path = path.to_path_buf();
+    let (jpeg, size) = tokio::task::spawn_blocking(move || crate::group_admin::picture_file(&path)).await??;
+    let clock = chrono::Local::now().format("%H:%M %d/%m/%Y").to_string();
+    let body = crate::group_admin::picture_body(group_id, &s.imei, size, &clock)
+        .ok_or_else(|| anyhow::anyhow!("chưa có nhóm"))?;
+    let params = s.encoded_params(&body)?;
+    let url = crate::api_call::encoded_get_url(
+        &s.domains.file,
+        "/api/group/upavatar",
+        &s.common_params(),
+        &params,
+        "",
+    );
+    let resp = s.post_multipart(&url, "fileContent", "blob", "image/jpeg", &jpeg).await?;
+    Ok(crate::api_call::open_payload(resp, s.session_key_bytes())?)
+}
+
+/// Read who is in the groups `ids`.
+pub async fn read_rosters(s: &Session, ids: &[String]) -> Result<Vec<crate::group_admin::Roster>> {
+    let mut rosters = Vec::new();
+    for some in ids.chunks(50) {
+        let (infos, _) = fetch_group_profiles(s, some).await?;
+        let found = some.iter().filter_map(|id| Some((id, infos.get(&canonical_group_id(id))?)));
+        rosters.extend(found.map(|(id, info)| crate::group_admin::Roster::of(id, info)));
+    }
+    Ok(rosters)
+}
+
 /// Create a group: `POST {domains.group}/api/group/create/v2?{common}&params=…`. The error tells
 /// whether the group may exist all the same.
 pub async fn create_group(s: &Session, name: &str, user_ids: &[String]) -> Result<crate::group_create::CreatedGroup> {

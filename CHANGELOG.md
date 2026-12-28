@@ -5,6 +5,35 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-28
+
+Thêm quản lý nhóm và nhóm chung, sửa các lỗi về kết bạn và tag tên.
+
+**Lỗi và giới hạn đã biết**
+
+- Các lệnh quản lý nhóm, thông báo kết bạn và việc tag người mới vào nhóm mới được kiểm tra tự động, chưa thử với tài khoản Zalo thật. Nên thử trên một nhóm nhỏ trước, nhất là xoá, chặn và giải tán.
+- "Ẩn danh sách thành viên" có thể chỉ dùng được với cộng đồng. Nếu Zalo không nhận, ứng dụng sẽ báo.
+
+### Thêm mới
+
+- **Quản lý nhóm**: Đổi ảnh và tên nhóm, duyệt người xin vào, bật tắt và đổi link tham gia, đổi năm cài đặt của nhóm, xem danh sách chặn, giải tán nhóm. Mở từ nút "Quản lý nhóm" trong khung thông tin; chỉ trưởng và phó nhóm sửa được.
+- **Quản lý thành viên**: Bấm chuột phải vào thành viên, hoặc nút "⋯" ở trang "Thành viên", để đặt làm phó nhóm, chuyển quyền trưởng nhóm, xoá hoặc chặn khỏi nhóm.
+- **Nhóm chung**: Khung thông tin của cuộc trò chuyện riêng liệt kê các nhóm có cả hai người.
+- **Báo kết bạn**: Có thông báo khi ai đó gửi lời mời kết bạn hoặc hai người vừa thành bạn bè. Người bạn mới hiện ngay trong danh sách hội thoại.
+
+### Thay đổi
+
+- **Nhẹ hơn khi rảnh**: Ứng dụng chỉ mở cơ sở dữ liệu khi sắp có tin hẹn giờ hoặc nhắc hẹn đến hạn, thay vì cứ 2 giây một lần.
+- **Danh sách thành viên**: Bấm vào tên để xem trang cá nhân. Nút nhắn tin riêng hiện khi trỏ vào hàng.
+- **Biểu tượng**: Dòng thông báo trong hội thoại có biểu tượng theo từng việc (thêm người, rời nhóm, đổi tên, kết bạn). Mục "Cập nhật" dùng biểu tượng hộp bản mới.
+- **Tag tên**: "@All" chỉ đứng đầu danh sách khi gõ "@" hoặc "@a…". Gõ tên thành viên rồi bấm Enter sẽ chọn đúng người, không còn tag cả nhóm.
+
+### Sửa lỗi
+
+- **Thêm bạn mới vào nhóm**: Người vừa kết bạn có ngay trong hộp "Thêm thành viên", không cần đồng bộ lại.
+- **Tag thành viên mới**: Người được thêm vào nhóm từ điện thoại tag được ngay trong ứng dụng.
+- **Con trỏ sau khi tag**: Con trỏ đứng ngay sau tên vừa tag để viết tiếp, kể cả khi bộ gõ tiếng Việt còn đang ghép chữ.
+
 ## [0.29.0] - 2026-12-28
 
 Bản chính thức với giao diện viết lại hoàn toàn: gõ tiếng Việt và emoji hiển thị tốt hơn, chỉ vẽ lại khi có thay đổi. Bố cục và cách dùng giữ như v0.28.4. Bản này gom toàn bộ thay đổi từ v0.29.0-beta.1 đến v0.29.0-beta.13; chi tiết từng phần ở các mục bên dưới trong CHANGELOG.

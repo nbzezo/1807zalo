@@ -34,6 +34,7 @@ pub enum Overlay {
     DeleteThreadConfirm,
     ClearHistoryConfirm,
     LeaveGroupConfirm,
+    GroupConfirm,
     GroupInvite,
     InfoDrawer,
     StickerPicker,

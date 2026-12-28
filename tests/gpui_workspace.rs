@@ -1984,6 +1984,69 @@ fn a_member_is_tagged_with_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn somebody_who_joined_can_be_tagged_once_the_members_came_again(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let member = |id: &str, name: &str| SidebarMember { id: id.into(), name: name.into(), ..Default::default() };
+    let loaded = |members| GuiEvent::GroupMembersLoaded { group_id: "201".into(), members };
+    app.send(loaded(vec![member("7", "Bình")]));
+    app.keys(NEXT_THREAD_KEYS);
+    app.keys(NEXT_THREAD_KEYS);
+    app.click(BOX.0, BOX.1);
+    app.type_text("@Ma");
+    app.send(loaded(vec![member("7", "Bình"), member("8", "Mai")]));
+    app.keys("tab");
+    app.type_text("ơi");
+    assert_eq!(app.read(|workspace, _| workspace.compose_text().to_owned()), "@Mai ơi");
+}
+
+/// The text goes on right after the name, wherever it was tagged and however it was picked.
+#[gpui::test]
+fn writing_goes_on_after_a_tagged_name(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let member = |id: &str, name: &str| SidebarMember { id: id.into(), name: name.into(), ..Default::default() };
+    let members = vec![member("7", "Hồng Phúc"), member("8", "Bích")];
+    app.send(GuiEvent::GroupMembersLoaded { group_id: "201".into(), members });
+    app.keys(NEXT_THREAD_KEYS);
+    app.keys(NEXT_THREAD_KEYS);
+    app.click(BOX.0, BOX.1);
+    let typed = |app: &App| app.read(|workspace, _| workspace.compose_text().to_owned());
+    let clear = |app: &mut App| {
+        app.keys("ctrl-a");
+        app.keys("backspace");
+    };
+    for pick in ["enter", "tab", "mouse"] {
+        for (before, after) in [("@Hồ", "@Hồng Phúc xem nhé"), ("Chào @Hồ", "Chào @Hồng Phúc xem nhé")] {
+            app.type_text(before);
+            if pick == "mouse" {
+                app.press("Hồng Phúc");
+            } else {
+                app.keys(pick);
+            }
+            app.type_text("xem nhé");
+            assert_eq!(typed(&app), after, "{pick}");
+            clear(&mut app);
+        }
+    }
+    app.type_text("mai họp");
+    app.keys("home");
+    app.type_text("@Bí");
+    app.keys("enter");
+    app.type_text("ơi ");
+    assert_eq!(typed(&app), "@Bích ơi mai họp");
+    clear(&mut app);
+
+    app.type_text("Chào @");
+    let field = app.read(|workspace, _| workspace.compose_field().clone());
+    app.cx.update(|window, cx| {
+        field.update(cx, |field, cx| field.replace_and_mark_text_in_range(None, "Hồ", None, window, cx));
+    });
+    app.cx.run_until_parked();
+    app.press("Hồng Phúc");
+    app.type_text("nhé");
+    assert_eq!(typed(&app), "Chào @Hồng Phúc nhé", "a word still being put together is part of the name");
+}
+
+#[gpui::test]
 fn a_group_where_only_its_owners_write_has_no_box(cx: &mut TestAppContext) {
     let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
     let mut group = thread("201", "Nhóm Kỹ thuật", 200);

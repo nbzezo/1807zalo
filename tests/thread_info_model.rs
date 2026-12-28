@@ -1,7 +1,7 @@
 //! Rules of the panel with the details of a conversation.
 
 use zalo_rust::app_core::model::thread_info::{
-    self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, GroupName, Section, Shared,
+    self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, GroupName, InfoPage, Section, Shared,
     ThreadInfo,
 };
 use zalo_rust::app_core::model::threads::ThreadDataState;
@@ -52,12 +52,10 @@ fn each_conversation_keeps_what_is_folded() {
     assert!(!panel.is_open("1", Section::Drive), "its title says what is chosen");
     panel.show_whole("1", Section::Media);
     assert_eq!((panel.limit("1", Section::Media), panel.limit("2", Section::Media)), (40, 4));
-    assert!(panel.toggle_managed("1"), "scroll to the workspace");
-    assert!(panel.shows_workspace("1") && !panel.toggle_managed("1"));
     panel.toggle_notes("1");
-    assert!(panel.shows_workspace("1"));
+    assert!(panel.shows_notes("1"));
     panel.forget_thread("1");
-    assert!(panel.is_open("1", Section::Media) && !panel.shows_workspace("1"));
+    assert!(panel.is_open("1", Section::Media) && !panel.shows_notes("1"));
     assert_eq!(panel.limit("1", Section::Media), 4);
 }
 
@@ -195,12 +193,12 @@ fn those_who_lead_a_group_come_first() {
 fn the_page_of_members_belongs_to_one_group_and_goes_with_the_panel() {
     let mut panel = ThreadInfo::new(true);
     panel.member_query = "an".into();
-    panel.show_members(Some("g"));
+    panel.go_to("g", InfoPage::Members);
     assert!(panel.shows_members("g") && !panel.shows_members("h") && panel.member_query.is_empty());
     panel.show(false);
     panel.show(true);
     assert!(!panel.shows_members("g"));
-    panel.show_members(Some("g"));
+    panel.go_to("g", InfoPage::Members);
     panel.forget_thread("g");
     assert!(!panel.shows_members("g"));
 }

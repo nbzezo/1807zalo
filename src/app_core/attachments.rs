@@ -289,6 +289,11 @@ pub fn pick_attachments(mode: PickMode) -> Option<Vec<PathBuf>> {
     (!picked.is_empty()).then_some(picked)
 }
 
+/// One picture from the native dialog. Blocking.
+pub fn pick_single_image() -> Option<PathBuf> {
+    pick_native_files(true, false).into_iter().next()
+}
+
 /// Single-file native dialog for settings flows (history import). Blocking.
 pub fn pick_single_file() -> Option<PathBuf> {
     pick_native_files(false, false).into_iter().next()

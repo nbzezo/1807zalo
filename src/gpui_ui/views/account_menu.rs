@@ -198,7 +198,7 @@ impl Render for AccountMenu {
         };
         let updates = self.workspace.read(cx).updates().read(cx);
         let (newer, text) = (updates.newer().is_some(), updates.menu_text());
-        let glyph = if newer { lucide::SPARKLES } else { lucide::REFRESH };
+        let glyph = if newer { lucide::PACKAGE_CHECK } else { lucide::REFRESH };
         let update = Self::item("menu-update", glyph, text.0, AccountMenuEvent::Update, cx);
         let update = update.second_line(text.1).height(42.0);
         let update = if newer { update.ink(pal.accent_online) } else { update };

@@ -50,7 +50,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::map_viewer::{sharer, MapView};
 use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
 use crate::ui_core::media::{caption_source, photo_caption};
-use crate::ui_core::message_kind::attachment_download_target;
+use crate::ui_core::message_kind::{attachment_download_target, notice_icon};
 use crate::ui_core::message_text::{
     is_end_to_end, kept_after_recall, shown_text, vanish_badge_label, without_recall_mark, Content,
 };
@@ -580,6 +580,6 @@ fn notice(msg: &ChatMessage, width: f32, words: &MessageTexts, cx: &Context<Work
         .border_color(pal.border)
         .role_text(TextRole::Label)
         .text_color(pal.text_secondary)
-        .child(icon(lucide::SPARKLES, type_scale::size(TextRole::Label)).mt(pt(1.5)))
+        .child(icon(notice_icon(msg), type_scale::size(TextRole::Label)).mt(pt(1.5)))
         .child(words.written(msg.text.trim().to_owned()).min_w_0())
 }

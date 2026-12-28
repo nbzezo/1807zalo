@@ -104,7 +104,7 @@ impl RenderOnce for TitleBar {
                 .role_text(TextRole::Label)
                 .text_color(pal.primary_fg)
                 .whitespace_nowrap()
-                .child(icon(if busy { lucide::REFRESH } else { lucide::SPARKLES }, size))
+                .child(icon(if busy { lucide::REFRESH } else { lucide::PACKAGE_CHECK }, size))
                 .child(text)
         });
         let on_left = draws_buttons(window) && window_controls_on_left();

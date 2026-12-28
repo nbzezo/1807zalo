@@ -35,6 +35,8 @@ pub mod external_media;
 pub mod feed;
 pub mod generation_cell;
 pub mod google_contacts;
+/// Changes of friendship told by `act_type: "fr"` control events.
+pub mod friend_events;
 /// Group membership notices built from `act_type: "group"` control events.
 pub mod group_events;
 #[cfg(feature = "ui-gpui")]
@@ -144,6 +146,7 @@ pub mod tombstone;
 pub mod turn;
 pub mod thread_draft;
 pub mod thread_version;
+pub mod group_admin;
 pub mod group_create;
 pub mod group_invite;
 pub mod group_llm;

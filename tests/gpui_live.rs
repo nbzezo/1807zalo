@@ -34,6 +34,7 @@ use zalo_rust::gpui_ui::files::{FileAsk, Files};
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::account_menu::AccountMenuEvent;
+use zalo_rust::gpui_ui::views::group_admin::GroupQuestionWindow;
 use zalo_rust::gpui_ui::views::hidden_pin::HiddenPinEvent;
 use zalo_rust::gpui_ui::views::incoming::Alert;
 use zalo_rust::gpui_ui::views::invite_dialog::InviteDialog;
@@ -49,6 +50,7 @@ use zalo_rust::gpui_ui::views::share_dialog::ShareDialog;
 use zalo_rust::gpui_ui::views::sync_menu::SyncMenuEvent;
 use zalo_rust::gpui_ui::views::thread_removal::{RemovalWindow, ThreadAsk};
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
+use zalo_rust::group_admin::{GroupAct, GroupAdmin, Roster, Switch};
 use zalo_rust::group_create::CreatedGroup;
 use zalo_rust::group_invite::InviteOutcome;
 use zalo_rust::history_jump::{JumpOutcome, MISSING_MESSAGE};
@@ -2856,6 +2858,59 @@ fn friends_are_added_to_the_open_group(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_new_friend_is_told_of_once_and_can_be_added_to_a_group(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_group(still(), cx);
+    let view = workspace(&shell, cx);
+    let told = |shell: &Entity<Shell>, cx: &VisualTestContext| {
+        toasts(shell, cx).iter().filter(|text| text.contains("Lan")).cloned().collect::<Vec<_>>()
+    };
+    let offered = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.open_by_id("700", cx);
+            view.invite_to_open_group(cx);
+        });
+        cx.run_until_parked();
+        let is_offered = cx.debug_bounds("Lan").is_some();
+        press(cx, "escape");
+        is_offered
+    };
+    assert!(!offered(cx));
+
+    let changed = |status, notice: Option<&str>| GuiEvent::FriendshipChanged {
+        origin: stamp(),
+        user_id: "104".into(),
+        status,
+        notice: notice.map(str::to_owned),
+    };
+    let lan = Thread { id: "104".into(), name: "Lan".into(), ..Thread::default() };
+    assert!(events.send(live(vec![lan])).is_ok());
+    let notice = "Bạn và Lan đã trở thành bạn bè";
+    assert!(events.send(changed(FriendshipStatus::Friend, Some(notice))).is_ok());
+    assert!(events.send(changed(FriendshipStatus::Friend, Some(notice))).is_ok());
+    take_events(cx);
+    assert_eq!(told(&shell, cx), [notice], "it comes over two channels");
+    assert!(offered(cx));
+
+    assert!(events.send(changed(FriendshipStatus::Stranger, None)).is_ok());
+    take_events(cx);
+    assert!(!offered(cx));
+
+    let members = |command| match command {
+        WorkerCmd::FetchGroupMembers { group_id } => Some(group_id),
+        _ => None,
+    };
+    let known = vec![zalo_rust::chat::SidebarMember { id: "102".into(), name: "Bình".into(), ..Default::default() }];
+    assert!(events.send(GuiEvent::GroupMembersLoaded { group_id: "700".into(), members: known }).is_ok());
+    take_events(cx);
+    sent(&mut commands, members);
+    let joined = GuiEvent::GroupMembersChanged { origin: stamp(), group_ids: vec!["700".into(), "701".into()] };
+    assert!(events.send(joined).is_ok());
+    take_events(cx);
+    assert_eq!(sent(&mut commands, members), ["700"], "only of a group whose members are known");
+}
+
+#[gpui::test]
 fn all_members_of_a_group_have_a_page_of_their_own(cx: &mut TestAppContext) {
     let _commands = worker();
     let (shell, events, cx) = open_group(still(), cx);
@@ -3740,4 +3795,243 @@ fn a_shared_file_whose_message_is_gone_is_told(cx: &mut TestAppContext) {
     take_events(cx);
     let loaded = view.read_with(cx, |view, _| view.thread("101").unwrap().messages.iter().any(|msg| msg.id == "9100"));
     assert!(loaded, "a message that was only not loaded is read");
+}
+
+/// The open group 700 with the user in `role`, a deputy and two members, and its panel.
+fn open_led_group<'a>(
+    role: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Shell>, Entity<Workspace>, GuiTx, &'a mut VisualTestContext) {
+    let (shell, events, cx) = open_group(still(), cx);
+    cx.simulate_resize(gpui::size(px(1400.0), px(1000.0)));
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.open_by_id("700", cx);
+        view.show_info(true, cx);
+    });
+    let member = |id: &str, name: &str, role: &str| zalo_rust::chat::SidebarMember {
+        id: id.into(),
+        name: name.into(),
+        role: role.into(),
+        ..Default::default()
+    };
+    let members = vec![
+        member(UIN, "Bạn", role),
+        member("901", "Lê Mai", "admin"),
+        member("902", "Phạm Lâm", "member"),
+        member("903", "Bùi Trí", "member"),
+    ];
+    assert!(events.send(GuiEvent::GroupMembersLoaded { group_id: "700".into(), members }).is_ok());
+    take_events(cx);
+    (shell, view, events, cx)
+}
+
+fn changes(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<GroupAct> {
+    sent(commands, |command| match command {
+        WorkerCmd::ChangeGroup { origin, group_id, act } => {
+            assert_eq!((origin, group_id.as_str()), (stamp(), "700"));
+            Some(act)
+        }
+        _ => None,
+    })
+}
+
+fn reads(commands: &mut UnboundedReceiver<WorkerCmd>) -> usize {
+    sent(commands, |command| matches!(command, WorkerCmd::ReadGroup { .. }).then_some(())).len()
+}
+
+fn led_by(owner: &str) -> GroupAdmin {
+    let info = serde_json::json!({
+        "creatorId": owner, "adminIds": ["901"], "setting": {"joinAppr": 1, "lockSendMsg": 0, "blockName": 1},
+    });
+    let person = |id: &str, name: &str| zalo_rust::group_admin::Person {
+        id: id.into(),
+        name: name.into(),
+        ..Default::default()
+    };
+    GroupAdmin {
+        link: Some("https://zalo.me/g/abc".into()),
+        waiting: Some(vec![person("905", "Hà Huy")]),
+        blocked: Some(vec![person("906", "Võ Ngân")]),
+        ..GroupAdmin::of(&info)
+    }
+}
+
+fn answer(act: &GroupAct, result: Result<(), String>) -> GuiEvent {
+    GuiEvent::GroupChanged { origin: stamp(), group_id: "700".into(), act: act.clone(), result }
+}
+
+fn group_read(group: GroupAdmin) -> GuiEvent {
+    GuiEvent::GroupRead { origin: stamp(), group_id: "700".into(), result: Ok(group) }
+}
+
+#[gpui::test]
+fn the_owner_of_a_group_manages_it_from_its_page(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, view, events, cx) = open_led_group("creator", cx);
+    click_name(cx, "Quản lý nhóm");
+    assert_eq!(reads(&mut commands), 1);
+    assert!(events.send(group_read(led_by(UIN))).is_ok());
+    take_events(cx);
+
+    click_name(cx, "Chỉ trưởng, phó nhóm gửi tin");
+    let [act] = changes(&mut commands).try_into().unwrap();
+    assert!(matches!(act, GroupAct::Set { switch: Switch::LeadersWrite, on: true, .. }));
+    click_name(cx, "Ẩn danh sách thành viên");
+    assert!(changes(&mut commands).is_empty(), "one change of the settings at a time");
+    assert!(events.send(answer(&act, Err("không có quyền (mã 166)".into()))).is_ok());
+    take_events(cx);
+    let told = toasts(&shell, cx);
+    assert!(told.iter().any(|text| text == "Không đổi được cài đặt nhóm: không có quyền (mã 166)"), "{told:?}");
+    assert!(!view.read_with(cx, |view, _| view.group_desk().shows_on("700", Switch::LeadersWrite)));
+
+    click_name(cx, "Duyệt");
+    let act = GroupAct::Review { id: "905".into(), approve: true };
+    assert_eq!(changes(&mut commands), std::slice::from_ref(&act));
+    assert!(events.send(answer(&act, Ok(()))).is_ok());
+    take_events(cx);
+    assert!(cx.debug_bounds("Từ chối").is_none(), "nobody waits any more");
+    assert_eq!(reads(&mut commands), 1, "the group is read again");
+
+    click_name(cx, "Đổi link mới");
+    let question = |cx: &VisualTestContext| shell.read_with(cx, |shell, _| shell.about_message::<GroupQuestionWindow>());
+    assert!(question(cx).is_some() && changes(&mut commands).is_empty(), "the old link would stop working");
+    click_name(cx, "Đổi link");
+    assert_eq!(changes(&mut commands), [GroupAct::NewLink]);
+    click_name(cx, "Link tham gia nhóm");
+    assert!(changes(&mut commands).is_empty(), "a new link is on its way");
+
+    // The error stays until it is closed, and on Windows it lies over the head of the page.
+    let told = shell.read_with(cx, |shell, _| shell.toasts().clone());
+    told.update(cx, |toasts, cx| toasts.clear(cx));
+    click_name(cx, "Danh sách chặn");
+    click_name(cx, "Bỏ chặn");
+    assert_eq!(changes(&mut commands), [GroupAct::Unblock("906".into())]);
+    click_name(cx, "Quay lại");
+    assert!(cx.debug_bounds("Danh sách chặn").is_some());
+}
+
+#[gpui::test]
+fn the_page_of_a_group_leads_to_its_new_name(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (_shell, view, events, cx) = open_led_group("creator", cx);
+    click_name(cx, "Quản lý nhóm");
+    assert!(events.send(group_read(led_by(UIN))).is_ok());
+    take_events(cx);
+    click_name(cx, "Đổi tên nhóm");
+    assert!(cx.debug_bounds("Danh sách chặn").is_none());
+    assert!(view.read_with(cx, |view, _| view.thread_info().renaming.is_some()));
+}
+
+#[gpui::test]
+fn a_group_is_disbanded_once_its_name_was_typed(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_shell, view, events, cx) = open_led_group("creator", cx);
+    click_name(cx, "Quản lý nhóm");
+    assert!(events.send(group_read(led_by(UIN))).is_ok());
+    take_events(cx);
+    click_name(cx, "Giải tán nhóm");
+    click_name(cx, "Giải tán");
+    cx.simulate_input("Nhóm");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(changes(&mut commands).is_empty());
+    cx.simulate_input(" bảy");
+    cx.run_until_parked();
+    click_name(cx, "Giải tán");
+    assert_eq!(changes(&mut commands), [GroupAct::Disband]);
+    assert_eq!(opened(&view, cx).as_deref(), Some("Nhóm bảy"), "not before Zalo agrees");
+    assert!(events.send(answer(&GroupAct::Disband, Ok(()))).is_ok());
+    take_events(cx);
+    assert_ne!(opened(&view, cx).as_deref(), Some("Nhóm bảy"));
+}
+
+#[gpui::test]
+fn a_member_only_looks_at_the_settings_of_a_group(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_shell, _view, events, cx) = open_led_group("member", cx);
+    click_name(cx, "Quản lý nhóm");
+    let group = GroupAdmin { waiting: None, blocked: None, ..led_by("901") };
+    assert!(events.send(group_read(group)).is_ok());
+    take_events(cx);
+    click_name(cx, "Duyệt thành viên mới");
+    assert!(changes(&mut commands).is_empty());
+    for hidden in ["Giải tán nhóm", "Danh sách chặn", "Đổi link mới", "Đổi tên nhóm", "Duyệt"] {
+        assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+    }
+    assert!(cx.debug_bounds("Sao chép").is_some() && cx.debug_bounds("Rời nhóm").is_some());
+}
+
+#[gpui::test]
+fn the_row_of_a_member_shows_who_it_is_writes_and_manages(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, view, events, cx) = open_led_group("creator", cx);
+    let right_click = |cx: &mut VisualTestContext, name: &'static str| {
+        let at = cx.debug_bounds(name).unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    };
+    right_click(cx, "Phạm Lâm");
+    click_name(cx, "Đặt làm phó nhóm");
+    assert_eq!(changes(&mut commands), [GroupAct::Promote("902".into())]);
+    right_click(cx, "Bùi Trí");
+    click_name(cx, "Xoá khỏi nhóm");
+    let question = shell.read_with(cx, |shell, _| shell.about_message::<GroupQuestionWindow>()).unwrap();
+    let about = question.read_with(cx, |window, _| window.question().about.clone());
+    assert_eq!(about, "Bùi Trí sẽ rời nhóm “Nhóm bảy”. Có thể thêm lại sau.");
+    assert!(changes(&mut commands).is_empty());
+    click_name(cx, "Xoá");
+    let act = GroupAct::Remove("903".into());
+    assert_eq!(changes(&mut commands), std::slice::from_ref(&act));
+    assert!(events.send(answer(&act, Ok(()))).is_ok());
+    take_events(cx);
+    let asks = |command| match command {
+        WorkerCmd::FetchGroupMembers { group_id } => Some(group_id),
+        _ => None,
+    };
+    assert_eq!(sent(&mut commands, asks), ["700"], "who is left");
+
+    right_click(cx, "Lê Mai");
+    assert!(cx.debug_bounds("Bỏ phó nhóm").is_some() && cx.debug_bounds("Đặt làm phó nhóm").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    click_name(cx, "Lê Mai");
+    assert!(view.read_with(cx, |view, _| view.page()) == Page::Feed, "the name leads to the page of the person");
+    view.update(cx, |view, cx| {
+        view.open_by_id("700", cx);
+    });
+    cx.run_until_parked();
+    click_name(cx, "Nhắn tin riêng");
+    assert_eq!(opened(&view, cx).as_deref(), Some("Bùi Trí"), "the last row");
+}
+
+#[gpui::test]
+fn a_person_shows_the_groups_shared_with_them(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_group(still(), cx);
+    cx.simulate_resize(gpui::size(px(1400.0), px(1000.0)));
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.open_by_id("102", cx);
+        view.show_info(true, cx);
+    });
+    cx.run_until_parked();
+    let asks = |command| match command {
+        WorkerCmd::ReadRosters { group_ids, .. } => Some(group_ids),
+        _ => None,
+    };
+    assert_eq!(sent(&mut commands, asks), [vec!["700".to_owned()]]);
+    let info = serde_json::json!({"creatorId": UIN, "name": "Tên ở Zalo", "memVerList": ["102_0", "104_0"]});
+    let result = Ok(vec![Roster::of("700", &info)]);
+    assert!(events.send(GuiEvent::RostersRead { origin: stamp(), result }).is_ok());
+    take_events(cx);
+    click_name(cx, "Nhóm bảy");
+    assert_eq!(opened(&view, cx).as_deref(), Some("Nhóm bảy"));
+    view.update(cx, |view, cx| {
+        view.open_by_id("103", cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("Nhóm chung").is_some());
+    assert!(sent(&mut commands, asks).is_empty(), "known already");
 }

@@ -364,10 +364,10 @@ impl Workspace {
             .capture_action(cx.listener(move |view, _: &MoveDown, _, cx| down(view, cx)))
             .capture_action(cx.listener(move |view, _: &MoveLeft, _, cx| left(view, cx)))
             .capture_action(cx.listener(move |view, _: &MoveRight, _, cx| right(view, cx)))
-            .capture_action(cx.listener(|view, enter: &Enter, _, cx| {
+            .capture_action(cx.listener(|view, enter: &Enter, window, cx| {
                 if !enter.shift && view.names_take_keys(cx) {
                     cx.stop_propagation();
-                    view.tag_name(view.compose.model.composer_mention_selected, cx);
+                    view.tag_name(view.compose.model.composer_mention_selected, window, cx);
                     return;
                 }
                 let sends = if view.sends_with_ctrl(cx) { enter.secondary } else { !enter.shift };
@@ -378,7 +378,7 @@ impl Workspace {
             .capture_action(cx.listener(|view, _: &IndentInline, window, cx| {
                 cx.stop_propagation();
                 if view.names_take_keys(cx) {
-                    view.tag_name(view.compose.model.composer_mention_selected, cx);
+                    view.tag_name(view.compose.model.composer_mention_selected, window, cx);
                 } else {
                     window.focus_next(cx);
                 }
@@ -716,7 +716,7 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(place, who)| {
-                let click = Self::on_click(cx, move |view, _, cx| view.tag_name(place, cx));
+                let click = Self::on_click(cx, move |view, window, cx| view.tag_name(place, window, cx));
                 let name = if who.is_all { "@All".to_owned() } else { truncate_chars(&who.name, 24).into_owned() };
                 let face = if who.is_all {
                     let circle = div().flex().flex_none().items_center().justify_center().size(pt(24.0));

@@ -16,6 +16,7 @@ pub mod drive_storage;
 pub mod feed;
 pub mod folders;
 pub mod friendship;
+pub mod group_admin;
 pub mod group_invite;
 pub mod group_workspace;
 pub mod hidden_pin;

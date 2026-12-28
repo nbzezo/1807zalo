@@ -81,6 +81,7 @@ use super::contacts::ContactsPage;
 use super::corner_popup::CornerPopup;
 use super::drive_work::DriveWork;
 use super::feed::FeedPage;
+use super::group_admin::GroupAdminState;
 use super::group_workspace::GroupWork;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Changed, Seat};
@@ -255,6 +256,7 @@ pub struct Workspace {
     pub(super) removals: Removals,
     /// The open "Thêm thành viên" dialog.
     pub(super) invite: Option<GroupInvite>,
+    pub(super) group_admin: GroupAdminState,
     /// The panel with the details of the open conversation.
     pub(super) info: InfoPanel,
     /// Account turn that is shown. A login under way starts the next one before this screen closes.
@@ -413,6 +415,7 @@ impl Workspace {
             save_again: None,
             removals: Removals::default(),
             invite: None,
+            group_admin: GroupAdminState::default(),
             info,
             turn: account_epoch(),
             loaded: false,

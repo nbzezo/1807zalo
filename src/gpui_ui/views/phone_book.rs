@@ -101,7 +101,7 @@ impl Workspace {
 
     /// Whether the person belongs to a hidden conversation that was not opened with the PIN. Such a
     /// one is left out like on the other tabs of the page.
-    fn withholds_person(&self, user_id: &str, cx: &App) -> bool {
+    pub(super) fn withholds_person(&self, user_id: &str, cx: &App) -> bool {
         let marked = self.thread(user_id).is_some_and(|thread| thread.presentation.hidden);
         !user_id.is_empty() && is_hidden(self.settings.read(cx), user_id, marked) && !self.unlocked.contains(user_id)
     }

@@ -849,3 +849,24 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: tải lỗi thì phần nền gửi về danh sách rỗng, và danh sách rỗng này đè lên danh sách đang có.
   - Vị trí: `set_members` trong `src/app_core/model/messages.rs`.
   - Trạng thái: **đã sửa** 28/12/2026, có test.
+- [x] **Kết bạn xong không có thông báo** (ghi 28/12/2026, người dùng báo)
+  - Nguyên nhân: Zalo có gửi sự kiện kết bạn (`act_type: "fr"`), ứng dụng nhận nhưng bỏ qua.
+  - Vị trí: `src/friend_events.rs`, `dispatch_friend_events` trong `src/app_core/worker.rs`, `friendship_changed` trong `src/gpui_ui/views/incoming.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test; chưa thử với tài khoản thật. Lý do: máy tự kiểm không có tài khoản Zalo. Dạng dữ liệu xem `docs/re-notes/53_friend_events.md`.
+- [x] **Bạn mới không có trong hộp "Thêm thành viên"** (ghi 28/12/2026, người dùng báo)
+  - Nguyên nhân: danh sách bạn bè chỉ đọc lúc đăng nhập hoặc khi đồng bộ.
+  - Vị trí: `count_friend` trong `src/gpui_ui/views/incoming.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test; chưa thử với tài khoản thật, cùng lý do.
+- [x] **Thành viên thêm từ điện thoại không tag được** (ghi 28/12/2026, người dùng báo)
+  - Nguyên nhân: danh sách thành viên chỉ tải một lần, không tải lại khi có người vào nhóm.
+  - Vị trí: `GroupMembersChanged` trong `src/app_core/events.rs`; `members_are_old` trong `src/app_core/model/messages.rs`; `find_names` trong `src/gpui_ui/views/composer.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test; chưa thử với tài khoản thật, cùng lý do.
+- [ ] **Tag tên xong con trỏ về đầu dòng** (ghi 28/12/2026, người dùng báo)
+  - Hiện tượng: tái hiện được bằng test khi bộ gõ còn đang ghép chữ (chữ gạch chân): tên chèn sai chỗ, thành "@@Tên", chữ gõ tiếp cũng sai chỗ.
+  - Nguyên nhân: ô nhập thay đoạn đang ghép thay vì đoạn "@…" đã chọn. Trước đó ứng dụng còn thay cả ô nhập nên con trỏ về đầu dòng.
+  - Vị trí: `tag_name` trong `src/gpui_ui/views/composer.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026 (kết thúc việc ghép chữ trước, rồi chỉ thay đoạn "@…"), có test; chờ người dùng xác nhận trên Windows.
+- [x] **Gõ "@Hồ" rồi Enter lại tag cả nhóm** (ghi 28/12/2026, thấy khi viết test)
+  - Nguyên nhân: "@All" khớp với bất kỳ chữ nào nằm trong "all", "tất cả", "nhóm" và luôn đứng đầu danh sách, nên "ho" cũng khớp.
+  - Vị trí: `group_candidates` trong `src/app_core/model/composer.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test.
