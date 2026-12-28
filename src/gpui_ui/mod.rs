@@ -15,6 +15,8 @@ mod scrolling;
 pub mod shell;
 mod shortcut_sheet;
 pub mod shortcuts;
+#[cfg(windows)]
+mod taskbar;
 pub mod text;
 pub mod theme;
 mod title_bar;

@@ -17,6 +17,9 @@ use super::shell::Shell;
 use super::shortcuts::Quit;
 use super::views::incoming::Alert;
 #[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
+use crate::app_core::app_icon::unread_badge;
+#[cfg(target_os = "linux")]
 use crate::app_core::app_icon::window_icon;
 use crate::app_core::model::delivery::ParkedAlerts;
 #[cfg(target_os = "linux")]
@@ -125,6 +128,10 @@ pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App
     let id = native_id(window);
     #[cfg(target_os = "macos")]
     let id = super::appkit::window_of(window);
+    #[cfg(windows)]
+    if let Some(id) = id {
+        cx.spawn(async move |_| super::taskbar::watch(id)).detach();
+    }
     show_unread(0, window, cx);
     let closing = shell.clone();
     window.on_window_should_close(cx, move |window, cx| {
@@ -187,6 +194,11 @@ fn show_on_icon(count: usize, window: &Window, cx: &mut App) {
     if cx.global_mut::<Desktop>().on_icon.replace(count) == Some(count) {
         return;
     }
+    #[cfg(windows)]
+    let size = (16.0 * window.scale_factor()).round() as u32;
+    #[cfg(windows)]
+    let picture = cx.background_spawn(async move { unread_badge(count, size) });
+    #[cfg(target_os = "linux")]
     let picture = cx.background_spawn(async move { window_icon(count) });
     cx.spawn(async move |cx| {
         let picture = picture.await;
@@ -194,7 +206,7 @@ fn show_on_icon(count: usize, window: &Window, cx: &mut App) {
             return;
         }
         #[cfg(windows)]
-        super::win32::set_icon(id, picture.filter(|_| count > 0).as_ref());
+        super::taskbar::set_badge(id, picture.as_ref(), &format!("{count} tin chưa đọc"));
         #[cfg(target_os = "linux")]
         if let Some(Err(e)) = picture.map(|picture| super::x11::set_icon(id, &picture)) {
             crate::logger::log_error("gpui::main_window", &format!("cannot set the window icon: {e:#}"));

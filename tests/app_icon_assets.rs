@@ -141,3 +141,22 @@ fn the_window_icon_tells_how_much_is_unread() {
     assert_eq!(window_icon(100).unwrap().rgba, window_icon(5000).unwrap().rgba);
     assert_ne!(window_icon(1).unwrap().rgba, window_icon(2).unwrap().rgba);
 }
+
+/// The badge of the taskbar is a red disc that counts to five, sharp at the size it is shown in.
+#[test]
+fn the_taskbar_badge_counts_to_five() {
+    use zalo_rust::app_core::app_icon::unread_badge;
+    assert!(unread_badge(0, 16).is_none());
+    for size in [16, 20, 24, 32] {
+        let badge = |count: usize| unread_badge(count, size).unwrap().rgba;
+        let shown: Vec<_> = (1..=6).map(badge).collect();
+        for (at, one) in shown.iter().enumerate() {
+            assert_eq!(one.len(), (size * size * 4) as usize);
+            assert!(shown[at + 1..].iter().all(|other| other != one), "{} at {size}", at + 1);
+        }
+        assert_eq!(badge(6), badge(5000));
+        let pixels = shown[0].as_chunks::<4>().0;
+        assert_eq!(pixels[0][3], 0, "the corners are clear");
+        assert!(pixels.contains(&[232, 17, 35, 255]) && pixels.contains(&[255, 255, 255, 255]));
+    }
+}

@@ -9,10 +9,10 @@ use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIcon, DestroyIcon, FlashWindowEx, GetClientRect, GetWindowRect, IsIconic, SendMessageW, SetWindowPos,
-    ShowWindow, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    CreateIcon, FlashWindowEx, GetClientRect, GetWindowRect, IsIconic, SetWindowPos,
+    ShowWindow, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, HICON, HWND_NOTOPMOST, HWND_TOPMOST,
     SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    SW_HIDE, SW_RESTORE, SW_SHOWNA, WM_SETICON,
+    SW_HIDE, SW_RESTORE, SW_SHOWNA,
 };
 
 /// Bring a maximized or minimized window back to what it was before.
@@ -123,25 +123,8 @@ pub(super) fn round_corners(window: usize) {
     ROUNDS.store(result >= 0, Ordering::Relaxed);
 }
 
-/// Icon of the window in its title, on the taskbar and between windows; `None` is that of the program.
-/// The window gives back the one it had, which nothing uses once both sizes were replaced.
-pub(super) fn set_icon(window: usize, icon: Option<&WindowIcon>) {
-    let made = icon.map_or(std::ptr::null_mut(), make_icon);
-    if icon.is_some() && made.is_null() {
-        return;
-    }
-    // SAFETY: Only this function gives the window icons, so it owns the old one; a stale handle gives back none.
-    unsafe {
-        let old =
-            [ICON_SMALL, ICON_BIG].map(|size| SendMessageW(window as HWND, WM_SETICON, size as usize, made as isize));
-        if old[0] != 0 && old[0] != made as isize {
-            DestroyIcon(old[0] as HICON);
-        }
-    }
-}
-
 /// The bitmaps have one bit a pixel in rows of whole words, and four bytes a pixel.
-fn make_icon(icon: &WindowIcon) -> HICON {
+pub(super) fn make_icon(icon: &WindowIcon) -> HICON {
     let pixels = icon.rgba.as_chunks::<4>().0;
     let color: Vec<u8> = pixels.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]).collect();
     let row = (icon.width as usize).div_ceil(16) * 2;
