@@ -3862,10 +3862,15 @@ async fn start_background_work(
                         let mut recovered_dbs = std::collections::HashSet::<String>::new();
                         let mut unreleased: Vec<(String, Vec<i64>)> = Vec::new();
                         let mut unmarked: Vec<(crate::account_manager::AccountStamp, String, i64, Option<String>)> = Vec::new();
+                        let mut gate = crate::due_gate::DueGate::default();
                         loop {
                             tick.tick().await;
                             unreleased.retain(|(db, ids)| {
-                                crate::scheduler::release_claimed_in(db, ids).is_err()
+                                let pending = crate::scheduler::release_claimed_in(db, ids).is_err();
+                                if !pending {
+                                    gate.reopen();
+                                }
+                                pending
                             });
                             let mut settled = Vec::new();
                             unmarked.retain(|(stamp, db, id, failure)| {
@@ -3887,6 +3892,11 @@ async fn start_background_work(
                             {
                                 continue;
                             }
+                            let writes = crate::due_gate::writes();
+                            let now_ts = crate::login::unix_now();
+                            if !gate.is_open(&origin, writes, now_ts) {
+                                continue;
+                            }
                             let s = s_sched.lock().await.clone();
                             if s.login.is_none() || stale_origin(&s, &origin, "scheduled tick") {
                                 continue;
@@ -3899,13 +3909,13 @@ async fn start_background_work(
                             {
                                 let _ = gui_tx_sched.send(GuiEvent::ScheduledListUpdated { origin: origin.clone() });
                             }
-                            let now_ts = crate::login::unix_now();
-                            let due = crate::scheduler::claim_due_scheduled_messages(
-                                &db_path,
-                                now_ts,
-                            )
-                            .unwrap_or_default();
+                            let Ok(due) = crate::scheduler::claim_due_scheduled_messages(&db_path, now_ts) else {
+                                continue;
+                            };
                             if due.is_empty() {
+                                if let Ok(next) = crate::scheduler::next_due(&db_path) {
+                                    gate.close(origin, writes, now_ts, next);
+                                }
                                 continue;
                             }
                             let due_ids: Vec<i64> = due.iter().map(|m| m.id).collect();
@@ -4102,6 +4112,7 @@ async fn start_background_work(
                     tokio::spawn(async move {
                         let mut tick = tokio::time::interval(Duration::from_secs(2));
                         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        let mut gate = crate::due_gate::DueGate::default();
                         loop {
                             tick.tick().await;
                             let origin = crate::account_manager::active_stamp();
@@ -4114,21 +4125,26 @@ async fn start_background_work(
                                 account: cur_uin.clone(),
                                 epoch: crate::account_manager::account_epoch(),
                             });
-                            let due: Vec<crate::store::ReminderItem> =
-                                tokio::task::spawn_blocking(move || {
-                                    let mut out = Vec::new();
-                                    let db = crate::store::db_path_for_account(&cur_uin);
-                                    match crate::store::MessageStore::open(&db)
-                                        .and_then(|mut store| store.claim_due_reminders(now_sec))
-                                    {
-                                        Ok(items) => out.extend(items),
-                                        Err(e) => crate::logger::log_error("worker::reminders", &format!("claim failed: {e}")),
-                                    }
-                                    out.sort_by_key(|r| r.due_at);
-                                    out
-                                })
-                                .await
-                                .unwrap_or_default();
+                            let writes = crate::due_gate::writes();
+                            if !gate.is_open(&origin, writes, now_sec) {
+                                continue;
+                            }
+                            let claimed = tokio::task::spawn_blocking(move || {
+                                let db = crate::store::db_path_for_account(&cur_uin);
+                                let mut store = crate::store::MessageStore::open(&db)?;
+                                let due = store.claim_due_reminders(now_sec)?;
+                                anyhow::Ok((due, store.next_reminder_due().unwrap_or(Some(now_sec))))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(e.into()));
+                            let (due, next) = match claimed {
+                                Ok(claimed) => claimed,
+                                Err(e) => {
+                                    crate::logger::log_error("worker::reminders", &format!("claim failed: {e}"));
+                                    continue;
+                                }
+                            };
+                            gate.close(origin.clone(), writes, now_sec, next);
                             if due.is_empty() {
                                 continue;
                             }

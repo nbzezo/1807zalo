@@ -696,6 +696,22 @@ pub fn claim_due_on(conn: &Connection, now_ts: i64) -> Result<Vec<ScheduledMessa
     }
 }
 
+/// Earliest `deliver_at` of the messages still waiting.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn next_due_on(conn: &Connection) -> Result<Option<i64>> {
+    Ok(conn.query_row("SELECT MIN(deliver_at) FROM scheduled_messages WHERE status = 'pending'", [], |row| row.get(0))?)
+}
+
+/// [`next_due_on`] on the database at `db_path`.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn next_due(db_path: &str) -> Result<Option<i64>> {
+    next_due_on(&open_scheduler_db(db_path)?)
+}
+
 /// Put claimed messages that never started sending back to `pending`. Rows in any other state
 /// are left alone. Returns how many rows went back.
 pub fn release_claimed(conn: &Connection, ids: &[i64]) -> Result<usize> {

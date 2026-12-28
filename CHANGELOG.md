@@ -23,6 +23,7 @@ Thêm quản lý nhóm và nhóm chung, sửa các lỗi về kết bạn và ta
 
 ### Thay đổi
 
+- **Nhẹ hơn khi rảnh**: Ứng dụng chỉ mở cơ sở dữ liệu khi sắp có tin hẹn giờ hoặc nhắc hẹn đến hạn, thay vì cứ 2 giây một lần.
 - **Danh sách thành viên**: Bấm vào tên để xem trang cá nhân. Nút nhắn tin riêng hiện khi trỏ vào hàng.
 - **Biểu tượng**: Dòng thông báo trong hội thoại có biểu tượng theo từng việc (thêm người, rời nhóm, đổi tên, kết bạn). Mục "Cập nhật" dùng biểu tượng hộp bản mới.
 - **Tag tên**: "@All" chỉ đứng đầu danh sách khi gõ "@" hoặc "@a…". Gõ tên thành viên rồi bấm Enter sẽ chọn đúng người, không còn tag cả nhóm.
