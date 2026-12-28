@@ -7,13 +7,14 @@ use std::path::PathBuf;
 use zalo_rust::account_manager::AccountStamp;
 use zalo_rust::app_core::attachments::PreparedAttachment;
 use zalo_rust::app_core::model::composer::{self, Drafts};
-use zalo_rust::app_core::model::group_invite::{invite_answered, GroupInvite, Host, InviteTold};
+use zalo_rust::app_core::model::group_invite::{create_answered, invite_answered, GroupInvite, Host, InviteTold};
 use zalo_rust::app_core::model::removal::{
     self, group_left, ClearEnd, ClearQuestion, DeleteEnd, DeleteQuestion, LeaveQuestion, Restored, Screen,
 };
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::chat::{ChatMessage, SidebarMember, Thread};
+use zalo_rust::group_create::CreatedGroup;
 use zalo_rust::group_invite::InviteOutcome;
 use zalo_rust::persist_queue::{ClearKind, DeleteJob};
 use zalo_rust::scheduler::ScheduledMessage;
@@ -439,6 +440,38 @@ fn friends_are_offered_who_are_no_members_and_not_hidden() {
     invite.query = "ten 2".into();
     invite.refresh(&data, host, |_| false);
     assert_eq!(offered(&invite), ["2"]);
+}
+
+#[test]
+fn a_new_group_needs_two_people_and_takes_their_names() {
+    let (data, _) = friends();
+    let mut group = GroupInvite::create(Some(("1".into(), "Tên 1".into())));
+    assert_eq!((group.title(), group.button().as_str(), group.is_ready()), ("Tạo nhóm", "Tạo nhóm (1)", false));
+    group.toggle("2", "Tên 2");
+    let asked = |group: &GroupInvite| {
+        let WorkerCmd::CreateGroup { uin, activation_gen, name, user_ids } = group.command("100", 4) else { panic!() };
+        assert_eq!((uin.as_str(), activation_gen, user_ids), ("100", 4, vec!["1".to_owned(), "2".to_owned()]));
+        name
+    };
+    assert!(group.is_ready());
+    assert_eq!(asked(&group), "Tên 1, Tên 2");
+    group.group_name = " Đi chơi ".into();
+    assert_eq!(asked(&group), "Đi chơi");
+
+    group.asked(true);
+    let mut dialog = Some(group);
+    assert_eq!(create_answered(&mut dialog, Err("mã 9".into()), &data.threads), InviteTold::Failed(None));
+    assert!(dialog.as_ref().is_some_and(|dialog| dialog.error == "Không tạo được nhóm: mã 9" && dialog.is_ready()));
+    dialog.as_mut().unwrap().asked(true);
+    let mut created = CreatedGroup { id: "9".into(), name: "Đi chơi".into(), rejected: vec![("2".into(), "188".into())] };
+    let told = create_answered(&mut dialog, Ok(&created), &data.threads);
+    let text = "Đã tạo nhóm: Đi chơi. Không thêm được: Tên 2 (mã 188).";
+    assert_eq!((told, dialog.is_none()), (InviteTold::Refused(text.into()), true));
+    created.rejected.clear();
+    let mut other = Some(GroupInvite::new("g", "Nhóm"));
+    let told = create_answered(&mut other, Ok(&created), &data.threads);
+    assert_eq!(told, InviteTold::Done("Đã tạo nhóm: Đi chơi".into()));
+    assert!(other.is_some(), "a dialog for another group stays");
 }
 
 #[test]

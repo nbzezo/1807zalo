@@ -1178,6 +1178,20 @@ pub enum WorkerCmd {
         group_id: String,
         user_ids: Vec<String>,
     },
+    /// Rename a group for all its members (`/api/group/updateinfo`).
+    RenameGroup {
+        uin: String,
+        activation_gen: u64,
+        group_id: String,
+        name: String,
+    },
+    /// Create a group (`/api/group/create/v2`).
+    CreateGroup {
+        uin: String,
+        activation_gen: u64,
+        name: String,
+        user_ids: Vec<String>,
+    },
     FetchSocialProfile {
         permit: feed_lifecycle::FeedPermit,
         target_uid: String,
@@ -6129,6 +6143,30 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
                 let result = crate::chat::invite_to_group(&s, &group_id, &user_ids).await.map_err(|e| e.to_string());
                 let _ = gui_tx.send(GuiEvent::GroupInviteDone { uin, activation_gen, group_id, result });
+            });
+        }
+        WorkerCmd::RenameGroup { uin, activation_gen, group_id, name } => {
+            let session = session.clone();
+            let gui_tx = gui_tx.clone();
+            tokio::spawn(async move {
+                let s = session.lock().await.clone();
+                if !session_matches_activation(&s, &uin, activation_gen) {
+                    return;
+                }
+                let result = crate::chat::rename_group(&s, &group_id, &name).await.map_err(|e| e.to_string());
+                let _ = gui_tx.send(GuiEvent::GroupRenamed { uin, activation_gen, group_id, name, result });
+            });
+        }
+        WorkerCmd::CreateGroup { uin, activation_gen, name, user_ids } => {
+            let session = session.clone();
+            let gui_tx = gui_tx.clone();
+            tokio::spawn(async move {
+                let s = session.lock().await.clone();
+                if !session_matches_activation(&s, &uin, activation_gen) {
+                    return;
+                }
+                let result = crate::chat::create_group(&s, &name, &user_ids).await.map_err(|e| e.to_string());
+                let _ = gui_tx.send(GuiEvent::GroupCreated { uin, activation_gen, result });
             });
         }
         WorkerCmd::RequestQr => {

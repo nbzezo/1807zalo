@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, fill, point, px, size, AnyElement, App, Bounds, ContentMask, Context, Div,
-    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, ScrollStrategy, SharedString, Size, Stateful,
+    canvas, div, fill, point, px, size, AnyElement, App, Bounds, ContentMask, Context, Div, InteractiveElement,
+    IntoElement, ParentElement, Pixels, RenderOnce, ScrollStrategy, SharedString, Size, Stateful,
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::input::{MoveDown, MoveUp};
@@ -15,6 +15,7 @@ use gpui_component::{v_virtual_list, Selectable};
 use super::label_filter::{label_filter, LabelPick};
 use super::thread_row::{FillOver, RowShape, HIT_HEIGHT, ROW_LEFT, ROW_RADIUS, ROW_RIGHT};
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
+use crate::app_core::model::group_invite::CREATE_TITLE;
 use crate::app_core::model::inbox::{
     is_phone_query, matches_hidden_pin, stranger_box_place, ListQuery, MsgHits, ThreadFilter,
 };
@@ -265,6 +266,12 @@ impl Workspace {
                     .hover(|style| style.bg(pal.bg_hover).border_color(pal.primary).text_color(pal.primary_hover))
             })
             .child(icon(lucide::USER_PLUS, 16.5));
+        let group = Self::on_click(cx, |view, _, cx| view.new_group(None, cx));
+        let group = tool("list-new-group", CREATE_TITLE, (32.0, 32.0), group, window, cx)
+            .text_color(pal.text_secondary)
+            .hover(|style| style.bg(pal.bg_hover).border_color(pal.primary).text_color(pal.primary_hover))
+            .child(icon(lucide::USERS, 15.0).mr(pt(4.0)))
+            .child(icon(lucide::PLUS, 9.0).absolute().right(pt(3.5)).top(pt(5.0)));
         let collapse = Self::on_click(cx, |view, _, cx| view.collapse_list(true, cx));
         let collapse =
             tool("list-collapse", "Thu gọn danh sách thành thanh biểu tượng", (28.0, 32.0), collapse, window, cx)
@@ -287,7 +294,7 @@ impl Workspace {
             .pr(pt(12.0))
             .pt(pt(11.0))
             .pb(pt(14.0))
-            .child(search.child(look_up).child(collapse))
+            .child(search.child(look_up).child(group).child(collapse))
             .children(operator_chips(query, cx))
             .child(self.tabs(width, window, cx))
             .when(!self.list.folders.is_empty(), |el| el.child(self.folder_chips(window, cx)))

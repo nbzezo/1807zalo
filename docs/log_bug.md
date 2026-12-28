@@ -824,3 +824,11 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: 66 test bấm phím `ctrl-…` trong khi macOS dùng `cmd-…`; một test bấm nút "Xem lịch sử đã lưu" ở chỗ cố định, mà nút cửa sổ của macOS nằm bên trái nên nút đó ở chỗ khác; một test dùng Tab thì đi vào nút đóng cửa sổ của macOS.
   - Vị trí: `tests/gpui_notes.rs`, `gpui_live.rs`, `gpui_tasks.rs`, `gpui_update.rs`, `gpui_workspace.rs`, `gpui_backup.rs`; `lights` trong `src/gpui_ui/title_bar.rs`.
   - Trạng thái: **đã sửa, chờ máy macOS của GitHub xác nhận** (28/12/2026). Trên macOS, phím Tab nay bỏ qua ba nút tròn của cửa sổ như các ứng dụng khác. Windows và Linux không đổi.
+- [x] **Đổi tên nhóm trong ứng dụng không sang điện thoại** (ghi 28/12/2026, người dùng báo)
+  - Nguyên nhân: ứng dụng chỉ có tên gợi nhớ lưu trên máy, chưa từng gửi tên mới của nhóm lên Zalo. Bản v0.28.4 cũng vậy.
+  - Vị trí: `src/gpui_ui/views/info_panel.rs`, `src/group_create.rs`, `rename_group` trong `src/chat.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test; chưa thử với nhóm thật. Lý do: máy tự kiểm không có tài khoản Zalo.
+- [x] **Gọi đi không có tiếng chuông chờ** (ghi 28/12/2026, người dùng báo)
+  - Nguyên nhân: chưa từng có tiếng này, chỉ có dòng chữ "Đang đổ chuông…". Bản v0.28.4 cũng vậy.
+  - Vị trí: `src/ringback.rs`, `src/gpui_ui/views/calls.rs`.
+  - Trạng thái: **đã sửa** 28/12/2026, có test; chưa nghe thử. Lý do: máy tự kiểm không có loa và tài khoản Zalo.

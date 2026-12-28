@@ -14695,6 +14695,43 @@ pub async fn invite_to_group(s: &Session, grid: &str, user_ids: &[String]) -> Re
     Ok(classify(user_ids, &rejected_members(&resp), members.as_ref()))
 }
 
+/// The reason in an answer that carries a non-zero `error_code`.
+fn refused(resp: &Value, fallback: &str) -> Option<anyhow::Error> {
+    let code = resp.get("error_code").and_then(Value::as_i64).filter(|code| *code != 0)?;
+    let msg = resp.get("error_message").and_then(Value::as_str).filter(|msg| !msg.is_empty()).unwrap_or(fallback);
+    Some(crate::session::SessionError::new(code, format!("{msg} (mã {code})")).into())
+}
+
+/// Rename a group for all its members: `POST {domains.group}/api/group/updateinfo?{common}`.
+pub async fn rename_group(s: &Session, group_id: &str, name: &str) -> Result<()> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = crate::group_create::rename_body(group_id, name, &s.imei)
+        .ok_or_else(|| anyhow::anyhow!("chưa có nhóm hoặc tên mới"))?;
+    let resp = s.call_post_payload(&s.domains.group, "/api/group/updateinfo", &body).await?;
+    refused(&resp, "Không thể đổi tên nhóm").map_or(Ok(()), Err)
+}
+
+/// Create a group: `POST {domains.group}/api/group/create/v2?{common}&params=…`. The error tells
+/// whether the group may exist all the same.
+pub async fn create_group(s: &Session, name: &str, user_ids: &[String]) -> Result<crate::group_create::CreatedGroup> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = crate::group_create::create_body(name, user_ids, &s.imei, crate::login::unix_now().saturating_mul(1000))
+        .ok_or_else(|| anyhow::anyhow!("chưa có tên nhóm hoặc thành viên"))?;
+    const UNSURE: &str = "chưa rõ nhóm đã được tạo hay chưa, hãy xem danh sách nhóm trước khi thử lại";
+    let resp = s.call_post_url_sent(&s.domains.group, "/api/group/create/v2", &body).await.map_err(|e| {
+        let is_refused = e.downcast_ref::<crate::session::SessionError>().is_some();
+        if is_refused { e } else { anyhow::anyhow!("{UNSURE} ({e})") }
+    })?;
+    if let Some(why) = refused(&resp, "Không thể tạo nhóm") {
+        return Err(why);
+    }
+    crate::group_create::created_group(&resp, name).ok_or_else(|| anyhow::anyhow!(UNSURE))
+}
+
 /// Entry in Zalo's archived chat list (`/api/archivedchat/list` and `/api/archivedchat/update`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ArchivedChatItem {

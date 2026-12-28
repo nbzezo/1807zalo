@@ -43,6 +43,33 @@ fn a_call_follows_the_engine() {
 }
 
 #[test]
+fn the_caller_hears_a_tone_until_the_call_is_answered_or_fails() {
+    let now = Instant::now();
+    let mut call = ActiveCall::dialing(callee("An", false, false), "Đang kết nối…", false, now);
+    assert!(!call.is_waiting_for_answer, "nobody is rung yet");
+    for (state, waits) in [("calling", true), ("ringing", true), ("connecting", false), ("ringing", true)] {
+        call.follow(state);
+        assert_eq!(call.is_waiting_for_answer, waits, "{state}");
+    }
+    call.follow("connected");
+    assert!(!call.is_waiting_for_answer);
+
+    let mut call = ActiveCall::dialing(callee("An", false, false), "", false, now);
+    call.follow("calling");
+    call.refused(1, "Máy bận".into());
+    assert!(!call.is_waiting_for_answer);
+    call.follow("ringing");
+    assert!(!call.is_waiting_for_answer, "a late answer of a call that failed");
+    call.retry(false, now);
+    call.follow("calling");
+    assert!(call.is_waiting_for_answer);
+
+    let mut call = ActiveCall::ringing(callee("An", false, false), false, now);
+    call.follow("ringing");
+    assert!(!call.is_waiting_for_answer, "the user is the one who is called");
+}
+
+#[test]
 fn a_ringing_call_is_answered_with_or_without_the_camera() {
     let mut call = ActiveCall::ringing(callee("An", true, false), true, Instant::now());
     assert_eq!((call.state_label.as_str(), call.subtitle()), (RINGS, "Cuộc gọi video đến"));

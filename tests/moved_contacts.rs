@@ -265,7 +265,7 @@ fn everything_kept_for_a_person_goes_along_to_a_new_id() {
 #[test]
 fn the_box_of_the_open_conversation_stays_as_it_is() {
     let mut world = World::new();
-    world.info.renaming = Some(Renaming { thread_id: "1".into(), text: "An ơi".into() });
+    world.info.renaming = Some(Renaming { thread_id: "1".into(), text: "An ơi".into(), ..Default::default() });
     world.composer.input_message = "đang gõ".into();
     world.drafts.keep("1", "chữ cũ đã mở ra", "");
     world.composer.pending_attachments = waiting("/dang-mo.png").files;

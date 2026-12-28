@@ -14,18 +14,22 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::ActiveTheme;
 
 use super::chat::send;
+use super::composer::hand_over;
 use super::incoming::Changed;
 use super::message_media::play_triangle;
 use super::message_ops::MessageAsk;
 use super::rich_text::opens;
 use super::workspace::{Columns, Slide, Workspace, WorkspaceEvent};
+use crate::account_manager::account_epoch;
 use crate::app_core::model::inbox::{is_hidden_locked, is_pinned, locked_threads};
 use crate::app_core::model::own_names;
 use crate::app_core::model::thread_info::{
-    self as info, FileBadge, Section, Shared, SharedFile, SharedLink, ThreadInfo,
+    self as info, FileBadge, GroupName, Section, Shared, SharedFile, SharedLink, ThreadInfo,
 };
 use crate::app_core::worker::WorkerCmd;
-use crate::chat::{SidebarMember, Thread, VANISH_DURATIONS};
+use crate::chat::{
+    canonical_group_id, is_cloud_thread, is_oa_or_system_thread, SidebarMember, Thread, VANISH_DURATIONS,
+};
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::button::TextButton;
 use crate::gpui_ui::components::context_menu::{context_menu, MenuRow};
@@ -35,6 +39,7 @@ use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::paint::{pencil_icon, spinner, SPINNER};
 use crate::gpui_ui::components::popup::{Close, MENU_PRIORITY};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
+use crate::gpui_ui::components::segmented::Segmented;
 use crate::gpui_ui::components::toggle::Toggle;
 use crate::gpui_ui::files::FileAsk;
 use crate::gpui_ui::pictures::{self, Shown};
@@ -393,9 +398,10 @@ impl Workspace {
         let name = short(&shown, 26);
         let content = width - 14.0 - 28.0;
 
-        let pencil = Press::new("info-rename", "Đổi tên gợi nhớ")
+        let hint = if group { "Đổi tên nhóm" } else { "Đổi tên gợi nhớ" };
+        let pencil = Press::new("info-rename", hint)
             .radius(12.0)
-            .tooltip(Some("Đổi tên gợi nhớ".into()))
+            .tooltip(Some(hint.into()))
             .on_click(Some(Self::on_click(cx, Self::toggle_renaming)))
             .render(window, cx)
             .size(pt(24.0))
@@ -408,19 +414,34 @@ impl Workspace {
             .child(pencil_icon(12.0));
         let title = plain(TextRole::Title, pal.text_primary, name).min_w_0().truncate();
         let title = div().flex().items_center().justify_center().w_full().px(pt(14.0)).gap(pt(6.0)).child(title);
-        let renaming = self.info.model.new_name(&id).is_some().then(|| {
-            let save = FormButton::primary("info-rename-save", "Lưu", true).role(TextRole::Label).radius(6.0);
+        let renaming = self.info.model.renaming.as_ref().filter(|renaming| renaming.thread_id == id);
+        let renaming = renaming.map(|renaming| (renaming.for_all, renaming.sending)).map(|(for_all, sending)| {
+            let view = cx.weak_entity();
+            let sides = group.then(|| {
+                let sides = [(true, info::FOR_ALL), (false, info::FOR_ME)];
+                let sides = Segmented::new("info-rename-for", for_all, sides, move |for_all, window, cx| {
+                    let _ = view.update(cx, |view, cx| view.rename_for(for_all, window, cx));
+                });
+                div().flex().justify_center().mt(pt(8.0)).child(sides)
+            });
+            let about = group.then(|| {
+                let about = if for_all { info::SEEN_BY_ALL } else { info::SEEN_BY_ME };
+                plain(TextRole::Caption, pal.text_secondary, about)
+            });
+            let save = if sending { "Đang lưu…" } else { "Lưu" };
+            let save = FormButton::primary("info-rename-save", save, !sending).role(TextRole::Label).radius(6.0);
             let save = save.on_click(cx.listener(|view, _, _, cx| view.rename_open(cx)));
-            let field = TextField::new(&self.info.new_name, "Tên gợi nhớ").tight();
-            let field = div().flex_none().w(pt(width - 84.0)).child(field);
+            let field = TextField::new(&self.info.new_name, if for_all { "Tên nhóm" } else { "Tên gợi nhớ" }).tight();
+            let field = div().flex_none().w(pt(width - if sending { 118.0 } else { 84.0 })).child(field);
             let row =
                 div().flex().items_center().mt(pt(6.0)).pl(pt(SIDE)).w_full().gap(pt(8.0)).child(field).child(save);
             let own = own_names::zalo_name(self.settings.read(cx), &self.account.uin, &id);
-            let back = own.is_some().then(|| {
+            let back = own.filter(|_| !for_all).map(|_| {
                 let back = TextButton::new("info-name-back", None, info::NAME_FROM_ZALO);
                 back.on_click(cx.listener(|view, _, _, cx| view.take_name_back(cx)))
             });
-            div().flex().flex_col().items_center().w_full().gap(pt(4.0)).child(row).children(back)
+            let form = div().flex().flex_col().items_center().w_full().gap(pt(4.0)).children(sides).child(row);
+            form.children(about).children(back)
         });
 
         let columns = (content / 4.0).floor().max(52.0);
@@ -487,6 +508,14 @@ impl Workspace {
         let saved = pill("info-pill-saved", "Đã lưu", "Xem danh sách tin đã lưu").letter(lucide::STAR);
         let saved = saved.on_click(cx.listener(|view, _, _, cx| view.open_saved(cx)));
         let pills = div().flex().gap(pt(6.0)).mt(pt(16.0)).mr(pt(11.0)).child(sync).child(marked).child(saved);
+        let of = self.data.selected().map(|thread| thread.id.clone()).unwrap_or_default();
+        let with = (!group && self.data.selected().is_some_and(|thread| self.can_start_group(thread))).then(|| {
+            let text = format!("Tạo nhóm với {}", short(&shown, 22));
+            let with = FormButton::raised("info-new-group", text).role(TextRole::Label).height(28.0);
+            let with = with.letter(lucide::USERS).width(pill_width.max(84.0) + 2.0 * pill_width + 12.0);
+            let with = with.on_click(cx.listener(move |view, _, _, cx| view.new_group(Some(&of), cx)));
+            div().flex().mt(pt(6.0)).mr(pt(11.0)).child(with)
+        });
 
         div()
             .flex()
@@ -503,6 +532,7 @@ impl Workspace {
             .child(plain(TextRole::Label, tone.ink(&pal), about).mt(pt(8.0)))
             .child(div().flex().mt(pt(20.0)).children(rounds))
             .child(pills)
+            .children(with)
     }
 
     fn round_action(&self, round: Round, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -995,11 +1025,74 @@ impl Workspace {
 
     pub fn toggle_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.data.selected() else { return };
-        if self.info.model.toggle_renaming(thread) {
-            let name = thread.name.clone();
+        let at_zalo = own_names::zalo_name(self.settings.read(cx), &self.account.uin, &thread.id);
+        if let Some(name) = self.info.model.toggle_renaming(thread, at_zalo) {
             self.info.new_name.update(cx, |field, cx| field.set_value(name, window, cx));
         }
         cx.notify();
+    }
+
+    /// Choose whether the new name of the open group is for all its members.
+    pub fn rename_for(&mut self, for_all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.data.selected() else { return };
+        let at_zalo = own_names::zalo_name(self.settings.read(cx), &self.account.uin, &thread.id);
+        let typed = self.info.new_name.read(cx).value();
+        if let Some(name) = self.info.model.rename_for(for_all, thread, at_zalo, &typed) {
+            self.info.new_name.update(cx, |field, cx| field.set_value(name, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Whether the person of `thread` can be asked into a new group.
+    fn can_start_group(&self, thread: &Thread) -> bool {
+        !thread.is_group
+            && thread.id != self.account.uin
+            && !is_cloud_thread(thread, &self.account.send2me_id)
+            && !is_oa_or_system_thread(thread)
+    }
+
+    /// Ask Zalo to give the group `id` the typed name.
+    fn rename_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_change_threads(cx) {
+            return;
+        }
+        let at_zalo = own_names::zalo_name(self.settings.read(cx), &self.account.uin, id).map(str::to_owned);
+        let now = at_zalo.or_else(|| self.thread(id).map(|thread| thread.name.clone())).unwrap_or_default();
+        if let GroupName::Ask(group_id, name) = self.info.model.group_name(id, &now) {
+            let uin = self.account.uin.clone();
+            let ask = WorkerCmd::RenameGroup { uin, activation_gen: account_epoch(), group_id, name };
+            if !hand_over(ask) {
+                self.info.model.group_named(id, false);
+                cx.emit(WorkspaceEvent::Failed(info::NOT_RENAMED.to_owned()));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Zalo gave the group `id` the name the user asked for, or not. A name the user gave it for
+    /// themselves makes room for the new one.
+    pub(super) fn group_renamed(
+        &mut self,
+        id: String,
+        name: String,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) -> Changed {
+        self.info.model.group_named(&id, result.is_ok());
+        cx.notify();
+        if let Err(why) = result {
+            cx.emit(WorkspaceEvent::Failed(format!("{}: {why}", info::NOT_RENAMED)));
+            return Changed::Nothing;
+        }
+        self.groups_renamed(vec![(canonical_group_id(&id), name.clone())], cx);
+        let uin = self.account.uin.clone();
+        self.change_settings(cx, |settings, threads| {
+            let thread = threads.iter_mut().find(|thread| thread.id == id)?;
+            own_names::take_back(settings, &uin, thread)
+        });
+        self.refresh(cx);
+        cx.emit(WorkspaceEvent::Told(format!("Đã đổi tên nhóm: {name}")));
+        Changed::One(id)
     }
 
     /// Give the open conversation the typed name.
@@ -1007,6 +1100,9 @@ impl Workspace {
         let Some(id) = self.data.selected().map(|thread| thread.id.clone()) else { return };
         let Some(text) = self.info.model.new_name(&id) else { return };
         *text = self.info.new_name.read(cx).value().to_string();
+        if self.info.model.renaming.as_ref().is_some_and(|renaming| renaming.for_all) {
+            return self.rename_group(&id, cx);
+        }
         let uin = self.account.uin.clone();
         let mut info = std::mem::take(&mut self.info.model);
         let told = self.change_settings(cx, |settings, threads| info.rename(&id, threads, settings, &uin));

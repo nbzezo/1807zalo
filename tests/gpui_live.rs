@@ -49,6 +49,7 @@ use zalo_rust::gpui_ui::views::share_dialog::ShareDialog;
 use zalo_rust::gpui_ui::views::sync_menu::SyncMenuEvent;
 use zalo_rust::gpui_ui::views::thread_removal::{RemovalWindow, ThreadAsk};
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
+use zalo_rust::group_create::CreatedGroup;
 use zalo_rust::group_invite::InviteOutcome;
 use zalo_rust::history_jump::{JumpOutcome, MISSING_MESSAGE};
 use zalo_rust::location::LocationData;
@@ -2820,6 +2821,128 @@ fn friends_are_added_to_the_open_group(cx: &mut TestAppContext) {
     assert!(invited(&shell, cx));
     press(cx, "escape");
     assert!(!invited(&shell, cx));
+}
+
+/// Settings under which nothing slides, so that controls are clicked where they stay.
+fn still() -> AppSettings {
+    serde_json::from_str(r#"{"animations_enabled": false}"#).unwrap()
+}
+
+/// Click the control `name`.
+fn click_name(cx: &mut VisualTestContext, name: &'static str) {
+    let place = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn")).center();
+    cx.simulate_click(place, Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_group_is_renamed_for_all_its_members(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_group(still(), cx);
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| view.open_by_id("700", cx));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.show_info(true, cx);
+            view.toggle_renaming(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let field = view.read_with(cx, |view, _| view.new_name_field().clone());
+    let typed = |text: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| field.update(cx, |field, cx| field.set_value(text, window, cx)));
+        click_name(cx, "Lưu");
+    };
+    let renames = |command| match command {
+        WorkerCmd::RenameGroup { uin, activation_gen, group_id, name } => {
+            assert_eq!((uin.as_str(), activation_gen), (UIN, account_epoch()));
+            Some((group_id, name))
+        }
+        _ => None,
+    };
+    let answer = |name: &str, result| GuiEvent::GroupRenamed {
+        uin: UIN.into(),
+        activation_gen: account_epoch(),
+        group_id: "700".into(),
+        name: name.into(),
+        result,
+    };
+    typed("Nhóm mới", cx);
+    assert_eq!(sent(&mut commands, renames), [("700".to_owned(), "Nhóm mới".to_owned())]);
+    assert_eq!(opened(&view, cx).as_deref(), Some("Nhóm bảy"), "not before Zalo agrees");
+    assert!(events.send(answer("Nhóm mới", Err("chỉ trưởng nhóm được đổi (mã 166)".into()))).is_ok());
+    take_events(cx);
+    assert_eq!(opened(&view, cx).as_deref(), Some("Nhóm bảy"));
+    let told = toasts(&shell, cx);
+    assert!(told.iter().any(|text| text == "Không đổi được tên nhóm: chỉ trưởng nhóm được đổi (mã 166)"), "{told:?}");
+
+    click_name(cx, "Chỉ mình bạn");
+    typed("Tên riêng", cx);
+    assert!(sent(&mut commands, renames).is_empty(), "nobody else is told");
+    assert_eq!(opened(&view, cx).as_deref(), Some("Tên riêng"));
+
+    cx.update(|window, cx| view.update(cx, |view, cx| view.toggle_renaming(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(field.read_with(cx, |field, _| field.value().to_string()), "Nhóm bảy", "what the others see");
+    typed("Nhóm mới", cx);
+    assert_eq!(sent(&mut commands, renames).len(), 1);
+    assert!(events.send(answer("Nhóm mới", Ok(()))).is_ok());
+    take_events(cx);
+    assert_eq!(opened(&view, cx).as_deref(), Some("Nhóm mới"), "the user's own name makes room");
+    assert!(cx.debug_bounds("Chỉ mình bạn").is_none(), "the form closed");
+}
+
+#[gpui::test]
+fn a_group_is_created_from_the_list_and_from_a_chat(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_group(still(), cx);
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    let view = workspace(&shell, cx);
+    let creates = |command| match command {
+        WorkerCmd::CreateGroup { uin, activation_gen, name, user_ids } => {
+            assert_eq!((uin.as_str(), activation_gen), (UIN, account_epoch()));
+            Some((name, user_ids))
+        }
+        _ => None,
+    };
+    let answer = |result| GuiEvent::GroupCreated { uin: UIN.into(), activation_gen: account_epoch(), result };
+    click_name(cx, "Tạo nhóm");
+    assert!(invited(&shell, cx));
+    click_name(cx, "Bình");
+    click_name(cx, "Tạo nhóm (1)");
+    assert!(sent(&mut commands, creates).is_empty(), "one other person is no group");
+    press(cx, "escape");
+    assert!(!invited(&shell, cx));
+
+    view.update(cx, |view, cx| {
+        view.open_by_id("102", cx);
+        view.show_info(true, cx);
+    });
+    cx.run_until_parked();
+    click_name(cx, "Tạo nhóm với Bình");
+    click_name(cx, "Chi");
+    click_name(cx, "Tên nhóm");
+    cx.simulate_input("Đi chơi");
+    click_name(cx, "Tạo nhóm (2)");
+    let expected = [("Đi chơi".to_owned(), vec!["102".to_owned(), "103".to_owned()])];
+    assert_eq!(sent(&mut commands, creates), expected);
+    assert!(events.send(answer(Err("mã 9".into()))).is_ok());
+    take_events(cx);
+    assert!(invited(&shell, cx), "it says why and can be tried again");
+    click_name(cx, "Tạo nhóm (2)");
+    assert_eq!(sent(&mut commands, creates), expected);
+    let created = CreatedGroup { id: "800".into(), name: "Đi chơi".into(), rejected: Vec::new() };
+    assert!(events.send(answer(Ok(created.clone()))).is_ok());
+    take_events(cx);
+    assert!(!invited(&shell, cx));
+    assert_eq!(opened(&view, cx).as_deref(), Some("Đi chơi"));
+    assert!(view.read_with(cx, |view, _| view.thread("800").is_some_and(|group| group.is_group)));
+
+    view.update(cx, |view, cx| view.open_by_id("101", cx));
+    assert!(events.send(answer(Ok(CreatedGroup { id: "801".into(), ..created }))).is_ok());
+    take_events(cx);
+    assert_eq!(opened(&view, cx).as_deref(), Some("An"), "nobody waits for it any more");
 }
 
 #[gpui::test]

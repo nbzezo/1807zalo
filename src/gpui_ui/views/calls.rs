@@ -18,8 +18,10 @@ use crate::app_core::model::calls::{
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::SidebarMember;
+use crate::gpui_ui::main_window::has_desktop;
 use crate::gpui_ui::pictures;
 use crate::media;
+use crate::ringback::Ringback;
 use crate::ui_core::call_layout;
 
 pub enum CallsEvent {
@@ -42,13 +44,25 @@ pub struct Calls {
     turning: bool,
     /// The app is locked.
     locked: bool,
+    /// What the user hears until the call is answered.
+    ringback: Option<Ringback>,
 }
 
 impl EventEmitter<CallsEvent> for Calls {}
 
 impl Calls {
     pub fn new(settings: Entity<AppSettings>, locked: bool) -> Self {
-        Self { settings, page: None, active: None, ringing: None, early: None, window: None, turning: false, locked }
+        Self {
+            settings,
+            page: None,
+            active: None,
+            ringing: None,
+            early: None,
+            window: None,
+            turning: false,
+            locked,
+            ringback: None,
+        }
     }
 
     pub fn active(&self) -> Option<&ActiveCall> {
@@ -352,6 +366,12 @@ impl Calls {
         let group = self.active.as_ref().filter(|call| call.is_group).map(|call| call.partner_id.clone());
         if let (Some(group), Some(page)) = (group, self.page()) {
             page.update(cx, |page, _| page.know_members(&group));
+        }
+        let waits = self.active.as_ref().is_some_and(|call| call.is_waiting_for_answer);
+        if !waits {
+            self.ringback = None;
+        } else if self.ringback.is_none() && has_desktop(cx) {
+            self.ringback = Some(Ringback::start());
         }
         self.follow_window(cx);
         cx.notify();

@@ -12,6 +12,7 @@ use crate::chat::{
     is_zalo_photo_cdn_url, resolve_attachment_file_name, ChatMessage, FriendshipStatus, SidebarMember, Thread,
     VanishSetting, VANISH_DURATIONS,
 };
+use crate::text_norm::nfc;
 use crate::ui_core::chat_header::{HeaderTone, Peer};
 use crate::ui_core::lucide;
 use crate::ui_core::media::photo_open_target;
@@ -28,6 +29,12 @@ pub const SYNCING: &str = "Đang đồng bộ lịch sử hội thoại…";
 pub const SYNCING_ALL: &str = "Đang đồng bộ dữ liệu hội thoại…";
 /// The button that drops the name the user gave.
 pub const NAME_FROM_ZALO: &str = "Dùng lại tên từ Zalo";
+/// Who sees the new name of a group: the choices, and what each means.
+pub const FOR_ALL: &str = "Cả nhóm";
+pub const FOR_ME: &str = "Chỉ mình bạn";
+pub const SEEN_BY_ALL: &str = "Mọi thành viên thấy tên mới, cả trên điện thoại.";
+pub const SEEN_BY_ME: &str = "Chỉ đổi trong ứng dụng này, người khác không thấy.";
+pub const NOT_RENAMED: &str = "Không đổi được tên nhóm";
 pub const NOT_LOADED: &str = "Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.";
 /// Row of the right-click menu of a photo, file or link.
 pub const TO_MESSAGE: &str = "Đi đến tin nhắn";
@@ -93,6 +100,21 @@ impl Section {
 pub struct Renaming {
     pub thread_id: String,
     pub text: String,
+    /// The name is for all members of the group, not only for the user.
+    pub for_all: bool,
+    /// Zalo was asked to rename the group.
+    pub sending: bool,
+}
+
+/// What the rename of a group asks of the worker, or why it asks nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GroupName {
+    /// The group and its new name.
+    Ask(String, String),
+    /// It is called so already.
+    Same,
+    /// Nothing was typed, or the last request is on its way.
+    Wait,
 }
 
 /// State of the panel. Each conversation keeps what was folded in it.
@@ -185,11 +207,57 @@ impl ThreadInfo {
         self.renaming.as_mut().filter(|renaming| renaming.thread_id == thread_id).map(|renaming| &mut renaming.text)
     }
 
-    /// The pencil was clicked. Returns whether a name is being typed now.
-    pub fn toggle_renaming(&mut self, thread: &Thread) -> bool {
+    /// The pencil was clicked. `at_zalo` is the name others see, when the user gave another one.
+    /// Returns the text to start from if a name is being typed now. A group is renamed for everybody
+    /// unless the user says otherwise.
+    pub fn toggle_renaming(&mut self, thread: &Thread, at_zalo: Option<&str>) -> Option<String> {
         let stops = self.new_name(&thread.id).is_some();
-        self.renaming = (!stops).then(|| Renaming { thread_id: thread.id.clone(), text: thread.name.clone() });
-        !stops
+        let text = if thread.is_group { at_zalo.unwrap_or(&thread.name) } else { &thread.name };
+        self.renaming = (!stops).then(|| Renaming {
+            thread_id: thread.id.clone(),
+            text: text.to_owned(),
+            for_all: thread.is_group,
+            sending: false,
+        });
+        (!stops).then(|| text.to_owned())
+    }
+
+    /// Choose who sees the new name of the group `thread`. `typed` is what the field holds. Returns
+    /// the name to start from instead, unless the user wrote something else already.
+    pub fn rename_for(&mut self, for_all: bool, thread: &Thread, at_zalo: Option<&str>, typed: &str) -> Option<String> {
+        let renaming =
+            self.renaming.as_mut().filter(|renaming| renaming.thread_id == thread.id && !renaming.sending)?;
+        let of = |for_all: bool| if for_all { at_zalo.unwrap_or(&thread.name) } else { thread.name.as_str() };
+        let untouched = typed == of(renaming.for_all);
+        renaming.for_all = for_all;
+        untouched.then(|| of(for_all).to_owned())
+    }
+
+    /// Ask for the typed name of `thread_id` for all its members, who see `now` today.
+    pub fn group_name(&mut self, thread_id: &str, now: &str) -> GroupName {
+        let Some(renaming) = self.renaming.as_mut().filter(|renaming| renaming.thread_id == thread_id) else {
+            return GroupName::Wait;
+        };
+        let name = nfc(renaming.text.trim()).into_owned();
+        if name.is_empty() || renaming.sending {
+            return GroupName::Wait;
+        }
+        if name == now {
+            self.renaming = None;
+            return GroupName::Same;
+        }
+        renaming.sending = true;
+        GroupName::Ask(thread_id.to_owned(), name)
+    }
+
+    /// The request for a new name of `thread_id` ended. What is typed stays if it did not work.
+    pub fn group_named(&mut self, thread_id: &str, worked: bool) {
+        if let Some(renaming) = self.renaming.as_mut().filter(|r| r.thread_id == thread_id && r.sending) {
+            renaming.sending = false;
+            if worked {
+                self.renaming = None;
+            }
+        }
     }
 
     /// Give `thread_id` of account `uin` the typed name. Returns the words for the user; an empty

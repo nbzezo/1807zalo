@@ -639,7 +639,7 @@ impl Workspace {
 
     /// Show the names the server has for groups now, and store them. Names the user gave stay, with
     /// the new one to go back to.
-    fn groups_renamed(&mut self, names: Vec<(String, String)>, cx: &mut Context<Self>) {
+    pub(super) fn groups_renamed(&mut self, names: Vec<(String, String)>, cx: &mut Context<Self>) {
         let uin = self.account.uin.clone();
         let learned = own_names::new_group_names(self.settings.read(cx), &uin, &self.data.threads, &names);
         if !learned.is_empty() {

@@ -1,7 +1,7 @@
 //! Rules of the panel with the details of a conversation.
 
 use zalo_rust::app_core::model::thread_info::{
-    self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, Section, Shared, ThreadInfo,
+    self as info, matching, members, short_id, sync_again, vanish_line, FileBadge, GroupName, Section, Shared, ThreadInfo,
 };
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::settings::AppSettings;
@@ -62,18 +62,45 @@ fn an_empty_name_changes_nothing() {
     let mut panel = ThreadInfo::new(true);
     let mut settings = AppSettings::default();
     let mut threads = vec![Thread { id: "1".into(), name: "An".into(), ..Default::default() }];
-    assert!(panel.toggle_renaming(&threads[0]));
+    assert_eq!(panel.toggle_renaming(&threads[0], None).as_deref(), Some("An"));
     assert!(panel.new_name("2").is_none(), "another conversation is not being renamed");
     assert_eq!(panel.rename("2", &mut threads, &mut settings, UIN), None);
     *panel.new_name("1").unwrap() = "  ".into();
     assert_eq!(panel.rename("1", &mut threads, &mut settings, UIN), None);
     assert_eq!((threads[0].name.as_str(), panel.new_name("1")), ("An", None));
-    assert!(panel.toggle_renaming(&threads[0]));
+    assert!(panel.toggle_renaming(&threads[0], None).is_some());
     *panel.new_name("1").unwrap() = " Anh An ".into();
     assert_eq!(panel.rename("1", &mut threads, &mut settings, UIN).as_deref(), Some("Đã cập nhật tên hội thoại: Anh An"));
     assert_eq!(threads[0].name, "Anh An");
     assert!(threads[0].presentation.contact_name, "the server does not change it back");
-    assert!(panel.toggle_renaming(&threads[0]) && !panel.toggle_renaming(&threads[0]));
+    assert!(panel.toggle_renaming(&threads[0], None).is_some() && panel.toggle_renaming(&threads[0], None).is_none());
+}
+
+#[test]
+fn a_group_is_renamed_for_all_unless_the_user_says_otherwise() {
+    let mut panel = ThreadInfo::new(true);
+    let group = Thread { id: "g".into(), name: "Tên riêng".into(), is_group: true, ..Default::default() };
+    assert_eq!(panel.toggle_renaming(&group, Some("Nhóm")).as_deref(), Some("Nhóm"), "not what only the user sees");
+    assert!(panel.renaming.as_ref().is_some_and(|renaming| renaming.for_all));
+    assert_eq!(panel.rename_for(false, &group, Some("Nhóm"), "Nhóm").as_deref(), Some("Tên riêng"));
+    assert_eq!(panel.rename_for(true, &group, Some("Nhóm"), "Đang gõ"), None, "what is typed stays");
+
+    *panel.new_name("g").unwrap() = " ".into();
+    assert_eq!(panel.group_name("g", "Nhóm"), GroupName::Wait);
+    *panel.new_name("g").unwrap() = " Nhóm mới ".into();
+    assert_eq!(panel.group_name("x", "Nhóm"), GroupName::Wait, "another conversation");
+    assert_eq!(panel.group_name("g", "Nhóm"), GroupName::Ask("g".into(), "Nhóm mới".into()));
+    assert_eq!(panel.group_name("g", "Nhóm"), GroupName::Wait, "once while it is on its way");
+    assert_eq!(panel.rename_for(false, &group, None, ""), None);
+    panel.group_named("g", false);
+    assert_eq!(panel.new_name("g").map(|name| name.as_str()), Some(" Nhóm mới "), "it can be tried again");
+    assert!(matches!(panel.group_name("g", "Nhóm"), GroupName::Ask(..)));
+    panel.group_named("g", true);
+    assert!(panel.renaming.is_none());
+
+    panel.toggle_renaming(&group, None);
+    assert_eq!(panel.group_name("g", "Tên riêng"), GroupName::Same);
+    assert!(panel.renaming.is_none());
 }
 
 #[test]

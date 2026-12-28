@@ -2232,6 +2232,15 @@ impl Session {
         Ok(open_sent_payload(resp, self.session_key_bytes()))
     }
 
+    /// [`Self::call_post_sent`] for an endpoint that takes `params` in the URL and an empty form.
+    pub async fn call_post_url_sent(&self, base: &str, path: &str, body: &Value) -> Result<Value> {
+        use crate::api_call::{encoded_get_url, open_sent_payload};
+        let enc = self.encoded_params(body)?;
+        let url = encoded_get_url(base, path, &self.common_params(), &enc, "");
+        let resp = self.post_form(&url, String::new()).await?;
+        Ok(open_sent_payload(resp, self.session_key_bytes()))
+    }
+
     /// Same as [`Self::get_encoded`] and fails on any non-zero `error_code`.
     pub async fn get_encoded_checked(&self, base_url: &str, body: &Value) -> Result<Value> {
         Self::check_api_error(self.get_encoded(base_url, body).await?)

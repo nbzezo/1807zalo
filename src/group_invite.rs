@@ -10,7 +10,7 @@ use crate::chat::{canonical_group_id, SidebarMember, Thread};
 use crate::vn_search::NameQuery;
 
 /// `memberType` the Zalo client sends when the caller names no type.
-const DEFAULT_MEMBER_TYPE: i64 = -1;
+pub(crate) const DEFAULT_MEMBER_TYPE: i64 = -1;
 
 /// A friend the picker can offer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub struct InviteOutcome {
 }
 
 /// User ids without blanks or repeats, in the order picked.
-fn clean_ids(user_ids: &[String]) -> Vec<&str> {
+pub(crate) fn clean_ids(user_ids: &[String]) -> Vec<&str> {
     let mut seen = HashSet::new();
     user_ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty() && seen.insert(*id)).collect()
 }

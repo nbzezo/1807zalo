@@ -5,8 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- Tạo nhóm ngay trong ứng dụng: nút cạnh nút tìm số điện thoại, hoặc nút "Tạo nhóm với…" trong khung thông tin của người đang chat.
+
 ### Sửa lỗi
 
+- Đổi tên nhóm nay đổi cho cả nhóm, thấy được trên điện thoại và ở các thành viên. Chọn "Chỉ mình bạn" nếu chỉ muốn đổi trong ứng dụng.
+- Gọi đi có tiếng chuông chờ cho tới khi người kia bắt máy, từ chối hoặc cuộc gọi kết thúc.
 - Bấm Ctrl+S đúng lúc danh sách công việc đang tải: thay đổi được lưu ngay khi tải xong, không bị bỏ qua nữa.
 - macOS: phím Tab bỏ qua ba nút tròn của cửa sổ.
 

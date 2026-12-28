@@ -40,7 +40,8 @@ pub enum ThreadAsk {
     Delete(DeleteQuestion),
     Clear(ClearQuestion),
     Leave(LeaveQuestion),
-    /// Friends are picked for a group, see [`Workspace::invite_to_group`].
+    /// Friends are picked for a group, see [`Workspace::invite_to_group`] and
+    /// [`Workspace::new_group`].
     Invite,
 }
 
@@ -261,7 +262,7 @@ impl Workspace {
         }
     }
 
-    /// Take what the worker says of a delete, of leaving a group or of an invitation. `None` when it is
+    /// Take what the worker says of a delete, of leaving a group, of its name or of who is in it. `None` when it is
     /// not for this account and turn.
     pub(super) fn thread_answered(&mut self, event: GuiEvent, cx: &mut Context<Self>) -> Option<Changed> {
         let (uin, epoch) = (self.account.uin.clone(), account_epoch());
@@ -292,6 +293,18 @@ impl Workspace {
             {
                 self.invite_answered(&group_id, result, cx);
                 Changed::Nothing
+            }
+            GuiEvent::GroupRenamed { uin: of, activation_gen, group_id, name, result }
+                if same_turn(&of, activation_gen) =>
+            {
+                self.group_renamed(group_id, name, result, cx)
+            }
+            GuiEvent::GroupCreated { uin: of, activation_gen, result } if same_turn(&of, activation_gen) => {
+                if self.group_created(result, cx) {
+                    Changed::All
+                } else {
+                    Changed::Nothing
+                }
             }
             _ => return None,
         })

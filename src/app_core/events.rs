@@ -889,6 +889,20 @@ pub enum GuiEvent {
         group_id: String,
         result: Result<crate::group_invite::InviteOutcome, String>,
     },
+    /// A group was renamed for all its members, or not.
+    GroupRenamed {
+        uin: String,
+        activation_gen: u64,
+        group_id: String,
+        name: String,
+        result: Result<(), String>,
+    },
+    /// Result of creating a group.
+    GroupCreated {
+        uin: String,
+        activation_gen: u64,
+        result: Result<crate::group_create::CreatedGroup, String>,
+    },
     /// Log script của thread đang mở thay đổi → drawer Scripts refresh.
     ScriptLogsUpdated { thread_id: String },
     /// A read or folder change of the Cloud library, back from the store writer.

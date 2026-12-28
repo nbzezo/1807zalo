@@ -1,4 +1,4 @@
-//! "Thêm thành viên": friends are picked and added to a group.
+//! "Thêm thành viên" and "Tạo nhóm": friends are picked for a group.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -18,9 +18,12 @@ use super::message_windows::WindowClosed;
 use super::thread_removal::ThreadAsk;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
-use crate::app_core::model::group_invite::{self as model, invite_answered, GroupInvite, Host, InviteTold};
+use crate::app_core::model::group_invite::{
+    self as model, create_answered, invite_answered, GroupInvite, Host, InviteTold,
+};
 use crate::app_core::model::inbox::is_hidden_locked;
 use crate::app_core::worker::WorkerCmd;
+use crate::chat::Thread;
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::button::Button;
 use crate::gpui_ui::components::chip::Chip;
@@ -32,6 +35,7 @@ use crate::gpui_ui::components::toggle::round_mark;
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::text::TextRoleExt;
 use crate::gpui_ui::theme::{palette, pt, view_size};
+use crate::group_create::CreatedGroup;
 use crate::group_invite::{Candidate, InviteOutcome};
 use crate::text_norm::nfc;
 use crate::ui_core::lucide;
@@ -54,6 +58,16 @@ impl Workspace {
         let invite = GroupInvite::new(&group.id, &group.name);
         if self.can_change_threads(cx) {
             self.ask_members(id);
+            self.invite = Some(invite);
+            cx.emit(WorkspaceEvent::AskThread(ThreadAsk::Invite));
+        }
+    }
+
+    /// Ask for the name and the people of a new group. `with` is picked already.
+    pub fn new_group(&mut self, with: Option<&str>, cx: &mut Context<Self>) {
+        let first = with.and_then(|id| self.thread(id)).filter(|thread| !thread.is_group);
+        let invite = GroupInvite::create(first.map(|thread| (thread.id.clone(), thread.name.clone())));
+        if self.can_change_threads(cx) {
             self.invite = Some(invite);
             cx.emit(WorkspaceEvent::AskThread(ThreadAsk::Invite));
         }
@@ -110,14 +124,40 @@ impl Workspace {
         }
         self.ask_members(group_id);
     }
+
+    /// A group was created, or not. It opens if the user still waits for it. Returns whether the list changed.
+    pub(super) fn group_created(&mut self, result: Result<CreatedGroup, String>, cx: &mut Context<Self>) -> bool {
+        let waited = self.invite.as_ref().is_some_and(|invite| invite.is_new() && invite.sending);
+        let told = create_answered(&mut self.invite, result.as_ref().map_err(String::clone), &self.data.threads);
+        match told {
+            InviteTold::Done(text) => cx.emit(WorkspaceEvent::Told(text)),
+            InviteTold::Refused(text) | InviteTold::Failed(Some(text)) => cx.emit(WorkspaceEvent::Failed(text)),
+            InviteTold::Failed(None) => {}
+        }
+        cx.notify();
+        let Ok(CreatedGroup { id, name, .. }) = result else { return false };
+        let is_new = self.thread(&id).is_none();
+        if is_new {
+            let time = crate::ui::clock();
+            self.data.add_first(Thread { id: id.clone(), name, time, is_group: true, ..Thread::default() });
+            self.refresh(cx);
+        }
+        if waited {
+            self.open_by_id(&id, cx);
+        }
+        self.ask_members(&id);
+        is_new
+    }
 }
 
 pub struct InviteDialog {
     workspace: Entity<Workspace>,
     search: Entity<InputState>,
+    /// Name of the new group.
+    name: Entity<InputState>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<WindowClosed> for InviteDialog {}
@@ -134,13 +174,21 @@ impl InviteDialog {
                 view.change(cx, |invite| invite.query = query);
             }
         });
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(model::NAME_HINT));
+        let named = cx.subscribe(&name, |view, field, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let name = field.read(cx).value().to_string();
+                view.change(cx, |invite| invite.group_name = name);
+            }
+        });
         let followed = cx.observe(&workspace, |_, page, cx| {
             if page.read(cx).invite.is_none() {
                 cx.emit(WindowClosed);
             }
             cx.notify();
         });
-        Self { workspace, search, scroll: UniformListScrollHandle::new(), focus, _subscriptions: [typed, followed] }
+        let scroll = UniformListScrollHandle::new();
+        Self { workspace, search, name, scroll, focus, _subscriptions: [typed, named, followed] }
     }
 
     /// Nothing changes while a request is on its way.
@@ -195,9 +243,15 @@ impl InviteDialog {
         div().id("invited").flex_none().max_h(pt(64.0)).overflow_y_scroll().child(chips)
     }
 
-    fn friends(&self, rows: Rc<[(Candidate, bool)]>, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn friends(
+        &self,
+        rows: Rc<[(Candidate, bool)]>,
+        nobody: (&'static str, &'static str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         if rows.is_empty() {
-            return div().child(empty_state(lucide::USERS, model::NOBODY.0, model::NOBODY.1, cx));
+            return div().child(empty_state(lucide::USERS, nobody.0, nobody.1, cx));
         }
         let count = rows.len();
         let draw = cx.processor(move |view, range: Range<usize>, window, cx| {
@@ -218,14 +272,23 @@ impl Render for InviteDialog {
         let shown = self.workspace.update(cx, |page, cx| {
             page.shown_invite(cx).map(|invite| {
                 let rows = invite.rows.iter().map(|row| (row.clone(), invite.picked(&row.id)));
-                let texts = (invite.group_line(), invite.error.clone(), invite.button());
-                (rows.collect::<Rc<[_]>>(), invite.selected.clone(), texts, invite.is_ready(), invite.sending)
+                let texts =
+                    (invite.group_line(), invite.error.clone(), invite.button(), invite.nobody(), invite.title());
+                let flags = (invite.is_ready(), invite.sending, invite.is_new());
+                (rows.collect::<Rc<[_]>>(), invite.selected.clone(), texts, flags)
             })
         });
-        let content = shown.map(|(rows, selected, (group, error, button), is_ready, sending)| {
+        let title = shown.as_ref().map_or(model::CREATE_TITLE, |(_, _, (.., title), _)| *title);
+        let content = shown.map(|(rows, selected, (group, error, button, nobody, _), (is_ready, sending, is_new))| {
+            let height = if is_new { (height - 62.0).max(120.0) } else { height };
+            let label = |text: String| div().role_text(TextRole::Label).text_color(pal.text_secondary).child(text);
+            let name = is_new.then(|| {
+                let field = TextField::new(&self.name, model::NAME);
+                div().flex().flex_col().gap(pt(4.0)).child(label(model::NAME.to_owned())).child(field)
+            });
             let search = TextField::new(&self.search, model::SEARCH_NAME).search();
             let picked = (!selected.is_empty()).then(|| self.picked(&selected, cx));
-            let friends = self.friends(rows, window, cx).h(pt(height)).overflow_hidden();
+            let friends = self.friends(rows, nobody, window, cx).h(pt(height)).overflow_hidden();
             let choice = div().relative().flex().flex_col().gap(pt(6.0)).child(search).children(picked).child(friends);
             let choice = choice
                 .when(sending, |el| el.opacity(0.5).child(div().id("invite-waits").absolute().inset_0().occlude()));
@@ -241,13 +304,14 @@ impl Render for InviteDialog {
                 .flex()
                 .flex_col()
                 .gap(pt(6.0))
-                .child(div().role_text(TextRole::Label).text_color(pal.text_secondary).child(group))
+                .children(name)
+                .child(label(group))
                 .child(choice)
                 .children(notice)
                 .child(div().flex().pt(pt(4.0)).gap(pt(8.0)).child(close).child(add))
         });
         let close = cx.listener(|_, _, _, cx| cx.emit(WindowClosed));
-        let card = FloatingWindow::new("invite-window", model::TITLE, div().children(content), close);
+        let card = FloatingWindow::new("invite-window", title, div().children(content), close);
         card.as_wide_as(width).track_focus(&self.focus)
     }
 }

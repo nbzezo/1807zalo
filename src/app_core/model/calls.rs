@@ -50,6 +50,8 @@ pub struct ActiveCall {
     pub mic_muted: bool,
     pub cam_enabled: bool,
     pub is_incoming_ringing: bool,
+    /// The other side is being rung: the caller hears a tone.
+    pub is_waiting_for_answer: bool,
     pub error_code: Option<i64>,
     pub error_reason: Option<String>,
     pub speaker_view: bool,
@@ -184,6 +186,7 @@ impl ActiveCall {
             mic_muted: false,
             cam_enabled,
             is_incoming_ringing: rings,
+            is_waiting_for_answer: false,
             error_code: None,
             error_reason: None,
             speaker_view: false,
@@ -218,6 +221,7 @@ impl ActiveCall {
             self.is_incoming_ringing = false;
         }
         if self.is_live() {
+            self.is_waiting_for_answer = !self.is_incoming_ringing && matches!(state, "calling" | "ringing");
             self.state_label = match state {
                 "calling" | "ringing" => "Đang đổ chuông…".to_owned(),
                 "incoming_ringing" => RINGS.to_owned(),
@@ -230,6 +234,7 @@ impl ActiveCall {
     }
 
     pub fn refused(&mut self, code: i64, reason: String) {
+        self.is_waiting_for_answer = false;
         self.state_label = "Không thể thực hiện cuộc gọi".into();
         self.error_code = Some(code);
         self.error_reason = Some(reason);
