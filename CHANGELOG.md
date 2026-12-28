@@ -5,7 +5,33 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
-> **Lưu ý:** bản này nâng cấp cơ sở dữ liệu tin nhắn. Sau khi mở, các bản cũ hơn (v0.29.0-beta.8, v0.28.4) không đọc được dữ liệu đó nữa. Hãy tạo một bản sao lưu trước khi cài.
+## [0.29.0-beta.9] - 2026-12-28
+
+Bản thử nghiệm thứ chín: danh bạ của bạn, tự động cập nhật, phím ↑/↓ chuyển hội thoại và chuyển động mượt hơn.
+
+> **Hãy tạo một bản sao lưu trước khi cài.** Bản này nâng cấp cơ sở dữ liệu tin nhắn. Sau khi mở, các bản cũ hơn (v0.29.0-beta.8, v0.28.4) không đọc được dữ liệu đó nữa.
+
+**Cách dùng thử**
+
+1. Trong bản đang dùng, mở Cài đặt → Sao lưu và tạo một bản sao lưu.
+2. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+3. Muốn quay về bản cũ thì phải khôi phục bản sao lưu ở bước 1.
+
+**Nên thử**
+
+- Danh bạ → "Danh bạ của bạn": nhập một tệp .vcf hoặc .csv ít số trước, xem kết quả dò, tạm dừng rồi tiếp tục.
+- Đổi tên một nhóm trên điện thoại, xem tên trong ứng dụng.
+- Phím ↑/↓ ở trang Tin nhắn và trong ô tìm kiếm.
+- Chuyển động của công tắc, bộ lọc, hội thoại đang mở, thả tim; tắt hiệu ứng trong Cài đặt nếu không thích.
+- Tự động cập nhật: sẽ thấy ở bản kế tiếp, với thẻ ở góc dưới bên phải.
+
+**Lỗi và giới hạn đã biết**
+
+- Zalo hạn chế việc tìm theo số điện thoại. Ứng dụng dò chậm và tối đa 100 số mỗi ngày, nhưng tài khoản vẫn có thể bị hạn chế tạm thời.
+- "Nhập từ Google" có thể báo chưa được phép cho tới khi quyền đọc danh bạ được bật cho ứng dụng; nhập bằng tệp thì không cần.
+- Cập nhật tại chỗ trên Windows, đổi tên nhóm và dò số mới được kiểm tra tự động, chưa thử với máy và tài khoản thật.
+- Người được Zalo đổi mã có thể hiện thành hai hội thoại.
+- Bấm Ctrl+S đúng lúc danh sách công việc đang tải thì chưa lưu; bấm lại là được.
 
 ### Thêm mới
 
