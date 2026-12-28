@@ -5,6 +5,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-28
+
+Gọi video không cần cài thêm `ffmpeg`, có dấu "@" khi ai đó nhắc bạn, dấu chưa đọc đồng bộ với điện thoại. Sửa nhiều lỗi về gửi tin, sao lưu và bảo mật.
+
+**Lỗi và giới hạn đã biết**
+
+- Camera mới chỉ được kiểm tra tự động, chưa thử với camera thật hay cuộc gọi thật trên hệ điều hành nào. Nên gọi video thử trước khi dùng cho việc quan trọng.
+- Dấu "@" và việc đồng bộ dấu chưa đọc với điện thoại chưa thử với tài khoản Zalo thật.
+- Trên Linux, nếu đã từng chọn camera thì cần chọn lại một lần.
+- Cầu Telegram có thể đăng một tin hai lần khi mất mạng đúng lúc đang gửi.
+
 ### Thêm mới
 
 - **Có người nhắc bạn**: Nhóm có tin chưa đọc tag bạn hoặc "@All" hiện thêm dấu "@" cạnh số tin, kể cả khi nhóm đang tắt thông báo.
