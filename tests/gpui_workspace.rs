@@ -2070,11 +2070,28 @@ impl App<'_> {
         self.cx.read(|cx| self.shell.read(cx).settings_window().cloned())
     }
 
+    /// Scroll the page of the settings until the control called `name` is in sight.
+    fn scroll_settings_to(&mut self, name: &'static str) {
+        for _ in 0..10 {
+            if self.cx.debug_bounds(name).is_some_and(|place| place.bottom() < px(600.0)) {
+                return;
+            }
+            self.cx.simulate_event(ScrollEvent {
+                position: point(px(640.0), px(400.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                ..Default::default()
+            });
+            self.settle();
+        }
+        panic!("{name} is out of sight");
+    }
+
     fn settings_tab(&self) -> Option<SettingsTab> {
         self.settings_window().map(|view| self.cx.read(|cx| view.read(cx).tab()))
     }
 }
 
+/// On Windows the rows above it push this switch below the lower edge of the window.
 const CLOSE_TO_TRAY: &str = "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ";
 
 #[gpui::test]
@@ -2084,6 +2101,7 @@ fn the_settings_window_changes_and_stores_what_is_clicked(cx: &mut TestAppContex
     assert_eq!((app.top(), app.settings_tab()), (Some(Overlay::Settings), Some(SettingsTab::General)));
     assert_eq!(app.setting("close_to_tray"), true);
     let view = app.settings_window().unwrap();
+    app.scroll_settings_to(CLOSE_TO_TRAY);
     app.press(CLOSE_TO_TRAY);
     assert_eq!(app.setting("close_to_tray"), false);
     assert!(!app.cx.read(|cx| view.read(cx).is_saved()));
@@ -2190,6 +2208,7 @@ fn changes_not_stored_yet_are_stored_when_the_window_closes(cx: &mut TestAppCont
     app.click(24.0, 680.0);
     assert_eq!(app.setting("close_to_tray"), true);
     let view = app.settings_window().unwrap();
+    app.scroll_settings_to(CLOSE_TO_TRAY);
     app.press(CLOSE_TO_TRAY);
     app.keys("escape");
     assert_eq!(app.setting("close_to_tray"), false);
@@ -2975,6 +2994,7 @@ fn the_knob_of_a_switch_slides_and_stops(cx: &mut TestAppContext) {
             round.map(|quad| quad.origin.x).collect::<Vec<_>>()
         })
     };
+    app.scroll_settings_to(CLOSE_TO_TRAY);
     let on = knobs(&mut app);
     app.press(CLOSE_TO_TRAY);
     assert_eq!(knobs(&mut app), on, "it starts where it was");
