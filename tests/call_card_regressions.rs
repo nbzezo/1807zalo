@@ -1,7 +1,8 @@
 //! Call log cards must state the right outcome, direction and kind (voice or video).
 
 use serde_json::{json, Value};
-use zalo_rust::call::{answer_may_stand_in_for_request, incoming_call_is_video};
+use std::time::Duration;
+use zalo_rust::call::{answer_may_stand_in_for_request, incoming_call_is_video, TakenCalls};
 use zalo_rust::call_card::{own_hangup_text, parse_call_log, CallCardView, CallLogSource, CallOutcome};
 
 fn card(text: &str, is_outgoing: bool) -> CallCardView {
@@ -138,4 +139,64 @@ fn closed_calls_are_remembered_and_checked() {
     .expect("src/call.rs");
     assert_eq!(call.matches("dismissed_by_peer.insert(ev_call_id)").count(), 3, "dismiss + answer_ack + cancel/end");
     assert_eq!(call.matches("dismissed_by_peer.contains(&ev_call_id)").count(), 2, "answer + request");
+}
+
+/// Card of the line the server writes into the chat after a call.
+fn server_card(from: &str, action: &str, about: &str, params: Value) -> CallCardView {
+    let to = if from == "0" { "11" } else { "0" };
+    let line = json!({
+        "msgId": "9001", "cliMsgId": "5", "msgType": "chat.recommended", "ts": "1766900000000",
+        "uidFrom": from, "idTo": to, "dName": "An",
+        "content": {"title": "sendBubbleMessage", "description": about, "href": "", "thumb": "",
+                    "action": action, "params": params},
+    });
+    let mut threads = Vec::new();
+    zalo_rust::chat::merge_previews_for_account(&mut threads, &json!({"msgs": [line]}), Some("22"));
+    let message = &threads[0].messages[0];
+    parse_call_log(&CallLogSource { id: &message.id, text: &message.text, is_outgoing: message.is_outgoing, ..Default::default() })
+        .expect("call card")
+}
+
+#[test]
+fn a_call_answered_on_the_phone_is_not_shown_as_missed() {
+    for params in [json!("{\"duration\":125,\"calltype\":0,\"isCaller\":0}"), json!({"duration": 125, "calltype": 0})] {
+        for about in ["Cuộc gọi", "Cuộc gọi thoại", ""] {
+            let card = server_card("11", "recommened.calltime", about, params.clone());
+            assert_eq!((card.outcome, card.secs, card.is_incoming), (CallOutcome::Ended, Some(125), true), "{about}");
+        }
+    }
+    let unknown = server_card("11", "recommened.calltime", "Cuộc gọi", json!(""));
+    assert_eq!(unknown.outcome, CallOutcome::Ended, "a talk of unknown length");
+    let video = server_card("11", "recommened.calltime", "Cuộc gọi", json!("{\"duration\":9,\"calltype\":1}"));
+    assert!(video.is_video);
+    let own = server_card("0", "recommened.calltime", "Cuộc gọi", json!("{\"duration\":125,\"isCaller\":1}"));
+    assert_eq!((own.outcome, own.is_incoming), (CallOutcome::Ended, false));
+}
+
+#[test]
+fn a_call_nobody_took_is_still_missed() {
+    for about in ["Cuộc gọi", ""] {
+        let card = server_card("11", "recommened.misscall", about, json!("{\"duration\":0,\"reason\":2}"));
+        assert_eq!((card.outcome, card.is_incoming), (CallOutcome::Missed, true));
+    }
+}
+
+/// `cancel` and `answer` come in either order when the phone takes the call.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_waits_for_the_news_of_a_pick_up() {
+    let grace = Duration::from_secs(3);
+    let taken = TakenCalls::default();
+    taken.note(1, Some(3));
+    assert!(!taken.is_missed(1, grace).await, "answer first");
+    let late = taken.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(170)).await;
+        late.note(2, Some(3));
+        late.note(3, None);
+        late.note(4, Some(5));
+    });
+    let (answer, ack, benign) = tokio::join!(taken.is_missed(2, grace), taken.is_missed(3, grace), taken.is_missed(4, grace));
+    assert_eq!((answer, ack), (false, false), "cancel first");
+    assert!(benign, "status 5 comes with every call");
+    assert!(taken.is_missed(5, grace).await);
 }

@@ -8545,6 +8545,28 @@ async fn poll_messages_and_previews(
     Ok(())
 }
 
+/// Text of the line the server writes into a chat after a call. Its own words are only "Cuộc gọi";
+/// whether the two sides talked, and how long, is in `action` and `params`.
+fn call_line_text(content: &Value, is_outgoing: bool) -> Option<String> {
+    let line = parse_embedded_json(content)?;
+    let action = line.get("action").and_then(Value::as_str)?.trim();
+    let (_, what) = action.split_once('.').filter(|(kind, _)| matches!(*kind, "recommened" | "recommended"))?;
+    if !matches!(what, "calltime" | "misscall" | "calling" | "receivecall") {
+        return None;
+    }
+    let params = match line.get("params") {
+        Some(Value::String(raw)) => Some(raw.clone()),
+        Some(raw @ Value::Object(_)) => Some(raw.to_string()),
+        _ => None,
+    };
+    let about = line.get("description").and_then(Value::as_str);
+    // A talk of unknown length is still a talk.
+    let words = if what == "calltime" { "Cuộc gọi" } else { "" };
+    let (text, ..) =
+        crate::sync_proto::format_sync_v2_call_text(words, Some(action), params.as_deref(), about, is_outgoing);
+    Some(text)
+}
+
 fn extract_content_text(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => {
@@ -10470,6 +10492,10 @@ pub(crate) fn parse_chat_message_for_account(
             .and_then(Value::as_i64)
             .map(|n| n == 1)
             .unwrap_or(false);
+
+    if let Some(text) = raw_content_val.filter(|_| !is_undo_type).and_then(|c| call_line_text(c, is_outgoing)) {
+        content = text;
+    }
 
     let raw_display_sender = it
         .get("dName")

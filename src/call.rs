@@ -870,6 +870,34 @@ pub fn answer_may_stand_in_for_request(
         && (status == 5 || (matches!(status, 0 | 3) && has_invite_media))
 }
 
+/// How long the news that a call was taken on another device may come after its `cancel`.
+const PICK_UP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Direct calls somebody took. Taken on the phone, a call that rings here gets `cancel` and
+/// `answer` within a moment, in either order, and only the `answer` tells it from a missed one.
+#[derive(Debug, Clone, Default)]
+pub struct TakenCalls(Arc<std::sync::Mutex<std::collections::HashSet<i64>>>);
+
+impl TakenCalls {
+    /// Note an `answer` with this outer status, or an `answer_ack` (`None`). Status 5 comes with
+    /// every incoming call, taken or not.
+    pub fn note(&self, call_id: i64, status: Option<i64>) {
+        if call_id != 0 && status != Some(5) {
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(call_id);
+        }
+    }
+
+    /// Whether nobody took the call, once late news had `grace` to come.
+    pub async fn is_missed(&self, call_id: i64, grace: std::time::Duration) -> bool {
+        let taken = || self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&call_id);
+        if taken() {
+            return false;
+        }
+        tokio::time::sleep(grace).await;
+        !taken()
+    }
+}
+
 /// Whether an incoming `request` / `group_request` event is a video call.
 ///
 /// The `video` codec list in `extendData` is only a capability: every client, ours included,
@@ -2308,6 +2336,7 @@ impl CallBridge {
         // or ended by the peer. Duplicate `answer`/`request` events for them must not ring again.
         let mut dismissed_by_peer: std::collections::HashSet<i64> =
             std::collections::HashSet::new();
+        let taken_calls = TakenCalls::default();
 
         tokio::spawn(async move {
             while let Some(cmd) = cmd_rx.recv().await {
@@ -3930,6 +3959,9 @@ impl CallBridge {
                                         })
                                     })
                                     .unwrap_or(0);
+                                if act == "answer" {
+                                    taken_calls.note(ev_call_id, Some(status));
+                                }
                                 let mut guard = active_call.lock().await;
                                 trace_line(
                                     "ANSWER_EVT",
@@ -4512,6 +4544,7 @@ impl CallBridge {
                             }
                             // Caller confirms the pick-up; still ringing here means another device took it.
                             "answer_ack" => {
+                                taken_calls.note(ev_call_id, None);
                                 let mut guard = active_call.lock().await;
                                 let answered_elsewhere = guard.as_ref().is_some_and(|st| {
                                     ev_call_id != 0
@@ -4618,12 +4651,23 @@ impl CallBridge {
                                         (false, false, true) => "📹 Cuộc gọi video nhỡ".to_string(),
                                         (false, false, false) => "📞 Cuộc gọi nhỡ".to_string(),
                                     };
-                                    let _ = gui_tx.send(GuiEvent::CallNotice {
+                                    let notice = GuiEvent::CallNotice {
                                         origin: st.origin.clone(),
                                         thread_id: st.thread_id.clone(),
                                         text: label,
                                         msg_id: format!("call_{}", crate::login::unix_now()),
-                                    });
+                                    };
+                                    if st.is_caller || st.is_connected || st.is_group {
+                                        let _ = gui_tx.send(notice);
+                                    } else {
+                                        let (taken, call_id, tx) = (taken_calls.clone(), st.call_id, gui_tx.clone());
+                                        tokio::spawn(async move {
+                                            if taken.is_missed(call_id, PICK_UP_GRACE).await {
+                                                let _ = tx.send(notice);
+                                                tx.wake();
+                                            }
+                                        });
+                                    }
                                 }
                                 let _ = gui_tx.send(GuiEvent::CallStateChanged("free".into()));
                                 let _ = gui_tx.send(GuiEvent::StatusUpdate(

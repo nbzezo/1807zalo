@@ -119,5 +119,9 @@ as "Cuộc gọi nhỡ". Closed call ids are now remembered and block that path.
 of `cancel` nothing stopped the second ring until the 60 s timeout; a matching `answer_ack` for a
 call still ringing here now dismisses it too.
 
+As the copies come in either order, `cancel` may also be read before the first `answer`; that logged
+"Cuộc gọi nhỡ" for a call the phone took. A `cancel` for a call still ringing here now waits 3 s for
+an `answer` (outer status other than 5) or `answer_ack` before the missed line is written.
+
 Unknown [U]: how a caller-side cancel differs from this `cancel` (same `status=0` in the capture),
 and what a decline on the phone looks like.
