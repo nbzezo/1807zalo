@@ -429,16 +429,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let pal = palette(cx);
-        let press = Press::new(id, hint.clone()).tooltip(Some(hint)).radius(6.0).on_click(Some(on_click));
+        let press = Press::new(id, hint.clone()).tooltip(Some(hint)).radius(15.0).on_click(Some(on_click));
         let press = match selected {
             Some(selected) => press.toggle(Role::Button, selected),
             None => press,
         };
         press.render(window, cx).w_full().h(pt(30.0)).mt(pt(1.0)).pl(pt(9.0)).pr(pt(8.0)).map(|el| {
             if selected == Some(true) {
-                el.bg(pal.text_primary.opacity(if pal.is_dark { 0.12 } else { 0.08 })).text_color(pal.primary_hover)
+                el.bg(pal.bg_selected).text_color(pal.primary_text)
             } else {
-                el.text_color(pal.primary).hover(|style| style.bg(pal.text_primary.opacity(0.05)))
+                el.text_color(pal.text_secondary).hover(|style| style.bg(pal.text_primary.opacity(0.05)))
             }
         })
     }

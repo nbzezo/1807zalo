@@ -25,11 +25,13 @@ fn avatar_color_is_stable_and_differs_for_groups() {
 }
 
 #[test]
-fn bubble_corners_are_tight_on_the_senders_side() {
-    assert_eq!(bubble::cluster_corners(true, false), [18, 18, 6, 18]);
-    assert_eq!(bubble::cluster_corners(true, true), [18, 6, 6, 18]);
-    assert_eq!(bubble::cluster_corners(false, false), [18, 18, 18, 6]);
-    assert_eq!(bubble::cluster_corners(false, true), [6, 18, 18, 6]);
+fn a_bubble_of_one_line_is_a_pill() {
+    use zalo_rust::ui_core::appearance::ConversationDensity;
+    use zalo_rust::ui_core::type_scale::{line_height, TextRole};
+    for density in ConversationDensity::ALL {
+        let height = line_height(TextRole::Body) + 2.0 * density.bubble_padding().1;
+        assert!(height <= 2.0 * bubble::RADIUS, "{density:?}: {height}");
+    }
 }
 
 #[test]

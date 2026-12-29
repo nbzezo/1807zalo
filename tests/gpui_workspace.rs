@@ -994,6 +994,18 @@ fn every_kind_of_message_is_drawn(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_ended_call_is_an_event_and_a_missed_one_keeps_its_card(cx: &mut TestAppContext) {
+    let again = |text: &str, starred: bool, cx: &mut TestAppContext| {
+        let call = ChatMessage { is_starred: starred, ..from_an(0, text) };
+        let app = open_group_with(vec![call], cx);
+        app.cx.debug_bounds("Gọi lại").is_some()
+    };
+    assert!(!again("📞 Cuộc gọi đến (204s)", false, cx));
+    assert!(again("📞 Cuộc gọi đến (204s)", true, cx), "a marked call shows its star");
+    assert!(again("📞 Cuộc gọi nhỡ", false, cx));
+}
+
+#[gpui::test]
 fn the_name_of_a_sender_answers_a_click(cx: &mut TestAppContext) {
     let mut app = open_group_with(vec![from_an(0, "Chào")], cx);
     for row in 0..85 {
@@ -1930,7 +1942,7 @@ fn who_types_is_forgotten_in_time_without_animations(cx: &mut TestAppContext) {
 }
 
 /// Where the text of the message box is.
-const BOX: (f32, f32) = (800.0, 630.0);
+const BOX: (f32, f32) = (800.0, 664.0);
 
 #[gpui::test]
 fn what_is_typed_stays_with_its_conversation(cx: &mut TestAppContext) {
@@ -2176,7 +2188,7 @@ fn closing_the_window_stores_what_is_typed(cx: &mut TestAppContext) {
 /// Open the sticker panel with its button in the tool row.
 fn open_stickers(app: &mut App) {
     let is_open = |app: &App| app.read(|workspace, _| workspace.stickers().open);
-    app.click(724.0, 666.0);
+    app.click(724.0, 624.0);
     assert!(is_open(app));
     app.settle();
 }
@@ -2201,7 +2213,7 @@ fn emoji_are_added_while_the_panel_stays_open(cx: &mut TestAppContext) {
     app.keys("escape");
     assert!(!state(&app).0);
     open_stickers(&mut app);
-    app.click(724.0, 666.0);
+    app.click(724.0, 624.0);
     assert!(!state(&app).0, "its button closes it");
     open_stickers(&mut app);
     app.click(BOX.0, BOX.1);
@@ -3064,9 +3076,9 @@ fn shapes(app: &mut App, fits: impl Fn(f32, f32) -> bool) -> Vec<(f32, f32)> {
     places
 }
 
-/// Fill of the open conversation, and the line under a filter.
+/// Fill of the open conversation, and the one of the open filter.
 const ROW: fn(f32, f32) -> bool = |width, height| width > 200.0 && (50.0..90.0).contains(&height);
-const LINE: fn(f32, f32) -> bool = |width, height| width > 15.0 && width < 120.0 && (1.0..4.0).contains(&height);
+const TAB: fn(f32, f32) -> bool = |width, height| width > 15.0 && width < 120.0 && (25.5..26.5).contains(&height);
 
 /// Draw the next frame, `ms` later. Returns whether one was asked for.
 fn frame(app: &mut App, ms: u64) -> bool {
@@ -3106,12 +3118,12 @@ fn the_fill_of_the_open_conversation_moves_to_the_next_row_and_stops(cx: &mut Te
 }
 
 #[gpui::test]
-fn the_line_under_the_filters_slides(cx: &mut TestAppContext) {
+fn the_fill_of_the_open_filter_slides(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
     app.settle();
-    let old = shapes(&mut app, LINE);
-    let [first, middle, last] = motion_of(&mut app, LINE, |app| app.press("Nhóm"));
-    let new = *last.iter().find(|place| !old.contains(place)).expect("under another filter");
+    let old = shapes(&mut app, TAB);
+    let [first, middle, last] = motion_of(&mut app, TAB, |app| app.press("Nhóm"));
+    let new = *last.iter().find(|place| !old.contains(place)).expect("behind another filter");
     let from = *old.iter().find(|place| !last.contains(place)).expect("no longer there");
     assert!(first.iter().any(|place| (place.0 - from.0).abs() < 1.0), "{first:?}");
     assert!(middle.iter().any(|place| place.0 > from.0 + 1.0 && place.0 < new.0 - 1.0), "{middle:?}");
@@ -3122,22 +3134,25 @@ fn nothing_slides_with_animations_off(cx: &mut TestAppContext) {
     let mut app = open_with_list(settings(serde_json::json!({ "animations_enabled": false })), cx);
     let [first, _, last] = motion_of(&mut app, ROW, |app| app.keys(NEXT_THREAD_KEYS));
     assert!(first == last && last.len() == 1, "{first:?} {last:?}");
-    let [first, _, last] = motion_of(&mut app, LINE, |app| app.press("Nhóm"));
+    let [first, _, last] = motion_of(&mut app, TAB, |app| app.press("Nhóm"));
     assert!(first == last && !last.is_empty(), "{first:?} {last:?}");
 }
 
 #[gpui::test]
 fn the_quick_switcher_grows_into_place(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
-    let widest = |app: &mut App| {
+    let widths = |app: &mut App| -> Vec<f32> {
         app.cx.update(|window, _| {
             let quads = window.painted_quads().into_iter().map(|quad| quad.bounds.size.width.as_f32());
-            let widths = quads.map(|width| width / window.scale_factor());
-            widths.filter(|width| (402.0..421.0).contains(width) && (width - 412.0).abs() > 0.1).fold(0.0, f32::max)
+            quads.map(|width| width / window.scale_factor()).filter(|width| (402.0..421.0).contains(width)).collect()
         })
     };
     app.settle();
-    assert_eq!(widest(&mut app), 0.0);
+    let page = widths(&mut app);
+    let widest = |app: &mut App| {
+        let of_page = |width: &f32| page.iter().any(|other| (other - width).abs() < 0.1);
+        widths(app).into_iter().filter(|width| !of_page(width)).fold(0.0, f32::max)
+    };
     app.keys(QUICK_SWITCH_KEYS);
     frame(&mut app, 16);
     let first = widest(&mut app);

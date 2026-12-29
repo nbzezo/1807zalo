@@ -133,12 +133,53 @@ fn focus_ring_is_visible_on_inputs() {
     }
 }
 
+/// The fill alone sets an incoming bubble apart from the conversation behind it.
 #[test]
-fn light_incoming_bubble_has_a_visible_edge_on_the_canvas() {
-    for t in [&LIGHT, &DEPTH_LIGHT] {
-        assert_ne!(t.bubble_in_border, t.bubble_in_bg);
-        let ratio = contrast_ratio(t.bubble_in_border, t.bg_chat_canvas);
-        assert!(ratio >= 1.5, "light bubble_in_border on canvas is {ratio:.2}:1, needs >= 1.5:1");
+fn incoming_bubbles_have_no_border_and_differ_from_the_canvas() {
+    for (name, t) in PALETTES {
+        assert_eq!(t.bubble_in_border, t.bubble_in_bg, "{name}");
+        assert_ne!(t.bubble_in_bg, t.bg_chat_canvas, "{name}");
+    }
+}
+
+#[test]
+fn what_an_outgoing_bubble_holds_reads_on_it() {
+    use zalo_rust::ui_core::palette::ThemePalette;
+    let custom = [None, Some("#E8EBFA"), Some("#005FE8")];
+    for dark in [true, false] {
+        for style in ThemeStyle::ALL {
+            for fill in custom {
+                let mut pal = ThemePalette::<[u8; 4]>::built_in_styled(dark, style);
+                pal.apply_custom_colors(None, None, fill, None);
+                let inside = pal.on_outgoing_bubble();
+                let rgb = |[r, g, b, _]: [u8; 4]| [r, g, b];
+                let inks = [
+                    ("text_primary", inside.text_primary),
+                    ("primary_hover", inside.primary_hover),
+                    ("link_text", inside.link_text),
+                ];
+                for (ink, color) in inks {
+                    let ratio = contrast_ratio(rgb(color), rgb(pal.bubble_out_bg));
+                    assert!(ratio >= AA_TEXT, "{ink}, dark = {dark}, {style:?}, {fill:?}: {ratio:.2}:1");
+                }
+            }
+        }
+    }
+}
+
+/// The open conversation and the open page are marked in the user's accent, not in the built-in one.
+#[test]
+fn a_custom_accent_tints_the_selection() {
+    use zalo_rust::ui_core::palette::ThemePalette;
+    for dark in [true, false] {
+        let built_in = ThemePalette::<[u8; 4]>::built_in(dark);
+        let mut pal = built_in;
+        pal.apply_custom_colors(Some("#D97706"), None, None, None);
+        assert_ne!(pal.bg_selected, built_in.bg_selected);
+        let rgb = |[r, g, b, _]: [u8; 4]| [r, g, b];
+        for ink in [pal.text_primary, pal.primary_text, pal.text_on_selected_muted] {
+            assert!(contrast_ratio(rgb(ink), rgb(pal.bg_selected)) >= AA_TEXT, "dark = {dark}: {ink:?}");
+        }
     }
 }
 

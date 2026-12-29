@@ -777,7 +777,8 @@ impl Workspace {
             return frame.child(picture).children(film);
         }
         let mark = tile_mark(item.tile);
-        let frame = frame.bg(mark.color.map_or(palette(cx).primary, solid)).text_color(white());
+        let pal = palette(cx);
+        let frame = frame.bg(mark.color.map_or(pal.primary, solid)).text_color(mark.color.map_or(pal.primary_fg, |_| white()));
         if let Some(film) = film {
             frame.child(film)
         } else if mark.is_icon {

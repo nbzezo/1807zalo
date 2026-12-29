@@ -51,7 +51,7 @@ pub(super) struct RowShape {
 pub(super) struct FillOver(pub Option<usize>);
 
 /// Rounding of a conversation row.
-pub(super) const ROW_RADIUS: f32 = 10.0;
+pub(super) const ROW_RADIUS: f32 = 16.0;
 
 fn caption_width(text: &str, window: &Window) -> f32 {
     text_width(text.to_owned(), type_scale::size(TextRole::Caption), window)
@@ -202,14 +202,13 @@ impl Workspace {
         let silent = is_thread_muted(&settings.muted_threads, thread, unix_now());
         let time_width = if time.is_empty() { 0.0 } else { caption_width(&time, window) };
         let name_left = if thread.is_group { 76.0 } else { 58.0 };
-        let name_ink = if selected && pal.is_dark { white() } else { row_pal.text_primary };
         let title = line(TextRole::Body, top + 12.0)
             .left(pt(name_left))
             .right(pt(reserved_right(time_width, pinned, silent)))
             .flex()
             .items_center()
             .gap(pt(6.0))
-            .text_color(name_ink)
+            .text_color(row_pal.text_primary)
             .child(div().max_w_full().truncate().child(written(nfc(&shown).into_owned())))
             .children(second.map(|second| second_name(second, row_pal.text_muted)));
         let group = thread.is_group.then(|| {
@@ -297,7 +296,7 @@ impl Workspace {
         let height = density.sidebar_row_height(shape.rail);
         let top = density.sidebar_text_offset();
         let count = if strangers.unread_total > 0 { strangers.unread_total } else { strangers.count };
-        let disc = dot_at(radius, radius, radius, pal.primary).text_color(white());
+        let disc = dot_at(radius, radius, radius, pal.primary).text_color(pal.primary_fg);
         let picture = avatar_box(shape.rail, radius)
             .child(disc.child(icon(lucide::USER, if shape.rail { 17.0 } else { 19.0 })))
             .when(shape.rail, |el| {

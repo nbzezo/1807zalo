@@ -11,7 +11,7 @@ use crate::chat::{quote_preview_text, ChatMessage, LinkMetadata};
 use crate::message_model::MessageKind;
 use crate::text_norm::truncate_chars;
 
-/// A button of the composer tool row (under the message input, inside the same box).
+/// A button of the composer tool row (above the message input, inside the same box).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerTool {
     /// "Nhãn dán & Emoji": opens the sticker picker.
@@ -29,7 +29,7 @@ pub enum ComposerTool {
 }
 
 /// Left-to-right order of the composer tools: what to attach, how to express it, when to send.
-/// The schedule button is drawn at the right end, next to Send.
+/// The schedule button is drawn at the right end.
 pub const COMPOSER_TOOLS_DISPLAY_ORDER: [ComposerTool; 6] = [
     ComposerTool::Image,
     ComposerTool::Attach,
@@ -104,7 +104,7 @@ pub fn toolbar_layout(row_w: f32) -> ToolbarLayout {
     (1..=total).rev().map(build).find(|layout| layout.width() <= row_w).unwrap_or_else(|| build(1))
 }
 
-/// The composer tool row with the Send button locked at its right end.
+/// The composer tools and the Send button beside the message input.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComposerBarLayout {
     /// Tools left of Send.

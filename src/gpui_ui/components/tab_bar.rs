@@ -13,7 +13,7 @@ use super::press::Press;
 use crate::chat_motion::{covered, ease_out_quart, TAB_SECS};
 use crate::gpui_ui::motion::{over_mark, travel};
 use crate::gpui_ui::text::{icon, line_width, TextRoleExt};
-use crate::gpui_ui::theme::{mix, palette, pt, pt_px, white};
+use crate::gpui_ui::theme::{mix, palette, pt, pt_px};
 use crate::ui_core::tab_bar::{tab_label_mode, TabLabelMode, TAB_GAP, TAB_HEIGHT, TAB_ICON_W, TAB_PAD_X, TAB_TEXT};
 
 /// Space between the icon and the label.
@@ -76,9 +76,9 @@ impl RenderOnce for TabBar {
                 .sized_text(TAB_TEXT)
                 .map(|el| {
                     if moving {
-                        el.text_color(mix(pal.text_secondary, white(), covered(index, place)))
+                        el.text_color(mix(pal.text_secondary, pal.primary_fg, covered(index, place)))
                     } else if active {
-                        el.bg(pal.primary).text_color(white())
+                        el.bg(pal.primary).text_color(pal.primary_fg)
                     } else {
                         let el = el.bg(pal.bg_elevated).text_color(pal.text_secondary);
                         el.border(pt(1.0)).border_color(pal.border).hover(|style| style.bg(pal.bg_hover))

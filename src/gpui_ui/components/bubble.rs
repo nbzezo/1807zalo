@@ -1,12 +1,12 @@
-//! Shell of a chat bubble: fill, border, corners, padding and shadow.
+//! Shell of a chat bubble: fill, corners, padding and a border where the user's theme has one.
 
 use gpui::prelude::FluentBuilder;
-use gpui::{div, App, Div, Styled, Window};
+use gpui::{div, App, Div, Styled};
 
 use crate::gpui_ui::text::TextRoleExt;
-use crate::gpui_ui::theme::{bubble_shadow, palette, pt, Palette};
+use crate::gpui_ui::theme::{palette, pt, Palette};
 use crate::ui_core::appearance::ConversationDensity;
-use crate::ui_core::bubble::cluster_corners;
+use crate::ui_core::bubble::RADIUS;
 use crate::ui_core::type_scale::TextRole;
 
 /// Palette for what is drawn inside a bubble.
@@ -19,17 +19,8 @@ pub fn bubble_palette(outgoing: bool, cx: &App) -> Palette {
     }
 }
 
-/// `continues_cluster`: the previous message is from the same sender.
-pub fn bubble(
-    outgoing: bool,
-    continues_cluster: bool,
-    density: ConversationDensity,
-    window: &Window,
-    cx: &App,
-) -> Div {
+pub fn bubble(outgoing: bool, density: ConversationDensity, cx: &App) -> Div {
     let pal = palette(cx);
-    let [top_left, top_right, bottom_right, bottom_left] =
-        cluster_corners(outgoing, continues_cluster).map(|radius| pt(f32::from(radius)));
     let (pad_x, pad_y) = density.bubble_padding();
     let outlined = !outgoing && pal.bubble_in_border != pal.bubble_in_bg;
     let edge = if outlined { 1.0 } else { 0.0 };
@@ -38,11 +29,7 @@ pub fn bubble(
         .flex_col()
         .px(pt(pad_x - edge))
         .py(pt(pad_y - edge))
-        .rounded_tl(top_left)
-        .rounded_tr(top_right)
-        .rounded_br(bottom_right)
-        .rounded_bl(bottom_left)
-        .shadow(bubble_shadow(&pal, outgoing, window))
+        .rounded(pt(RADIUS))
         .role_text(TextRole::Body)
         .map(|el| {
             if outgoing {

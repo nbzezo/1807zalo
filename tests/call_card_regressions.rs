@@ -32,6 +32,17 @@ fn incoming_outcomes() {
     check("📞 Cuộc gọi thoại đến (0s) — Bạn đã từ chối", false, NotConnected, "Bạn đã từ chối", "Thoại đến · 14:30");
 }
 
+/// Only a call that took place is told as an event; the others offer to call again.
+#[test]
+fn an_ended_call_reads_as_an_event() {
+    let text = |text: &str, outgoing| card(text, outgoing).event_text();
+    let long = text("📹 Cuộc gọi video đến (5071s)", false);
+    assert_eq!(long.as_deref(), Some("Cuộc gọi video đến đã kết thúc: 1 giờ 24 phút"));
+    assert_eq!(text("📞 Cuộc gọi đi", true).as_deref(), Some("Cuộc gọi thoại đi đã kết thúc"));
+    assert_eq!(text("📞 Cuộc gọi nhỡ", false), None);
+    assert_eq!(text("📞 Cuộc gọi đi (0s) — Bạn đã hủy", true), None);
+}
+
 /// The call engine writes its notices as our own messages, so the text decides the direction.
 #[test]
 fn engine_notices_for_incoming_calls_are_not_shown_as_outgoing() {

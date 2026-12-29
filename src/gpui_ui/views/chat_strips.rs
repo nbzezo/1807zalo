@@ -27,9 +27,9 @@ use crate::gpui_ui::components::live::announce;
 use crate::gpui_ui::components::notice::{Notice, Tone as NoticeTone};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
-use crate::gpui_ui::theme::{bubble_shadow, palette, pt, soft_tint, white};
+use crate::gpui_ui::theme::{palette, pt, soft_tint, white};
 use crate::text_norm::truncate_chars;
-use crate::ui_core::bubble::cluster_corners;
+use crate::ui_core::bubble::RADIUS;
 use crate::ui_core::chat_header::Peer;
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::{self, TextRole};
@@ -328,7 +328,7 @@ impl Workspace {
     }
 
     /// Words and three hopping dots in a bubble, next to the picture of whoever is typing.
-    pub(super) fn typing_bubble(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn typing_bubble(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         const AVATAR: f32 = 30.0;
         const PAD: f32 = 13.0;
         const HEIGHT: f32 = 36.0;
@@ -338,8 +338,6 @@ impl Workspace {
         let picture = if open.is_group { self.chat.members.avatar(&peer.uid) } else { open.avatar.as_deref() };
         let pal = palette(cx);
         let dots = self.typing_dots(DOTS, (pal.bubble_in_meta, pal.primary_text), cx);
-        let [top_left, top_right, bottom_right, bottom_left] =
-            cluster_corners(false, false).map(|radius| pt(f32::from(radius)));
         let outlined = pal.bubble_in_border != pal.bubble_in_bg;
         let bubble = div()
             .relative()
@@ -349,11 +347,7 @@ impl Workspace {
             .gap(pt(9.0))
             .px(pt(PAD))
             .h(pt(HEIGHT))
-            .rounded_tl(top_left)
-            .rounded_tr(top_right)
-            .rounded_br(bottom_right)
-            .rounded_bl(bottom_left)
-            .shadow(bubble_shadow(&pal, false, window))
+            .rounded(pt(RADIUS))
             .bg(pal.bubble_in_bg)
             .role_text(TextRole::Body)
             .text_color(pal.text_secondary)
@@ -361,8 +355,7 @@ impl Workspace {
             .child(dots)
             .when(outlined, |el| {
                 let edge = div().absolute().inset_0().border(pt(1.0)).border_color(pal.bubble_in_border);
-                let edge = edge.rounded_tl(top_left).rounded_tr(top_right);
-                el.child(edge.rounded_br(bottom_right).rounded_bl(bottom_left))
+                el.child(edge.rounded(pt(RADIUS)))
             });
         let line = div()
             .id("typing")

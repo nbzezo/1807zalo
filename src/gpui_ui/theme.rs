@@ -388,12 +388,3 @@ pub(super) fn raised_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
 pub(super) fn toast_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow(if pal.is_dark { 90 } else { 28 }, 3.0, 10.0, window)]
 }
-
-/// Soft elevation under a chat bubble; outgoing bubbles cast an accent-tinted one in light mode.
-pub(super) fn bubble_shadow(pal: &Palette, outgoing: bool, window: &Window) -> Vec<BoxShadow> {
-    vec![match (pal.is_dark, outgoing) {
-        (true, _) => shadow(90, 1.0, 4.0, window),
-        (false, true) => colored_shadow(pal.bubble_out_bg.opacity(0.22), 1.0, 6.0, window),
-        (false, false) => shadow(20, 1.0, 6.0, window),
-    }]
-}

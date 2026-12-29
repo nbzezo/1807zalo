@@ -38,6 +38,16 @@ impl CallCardView {
             format!("{} · {time}", self.summary)
         }
     }
+
+    /// What an ended call says as an event of the conversation. The other outcomes keep their card
+    /// with its button to call again.
+    #[must_use]
+    pub fn event_text(&self) -> Option<String> {
+        (self.outcome == CallOutcome::Ended).then(|| match self.secs {
+            Some(_) => format!("{} đã kết thúc: {}", self.title, self.summary),
+            None => format!("{} đã kết thúc", self.title),
+        })
+    }
 }
 
 /// Raw message fields the card is derived from.

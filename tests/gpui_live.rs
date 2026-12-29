@@ -340,7 +340,7 @@ fn the_menu_of_a_conversation_tells_the_server(cx: &mut TestAppContext) {
 }
 
 /// Where the text of the message box is.
-const BOX: (f32, f32) = (800.0, 630.0);
+const BOX: (f32, f32) = (800.0, 664.0);
 
 fn texts(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<String> {
     sent(commands, |command| match command {
@@ -559,7 +559,7 @@ fn a_click_sends_a_sticker_of_the_panel_once(cx: &mut TestAppContext) {
         cx.simulate_click(point(px(x), px(y)), Modifiers::none());
         cx.run_until_parked();
     };
-    click(cx, 724.0, 666.0);
+    click(cx, 724.0, 624.0);
     let asked = sent(&mut commands, |command| matches!(command, WorkerCmd::FetchStickerStore).then_some(()));
     assert_eq!(asked.len(), 1);
     click(cx, 634.0, 330.0);
@@ -571,7 +571,7 @@ fn a_click_sends_a_sticker_of_the_panel_once(cx: &mut TestAppContext) {
 fn the_search_of_stickers_waits_for_a_pause(cx: &mut TestAppContext) {
     let mut commands = worker();
     let (_, cx) = open(AppSettings::default(), cx);
-    for (x, y) in [(724.0, 666.0), (744.0, 250.0)] {
+    for (x, y) in [(724.0, 624.0), (744.0, 250.0)] {
         cx.simulate_click(point(px(x), px(y)), Modifiers::none());
         cx.run_until_parked();
     }
@@ -1733,7 +1733,7 @@ fn picking_ends_with_its_conversation_and_after_what_floats_above(cx: &mut TestA
     cx.run_until_parked();
     assert!(!picking(cx));
     choose_for_message(y, "up up enter", cx);
-    cx.simulate_click(point(px(724.0), px(666.0)), Modifiers::none());
+    cx.simulate_click(point(px(724.0), px(624.0)), Modifiers::none());
     cx.run_until_parked();
     let panel = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.stickers().open);
     assert!(panel(cx));

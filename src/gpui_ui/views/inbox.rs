@@ -34,7 +34,7 @@ use crate::gpui_ui::text::{icon, sign, text_width, TextRoleExt};
 use crate::gpui_ui::theme::{mix, palette, pt, pt_px, soft_stroke, soft_tint, through, white};
 use crate::message_search::SearchState;
 use crate::store::{parse_search_query, SearchHas};
-use crate::ui_core::count_pill::{badge_count_label, badge_pill_width};
+use crate::ui_core::count_pill::{badge_count_label, badge_pill_width, BADGE_PILL_HEIGHT};
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Direction;
 use crate::ui_core::type_scale::{self, TextRole};
@@ -43,6 +43,9 @@ use crate::ui_core::workspace_layout::{filter_tab_metrics, filter_tabs_fit, filt
 /// Room above the rows, and above a line that stands for them.
 const LIST_TOP: f32 = 4.0;
 const NOTE_TOP: f32 = 34.0;
+/// Height of a filter tab, and the room beside its words.
+const TAB_HEIGHT: f32 = 26.0;
+const TAB_PAD: f32 = 7.0;
 const SEARCH_HINT: &str = "Tìm hội thoại, SĐT hoặc tin nhắn (hỗ trợ bộ lọc: from: in: has:link|file|image|voice is:starred|pinned #tag \"cụm từ\")";
 
 /// One entry of the scrolled list.
@@ -98,7 +101,7 @@ impl RenderOnce for MoreTabs {
         let pal = palette(cx);
         let name = if self.unread { "Bộ lọc khác, có tin chưa đọc" } else { "Bộ lọc khác" };
         let dots = [-5.0, 0.0, 5.0].map(|x| {
-            dot_at(FILTER_TABS_MORE_W * 0.5 + x, 8.0, 1.7, pal.text_secondary)
+            dot_at(FILTER_TABS_MORE_W * 0.5 + x, 0.5 * TAB_HEIGHT, 1.7, pal.text_secondary)
                 .group_hover("more-tabs", |dot| dot.bg(pal.text_primary))
         });
         Press::new("tabs-more", name)
@@ -106,9 +109,9 @@ impl RenderOnce for MoreTabs {
             .render(window, cx)
             .group("more-tabs")
             .w(pt(FILTER_TABS_MORE_W))
-            .h(pt(26.0))
+            .h(pt(TAB_HEIGHT))
             .children(dots)
-            .when(self.unread, |el| el.child(dot_at(FILTER_TABS_MORE_W * 0.5 + 9.0, 2.0, 3.0, pal.danger)))
+            .when(self.unread, |el| el.child(dot_at(FILTER_TABS_MORE_W * 0.5 + 9.0, 6.0, 3.0, pal.danger)))
     }
 }
 
@@ -303,11 +306,13 @@ impl Workspace {
     /// Filter tabs; those without room are in a menu.
     fn tabs(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
-        let (font, gap) = filter_tab_metrics(width, self.settings.read(cx).split_priority_inbox);
+        let (font, room) = filter_tab_metrics(width, self.settings.read(cx).split_priority_inbox);
+        // The fill of the open tab reaches into the room between the words.
+        let gap = (room - 2.0 * (TAB_PAD - 2.0)).max(0.0);
         let caption = type_scale::size(TextRole::Caption);
         let tab_width = |(_, label, unread): &(ThreadFilter, &'static str, usize), window: &Window| {
             let badge = badge_pill_width(text_width(badge_count_label(*unread, 99), caption, window)) + 4.0;
-            text_width(*label, font, window) + 4.0 + if *unread > 0 { badge } else { 0.0 }
+            text_width(*label, font, window) + 2.0 * TAB_PAD + if *unread > 0 { badge } else { 0.0 }
         };
         let widths: Vec<f32> = self.list.tabs.iter().map(|tab| tab_width(tab, window)).collect();
         let active = self.list.tabs.iter().position(|(filter, ..)| *filter == self.filter).unwrap_or(0);
@@ -316,7 +321,7 @@ impl Workspace {
         let (place, moving) = travel("tabs-mark", place as f32, TAB_SECS, ease_out_quart, window, cx);
         let mut used = 0.0;
         let mut tabs = Vec::new();
-        let mut row = div().flex().flex_none().items_start().h(pt(26.0)).mt(pt(16.0)).gap(pt(gap));
+        let mut row = div().flex().flex_none().items_start().h(pt(TAB_HEIGHT)).mt(pt(14.0)).gap(pt(gap));
         for (position, index) in fit.visible.into_iter().enumerate() {
             let (Some((filter, label, unread)), Some(width)) = (self.list.tabs.get(index).copied(), widths.get(index))
             else {
@@ -327,20 +332,20 @@ impl Workspace {
             let pick = Self::on_click(cx, move |view, _, cx| view.set_filter(filter, cx));
             let name = if unread > 0 { format!("{label}, {unread} tin chưa đọc") } else { label.to_owned() };
             let half = 0.5 * font * fonts::line_ratio();
-            let text = div().absolute().left(pt(2.0)).top(pt(9.0 - half)).whitespace_nowrap().sized_text(font);
-            let line = div().absolute().left_0().right_0().bottom(pt(-0.1)).h(pt(2.2)).bg(pal.primary);
+            let text = div().absolute().left(pt(TAB_PAD)).top(pt(0.5 * TAB_HEIGHT - half)).whitespace_nowrap().sized_text(font);
             let tab = Press::new(("tab", index), name)
                 .role(Role::Tab)
+                .radius(0.5 * TAB_HEIGHT)
                 .on_click(Some(pick))
                 .render(window, cx)
                 .aria_selected(selected)
                 .w(pt(*width))
-                .h(pt(26.0))
+                .h(pt(TAB_HEIGHT))
                 .map(|el| {
                     if moving {
-                        el.text_color(mix(pal.text_secondary, pal.primary_hover, covered(position, place)))
+                        el.text_color(mix(pal.text_secondary, pal.primary_text, covered(position, place)))
                     } else if selected {
-                        el.text_color(pal.primary_hover).child(line)
+                        el.bg(pal.bg_selected).text_color(pal.primary_text)
                     } else {
                         el.text_color(pal.text_secondary).hover(|style| style.text_color(pal.text_primary))
                     }
@@ -348,15 +353,14 @@ impl Workspace {
                 .child(text.child(label))
                 .when(unread > 0, |el| {
                     let badge = pill(badge_count_label(unread, 99), pal.danger, white());
-                    el.child(div().absolute().right(pt(2.0)).top(pt(-1.0)).child(badge))
+                    el.child(div().absolute().right(pt(TAB_PAD - 2.0)).top(pt(0.5 * (TAB_HEIGHT - BADGE_PILL_HEIGHT))).child(badge))
                 });
             tabs.push(tab);
         }
         row = if moving {
-            let (up, thick) = (pt_px(2.1, window), pt_px(2.2, window));
+            let radius = pt_px(0.5 * TAB_HEIGHT, window);
             over_mark(row, tabs, place, move |tab, _, window| {
-                let line = Bounds::new(point(tab.left(), tab.bottom() - up), size(tab.size.width, thick));
-                window.paint_quad(fill(line, pal.primary));
+                window.paint_quad(fill(tab, pal.bg_selected).corner_radii(radius));
             })
         } else {
             row.children(tabs)

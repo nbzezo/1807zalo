@@ -8,6 +8,9 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Thay đổi
 
 - **Con trỏ khi chuyển hội thoại**: Mở hội thoại khác thì con trỏ rời ô chat; bấm vào ô chat khi muốn viết. Bản nháp vẫn được giữ.
+- **Giao diện khung chat**: Tin nhắn hình viên thuốc, không viền; tin đến nền trắng, tin đi nền xanh tím nhạt, trên nền xám nhạt. Tên người gửi đứng trên tin và dùng một màu. Ô chat bo tròn, các nút công cụ nằm trên ô nhập.
+- **Sự kiện trong khung chat**: Vào nhóm, rời nhóm, đổi tên và cuộc gọi đã kết thúc hiện thành một dòng có biểu tượng và giờ. Cuộc gọi có ghi âm, cuộc gọi nhỡ hoặc không thành vẫn có thẻ riêng.
+- **Màu nhấn**: Mặc định chuyển từ xanh Zalo sang xanh tím, cả nền sáng và nền tối. Muốn dùng lại màu cũ, chọn "Zalo Blue" trong Cài đặt → Giao diện. Hội thoại và mục đang mở có nền nhạt theo màu nhấn.
 
 ### Sửa lỗi
 

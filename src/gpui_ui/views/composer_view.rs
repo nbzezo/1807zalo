@@ -29,7 +29,7 @@ use crate::gpui_ui::pictures::{gave_up, picture, Shown};
 use crate::gpui_ui::text::{icon, line_width, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{
     elevation, link_card_shadow, mention_shadow, palette, pt, pt_px, soft_stroke, soft_tint, through, transparent,
-    white, Palette,
+    Palette,
 };
 use crate::media::mic_level_permille;
 use crate::text_norm::truncate_chars;
@@ -41,6 +41,8 @@ use crate::ui_core::composer_bar::{
 use crate::ui_core::lucide;
 use crate::ui_core::type_scale::{self, TextRole};
 
+/// Corners of the message box.
+const BOX_RADIUS: f32 = 26.0;
 const SEND_ICON: f32 = 14.5;
 const SEND_PAD: f32 = 12.0;
 const SEND_GAP: f32 = 7.0;
@@ -309,6 +311,12 @@ impl Workspace {
         let pal = palette(cx);
         let layout = compute_composer_layout(width);
         let focused = self.compose.field.focus_handle(cx).is_focused(window);
+        let fill = match (pal.is_deep, pal.is_dark) {
+            (true, false) => pal.bg_elevated,
+            (true, true) => pal.bg_input,
+            (false, _) => pal.bg_sidebar,
+        };
+        let (tools, send) = self.tool_row(layout.row_inner_w, window, cx);
         let inner = div()
             .id("chat-composer")
             .flex()
@@ -316,26 +324,32 @@ impl Workspace {
             .gap(pt(6.0))
             .px(pt(layout.row_pad_x - 1.0))
             .py(pt(5.0))
-            .rounded(pt(if pal.is_deep { 18.0 } else { 12.0 }))
-            .bg(if pal.is_deep && !pal.is_dark { pal.bg_elevated } else { pal.bg_input })
+            .rounded(pt(BOX_RADIUS))
+            .bg(fill)
             .when(pal.is_deep, |el| el.shadow(elevation(2, &pal, window)))
             .border(pt(1.0))
-            .border_color(if focused { pal.primary } else { pal.border })
+            .border_color(if focused { pal.primary } else { fill })
             .children(self.waiting_files(layout.row_inner_w, window, cx))
-            .child(self.text_box(cx))
-            .child(self.tool_row(layout.row_inner_w, window, cx));
+            .child(tools)
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(pt(8.0))
+                    .pl(pt(6.0))
+                    .child(self.text_box(cx).flex_1().min_w_0())
+                    .child(div().flex_none().pb(pt(1.0)).child(send)),
+            );
         div()
             .flex_none()
             .px(pt(layout.frame_pad_x - 1.0))
-            .py(pt(9.0))
-            .bg(through(&pal, pal.bg_chat_canvas))
-            .border(pt(1.0))
-            .border_color(through(&pal, pal.border))
+            .pt(pt(8.0))
+            .pb(pt(12.0))
             .child(inner)
             .children(self.paste_menu(window, cx))
     }
 
-    fn text_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn text_box(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let pal = palette(cx);
         let input = Textarea::new(&self.compose.field).xsmall().appearance(false).aria_label("Nội dung tin nhắn");
         let input = input.role_text(TextRole::Body).text_color(pal.text_primary);
@@ -547,7 +561,13 @@ impl Workspace {
         Some(tile.child(badge))
     }
 
-    fn tool_row(&self, row: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// The tools above the text, and the button beside it that sends.
+    fn tool_row(
+        &self,
+        row: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, gpui::Stateful<Div>) {
         let pal = palette(cx);
         let model = &self.compose.model;
         let ready = !model.input_message.trim().is_empty() || !model.pending_attachments.is_empty();
@@ -555,7 +575,7 @@ impl Workspace {
         let body = type_scale::size(TextRole::Body);
         let label_width =
             line_width(&label, body, FontWeight::SEMIBOLD, window) + SEND_GAP + SEND_ICON + 2.0 * SEND_PAD;
-        let bar = composer_bar_layout(row, ready.then_some(label_width));
+        let bar = composer_bar_layout(row, (!model.pending_attachments.is_empty()).then_some(label_width));
         let mut tools = div().flex().flex_none().items_center().gap(pt(COMPOSER_TOOL_GAP));
         for tool in &bar.tools.visible {
             if *tool == ComposerTool::Sticker && bar.tools.show_divider {
@@ -579,7 +599,8 @@ impl Workspace {
             let tool = Tool::new("composer-schedule", "Hẹn giờ gửi tin nhắn & Nhắc hẹn", clock_icon(17.0));
             tool.on_click(Self::on_click(cx, |view, _, cx| view.toggle_schedule(cx)))
         });
-        div()
+        let send = self.send_button(label, bar.send_label, ready, window, cx).w(pt(send_width));
+        let tools = div()
             .flex()
             .flex_none()
             .items_center()
@@ -588,8 +609,8 @@ impl Workspace {
             .child(tools)
             .child(div().flex_1())
             .children(hint)
-            .children(schedule)
-            .child(self.send_button(label, bar.send_label, ready, window, cx).w(pt(send_width)))
+            .children(schedule);
+        (tools, send)
     }
 
     fn send_button(
@@ -604,11 +625,11 @@ impl Workspace {
         let click = Self::on_click(cx, |view, _, cx| view.submit(cx));
         let hint = format!("{label} (chuột phải để hẹn giờ)");
         let button = Press::new("composer-send", label.clone())
-            .radius(8.0)
+            .radius(18.0)
             .tooltip(Some(hint.into()))
             .on_click(Some(click))
             .render(window, cx)
-            .h(pt(32.0))
+            .h(pt(36.0))
             .justify_center()
             .gap(pt(SEND_GAP))
             .role_text(TextRole::Body)
@@ -720,7 +741,7 @@ impl Workspace {
                 let name = if who.is_all { "@All".to_owned() } else { truncate_chars(&who.name, 24).into_owned() };
                 let face = if who.is_all {
                     let circle = div().flex().flex_none().items_center().justify_center().size(pt(24.0));
-                    circle.rounded(pt(12.0)).bg(pal.primary).text_color(white()).sized_text(ALL_SIGN).child("@")
+                    circle.rounded(pt(12.0)).bg(pal.primary).text_color(pal.primary_fg).sized_text(ALL_SIGN).child("@")
                 } else {
                     photo(&who.name, false, who.avatar.as_deref(), 24.0, cx)
                 };

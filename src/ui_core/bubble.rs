@@ -6,19 +6,9 @@ use crate::chat::ChatMessage;
 use crate::message_model::DeliveryState;
 use crate::text_norm::truncate_chars;
 
-/// macOS-style cluster corners: 18pt everywhere, with a tight 6pt corner on the sender's side at
-/// the bubble foot, and at the head too when the bubble continues a cluster. Clockwise from the
-/// top left.
-pub fn cluster_corners(outgoing: bool, continues_cluster: bool) -> [u8; 4] {
-    const R: u8 = 18;
-    const TIGHT: u8 = 6;
-    let head = if continues_cluster { TIGHT } else { R };
-    if outgoing {
-        [R, head, TIGHT, R]
-    } else {
-        [head, R, R, TIGHT]
-    }
-}
+/// Radius of every corner of a bubble. A bubble of one line is lower than twice this, which makes
+/// it a pill.
+pub const RADIUS: f32 = 22.0;
 
 /// Widest bubble in a row of `row_w` points.
 pub fn max_width(row_w: f32) -> f32 {

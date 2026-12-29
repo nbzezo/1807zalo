@@ -397,7 +397,7 @@ impl Workspace {
             view.update(cx, |view, cx| view.show_everyone(cx));
         };
         let everyone = if self.feed.feed.target().is_empty() {
-            FormButton::solid("feed-everyone", EVERYONE, pal.primary).ink(white()).edge(pal.primary)
+            FormButton::solid("feed-everyone", EVERYONE, pal.primary).ink(pal.primary_fg).edge(pal.primary)
         } else {
             FormButton::raised("feed-everyone", EVERYONE)
         };
@@ -644,7 +644,7 @@ impl Workspace {
         let view = cx.entity();
         let everyone = (!self.feed.feed.target().is_empty()).then(|| {
             FormButton::solid("feed-back-all", "Xem Nhật ký tất cả mọi người", pal.primary)
-                .ink(white())
+                .ink(pal.primary_fg)
                 .role(TextRole::Label)
                 .height(34.0)
                 .on_click(move |_, _, cx| view.update(cx, |view, cx| view.show_everyone(cx)))

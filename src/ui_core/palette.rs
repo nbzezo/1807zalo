@@ -34,17 +34,29 @@ macro_rules! palette {
             pub is_dark: bool,
             /// The colors are those of [`ThemeStyle::Depth`], which also draws a backdrop and shadows.
             pub is_deep: bool,
+            /// Outgoing bubbles are dark enough that light text reads better on them.
+            pub is_out_dark: bool,
             $(pub $field: C,)+
         }
 
         impl ThemePalette<Rgba> {
             fn from_tokens(is_dark: bool, style: ThemeStyle, t: &PaletteTokens) -> Self {
-                Self { is_dark, is_deep: matches!(style, ThemeStyle::Depth), $($field: $read(t.$field),)+ }
+                Self {
+                    is_dark,
+                    is_deep: matches!(style, ThemeStyle::Depth),
+                    is_out_dark: takes_light_text(opaque(t.bubble_out_bg)),
+                    $($field: $read(t.$field),)+
+                }
             }
 
             /// The same palette in the colors of a frontend.
             pub fn convert<C: PaletteColor>(&self) -> ThemePalette<C> {
-                ThemePalette { is_dark: self.is_dark, is_deep: self.is_deep, $($field: C::from_rgba(self.$field),)+ }
+                ThemePalette {
+                    is_dark: self.is_dark,
+                    is_deep: self.is_deep,
+                    is_out_dark: self.is_out_dark,
+                    $($field: C::from_rgba(self.$field),)+
+                }
             }
 
             /// Every color by its name.
@@ -132,6 +144,16 @@ fn more_readable(first: Rgba, second: Rgba, background: Rgba) -> Rgba {
     }
 }
 
+/// `share` of `color` over `background`, both opaque.
+fn tint(color: Rgba, background: Rgba, share: f32) -> Rgba {
+    let mix = |at: usize| (f32::from(color[at]) * share + f32::from(background[at]) * (1.0 - share)).round() as u8;
+    [mix(0), mix(1), mix(2), u8::MAX]
+}
+
+fn takes_light_text(fill: Rgba) -> bool {
+    more_readable(DARK_INK, WHITE, fill) == WHITE
+}
+
 fn blend_over(color: Rgba, background: Rgba) -> Rgba {
     if color[3] == u8::MAX {
         return color;
@@ -176,22 +198,10 @@ impl<C: PaletteColor> ThemePalette<C> {
         C::from_rgba(if self.is_dark { [251, 146, 60, 255] } else { [180, 60, 10, 255] })
     }
 
-    /// Palette for a list row drawn as a macOS-style selection (solid accent fill): text and
-    /// accents turn into the accent's foreground so they stay readable on the fill.
+    /// Palette for the row of the open conversation (`bg_selected` fill): secondary text steps up
+    /// so it stays readable on the tint.
     pub fn on_selected_row(&self) -> Self {
-        let fg = self.primary_fg;
-        Self {
-            bg_selected: self.primary,
-            text_primary: fg,
-            text_secondary: fg,
-            text_muted: fg,
-            text_on_selected_muted: fg,
-            primary: fg,
-            primary_text: fg,
-            primary_hover: fg,
-            primary_fg: self.primary,
-            ..*self
-        }
+        Self { text_secondary: self.text_on_selected_muted, text_muted: self.text_on_selected_muted, ..*self }
     }
 
     /// Palette for a hovered list row (`bg_hover` fill): secondary text steps up to
@@ -203,11 +213,42 @@ impl<C: PaletteColor> ThemePalette<C> {
         }
     }
 
-    /// Palette for widgets painted *inside* a solid outgoing bubble: every surface and text
-    /// token is re-based on the bubble fill so links, statuses, chips and cards stay legible.
+    /// Palette for widgets painted *inside* an outgoing bubble: every surface and text token is
+    /// re-based on the bubble fill so links, statuses, chips and cards stay legible.
     pub fn on_outgoing_bubble(&self) -> Self {
         let fg = self.bubble_out_text;
         let meta = self.bubble_out_meta;
+        if !self.is_out_dark {
+            let shade = |a: u8| C::from_rgba([0, 0, 0, a]);
+            // The accent and status colors of the dark mode are too pale for a light bubble.
+            let ink = |color: C, dark: Rgb| if self.is_dark { C::from_rgba(opaque(dark)) } else { color };
+            let accent = |color: C| if self.is_dark { fg } else { color };
+            let light = &tokens::LIGHT;
+            return Self {
+                is_dark: false,
+                bg_elevated: C::from_rgba([255, 255, 255, 190]),
+                bg_hover: shade(18),
+                bg_selected: shade(26),
+                bg_input: C::from_rgba([255, 255, 255, 150]),
+                bg_input_track: shade(18),
+                border: shade(30),
+                text_primary: fg,
+                text_secondary: meta,
+                text_muted: meta,
+                text_on_selected_muted: meta,
+                primary: accent(self.primary),
+                primary_text: accent(self.primary_text),
+                primary_hover: accent(self.primary_hover),
+                primary_fg: if self.is_dark { self.bubble_out_bg } else { self.primary_fg },
+                link_text: accent(self.link_text),
+                danger_text: ink(self.danger_text, light.danger_text),
+                warning: ink(self.warning, light.warning),
+                warning_fg: ink(self.warning_fg, light.warning_fg),
+                reaction_star: ink(self.reaction_star, light.reaction_star),
+                code_bg: shade(14),
+                ..*self
+            };
+        }
         let veil = |a: u8| C::from_rgba([255, 255, 255, a]);
         Self {
             is_dark: true,
@@ -290,6 +331,11 @@ impl ThemePalette<Rgba> {
                 *target = c;
             }
         }
+        // A bubble without a border of its own has none, whatever its color.
+        if sub.get("bubble_in_border").is_none() {
+            self.bubble_in_border = self.bubble_in_bg;
+        }
+        self.is_out_dark = takes_light_text(blend_over(self.bubble_out_bg, self.bg_chat_canvas));
     }
 
     /// Export a sample `theme.json` with the token maps of every mode and style (#7).
@@ -322,6 +368,7 @@ impl ThemePalette<Rgba> {
             let effective = blend_over(c, self.bg_app);
             let [r, g, b] = weighted(c).map(|v| v.saturating_add(25));
             self.primary = c;
+            self.bg_selected = tint(effective, self.bg_elevated, if self.is_dark { 0.27 } else { 0.17 });
             self.primary_text = self.readable_accent_text(effective);
             self.primary_hover = [r, g, b, c[3]];
             self.primary_fg = more_readable(WHITE, DARK_INK, effective);
@@ -332,6 +379,7 @@ impl ThemePalette<Rgba> {
         if let Some(c) = color(bubble_out_hex) {
             let effective = blend_over(c, self.bg_chat_canvas);
             self.bubble_out_bg = c;
+            self.is_out_dark = takes_light_text(effective);
             self.bubble_out_text = more_readable(DARK_INK, opaque([235, 240, 246]), effective);
             self.bubble_out_meta = more_readable(opaque([67, 88, 117]), opaque([157, 178, 204]), effective);
             self.bubble_out_read = more_readable(opaque([0, 85, 204]), self.bubble_out_read, effective);
@@ -339,6 +387,7 @@ impl ThemePalette<Rgba> {
         if let Some(c) = color(bubble_in_hex) {
             let effective = blend_over(c, self.bg_chat_canvas);
             self.bubble_in_bg = c;
+            self.bubble_in_border = c;
             self.bubble_in_text = more_readable(DARK_INK, opaque([230, 233, 238]), effective);
             self.bubble_in_meta = more_readable(opaque([92, 100, 112]), opaque([150, 159, 174]), effective);
         }

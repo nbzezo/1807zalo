@@ -1208,7 +1208,7 @@ impl Workspace {
         }
         if place > self.chat.rows.len() {
             let height = self.chat.typing_height;
-            let typing = div().w_full().h(pt(height)).overflow_hidden().children(self.typing_bubble(window, cx));
+            let typing = div().w_full().h(pt(height)).overflow_hidden().children(self.typing_bubble(cx));
             return item.h(pt(EDGE + 1.0 + height)).child(typing).into_any_element();
         }
         self.ask_link_preview(place - 1, cx);

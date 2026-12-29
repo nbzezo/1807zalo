@@ -375,7 +375,7 @@ impl PhotoViewer {
         const AGAIN: &str = "Thử tải lại";
         let again = Self::act(cx, |view, cx| view.ask_again(cx));
         let again = Press::new("photo-again", AGAIN).on_click(Some(again)).render(window, cx);
-        let again = again.justify_center().w(pt(124.0)).h(pt(30.0)).bg(pal.primary).text_color(white());
+        let again = again.justify_center().w(pt(124.0)).h(pt(30.0)).bg(pal.primary).text_color(pal.primary_fg);
         let again = again.role_text(TextRole::Label).hover(|style| style.bg(pal.primary_hover));
         let again = again.block_mouse_except_scroll().child(format!("↻ {AGAIN}"));
         let line = div().flex().items_center().justify_center().h(pt(30.0)).whitespace_nowrap().child(words(FAILED));

@@ -107,6 +107,7 @@ impl RenderOnce for Toggle {
             Kind::Switch => {
                 let (at, _) = travel(knob_id, if on { 1.0 } else { 0.0 }, KNOB_SECS, ease_out_back, window, cx);
                 let fill = mix(pal.border, pal.primary, at);
+                let knob = mix(white(), pal.primary_fg, at);
                 let hover = mix(pal.text_muted.opacity(0.65), pal.primary_hover, at);
                 let track = div()
                     .flex()
@@ -117,7 +118,7 @@ impl RenderOnce for Toggle {
                     .rounded(pt(radius))
                     .bg(fill)
                     .when(enabled, |el| el.group_hover(GROUP, |style| style.bg(hover)))
-                    .child(div().ml(pt(at * KNOB_WAY)).flex_none().size(pt(KNOB)).rounded(pt(KNOB * 0.5)).bg(white()));
+                    .child(div().ml(pt(at * KNOB_WAY)).flex_none().size(pt(KNOB)).rounded(pt(KNOB * 0.5)).bg(knob));
                 base.w(pt(SWITCH_WIDTH)).child(track)
             }
             Kind::RoundCheck => base.child(round_mark(on, enabled, &pal)),

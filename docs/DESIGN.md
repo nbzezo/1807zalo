@@ -1,25 +1,25 @@
 ---
 name: 1807zalo (ứng dụng desktop)
-description: Ứng dụng Zalo native gọn nhẹ, tối ưu cho người dùng làm việc cả ngày; bố cục và bề mặt theo phong cách macOS, màu nhấn xanh Zalo.
+description: Ứng dụng Zalo native gọn nhẹ, tối ưu cho người dùng làm việc cả ngày; bố cục và bề mặt theo phong cách macOS, màu nhấn xanh tím.
 colors:
-  dark-bg-app: "#26272B"
-  dark-bg-sidebar: "#202125"
+  dark-bg-app: "#17181B"
+  dark-bg-sidebar: "#212327"
   dark-bg-chat-canvas: "#1B1C1F"
-  dark-bg-elevated: "#2A2B30"
-  dark-bg-hover: "#303237"
-  dark-bg-selected: "#1F3A63"
-  dark-bg-input: "#1A1B1E"
-  dark-bg-input-track: "#2C2E33"
-  dark-bg-popover: "#21252B"
+  dark-bg-elevated: "#2A2C31"
+  dark-bg-hover: "#30333A"
+  dark-bg-selected: "#303858"
+  dark-bg-input: "#2A2C31"
+  dark-bg-input-track: "#30333A"
+  dark-bg-popover: "#25272C"
   dark-scrim: "#060910B2"
-  dark-border: "#383A40"
+  dark-border: "#3A3D44"
   dark-text-primary: "#ECEDEF"
-  dark-text-secondary: "#B8BCC4"
-  dark-text-muted: "#9CA1AA"
-  dark-text-on-selected-muted: "#B8BCC4"
-  dark-primary: "#2563EB"
-  dark-primary-text: "#6AAEFC"
-  dark-primary-hover: "#60A5FA"
+  dark-text-secondary: "#C3C7CE"
+  dark-text-muted: "#B0B5BE"
+  dark-text-on-selected-muted: "#C3C8D1"
+  dark-primary: "#AEBBFF"
+  dark-primary-text: "#BAC5FF"
+  dark-primary-hover: "#C6CFFF"
   dark-online: "#4ADE80"
   dark-danger: "#DC2626"
   dark-danger-text: "#F87171"
@@ -30,34 +30,34 @@ colors:
   dark-success: "#15803D"
   dark-reaction-star: "#FBBF24"
   dark-code-bg: "#16171A"
-  dark-link-text: "#60A5FA"
-  dark-primary-fg: "#FFFFFF"
-  dark-bubble-out-bg: "#1A62D6"
-  dark-bubble-out-text: "#FFFFFF"
-  dark-bubble-out-meta: "#E3EEFF"
-  dark-bubble-out-read: "#8FF0FF"
-  dark-bubble-in-bg: "#32343A"
-  dark-bubble-in-border: "#32343A"
+  dark-link-text: "#A9B8FF"
+  dark-primary-fg: "#1B2036"
+  dark-bubble-out-bg: "#303858"
+  dark-bubble-out-text: "#ECEDEF"
+  dark-bubble-out-meta: "#C3C8DA"
+  dark-bubble-out-read: "#AEBBFF"
+  dark-bubble-in-bg: "#2A2C31"
+  dark-bubble-in-border: "#2A2C31"
   dark-bubble-in-text: "#ECEDEF"
-  dark-bubble-in-meta: "#A3A8B1"
-  light-bg-app: "#ECEEF2"
-  light-bg-sidebar: "#F7F8FA"
-  light-bg-chat-canvas: "#FFFFFF"
+  dark-bubble-in-meta: "#B0B5BE"
+  light-bg-app: "#EBEDF2"
+  light-bg-sidebar: "#FFFFFF"
+  light-bg-chat-canvas: "#F5F5F5"
   light-bg-elevated: "#FFFFFF"
-  light-bg-hover: "#E8EAEE"
-  light-bg-selected: "#DDE9FF"
-  light-bg-input: "#FFFFFF"
-  light-bg-input-track: "#E8EAEE"
+  light-bg-hover: "#E6E8EE"
+  light-bg-selected: "#DEE3F8"
+  light-bg-input: "#F2F3F7"
+  light-bg-input-track: "#E6E8EE"
   light-bg-popover: "#FFFFFF"
   light-scrim: "#0F172A84"
-  light-border: "#D9DDE4"
-  light-text-primary: "#1D1D1F"
-  light-text-secondary: "#4B5160"
-  light-text-muted: "#646B78"
-  light-text-on-selected-muted: "#4B5160"
-  light-primary: "#0068FF"
-  light-primary-text: "#0055D4"
-  light-primary-hover: "#0055D4"
+  light-border: "#DFE1E6"
+  light-text-primary: "#1F1F1F"
+  light-text-secondary: "#4A4A4A"
+  light-text-muted: "#616161"
+  light-text-on-selected-muted: "#4A4A4A"
+  light-primary: "#3B4FB8"
+  light-primary-text: "#34459F"
+  light-primary-hover: "#2F409A"
   light-online: "#047857"
   light-danger: "#C31818"
   light-danger-text: "#C31818"
@@ -68,22 +68,22 @@ colors:
   light-success: "#15803D"
   light-reaction-star: "#9A5B00"
   light-code-bg: "#F1F3F6"
-  light-link-text: "#0055D4"
+  light-link-text: "#3448B0"
   light-primary-fg: "#FFFFFF"
-  light-bubble-out-bg: "#005FE8"
-  light-bubble-out-text: "#FFFFFF"
-  light-bubble-out-meta: "#E3EEFF"
-  light-bubble-out-read: "#8FF0FF"
-  light-bubble-in-bg: "#EBEEF2"
-  light-bubble-in-border: "#C4CAD3"
-  light-bubble-in-text: "#1D1D1F"
-  light-bubble-in-meta: "#5C6470"
+  light-bubble-out-bg: "#E8EBFA"
+  light-bubble-out-text: "#1F1F1F"
+  light-bubble-out-meta: "#595C68"
+  light-bubble-out-read: "#3B4FB8"
+  light-bubble-in-bg: "#FFFFFF"
+  light-bubble-in-border: "#FFFFFF"
+  light-bubble-in-text: "#1F1F1F"
+  light-bubble-in-meta: "#616161"
   depth-dark-bg-app: "#1B2029"
   depth-dark-bg-sidebar: "#1B2029"
   depth-dark-bg-chat-canvas: "#17191E"
   depth-dark-bg-elevated: "#2F343E"
   depth-dark-bg-hover: "#2D3440"
-  depth-dark-bg-selected: "#1C3D6B"
+  depth-dark-bg-selected: "#34406A"
   depth-dark-bg-input: "#292D35"
   depth-dark-bg-input-track: "#2B313C"
   depth-dark-bg-popover: "#272B33"
@@ -93,9 +93,9 @@ colors:
   depth-dark-text-secondary: "#C3C9D3"
   depth-dark-text-muted: "#A4ACB9"
   depth-dark-text-on-selected-muted: "#C3C9D3"
-  depth-dark-primary: "#0068FF"
-  depth-dark-primary-text: "#7AB7FF"
-  depth-dark-primary-hover: "#60A5FA"
+  depth-dark-primary: "#AEBBFF"
+  depth-dark-primary-text: "#BAC5FF"
+  depth-dark-primary-hover: "#C6CFFF"
   depth-dark-online: "#4ADE80"
   depth-dark-danger: "#DC2626"
   depth-dark-danger-text: "#FC8585"
@@ -106,34 +106,34 @@ colors:
   depth-dark-success: "#15803D"
   depth-dark-reaction-star: "#FBBF24"
   depth-dark-code-bg: "#12151A"
-  depth-dark-link-text: "#6AAEFC"
-  depth-dark-primary-fg: "#FFFFFF"
-  depth-dark-bubble-out-bg: "#005FE8"
-  depth-dark-bubble-out-text: "#FFFFFF"
-  depth-dark-bubble-out-meta: "#E3EEFF"
-  depth-dark-bubble-out-read: "#8FF0FF"
+  depth-dark-link-text: "#A9B8FF"
+  depth-dark-primary-fg: "#1B2036"
+  depth-dark-bubble-out-bg: "#35406A"
+  depth-dark-bubble-out-text: "#ECEDEF"
+  depth-dark-bubble-out-meta: "#C3C8DA"
+  depth-dark-bubble-out-read: "#AEBBFF"
   depth-dark-bubble-in-bg: "#292D35"
   depth-dark-bubble-in-border: "#292D35"
   depth-dark-bubble-in-text: "#F1F3F6"
   depth-dark-bubble-in-meta: "#AEB5C1"
   depth-light-bg-app: "#EEF2F8"
   depth-light-bg-sidebar: "#EEF2F8"
-  depth-light-bg-chat-canvas: "#FFFFFF"
+  depth-light-bg-chat-canvas: "#F5F5F5"
   depth-light-bg-elevated: "#FFFFFF"
   depth-light-bg-hover: "#DFE6F0"
-  depth-light-bg-selected: "#CFE0FB"
+  depth-light-bg-selected: "#D6DCF7"
   depth-light-bg-input: "#EDF0F5"
   depth-light-bg-input-track: "#E0E6EF"
   depth-light-bg-popover: "#FDFDFE"
   depth-light-scrim: "#0F172A84"
-  depth-light-border: "#D0D8E4"
+  depth-light-border: "#D5D9E3"
   depth-light-text-primary: "#1B1D22"
   depth-light-text-secondary: "#474E5C"
   depth-light-text-muted: "#565E6D"
   depth-light-text-on-selected-muted: "#474E5C"
-  depth-light-primary: "#0068FF"
-  depth-light-primary-text: "#004FC6"
-  depth-light-primary-hover: "#0055D4"
+  depth-light-primary: "#3B4FB8"
+  depth-light-primary-text: "#34459F"
+  depth-light-primary-hover: "#2F409A"
   depth-light-online: "#07603E"
   depth-light-danger: "#C31818"
   depth-light-danger-text: "#B01414"
@@ -144,16 +144,16 @@ colors:
   depth-light-success: "#15803D"
   depth-light-reaction-star: "#7F4A00"
   depth-light-code-bg: "#F1F4F8"
-  depth-light-link-text: "#0050C8"
+  depth-light-link-text: "#3448B0"
   depth-light-primary-fg: "#FFFFFF"
-  depth-light-bubble-out-bg: "#005FE8"
-  depth-light-bubble-out-text: "#FFFFFF"
-  depth-light-bubble-out-meta: "#E3EEFF"
-  depth-light-bubble-out-read: "#8FF0FF"
+  depth-light-bubble-out-bg: "#E8EBFA"
+  depth-light-bubble-out-text: "#1F1F1F"
+  depth-light-bubble-out-meta: "#595C68"
+  depth-light-bubble-out-read: "#3B4FB8"
   depth-light-bubble-in-bg: "#FFFFFF"
-  depth-light-bubble-in-border: "#C4CDD9"
-  depth-light-bubble-in-text: "#1B1D22"
-  depth-light-bubble-in-meta: "#566070"
+  depth-light-bubble-in-border: "#FFFFFF"
+  depth-light-bubble-in-text: "#1F1F1F"
+  depth-light-bubble-in-meta: "#616161"
 typography:
   caption:
     fontFamily: "Be Vietnam Pro"
@@ -183,12 +183,12 @@ typography:
 rounded:
   xs: "6px"
   md: "8px"
-  row: "10px"
+  row: "16px"
   pill: "11px"
   panel: "12px"
   hover-bar: "16px"
-  bubble: "18px"
-  composer: "12px"
+  bubble: "22px"
+  composer: "26px"
 spacing:
   item-gap: "8px 6px"
   button-padding: "10px 6px"
@@ -220,7 +220,7 @@ components:
 
 **Creative North Star: "Bàn làm việc ban đêm"** *(tên gọi do người viết đề xuất, chỉnh lại nếu bạn có tên khác)*
 
-1807zalo là công cụ để mở cả ngày, không phải trang để ngắm. Từ v0.1.9 giao diện học theo macOS: sidebar nguồn xám nhạt có nhãn, danh sách hội thoại, vùng đọc trắng (bản tối: than chì trung tính), một màu nhấn xanh Zalo `#0068FF` cho hành động và vùng chọn. Bong bóng bo 18px, tin gửi màu nhấn đặc chữ trắng, tin nhận xám nhạt không viền. Mockup tham chiếu: canvas thiết kế "1807zalo – Mockup UI phong cách macOS".
+1807zalo là công cụ để mở cả ngày, không phải trang để ngắm. Từ v0.1.9 giao diện học theo macOS: sidebar nguồn xám nhạt có nhãn, danh sách hội thoại, vùng đọc xám nhạt giữa hai cột trắng (bản tối: than chì trung tính), một màu nhấn xanh tím `#3B4FB8` cho hành động và vùng chọn. Bong bóng hình viên thuốc không viền: tin gửi xanh tím nhạt, tin nhận trắng. Mockup tham chiếu: canvas thiết kế "1807zalo – Mockup UI phong cách macOS".
 
 Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5–13.5px), bo góc nhỏ (6–8px), viền 1px mảnh thay vì bóng đổ nặng. Biểu cảm nằm ở chi tiết chính xác (avatar, pill cảm xúc, thanh hover), không nằm ở trang trí.
 
@@ -233,19 +233,19 @@ Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5�
 
 ## Colors
 
-Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dịu. Nguồn duy nhất của giá trị RGB: bảng `DARK` / `LIGHT` trong `src/ui_core/tokens.rs` (`ThemePalette::dark()` / `light()` đọc từ đó); `tests/theme_contrast_regressions.rs` kiểm tra tương phản WCAG của từng cặp chữ/nền. Người dùng có thể ghi đè từng màu bằng `theme.json` (`#RRGGBB`), vì vậy **không bao giờ hard-code màu thay cho trường của palette**.
+Bảng màu xám xanh lạnh, một nhấn xanh tím, màu trạng thái dịu. Nguồn duy nhất của giá trị RGB: bảng `DARK` / `LIGHT` trong `src/ui_core/tokens.rs` (`ThemePalette::dark()` / `light()` đọc từ đó); `tests/theme_contrast_regressions.rs` kiểm tra tương phản WCAG của từng cặp chữ/nền. Người dùng có thể ghi đè từng màu bằng `theme.json` (`#RRGGBB`), vì vậy **không bao giờ hard-code màu thay cho trường của palette**.
 
 ### Primary
-- **Xanh hành động** (`dark-primary` / `light-primary`): nút chính, viền focus, avatar đang chọn, trạng thái "Đã xem" của tin gửi đi, viền chọn. Bản sáng là xanh Zalo.
+- **Xanh hành động** (`dark-primary` / `light-primary`): nút chính, viền focus, avatar đang chọn, trạng thái "Đã xem" của tin gửi đi, viền chọn. Bản tối là sắc nhạt, chữ trên nền này dùng `primary-fg` (đậm), không dùng trắng.
 - **Xanh hover** (`*-primary-hover`): trạng thái hover của phần tử dùng primary; cũng là màu viền focus (>= 3:1 trên `bg-input`).
 - **Xanh chữ** (`*-primary-text`): khi màu nhấn dùng làm **màu chữ** (tiêu đề "Đang trả lời…", "Tin ghim", "Đã xem", nhãn đang chọn) trên canvas, sidebar, hàng hover/chọn. Đạt >= 4.5:1 trên mọi nền chính. `primary` (nền/viền) không dùng làm màu chữ vì bản tối chỉ đạt ~3:1. Khi người dùng đặt màu nhấn riêng, `primary-text` được dẫn xuất tự động cho đủ tương phản.
 
 ### Neutral
 - **Nền app** (`*-bg-app`): thanh điều hướng trái và khung ngoài cùng.
 - **Nền sidebar** (`*-bg-sidebar`): danh sách hội thoại, header.
-- **Canvas chat** (`*-bg-chat-canvas`): vùng đọc tin nhắn. Bản sáng dùng xanh xám nhạt để bong bóng trắng nổi lên.
+- **Canvas chat** (`*-bg-chat-canvas`): vùng đọc tin nhắn. Bản sáng dùng xám nhạt `#F5F5F5` để bong bóng trắng nổi lên mà không cần viền.
 - **Nền nổi** (`*-bg-elevated`): modal, popover, pill, thanh hover, thẻ.
-- **Hover / Selected** (`*-bg-hover`, `*-bg-selected`): hàng danh sách khi rê chuột và khi đang chọn.
+- **Hover / Selected** (`*-bg-hover`, `*-bg-selected`): hàng danh sách khi rê chuột và khi đang chọn. Khi người dùng đặt màu nhấn riêng, `bg-selected` được pha từ màu đó.
 - **Nền ô nhập** (`*-bg-input`): ô tìm kiếm, ô soạn tin; tối hơn hoặc nhạt hơn nền cha để thành "giếng".
 - **Viền** (`*-border`): đường chia 1px.
 - **Chữ** (`*-text-primary` / `secondary` / `muted`): ba bậc. Muted chỉ dành cho thông tin phụ (giờ, mô tả), phải vẫn đọc được (bản sáng đạt ~4.6:1).
@@ -260,8 +260,8 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 - **Cảnh báo** (`*-warning`): nhấn nhẹ cảnh báo; trạng thái sao "Đã lưu" dùng token `reaction-star` đạt >= 4.5:1 (Dark `#FBBF24`, Light `#9A5B00`).
 
 ### Bong bóng chat
-- **Tin gửi đi** (`*-bubble-out-*`): xanh navy đậm ở bản tối, xanh nhạt ở bản sáng. Chữ phụ (giờ, trạng thái) dùng `bubble-out-meta`; hai dấu tích "Đã xem" dùng `bubble-out-read`.
-- **Tin nhận** (`*-bubble-in-*`): trùng màu hover (tối, không viền) hoặc xám nhạt có viền `bubble-in-border` `#C4CAD3` (sáng, 1.65:1 với canvas trắng) để ranh giới bong bóng không bị mờ.
+- **Tin gửi đi** (`*-bubble-out-*`): xanh tím đậm ở bản tối, xanh tím nhạt ở bản sáng. Chữ phụ (giờ, trạng thái) dùng `bubble-out-meta`; hai dấu tích "Đã xem" dùng `bubble-out-read`.
+- **Tin nhận** (`*-bubble-in-*`): trắng (sáng) hoặc xám đậm (tối), không viền: `bubble-in-border` trùng `bubble-in-bg`. Viền chỉ hiện khi `theme.json` đặt màu khác.
 - **Màu avatar chữ cái**: tám màu cố định trong `tokens::fixed`, lấy qua `ui_core::avatar::color`, chọn theo băm tên để cùng một người luôn cùng màu.
 
 ### Named Rules
@@ -347,14 +347,14 @@ Người dùng chọn ở Cài đặt → Giao diện (`theme_style`), dùng v�
 
 - **Nền:** ba màu `DEPTH_*_BACKDROP` chạy từ góc trên trái xuống góc dưới phải (`theme::backdrop`), ghép từ hình chữ nhật đặc để máy không có card đồ họa vẫn vẽ nhanh. Thanh tiêu đề, điều hướng và các danh sách để nền hiện qua (`theme::through`), không có viền. Khi `theme.json` đổi `bg_app` của kiểu này thì nền là màu đặc đó.
 - **Tấm nội dung** (`theme::sheet`): `bg-chat-canvas` pha 55% (sáng) hoặc 45% (tối) lên nền chuyển sắc, không bóng, để khung chat và danh sách liền một nền; bo 12px, viền trắng mảnh 1px, cách mép phải và mép dưới 8px. Cửa sổ hẹp dưới 620px thì tấm sát mép, góc vuông. GPUI không cắt theo góc bo: thứ gì lấp góc của tấm phải tự bo.
-- **Ô soạn tin:** bo 18px, có bóng mức 2.
+- **Ô soạn tin:** bo 26px, có bóng mức 2.
 - **Bóng** (`theme::elevation`): mức 1 cho nút đang chọn trong nhóm nút, mức 2 cho tấm, ô soạn tin, menu và cửa sổ chi tiết nổi, mức 3 cho Cài đặt và các cửa sổ lớn.
 
 **The Floating-Owns-Hover Rule.** Phần tử nổi phía trên nội dung (thanh hover, popup) phải tự giữ trạng thái hover của nó (nhớ vùng của chính nó). Nếu không, bong bóng bên dưới sẽ cướp hover và phần tử biến mất đúng lúc người dùng chạm vào. (Lỗi thật đã gặp với thanh cảm xúc.)
 
 ## Shapes
 
-Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `components/check_box.rs`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, hàng sidebar nguồn, góc nối trong cụm bong bóng), **8px** (nút, mặc định của widget), **10px** (hàng hội thoại), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal, khung soạn tin), **16px** (thanh hover), **18px** (bong bóng). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
+Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `components/check_box.rs`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, ô nhỏ), **8px** (nút, mặc định của widget), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal), **16px** (thanh hover, hàng hội thoại), **22px** (bong bóng), **26px** (khung soạn tin). Hàng sidebar nguồn, tab bộ lọc, ô tìm kiếm và nút gửi bo bằng nửa chiều cao. Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
 
 **Viền nút và mép cuộn.** Viền tính vào kích thước nút, nên mọi trạng thái dùng cùng bề dày viền 1px; nút không viền có viền 1px trong suốt để không đổi cỡ khi hover. Vùng cuộn không nảy quá mép và không có dải mờ ở mép.
 
@@ -364,11 +364,12 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 ## Components
 
 ### Bong bóng tin nhắn
-- **Hình:** bo 18px, góc phía người gửi ở chân bong bóng thu còn 6px; bong bóng nối tiếp trong cụm thu cả góc đầu (`ui_core::bubble::cluster_corners`). Không viền.
-- **Tin gửi đi:** căn phải, nền màu nhấn đặc `bubble-out-bg`, chữ trắng. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được. Giờ (chữ 11px) nằm ở góc dưới phải, cùng dòng cuối nếu đủ chỗ, kèm dấu trạng thái: đồng hồ là đang gửi, một dấu tích là đã gửi, hai dấu tích sáng màu là đã xem, dấu than là lỗi. Trên ảnh, giờ và dấu nằm trong một viên thuốc tối ở góc ảnh. Không có trạng thái "Đã nhận" vì máy chủ không báo việc đó.
+- **Hình:** bốn góc bo 22px (`ui_core::bubble::RADIUS`), nên tin một dòng là viên thuốc. Không viền, không bóng.
+- **Tin gửi đi:** căn phải, nền `bubble-out-bg`. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được; palette này theo độ sáng của nền bong bóng (`is_out_dark`), kể cả màu người dùng tự đặt. Giờ (chữ 11px, nghiêng khi phông có kiểu nghiêng) nằm ở góc dưới phải, cùng dòng cuối nếu đủ chỗ, kèm dấu trạng thái: đồng hồ là đang gửi, một dấu tích là đã gửi, hai dấu tích sáng màu là đã xem, dấu than là lỗi. Trên ảnh, giờ và dấu nằm trong một viên thuốc tối ở góc ảnh. Không có trạng thái "Đã nhận" vì máy chủ không báo việc đó.
 - **Video:** bấm vào video là tải rồi mở ngay bằng trình xem của máy; vòng tiến độ vẽ trên chính bong bóng, bấm lần nữa để dừng. Tải hỏng thì nút "Thử lại" hiện tại chỗ.
 - **Bản đồ:** mở ra phủ kín khung chat (không phủ danh sách hội thoại), có thẻ nơi chốn ở góc dưới trái và cụm phóng to, thu nhỏ, về ghim ở góc dưới phải. Esc hoặc nút X để đóng.
-- **Tin nhận:** căn trái, nền xám nhạt `bubble-in-bg`, avatar 30px ở đầu cụm. Viền 1px chỉ vẽ khi `bubble_in_border` khác nền: bản sáng mặc định có viền, bản tối không.
+- **Tin nhận:** căn trái, nền `bubble-in-bg`, avatar 30px ở đầu cụm. Trong nhóm, tên người gửi đứng trên bong bóng, chữ đậm một màu `text-secondary`.
+- **Sự kiện:** thành viên vào, ra, đổi tên nhóm và cuộc gọi đã kết thúc là một dòng không nền: icon 17px dưới cột avatar, giờ, rồi nội dung, màu `text-muted`. Cuộc gọi có bản ghi âm, có dấu sao hoặc cảm xúc, cuộc gọi nhỡ và cuộc gọi không thành giữ thẻ của nó. Ngày là chữ `text-muted` ở giữa, không nền.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
 - **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.
 - **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Cảm xúc của tin chữ gắn trên mép dưới bong bóng; thẻ và nhãn dán giữ cảm xúc bên trong.
@@ -385,19 +386,19 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - Trỏ vào tim mở bảng chọn: sáu cảm xúc của Zalo (👍 ❤️ 😆 😮 😢 😠) và nút `+` mở thêm 18 cảm xúc. Hàng sáu cảm xúc luôn sát thanh, phần thêm mở ra phía xa để nút `+` không chạy khỏi con trỏ.
 
 ### Sidebar nguồn / thanh điều hướng trái
-- **Rộng (>= 880px):** 212px, nền `bg-app`. Đầu là avatar 32px + tên + "Đang hoạt động" (mở menu tài khoản). Hàng cao 30px, bo 6px: icon 16px màu nhấn, nhãn 13px, số đếm 11.5px `text-muted` bên phải. Chọn = lớp phủ trung tính (`text-primary` 8% / 12% ở bản tối), không dùng nền màu nhấn. Đồng bộ và Cài đặt nằm dưới đường kẻ ở đáy.
+- **Rộng (>= 880px):** 212px, nền `bg-app`. Đầu là avatar 32px + tên + "Đang hoạt động" (mở menu tài khoản). Hàng cao 30px, bo 15px: icon 16px `text-secondary`, nhãn 13px, số đếm 11.5px `text-muted` bên phải. Chọn = nền `bg-selected`, icon `primary-text`. Đồng bộ và Cài đặt nằm dưới đường kẻ ở đáy.
 - **Hẹp (< 880px):** thanh icon 62px như cũ, avatar 40px. Popover tài khoản / đồng bộ neo theo bề rộng thật của cột.
 
 ### Sidebar hội thoại
-- Rộng 300px. Hàng danh sách bo 10px; hover `bg-hover`; đang chọn = nền `primary` đặc, mọi chữ/icon trên hàng chuyển sang `primary-fg` (palette `on_selected_row()`), huy hiệu chưa đọc đảo màu. Tên đậm hơn khi có tin chưa đọc.
+- Rộng 300px. Hàng danh sách bo 16px; hover `bg-hover`; đang chọn = nền `bg-selected`, chữ phụ đậm hơn một bậc (palette `on_selected_row()`). Tên đậm hơn khi có tin chưa đọc.
 
-- **Hàng tab bộ lọc** (Ưu tiên, Khác, Cá nhân, Nhóm, Người lạ): không bao giờ cắt giữa chữ. Tab không đủ chỗ chuyển từ cuối hàng vào nút **"…"** (chấm `danger` khi bên trong có tin chưa đọc); tab đang chọn luôn hiện (`responsive::filter_tabs_fit`).
+- **Hàng tab bộ lọc** (Ưu tiên, Khác, Cá nhân, Nhóm, Người lạ): không bao giờ cắt giữa chữ. Tab không đủ chỗ chuyển từ cuối hàng vào nút **"…"** (chấm `danger` khi bên trong có tin chưa đọc); tab đang chọn luôn hiện (`responsive::filter_tabs_fit`), nền `bg-selected` hình viên thuốc, chữ `primary-text`.
 
 ### Ô soạn tin
-- Nền vùng soạn = `bg-chat-canvas`. **Một khung duy nhất** bo 12px, viền `primary` khi focus, từ trên xuống: tệp đính kèm đang chờ (nếu có), ô nhập, hàng công cụ.
-- Nút gửi cao 32px, bo 8px, ở cuối hàng công cụ: chưa có nội dung thì xám và chỉ có icon; có nội dung thì màu nhấn kèm chữ ("Gửi", "Gửi 2 ảnh", "Gửi 3 tệp"). Chữ chỉ hiện khi không làm công cụ nào mất chỗ. Hẹn giờ đứng ngay cạnh nút gửi. Khi ô trống và đủ chỗ, bên trái hiện gợi ý phím gửi.
+- Nền vùng soạn = `bg-chat-canvas`. **Một khung duy nhất** bo 26px, không viền khi nghỉ, viền `primary` khi focus, từ trên xuống: tệp đính kèm đang chờ (nếu có), hàng công cụ, ô nhập với nút gửi bên phải.
+- Nút gửi cao 36px, bo tròn, cạnh ô nhập: chưa có nội dung thì xám, có nội dung thì màu nhấn. Chỉ có icon; khi có tệp đang chờ và đủ chỗ thì kèm chữ ("Gửi 2 ảnh", "Gửi 3 tệp"). Hẹn giờ ở cuối hàng công cụ. Khi ô trống và đủ chỗ, cạnh nó hiện gợi ý phím gửi.
 - Công tắc **"Gửi ảnh HD"** chỉ hiện ở dải tệp đính kèm khi có ảnh đang chờ.
-- Hàng công cụ dưới ô nhập **luôn một hàng** (nút 30px, cách 2px), chia nhóm: ảnh, tệp, chụp màn hình | nhãn dán, ghi âm. Thiếu chỗ thì nút cuối danh sách ưu tiên gom vào nút **"…"** mở menu; thứ tự giữ lại: Nhãn dán & Emoji → Gửi ảnh → Đính kèm → Ghi âm → Chụp màn hình → Hẹn giờ. Chat từ 290px trở lên hiện đủ 6 nút.
+- Hàng công cụ trên ô nhập **luôn một hàng** (nút 30px, cách 2px), chia nhóm: ảnh, tệp, chụp màn hình | nhãn dán, ghi âm. Thiếu chỗ thì nút cuối danh sách ưu tiên gom vào nút **"…"** mở menu; thứ tự giữ lại: Nhãn dán & Emoji → Gửi ảnh → Đính kèm → Ghi âm → Chụp màn hình → Hẹn giờ. Chat từ 290px trở lên hiện đủ 6 nút.
 - Chiều cao vùng soạn tin (kể cả các dải trả lời / sửa / ghi âm / tệp đính kèm) được **đo thật** mỗi frame; danh sách tin nhận phần còn lại (sàn 48px), nên khung soạn tin không bị đẩy khỏi đáy. Số dòng ô nhập (tối đa 5) tính theo font thật.
 
 ### Header chat

@@ -509,7 +509,7 @@ impl CallWindow {
                 .bg(pal.primary)
                 .hover(|style| style.bg(hovered_fill(&pal, pal.primary)))
                 .role_text(TextRole::Label)
-                .text_color(white())
+                .text_color(pal.primary_fg)
                 .child("Mời gọi");
                 row(&member.name, member.avatar.as_deref(), cx).child(button)
             })

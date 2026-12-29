@@ -105,7 +105,7 @@ fn a_release_without_a_checksum_is_not_installed_from_its_window(cx: &mut TestAp
 #[gpui::test]
 fn the_window_waits_until_nobody_types(cx: &mut TestAppContext) {
     let mut app = start(cx);
-    app.cx.simulate_click(gpui::point(gpui::px(800.0), gpui::px(790.0)), gpui::Modifiers::none());
+    app.cx.simulate_click(gpui::point(gpui::px(800.0), gpui::px(824.0)), gpui::Modifiers::none());
     app.type_text("Đang viết");
     app.tell(found(true));
     assert!(app.shows(BUTTON) && !app.shows("Cập nhật ngay"));
@@ -316,7 +316,7 @@ fn the_card_comes_back_from_the_title_bar_and_leads_to_the_notes(cx: &mut TestAp
 fn the_card_leaves_the_keys_and_the_send_button_alone(cx: &mut TestAppContext) {
     let mut app = start_in_background(cx);
     app.tell(found(true));
-    app.cx.simulate_click(gpui::point(gpui::px(800.0), gpui::px(790.0)), gpui::Modifiers::none());
+    app.cx.simulate_click(gpui::point(gpui::px(800.0), gpui::px(824.0)), gpui::Modifiers::none());
     app.type_text("Đang viết");
     app.tell(is_staged(Ok(staged())));
     app.type_text(" tiếp");

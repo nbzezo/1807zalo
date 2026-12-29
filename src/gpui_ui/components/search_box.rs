@@ -39,7 +39,7 @@ impl RenderOnce for SearchBox {
         let line = match (focused, filled) {
             (true, _) => pal.primary.opacity(0.9),
             (false, true) => pal.primary.opacity(0.65),
-            (false, false) => pal.border,
+            (false, false) => pal.bg_input,
         };
         let height = type_scale::size(TextRole::Body) * fonts::line_ratio();
         let input = Input::new(&self.state).appearance(false).aria_label(self.name);

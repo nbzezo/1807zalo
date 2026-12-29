@@ -33,14 +33,12 @@ use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures::{self, Shown};
 use crate::gpui_ui::text::{color_emoji, icon, measure_runs, text_width, written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, solid};
+use crate::gpui_ui::theme::{palette, pt};
 use crate::message_model::DeliveryState;
 use crate::outgoing::can_retry;
 use crate::text_norm::{nfc, truncate_chars};
-use crate::ui_core::avatar;
 use crate::ui_core::bubble::{
-    cluster_corners, has_card, max_width, shows_time, spoken_label, time_note, Receipt, MEASURE_SIZE, TIME_DROP,
-    TIME_GAP,
+    has_card, max_width, shows_time, spoken_label, time_note, Receipt, MEASURE_SIZE, RADIUS, TIME_DROP, TIME_GAP,
 };
 use crate::ui_core::chat_rows::{
     format_time_divider_label, is_system_notice_message, message_key, same_message_cluster, sender_fallback,
@@ -64,6 +62,8 @@ const AVATAR_GAP: f32 = 8.0;
 const OUTGOING_MARGIN: f32 = 14.0;
 /// Room between the last thing in a bubble and the reactions on its edge.
 const EDGE_CLEARANCE: f32 = 4.0;
+/// Below something that happened in the conversation.
+const EVENT_GAP: f32 = 10.0;
 
 impl Workspace {
     /// The row at `place` of the list, `width` points wide.
@@ -86,18 +86,16 @@ impl Workspace {
         let divider = row.divider.then(|| {
             div().w_full().flex().justify_center().pb(pt(10.0)).when(row.pos > 0, |el| el.pt(pt(10.0))).child(
                 div()
-                    .px(pt(13.0))
                     .py(pt(4.0))
-                    .rounded(pt(10.0))
-                    .bg(pal.bg_elevated.opacity(230.0 / 255.0))
                     .role_text(TextRole::Label)
-                    .text_color(pal.text_secondary)
+                    .text_color(pal.text_muted)
                     .whitespace_nowrap()
                     .child(words.written(format_time_divider_label(msg))),
             )
         });
         let (content, end) = if notice_only {
-            let line = div().w_full().flex().justify_center().pb(pt(6.0)).child(notice(msg, width, &words, cx));
+            let text = msg.text.trim().to_owned();
+            let line = div().w_full().pb(pt(EVENT_GAP)).child(event_line(notice_icon(msg), msg, text, &words, cx));
             let poll = self.chat.polls.get(&first).map(|poll| {
                 let card = self.poll_card(poll, words.clone(), cx);
                 let wide = (width - 24.0).clamp(160.0, 400.0);
@@ -110,8 +108,12 @@ impl Workspace {
             let next = thread.messages.get(last + 1);
             let shape = BubbleShape {
                 place,
-                continues: previous.is_some_and(|other| same_message_cluster(other, msg, thread.is_group)),
-                continued: next.is_some_and(|other| same_message_cluster(msg, other, thread.is_group)),
+                continues: previous.is_some_and(|other| {
+                    same_message_cluster(other, msg, thread.is_group) && self.call_event(other, thread, cx).is_none()
+                }),
+                continued: next.is_some_and(|other| {
+                    same_message_cluster(msg, other, thread.is_group) && self.call_event(other, thread, cx).is_none()
+                }),
                 latest: self.chat.latest_outgoing.is_some_and(|index| row.messages.contains(&index)),
                 width,
                 first,
@@ -144,6 +146,17 @@ impl Workspace {
         Some(div().w_full().children(divider).child(content))
     }
 
+    /// Icon and words of a call that is told as an event. One with a recording, a mark or
+    /// reactions keeps its card, which has room for them.
+    fn call_event(&self, msg: &ChatMessage, thread: &Thread, cx: &App) -> Option<(&'static str, String)> {
+        let Content::Call(call) = Content::of(msg) else { return None };
+        let marked = msg.is_starred || !msg.reactions.is_empty() || kept_after_recall(msg);
+        if marked || self.call_audio(&call, msg, thread, cx).is_some() {
+            return None;
+        }
+        Some((if call.is_video { lucide::VIDEO } else { lucide::PHONE }, call.event_text()?))
+    }
+
     /// The bubble, how far to the right it goes, and whether it says where its file is.
     fn message_bubble(
         &self,
@@ -157,6 +170,15 @@ impl Workspace {
         let known = if thread.is_group { self.chat.members.as_saved(sent) } else { Cow::Borrowed(sent) };
         let msg = &*known;
         let out = msg.is_outgoing;
+        if let Some((glyph, text)) = self.call_event(msg, thread, cx) {
+            let line = event_line(glyph, msg, text, words, cx)
+                .id(("bubble", shape.place))
+                .role(Role::ListItem)
+                .aria_label(spoken_label(msg, thread.is_group, &thread.name, None))
+                .relative()
+                .children(self.chat.actions.mark(msg, 1, true));
+            return (div().w_full().flex().child(line), shape.width, false);
+        }
         let settings = self.settings.read(cx);
         let density = settings.conversation_density;
         let options = MdOptions { enabled: settings.render_markdown, zalo_bold: settings.zalo_single_star_bold };
@@ -240,8 +262,8 @@ impl Workspace {
         let secret = !gone && !is_sticker && !is_call && is_end_to_end(msg);
         let over = (is_photo && !bare).then(|| Bleed {
             pad: (pad_x, pad_y),
-            top: !shows_sender && quote.is_none() && !kept && !secret,
-            corners: cluster_corners(out, shape.continues).map(f32::from),
+            top: quote.is_none() && !kept && !secret,
+            corners: [RADIUS; 4],
         });
 
         let inside = match &content {
@@ -268,14 +290,12 @@ impl Workspace {
                 }
                 let size = measure_runs(&text, &color_emoji(&text, vec![run]), MEASURE_SIZE, widest, window);
                 let beside = Some(size.last + note_width.unwrap_or(0.0)).filter(|width| *width <= widest);
-                let name = type_scale::size(TextRole::Label);
-                let name = if shows_sender { text_width(label.clone(), name, window) + 8.0 } else { 0.0 };
                 let marks = reactions.as_ref().filter(|_| on_edge).map_or(0.0, |marks| marks.width(window));
                 let least = if time && shape.latest && out { 96.0 } else { 44.0 };
                 // A time that does not fit beside the text still needs a row as wide as itself.
                 let alone = note_width.map_or(0.0, |width| width - TIME_GAP);
                 let text = size.longest.max(beside.unwrap_or(alone));
-                text.max(quote_width).max(name).max(marks).max(least).min(widest).ceil() + 4.0
+                text.max(quote_width).max(marks).max(least).min(widest).ceil() + 4.0
             }
         };
         let inside =
@@ -302,10 +322,12 @@ impl Workspace {
                 .on_click(Some(Self::opens_sender(sent, &sent.sender, cx)))
                 .render(window, cx)
                 .self_start()
-                .mb(pt(if bare { 6.0 } else { 2.0 }))
+                .ml(pt(2.0))
+                .mb(pt(4.0))
                 .whitespace_nowrap()
                 .role_text(TextRole::Label)
-                .text_color(solid(avatar::color(sender, false)))
+                .strong()
+                .text_color(palette(cx).text_secondary)
                 .child(written(label))
         });
         let quote = quote.map(|quote| quote.draw(&pal, out, Self::jumps_to(msg, cx), words, window, cx));
@@ -450,7 +472,7 @@ impl Workspace {
         let frame = if bare {
             div().flex().flex_col().p(pt(pad_x))
         } else {
-            let frame = bubble(out, shape.continues, density, window, cx);
+            let frame = bubble(out, density, cx);
             frame.when(is_call, |el| {
                 let edge = 1.0;
                 el.px(pt(pad_x - edge))
@@ -464,7 +486,6 @@ impl Workspace {
             .w(pt(inner + 2.0 * pad_x))
             .when(kept && !bare, |el| el.border(pt(1.2)).border_color(pal.warning))
             .when(hangs, |el| el.pb(pt(pad_y + GAP + EDGE_CLEARANCE)))
-            .children(head)
             .children(quote)
             .children(safe)
             .when(kept && !is_sticker && !is_call, |el| el.child(kept_badge(words, cx)))
@@ -500,6 +521,7 @@ impl Workspace {
         }
         let avatar = div().flex_none().w(pt(AVATAR)).mr(pt(AVATAR_GAP));
         let avatar = avatar.when(!shape.continues, |el| el.child(avatar_photo(sender, false, picture, AVATAR, cx)));
+        let bubble = div().flex().flex_col().items_start().flex_none().children(head).child(bubble);
         (line.child(avatar).child(bubble), start + inner + 2.0 * pad_x, says_state)
     }
 }
@@ -530,7 +552,7 @@ fn time_text(
 ) -> Stateful<Div> {
     const EDITED: &str = "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa.";
     let line = div().flex().flex_none().items_center().gap(pt(Receipt::GAP)).whitespace_nowrap();
-    let line = line.role_text(TextRole::Caption).text_color(color).child(words.written(note)).id("time");
+    let line = line.role_text(TextRole::Caption).italic().text_color(color).child(words.written(note)).id("time");
     let Some((mark, color)) = mark else { return line };
     let told = if msg.edited { EDITED } else { mark.words() };
     line.child(receipt(mark, color))
@@ -567,22 +589,27 @@ fn kept_badge(words: &MessageTexts, cx: &Context<Workspace>) -> Div {
     div().flex().pb(pt(10.0)).child(badge)
 }
 
-/// Something that happened in the conversation, in the middle of the row.
-fn notice(msg: &ChatMessage, width: f32, words: &MessageTexts, cx: &Context<Workspace>) -> impl IntoElement {
-    let pal = palette(cx);
+/// Something that happened in the conversation: its icon below the pictures of the senders, its
+/// time and its words.
+fn event_line(
+    glyph: &'static str,
+    msg: &ChatMessage,
+    text: String,
+    words: &MessageTexts,
+    cx: &Context<Workspace>,
+) -> Div {
+    const ICON: f32 = 17.0;
+    const TIME: f32 = 52.0;
+    let time = (!msg.time.is_empty())
+        .then(|| div().flex_none().min_w(pt(TIME)).pr(pt(8.0)).child(words.written(msg.time.clone())));
     div()
         .flex()
         .items_start()
-        .gap(pt(4.0))
-        .max_w(pt((width - 24.0).max(40.0)))
-        .px(pt(11.0))
-        .py(pt(3.0))
-        .rounded(pt(12.0))
-        .bg(pal.bg_elevated)
-        .border(pt(1.0))
-        .border_color(pal.border)
-        .role_text(TextRole::Label)
-        .text_color(pal.text_secondary)
-        .child(icon(notice_icon(msg), type_scale::size(TextRole::Label)).mt(pt(1.5)))
-        .child(words.written(msg.text.trim().to_owned()).min_w_0())
+        .min_w_0()
+        .max_w_full()
+        .role_text(TextRole::Body)
+        .text_color(palette(cx).text_muted)
+        .child(div().flex_none().w(pt(AVATAR)).mr(pt(AVATAR_GAP)).flex().justify_center().child(icon(glyph, ICON)))
+        .children(time)
+        .child(div().min_w_0().child(words.written(text)))
 }
