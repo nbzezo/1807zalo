@@ -24,6 +24,8 @@ pub struct CallCardView {
     pub is_video: bool,
     pub is_incoming: bool,
     pub outcome: CallOutcome,
+    /// How long the call was, where the text tells it.
+    pub secs: Option<u64>,
 }
 
 impl CallCardView {
@@ -153,6 +155,7 @@ pub fn parse_call_log(src: &CallLogSource<'_>) -> Option<CallCardView> {
         is_video,
         is_incoming,
         outcome,
+        secs,
     })
 }
 

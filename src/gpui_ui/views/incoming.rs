@@ -361,6 +361,7 @@ impl Workspace {
                 Changed::Nothing
             }
             GuiEvent::CallNotice { origin, thread_id, text, msg_id } if ours(&origin) => {
+                self.recordings.update(cx, |recordings, cx| recordings.look(cx));
                 match outgoing::thread_of(&mut self.data.threads, &thread_id, "") {
                     Some(thread) => {
                         let sent = sent_message("", &msg_id, text, None);

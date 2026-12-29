@@ -34,6 +34,7 @@ const FALLBACK_LABEL: &str = "cuoc-goi";
 static AUTO_RECORD: AtomicBool = AtomicBool::new(false);
 static TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+static UNFINISHED: Mutex<Vec<Unfinished>> = Mutex::new(Vec::new());
 static ACTIVE_TAP: Mutex<Option<(u64, RecordingTap)>> = Mutex::new(None);
 
 /// Turn automatic recording of calls on or off. Turning it off pauses a running recording.
@@ -221,6 +222,62 @@ pub struct RecordingSummary {
     pub duration_ms: u64,
 }
 
+/// A recording whose file is still being written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfinished {
+    pub path: PathBuf,
+    /// The conversation of the call.
+    pub thread_id: String,
+    pub started_ms: i64,
+}
+
+/// The recordings in `dir` whose files are still being written.
+pub fn unfinished_in(dir: &Path) -> Vec<Unfinished> {
+    let all = UNFINISHED.lock().map(|all| all.clone()).unwrap_or_default();
+    all.into_iter().filter(|one| one.path.parent() == Some(dir)).collect()
+}
+
+/// Notes a finished recording for its conversation. Dropping it tells that the file is complete.
+struct CallNote(Unfinished);
+
+impl CallNote {
+    fn begin(path: &Path, thread_id: &str) -> Self {
+        let started_ms = chrono::Utc::now().timestamp_millis();
+        // The list of conversations names groups without a prefix.
+        let thread_id = crate::chat::canonical_group_id(thread_id);
+        let one = Unfinished { path: path.to_path_buf(), thread_id, started_ms };
+        if let Ok(mut all) = UNFINISHED.lock() {
+            all.push(one.clone());
+        }
+        Self(one)
+    }
+
+    fn keep(&self, duration_ms: u64) {
+        let Unfinished { path, thread_id, started_ms } = &self.0;
+        let (Some(dir), Some(file)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) else {
+            return;
+        };
+        let line = crate::call_library::IndexLine {
+            file: file.to_string(),
+            thread_id: thread_id.clone(),
+            started_ms: *started_ms,
+            ended_ms: chrono::Utc::now().timestamp_millis(),
+            duration_ms,
+        };
+        if let Err(e) = crate::call_library::note(dir, &line) {
+            crate::logger::log_error("call_recording::note", &e.to_string());
+        }
+    }
+}
+
+impl Drop for CallNote {
+    fn drop(&mut self) {
+        if let Ok(mut all) = UNFINISHED.lock() {
+            all.retain(|one| one.path != self.0.path);
+        }
+    }
+}
+
 /// One recording in progress: owns the writer thread and the file it streams to.
 pub struct CallRecorder {
     path: PathBuf,
@@ -234,6 +291,11 @@ impl CallRecorder {
     /// # Errors
     /// Returns an error when the folder or the file cannot be created.
     pub fn start(dir: &Path, file_name: &str) -> Result<Self> {
+        Self::start_for(dir, file_name, None)
+    }
+
+    /// The same for a call in the conversation `thread_id`, which the index then tells.
+    fn start_for(dir: &Path, file_name: &str, thread_id: Option<&str>) -> Result<Self> {
         std::fs::create_dir_all(dir).context("Không tạo được thư mục ghi âm cuộc gọi")?;
         restrict_to_owner(dir, 0o700);
         let path = dir.join(file_name);
@@ -247,9 +309,16 @@ impl CallRecorder {
         let file = opts.open(&path).context("Không tạo được tệp ghi âm cuộc gọi")?;
         let (tx, rx) = sync_channel(TAP_QUEUE_FRAMES);
         let writer_path = path.clone();
+        let note = thread_id.map(|id| CallNote::begin(&path, id));
         let writer = std::thread::Builder::new()
             .name("call-recording".into())
-            .spawn(move || run_writer(rx, file, writer_path))
+            .spawn(move || {
+                let summary = run_writer(rx, file, writer_path);
+                if let Some(note) = note.filter(|_| summary.path.is_some()) {
+                    note.keep(summary.duration_ms);
+                }
+                summary
+            })
             .context("Không khởi động được luồng ghi âm cuộc gọi")?;
         Ok(Self { path, tap: RecordingTap { tx }, writer })
     }
@@ -364,14 +433,15 @@ pub struct ActiveCallRecording {
 }
 
 impl ActiveCallRecording {
-    /// Start recording a call of account `uin` when automatic recording is on.
-    pub fn begin_for_account(uin: &str, label: &str) -> Option<Self> {
+    /// Start recording a call of account `uin` in the conversation `thread_id` when automatic
+    /// recording is on.
+    pub fn begin_for_account(uin: &str, label: &str, thread_id: &str) -> Option<Self> {
         if !auto_record_enabled() {
             return None;
         }
         let dir = recordings_dir_for(uin)?;
         let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-        match Self::begin_in(&dir, &recording_file_name(&stamp, label)) {
+        match Self::begin_call_in(&dir, &recording_file_name(&stamp, label), thread_id) {
             Ok(rec) => Some(rec),
             Err(e) => {
                 crate::logger::log_error("call_recording::begin", &format!("{e:#}"));
@@ -385,7 +455,18 @@ impl ActiveCallRecording {
     /// # Errors
     /// Returns an error when the file cannot be created.
     pub fn begin_in(dir: &Path, file_name: &str) -> Result<Self> {
-        let recorder = CallRecorder::start(dir, file_name)?;
+        Self::follow(CallRecorder::start(dir, file_name)?)
+    }
+
+    /// The same for a call in the conversation `thread_id`.
+    ///
+    /// # Errors
+    /// Returns an error when the file cannot be created.
+    pub fn begin_call_in(dir: &Path, file_name: &str, thread_id: &str) -> Result<Self> {
+        Self::follow(CallRecorder::start_for(dir, file_name, Some(thread_id))?)
+    }
+
+    fn follow(recorder: CallRecorder) -> Result<Self> {
         let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = ACTIVE_TAP.lock() {
             *guard = Some((session, recorder.tap()));

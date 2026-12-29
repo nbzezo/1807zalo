@@ -109,7 +109,7 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Gọi video | 🟡 | Dùng thẳng camera của máy, không cần `ffmpeg` | |
 | Gọi nhóm | 🟡 | | |
 | Khử tiếng vọng khi gọi | 🟡 | AEC3 (`sonora`), thử nghiệm, mặc định tắt; gọi nhóm nhiều luồng chỉ lọc được tiếng của luồng tương ứng | |
-| Tự động ghi âm cuộc gọi | 🟡 | Mặc định tắt; bật trong Cài đặt chung. Lưu MP3 stereo 16 kHz theo từng tài khoản (trái: mình, phải: bên kia); chỉ ghi tiếng, chưa ghi hình | |
+| Tự động ghi âm cuộc gọi | 🟡 | Mặc định tắt; bật trong Cài đặt chung. Lưu MP3 stereo 16 kHz theo từng tài khoản (trái: mình, phải: bên kia); nghe lại ngay trên thẻ cuộc gọi trong khung chat; chỉ ghi tiếng, chưa ghi hình | |
 
 ---
 

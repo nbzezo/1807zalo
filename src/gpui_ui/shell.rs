@@ -899,6 +899,9 @@ impl Shell {
 
     fn call_event(&mut self, event: GuiEvent, cx: &mut Context<Self>) {
         let switching = self.switching;
+        if !matches!(&event, GuiEvent::CallStateChanged(state) if state == "free") {
+            self.on_loaded(cx, |view, cx| view.silence_recordings(cx));
+        }
         self.calls.update(cx, |calls, cx| calls.came(event, switching, cx));
     }
 

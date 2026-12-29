@@ -11,6 +11,7 @@ pub mod launch;
 mod main_window;
 mod motion;
 mod pictures;
+pub mod recordings;
 mod scrolling;
 pub mod shell;
 mod shortcut_sheet;

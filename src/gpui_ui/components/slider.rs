@@ -51,6 +51,7 @@ pub struct Slider {
     step: f32,
     width: f32,
     plain: bool,
+    on_card: bool,
     enabled: bool,
     on_change: ChangeHandler,
 }
@@ -64,7 +65,7 @@ impl Slider {
         on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
     ) -> Self {
         let (id, name, on_change) = (id.into(), name.into(), Rc::new(on_change));
-        Self { id, name, part, step: STEP, width: WIDTH, plain: false, enabled: true, on_change }
+        Self { id, name, part, step: STEP, width: WIDTH, plain: false, on_card: false, enabled: true, on_change }
     }
 
     /// How much of the way an arrow key moves the knob.
@@ -85,6 +86,12 @@ impl Slider {
         self
     }
 
+    /// On a card, whose color the usual track is too close to.
+    pub fn on_card(mut self) -> Self {
+        self.on_card = true;
+        self
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -94,7 +101,7 @@ impl Slider {
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        let Self { id, name, part, step, width, plain, enabled, on_change } = self;
+        let Self { id, name, part, step, width, plain, on_card, enabled, on_change } = self;
         let Shape { height, end, track: thick, knob: usual, knob_hovered } = if plain { PLAIN } else { COLORED };
         let place = window.use_keyed_state((id.clone(), "place"), cx, |_, _| Rc::new(Cell::new(Bounds::default())));
         let place: Rc<Cell<Bounds<Pixels>>> = place.read(cx).clone();
@@ -132,9 +139,10 @@ impl RenderOnce for Slider {
             }
         };
         let bar = || div().absolute().top(pt((height - thick) * 0.5)).h(pt(thick)).rounded(pt(thick * 0.5));
+        let rest = if on_card { pal.text_muted.opacity(0.4) } else { pal.bg_input_track };
         let track_line = match plain {
             true => bar().left_0().w(pt(width)).bg(pal.bg_input),
-            false => bar().left(pt(end)).w(pt(width - 2.0 * end)).bg(pal.bg_input_track),
+            false => bar().left(pt(end)).w(pt(width - 2.0 * end)).bg(rest),
         };
         let done = (!plain).then(|| {
             let done = bar().left(pt(end)).w(pt(fill)).bg(track);

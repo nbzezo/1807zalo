@@ -51,6 +51,7 @@ use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::files::Files;
 use crate::gpui_ui::main_window;
 use crate::gpui_ui::pictures;
+use crate::gpui_ui::recordings::{Recordings, RecordingsEvent};
 use crate::gpui_ui::theme::{palette, pt, pt_px, sheet, view_size};
 use crate::gpui_ui::toasts::ToastAction;
 use crate::history_jump::JumpState;
@@ -216,6 +217,7 @@ pub(super) struct Columns {
 pub struct Workspace {
     pub(super) settings: Entity<AppSettings>,
     pub(super) files: Entity<Files>,
+    pub(super) recordings: Entity<Recordings>,
     pub(super) corner: Entity<CornerPopup>,
     pub(super) account: Account,
     pub(super) data: ThreadDataState,
@@ -339,7 +341,7 @@ pub struct Workspace {
     pub(super) script_work: ScriptWork,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 10],
 }
 
 /// What the main screens of all accounts share.
@@ -381,6 +383,12 @@ impl Workspace {
         let searched = cx.observe(chat_search.field(), |view, _, cx| view.chat_search_typed(cx));
         let changed = cx.observe(&settings, |view, _, cx| view.refresh(cx));
         let saved = cx.observe(&files, |_, _, cx| cx.notify());
+        let recordings = cx.new(|_| Recordings::new(&account.uin));
+        let heard = cx.observe(&recordings, |_, _, cx| cx.notify());
+        let recorded = cx.subscribe(&recordings, |view, _, event, cx| match event {
+            RecordingsEvent::Listed => view.chat.measure_again(0..view.chat.rows.len()),
+            RecordingsEvent::Failed(why) => cx.emit(WorkspaceEvent::Failed(why.clone())),
+        });
         let released = cx.observe(&updates, |_, _, cx| cx.notify());
         let message_menu = cx.new(|cx| MenuState::new(window, cx));
         let menu = cx.observe(&message_menu, |_, _, cx| cx.notify());
@@ -390,6 +398,7 @@ impl Workspace {
         Self {
             settings,
             files,
+            recordings,
             corner,
             account,
             data: ThreadDataState::default(),
@@ -467,7 +476,7 @@ impl Workspace {
             group_work: GroupWork::default(),
             script_work: ScriptWork::default(),
             message_menu,
-            _subscriptions: [typed, entered, searched, changed, menu, saved, popup_turned, released],
+            _subscriptions: [typed, entered, searched, changed, menu, saved, popup_turned, released, heard, recorded],
         }
     }
 
@@ -503,6 +512,7 @@ impl Workspace {
         self.follow_stickies(cx);
         self.read_planned(cx);
         self.read_phone_book(cx);
+        self.recordings.update(cx, |recordings, cx| recordings.look(cx));
         for (event, seat) in std::mem::take(&mut self.early) {
             self.receive(event, seat, window, cx);
         }
@@ -887,10 +897,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Something is locked: what shows a place closes, and no video on its way is played.
+    /// Something is locked: what shows a place closes, no video on its way is played, and a
+    /// recording falls silent.
     fn cover_media(&mut self, cx: &mut Context<Self>) {
         self.drop_map(cx);
         self.files.update(cx, |files, _| files.stop_videos());
+        self.silence_recordings(cx);
     }
 
     /// Lock the hidden conversations again and leave one that is open.

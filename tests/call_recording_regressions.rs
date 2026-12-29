@@ -222,12 +222,12 @@ fn media_taps_follow_the_setting_and_the_active_call() {
     let dir = tempfile::tempdir().expect("tempdir");
 
     set_auto_record(false);
-    assert!(ActiveCallRecording::begin_for_account("123456789", "A").is_none());
+    assert!(ActiveCallRecording::begin_for_account("123456789", "A", "1").is_none());
     assert!(!is_recording());
 
     set_auto_record(true);
     assert!(auto_record_enabled());
-    assert!(ActiveCallRecording::begin_for_account("../evil", "A").is_none());
+    assert!(ActiveCallRecording::begin_for_account("../evil", "A", "1").is_none());
     assert!(!is_recording(), "no call yet");
 
     let call = ActiveCallRecording::begin_in(dir.path(), "live.mp3").expect("begin");

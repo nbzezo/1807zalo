@@ -7,6 +7,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Thêm mới
 
+- **Nghe lại cuộc gọi đã ghi âm**: Thẻ cuộc gọi trong khung chat có trình phát ngay sau khi cúp máy: nghe, tạm dừng, tua, đổi tốc độ 1×, 1,5×, 2× và mở thư mục chứa file. Bản ghi cũ cũng hiện khi giờ gọi, tên và độ dài khớp chắc chắn với một cuộc gọi. Chưa thử với cuộc gọi thật.
 - **Chọn nhiều khối trong ghi chú**: Kéo chuột qua nhiều dòng, Shift+↑/↓, Shift+bấm hoặc Ctrl+A hai lần để chọn cả khối, rồi chép, cắt, dán, xoá hay thụt lề cùng lúc.
 
 ### Thay đổi

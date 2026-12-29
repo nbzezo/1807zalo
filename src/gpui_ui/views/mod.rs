@@ -5,6 +5,7 @@ mod away_panes;
 pub mod backup_welcome;
 mod backup_work;
 mod call_controls;
+mod call_player;
 mod call_window;
 pub mod calls;
 mod chat;

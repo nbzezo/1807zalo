@@ -10,6 +10,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
+use super::call_player::call_player;
 use super::message_cards::{
     call_card, call_width, contact_card, contact_width, link_card, link_width, translation, unsent_actions, Quote,
     Reactions, STICKER,
@@ -363,7 +364,9 @@ impl Workspace {
             }
             Content::Call(call) => {
                 let again = Self::calls(call.is_video, |is_video, _| connecting_label(is_video), cx);
-                call_card(call, &msg.time, inner, again, words, window, cx)
+                let card = call_card(call, &msg.time, inner, again, words, window, cx);
+                let audio = self.call_audio(call, msg, thread, cx);
+                card.children(audio.map(|audio| call_player(&audio, inner, &Self::hears(cx), words, window, cx)))
             }
             Content::Contact(contact) => contact_card(contact, msg, &pal, words, cx),
             Content::Location(place) => {

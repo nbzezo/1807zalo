@@ -16,6 +16,8 @@ pub mod backup_recovery;
 pub mod cloud_library;
 pub mod call;
 pub mod call_card;
+pub mod call_library;
+pub mod call_playback;
 pub mod call_recording;
 pub mod camera_capture;
 pub mod chat;

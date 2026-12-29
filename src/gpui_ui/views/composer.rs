@@ -381,7 +381,7 @@ impl Workspace {
     }
 
     /// Open the conversation at `index`, keeping what was typed in the one left.
-    pub(super) fn switch_chat(&mut self, index: usize, cx: &App) {
+    pub(super) fn switch_chat(&mut self, index: usize, cx: &mut Context<Self>) {
         self.take_marked(cx);
         let Some(to) = self.data.threads.get(index).map(|thread| thread.id.clone()) else { return };
         let from = self.data.selected().map(|open| open.id.clone()).unwrap_or_default();
@@ -392,6 +392,7 @@ impl Workspace {
                 DraftWrite::leaving(row, &compose.recovery).queue(&self.account.uin, &mut compose.changes);
             }
             self.chat_switched();
+            self.silence_recordings(cx);
         }
         self.data.selected_thread_index = index;
     }

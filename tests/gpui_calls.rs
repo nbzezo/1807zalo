@@ -19,13 +19,18 @@ use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
 use zalo_rust::app_lock::{AppLockConfig, PasscodeMode};
+use zalo_rust::call_library::CallLine;
+use zalo_rust::call_playback::Feed;
+use zalo_rust::call_recording::{set_auto_record, tap_mic, tap_peer, ActiveCallRecording};
 use zalo_rust::chat::{SidebarMember, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
+use zalo_rust::gpui_ui::recordings::{CallAudio, Heard};
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::LOCK_KEYS;
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::settings::SettingsEvent;
 use zalo_rust::login::unix_now;
+use zalo_rust::media::FRAME_SAMPLES;
 
 const UIN: &str = "940000000000000101";
 const REPLY: &str = "Tôi gọi lại sau";
@@ -411,4 +416,115 @@ fn the_controls_fit_the_smallest_window(cx: &mut TestAppContext) {
     let slider = app.in_call((520.0, 480.0), |cx| cx.debug_bounds("Độ nhạy Micro (0% – 200%)"));
     let slider = slider.expect("the volume of the microphone is drawn");
     assert!(slider.bottom() < px(480.0) && slider.top() > px(400.0), "{slider:?}");
+}
+
+/// A loudspeaker nobody hears.
+fn silent_output(mut feed: Feed) -> anyhow::Result<Box<dyn std::any::Any>> {
+    let (alive, over) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let mut out = [0.0; 480];
+        while over.recv_timeout(Duration::from_millis(10)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            feed.fill(&mut out, 1, 48_000);
+        }
+    });
+    Ok(Box::new(alive))
+}
+
+impl App<'_> {
+    fn hears(&self) -> Option<CallAudio> {
+        self.cx.read(|cx| {
+            let page = self.shell.read(cx).workspace()?.read(cx);
+            let msg = page.thread("101")?.messages.last()?;
+            let card = zalo_rust::ui_core::message_text::call_card(msg)?;
+            let line = CallLine { thread_id: "101", thread_name: "An", ts_ms: msg.ts, card: &card };
+            page.recordings().read(cx).of(&line)
+        })
+    }
+
+    fn heard(&self) -> Heard {
+        match self.hears() {
+            Some(CallAudio::Here(heard)) => heard,
+            other => panic!("nothing to hear: {other:?}"),
+        }
+    }
+
+    fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        for _ in 0..1000 {
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            self.cx.executor().advance_clock(Duration::from_millis(100));
+            self.settle();
+        }
+        panic!("never {what}");
+    }
+}
+
+#[gpui::test]
+fn a_recorded_call_can_be_heard_on_its_card(cx: &mut TestAppContext) {
+    const PLAY: &str = "Nghe lại cuộc gọi";
+    let mut app = open(AppLockConfig::default(), cx);
+    app.cx.executor().allow_parking();
+    let page = app.cx.read(|cx| app.shell.read(cx).workspace().cloned()).unwrap();
+    app.cx.update(|_, cx| {
+        let recordings = page.read(cx).recordings().clone();
+        recordings.update(cx, |recordings, _| recordings.play_on(silent_output));
+    });
+    app.open_chat("101");
+    set_auto_record(true);
+    let call = ActiveCallRecording::begin_for_account(UIN, "An", "101").unwrap();
+    for _ in 0..500 {
+        tap_peer(0, &[0.2; FRAME_SAMPLES]);
+        tap_mic(0, &[0.1; FRAME_SAMPLES]);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let path = call.path().to_path_buf();
+    let notice = |app: &App, text: &str| GuiEvent::CallNotice {
+        origin: app.origin(),
+        thread_id: "101".into(),
+        text: text.into(),
+        msg_id: format!("call_{text}"),
+    };
+    app.event(notice(&app, "📞 Cuộc gọi đi (10s)"));
+    app.wait("saves", |app| app.hears() == Some(CallAudio::Saving));
+    assert!(app.cx.debug_bounds(PLAY).is_none());
+    drop(call);
+    set_auto_record(false);
+    app.wait("saved", |app| matches!(app.hears(), Some(CallAudio::Here(_))));
+    assert_eq!((app.heard().playing, app.heard().at_ms, app.heard().length_ms), (false, 0, 10_000));
+
+    app.press_main(PLAY);
+    app.wait("plays", |app| app.heard().at_ms > 300);
+    assert!(app.heard().playing);
+    app.press_main("Tạm dừng");
+    let heard = app.heard();
+    assert!(!heard.playing && heard.at_ms > 300, "{heard:?}");
+    app.press_main("Vị trí nghe");
+    assert!((4500..5500).contains(&app.heard().at_ms), "{:?}", app.heard());
+    app.press_main("Tốc độ nghe 1×");
+    app.press_main("Tốc độ nghe 1,5×");
+    assert!(app.cx.debug_bounds("Tốc độ nghe 2×").is_some());
+    app.press_main(PLAY);
+    app.wait("goes on", |app| app.heard().at_ms > 5600);
+    // Somebody calls.
+    app.rings(false, false);
+    assert!(!app.heard().playing);
+    app.state("free");
+    app.press_main(PLAY);
+    assert!(app.heard().playing);
+    app.open_chat("7");
+    assert!(!app.heard().playing, "its player is no longer in view");
+    app.open_chat("101");
+    app.press_main(PLAY);
+    app.wait("ends", |app| !app.heard().playing);
+    assert_eq!(app.heard().at_ms, 0);
+
+    // The file was deleted meanwhile.
+    std::fs::remove_file(path).unwrap();
+    app.press_main(PLAY);
+    app.wait("notices", |app| app.hears() == Some(CallAudio::Gone));
+    assert!(app.cx.debug_bounds(PLAY).is_none());
+    app.event(notice(&app, "📞 Cuộc gọi nhỡ"));
+    assert_eq!(app.hears(), None);
 }

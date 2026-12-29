@@ -1228,7 +1228,7 @@ impl PureRustCallState {
     /// Start the automatic recording once media runs; a media restart keeps the same file.
     fn ensure_recording(&mut self) {
         if self.recording.is_none() && self.media.is_some() {
-            self.recording = begin_call_recording(&self.origin, &self.partner_name, &self.partner_id);
+            self.recording = begin_call_recording(&self.origin, &self.partner_name, &self.partner_id, &self.thread_id);
         }
     }
 
@@ -1259,9 +1259,10 @@ fn begin_call_recording(
     origin: &crate::account_manager::AccountStamp,
     partner_name: &str,
     partner_id: &str,
+    thread_id: &str,
 ) -> Option<crate::call_recording::ActiveCallRecording> {
     let label = if partner_name.trim().is_empty() { partner_id } else { partner_name };
-    crate::call_recording::ActiveCallRecording::begin_for_account(&origin.uin, label)
+    crate::call_recording::ActiveCallRecording::begin_for_account(&origin.uin, label, thread_id)
 }
 
 impl Drop for PureRustCallState {
@@ -2748,7 +2749,7 @@ impl CallBridge {
                                             )
                                             .ok();
                                         let media_handle_recording = media_handle.as_ref().and_then(|_| {
-                                            begin_call_recording(&call_origin, &grp_name, &partner_id)
+                                            begin_call_recording(&call_origin, &grp_name, &partner_id, &partner_id)
                                         });
                                         if !install_dialed_call(&active_clone, &dial_gen_c, dial_gen_at, PureRustCallState {
                                             origin: call_origin.clone(),
