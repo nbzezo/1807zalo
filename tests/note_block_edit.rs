@@ -7,7 +7,7 @@ use zalo_rust::personal_notes::{
     ChecklistItem, MessageSource, NoteColor, NoteReminder, NoteRepeat, NoteView, PersonalNote,
 };
 use zalo_rust::ui_core::note_block_edit::{
-    drop_levels, placeholder, push_block, reveal, BlockEdit, CardPreview, Op, EMPTY_NOTE_HINT,
+    drop_levels, enter_leaves, placeholder, push_block, reveal, typed_line, BlockEdit, CardPreview, Op, EMPTY_NOTE_HINT,
 };
 use zalo_rust::ui_core::note_source::SourceCard;
 use zalo_rust::ui_core::type_scale::TextRole;
@@ -418,4 +418,87 @@ fn marks_stay_with_their_letters_when_a_text_is_cut_or_joined() {
     assert_eq!((blocks, edit.focus), (vec![text("**ab**")], Some((0, Some(1)))));
     let (blocks, _) = after(&bold, Op::Convert(0, BlockKind::Code));
     assert_eq!(blocks, [block(BlockKind::Code, "xin chào bạn nhé")]);
+}
+
+#[test]
+fn enter_at_the_start_moves_the_block_down_as_it_is() {
+    let split = |lines: &[&str]| after(&tree(lines), Op::Split { index: 0, from: 0, to: 0 });
+    let (blocks, edit) = split(&["0 - a", "1 - b"]);
+    assert_eq!((blocks, edit.focus), (tree(&["0 -", "0 - a", "1 - b"]), Some((1, Some(0)))));
+    let done = NoteBlock { checked: true, ..block(BlockKind::Todo, "a") };
+    let (blocks, _) = after(std::slice::from_ref(&done), Op::Split { index: 0, from: 0, to: 0 });
+    assert_eq!(blocks, [block(BlockKind::Todo, ""), done]);
+    let (blocks, _) = after(&[block(BlockKind::Heading1, "a")], Op::Split { index: 0, from: 0, to: 0 });
+    assert_eq!(blocks, [text(""), block(BlockKind::Heading1, "a")]);
+}
+
+#[test]
+fn enter_in_an_empty_last_line_leaves_a_quote() {
+    let quote = |text| block(BlockKind::Quote, text);
+    assert!(!enter_leaves(&quote("a"), 1, 1));
+    assert!(!enter_leaves(&quote("a\n\nb"), 2, 2));
+    assert!(!enter_leaves(&block(BlockKind::Code, "a\n"), 2, 2), "code may have empty lines");
+    assert!(enter_leaves(&quote("a\n"), 2, 2));
+    assert_eq!(after(&[quote("a\n")], Op::Split { index: 0, from: 2, to: 2 }).0, [quote("a"), text("")]);
+}
+
+#[test]
+fn a_prefix_in_one_of_several_lines_changes_that_line() {
+    let blocks = [text("**một**\n- \nba")];
+    let line = typed_line(&blocks[0], 0, 6).expect("a list item");
+    let (now, edit) = after(&blocks, line);
+    assert_eq!(
+        (now, edit.focus),
+        (vec![text("**một**"), block(BlockKind::Bullet, ""), text("ba")], Some((1, Some(0))))
+    );
+    let (now, _) = after(&[text("1) hai\nba")], typed_line(&text("1) hai\nba"), 0, 3).expect("a number"));
+    assert_eq!(now, [block(BlockKind::Numbered, "hai"), text("ba")]);
+    let (now, edit) = after(&[text("a\n/")], typed_line(&text("a\n/"), 0, 3).expect("a menu"));
+    assert_eq!((now, edit.slash), (vec![text("a"), text("/")], Some(1)));
+    let (now, edit) = after(&[text("a\n---")], typed_line(&text("a\n---"), 0, 5).expect("a line"));
+    assert_eq!((now, edit.focus), (vec![text("a"), block(BlockKind::Divider, ""), text("")], Some((2, Some(0)))));
+    assert_eq!(typed_line(&text("a\n- b"), 0, 5), None, "it was there before");
+    assert_eq!(typed_line(&text("- a"), 0, 2), None, "one line is up to the whole block");
+    assert_eq!(typed_line(&block(BlockKind::Quote, "a\n- "), 0, 4), None);
+}
+
+#[test]
+fn delete_at_the_end_takes_what_is_below() {
+    let delete = |lines: &[&str]| after(&tree(lines), Op::MergeDown(0));
+    let (blocks, edit) = delete(&["0 . a", "0 - b"]);
+    assert_eq!((blocks, edit.focus), (tree(&["0 . ab"]), Some((0, Some(1)))));
+    assert_eq!(delete(&["0 .", "0 - b"]).0, tree(&["0 - b"]), "an empty line goes, not the list");
+    assert_eq!(delete(&["0 + a", "1 - x", "0 . b"]).0, tree(&["0 + ab", "1 - x"]));
+    assert_eq!(delete(&["0 . a"]).0, tree(&["0 . a"]));
+    let (blocks, _) = after(&[text("a"), block(BlockKind::Divider, ""), text("b")], Op::MergeDown(0));
+    assert_eq!(blocks, [text("a"), text("b")]);
+    assert_eq!(after(&[text("a"), picture("b")], Op::MergeDown(0)).0, [text("a"), picture("b")]);
+}
+
+#[test]
+fn copied_blocks_go_in_whole() {
+    let paste = |blocks: &[NoteBlock], at, pasted: Vec<NoteBlock>| {
+        after(blocks, Op::PasteBlocks { index: 0, from: at, to: at, blocks: pasted })
+    };
+    let (blocks, _) = paste(&[text("ab")], 1, vec![picture(""), block(BlockKind::Todo, "x")]);
+    assert_eq!(blocks, [text("a"), picture(""), block(BlockKind::Todo, "xb")]);
+    let (blocks, edit) = paste(&[text("ab")], 1, vec![text("x"), block(BlockKind::Divider, "")]);
+    assert_eq!(blocks, [text("ax"), block(BlockKind::Divider, ""), text("b")]);
+    assert_eq!(edit.focus, Some((2, Some(0))));
+    let (blocks, _) = paste(&[text("")], 0, vec![block(BlockKind::Divider, "")]);
+    assert_eq!(blocks, [block(BlockKind::Divider, ""), text("")]);
+}
+
+#[test]
+fn several_blocks_are_replaced_and_moved_in_at_once() {
+    let (blocks, edit) =
+        after(&tree(&["0 . a", "0 - b", "1 - c", "1 - d"]), Op::Replace { from: 1, to: 3, with: vec![] });
+    assert_eq!((blocks, edit.focus), (tree(&["0 . a", "1 - d"]), Some((0, None))));
+    let (blocks, _) = after(&tree(&["0 . a", "0 . b"]), Op::Replace { from: 0, to: 2, with: vec![] });
+    assert_eq!(blocks, [text("")], "one always stays");
+    let (blocks, _) = after(&[block(BlockKind::Divider, ""), text("a")], Op::Replace { from: 1, to: 2, with: vec![] });
+    assert_eq!(blocks, [block(BlockKind::Divider, ""), text("")], "there is always a text to go on in");
+    let all = |step| Op::IndentAll { from: 1, to: 3, step };
+    assert_eq!(after(&tree(&["0 - a", "0 - b", "0 - c"]), all(1)).0, tree(&["0 - a", "1 - b", "1 - c"]));
+    assert_eq!(after(&tree(&["0 - a", "1 - b", "1 - c"]), all(-1)).0, tree(&["0 - a", "0 - b", "0 - c"]));
 }

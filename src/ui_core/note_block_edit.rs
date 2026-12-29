@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::lucide;
 use super::note_board::preview;
 use super::type_scale::TextRole;
-use crate::note_blocks::{self, family_end, hidden, settle_levels, BlockKind, NoteBlock, MAX_INDENT};
+use crate::note_blocks::{self, family_end, hidden, settle_levels, BlockKind, NoteBlock, Shortcut, MAX_INDENT};
 use crate::note_rich::Rich;
 use crate::personal_notes::{MessageSource, NoteColor};
 
@@ -129,7 +129,17 @@ pub enum Op {
         from: usize,
         to: usize,
     },
+    /// The line `from..to` of a text becomes a block of its own: of the kind its prefix stands for,
+    /// or with the "/" menu when it has none.
+    Line {
+        index: usize,
+        from: usize,
+        to: usize,
+        found: Option<Shortcut>,
+    },
     MergeUp(usize),
+    /// Delete at the end of the text: what is below comes up.
+    MergeDown(usize),
     Convert(usize, BlockKind),
     /// Backspace at the start of the text: plain text again, with the cursor still there.
     DropKind(usize),
@@ -164,6 +174,25 @@ pub enum Op {
         to: usize,
         text: String,
     },
+    /// The same with blocks that were copied.
+    PasteBlocks {
+        index: usize,
+        from: usize,
+        to: usize,
+        blocks: Vec<NoteBlock>,
+    },
+    /// Put `with` in place of the blocks `from..to`.
+    Replace {
+        from: usize,
+        to: usize,
+        with: Vec<NoteBlock>,
+    },
+    /// The blocks `from..to` one level deeper (1) or back (-1).
+    IndentAll {
+        from: usize,
+        to: usize,
+        step: i8,
+    },
 }
 
 /// What the editor keeps besides the blocks.
@@ -187,7 +216,7 @@ pub struct BlockEdit {
 }
 
 /// Nearest block with text on screen before (`step` -1) or after (`step` 1) `index`.
-fn text_neighbor(blocks: &[NoteBlock], index: usize, step: isize) -> Option<usize> {
+pub fn text_neighbor(blocks: &[NoteBlock], index: usize, step: isize) -> Option<usize> {
     let hidden = hidden(blocks);
     let fits = |at: &usize| blocks[*at].kind.has_text() && !hidden[*at];
     if step < 0 {
@@ -221,6 +250,31 @@ pub fn reveal(blocks: &mut [NoteBlock], index: usize) -> bool {
 /// picture or the message it quotes.
 fn holds_more_than_text(block: &NoteBlock) -> bool {
     matches!(block.kind, BlockKind::Image | BlockKind::Message)
+}
+
+/// Whether Enter at `from..to` leaves `block`, one where it is a line break otherwise: its last line
+/// is empty and has the cursor.
+pub fn enter_leaves(block: &NoteBlock, from: usize, to: usize) -> bool {
+    let text = shown(block);
+    matches!(block.kind, BlockKind::Quote | BlockKind::Callout | BlockKind::Message)
+        && from == to
+        && from == text.chars().count()
+        && (text.is_empty() || text.ends_with('\n'))
+}
+
+/// The line of `block` whose Markdown prefix, or "/", was finished at `caret`. Only for a text of
+/// several lines: a single one is up to [`BlockEdit::typed`].
+pub fn typed_line(block: &NoteBlock, index: usize, caret: usize) -> Option<Op> {
+    let text: Vec<char> = shown(block).chars().collect();
+    if block.kind != BlockKind::Text || !text.contains(&'\n') || caret > text.len() {
+        return None;
+    }
+    let from = text[..caret].iter().rposition(|letter| *letter == '\n').map_or(0, |at| at + 1);
+    let to = text[caret..].iter().position(|letter| *letter == '\n').map_or(text.len(), |at| caret + at);
+    let line: String = text[from..to].iter().collect();
+    let found = note_blocks::typed_shortcut(&line);
+    let done = found.map_or(line == "/", |found| line[..found.len].chars().count() == caret - from);
+    done.then_some(Op::Line { index, from, to, found })
 }
 
 impl BlockEdit {
@@ -268,8 +322,9 @@ impl BlockEdit {
     }
 
     fn shortcut(&mut self, block: &mut NoteBlock, index: usize) -> Option<Op> {
-        // Code keeps its "# " and "- ".
-        let found = note_blocks::shortcut(&block.text).filter(|_| block.kind != BlockKind::Code)?;
+        // Code keeps its "# " and "- ". In a text of several lines only one of them changes.
+        let whole = block.kind != BlockKind::Text || !block.text.contains('\n');
+        let found = note_blocks::typed_shortcut(&block.text).filter(|_| block.kind != BlockKind::Code && whole)?;
         if found.kind == block.kind && found.kind != BlockKind::Text {
             return None;
         }
@@ -326,7 +381,15 @@ impl BlockEdit {
             return;
         }
         let next_kind = if kind.continues() { kind } else { BlockKind::Text };
-        let (left, right) = (text.slice(0, from), text.slice(to, text.len()));
+        if to == 0 && !text.is_empty() {
+            // The block itself moves down with all it has.
+            let above = NoteBlock { indent: block.indent, ..NoteBlock::new(next_kind, "") };
+            blocks.insert(index, above);
+            self.focus = Some((index + 1, Some(0)));
+            return;
+        }
+        let left = if enter_leaves(block, from, to) { from.saturating_sub(1) } else { from };
+        let (left, right) = (text.slice(0, left), text.slice(to, text.len()));
         let mut next = NoteBlock::new(next_kind, stored(&right, next_kind));
         next.indent = block.indent;
         let mut at = index + 1;
@@ -343,6 +406,67 @@ impl BlockEdit {
         blocks[index].text = stored(&left, kind);
         blocks.insert(at, next);
         self.focus = Some((at, Some(0)));
+    }
+
+    fn line(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, (from, to): (usize, usize), found: Option<Shortcut>) {
+        let block = &blocks[index];
+        let text = rich(block);
+        let line = text.slice(from, to);
+        let letters = line.text();
+        let prefix = found.map_or(0, |found| letters[..found.len].chars().count());
+        let part = |text: Rich| NoteBlock { text: stored(&text, BlockKind::Text), ..block.clone() };
+        let above = (from > 0).then(|| part(text.slice(0, from - 1)));
+        let below = (to < text.len()).then(|| part(text.slice(to + 1, text.len())));
+        let own = part(line.slice(prefix, line.len()));
+        let at = index + usize::from(above.is_some());
+        blocks.splice(index..=index, above.into_iter().chain([own]).chain(below));
+        let Some(found) = found else {
+            (self.slash, self.slash_pick) = (Some(at), 0);
+            return self.focus_end(at);
+        };
+        self.convert(blocks, at, found.kind);
+        if found.kind != BlockKind::Divider {
+            blocks[at].checked = found.checked;
+            self.focus = Some((at, Some(0)));
+        }
+    }
+
+    fn merge_down(&mut self, blocks: &mut Vec<NoteBlock>, index: usize) {
+        let hidden = hidden(blocks);
+        let Some(below) = (index + 1..blocks.len()).find(|at| !hidden[*at]) else { return };
+        if is_blank_text(&blocks[index]) {
+            blocks.remove(index);
+            self.focus = Some((index, Some(0)));
+        } else if !blocks[below].kind.has_text() {
+            blocks.remove(below);
+        } else if !holds_more_than_text(&blocks[below]) {
+            let more = rich(&blocks.remove(below));
+            let mut text = rich(&blocks[index]);
+            let at = text.len();
+            text.push(more);
+            blocks[index].text = stored(&text, blocks[index].kind);
+            self.focus = Some((index, Some(at)));
+        }
+    }
+
+    fn replace(&mut self, blocks: &mut Vec<NoteBlock>, from: usize, to: usize, mut with: Vec<NoteBlock>) {
+        with.truncate(note_blocks::MAX_BLOCKS.saturating_sub(blocks.len() - (to - from)));
+        let count = with.len();
+        blocks.splice(from..to, with);
+        settle_levels(blocks);
+        if blocks.is_empty() {
+            blocks.push(NoteBlock::default());
+        }
+        let hidden = hidden(blocks);
+        let last = (from + count).saturating_sub(1).min(blocks.len() - 1);
+        let mut near = (0..=last).rev().chain(last + 1..blocks.len());
+        match near.find(|at| blocks[*at].kind.has_text() && !hidden[*at]) {
+            Some(at) => self.focus_end(at),
+            None => {
+                blocks.push(NoteBlock::default());
+                self.focus_end(blocks.len() - 1);
+            }
+        }
     }
 
     fn merge_up(&mut self, blocks: &mut Vec<NoteBlock>, index: usize) {
@@ -365,8 +489,13 @@ impl BlockEdit {
         self.focus = Some((above, Some(at)));
     }
 
-    fn paste(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, selection: (usize, usize), text: &str) {
-        let mut pasted = note_blocks::paste_blocks(text);
+    fn paste(
+        &mut self,
+        blocks: &mut Vec<NoteBlock>,
+        index: usize,
+        selection: (usize, usize),
+        mut pasted: Vec<NoteBlock>,
+    ) {
         pasted.truncate(note_blocks::MAX_BLOCKS.saturating_sub(blocks.len()).max(1));
         if pasted.is_empty() {
             return;
@@ -379,15 +508,25 @@ impl BlockEdit {
         let from = selection.0.min(selection.1).min(around.len());
         let to = selection.0.max(selection.1).min(around.len());
         let (mut left, right) = (around.slice(0, from), around.slice(to, around.len()));
-        let end = index + pasted.len() - 1;
-        let first = pasted.remove(0);
-        if left.is_empty() && right.is_empty() && !holds_more_than_text(&blocks[index]) {
-            blocks[index] = first;
+        let mut end = index + pasted.len() - 1;
+        let joins = |block: &NoteBlock| block.kind.has_text() && !holds_more_than_text(block);
+        let replaced = left.is_empty() && right.is_empty() && !holds_more_than_text(&blocks[index]);
+        if replaced {
+            blocks[index] = pasted.remove(0);
         } else {
-            left.push(rich(&first));
+            if joins(&pasted[0]) {
+                left.push(rich(&pasted.remove(0)));
+            } else {
+                end += 1;
+            }
             blocks[index].text = stored(&left, blocks[index].kind);
         }
         blocks.splice(index + 1..index + 1, pasted);
+        let is_new = replaced || end > index;
+        if is_new && !joins(&blocks[end]) && (!right.is_empty() || !blocks[end].kind.has_text()) {
+            end += 1;
+            blocks.insert(end, NoteBlock { indent: level, ..NoteBlock::default() });
+        }
         let last = &mut blocks[end];
         let mut text = rich(last);
         let at = text.len();
@@ -452,14 +591,26 @@ impl BlockEdit {
     pub fn apply(&mut self, blocks: &mut Vec<NoteBlock>, op: Op) {
         match op {
             Op::Split { index, from, to } => self.split(blocks, index, from, to),
+            Op::Line { index, from, to, found } => self.line(blocks, index, (from, to), found),
             Op::MergeUp(index) => self.merge_up(blocks, index),
+            Op::MergeDown(index) => self.merge_down(blocks, index),
             Op::Convert(index, kind) => self.convert(blocks, index, kind),
             Op::DropKind(index) => {
                 self.convert(blocks, index, BlockKind::Text);
                 self.focus = Some((index, Some(0)));
             }
             Op::Color(index, color) => blocks[index].color = color,
-            Op::Paste { index, from, to, text } => self.paste(blocks, index, (from, to), &text),
+            Op::Paste { index, from, to, text } => {
+                self.paste(blocks, index, (from, to), note_blocks::paste_blocks(&text));
+            }
+            Op::PasteBlocks { index, from, to, blocks: pasted } => self.paste(blocks, index, (from, to), pasted),
+            Op::Replace { from, to, with } => self.replace(blocks, from, to, with),
+            Op::IndentAll { from, to, step } => {
+                let end = family_end(blocks, to - 1);
+                for block in &mut blocks[from..end] {
+                    block.indent = block.indent.saturating_add_signed(step).min(MAX_INDENT);
+                }
+            }
             Op::Slash(index, kind) => {
                 blocks[index].text.clear();
                 self.slash = None;

@@ -46,6 +46,11 @@ pub struct MarkText(pub &'static str);
 #[action(namespace = note, no_json)]
 pub struct MoveBlock(pub isize);
 
+/// Choose whole blocks of a note, up (-1) or down (1). Passed on while the text cursor stays in one.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = note, no_json)]
+pub struct ExtendBlocks(pub isize);
+
 actions!(
     note,
     [
@@ -139,6 +144,7 @@ pub(super) fn bind(cx: &mut App) {
     cx.bind_keys(
         [("alt-shift-up", -1), ("alt-shift-down", 1)].map(|(k, by)| KeyBinding::new(k, MoveBlock(by), in_note)),
     );
+    cx.bind_keys([("shift-up", -1), ("shift-down", 1)].map(|(k, by)| KeyBinding::new(k, ExtendBlocks(by), in_note)));
     let pages = PAGE_KEYS.into_iter().zip(1..).filter_map(|(keys, digit)| Some((keys, page_for_digit(digit, true)?)));
     cx.bind_keys(pages.map(|(keys, page)| KeyBinding::new(keys, OpenPage(page), None)));
 }

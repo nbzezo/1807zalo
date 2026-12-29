@@ -73,6 +73,10 @@ fn markdown_shortcuts_and_slash_menu() {
     assert_eq!(note_blocks::shortcut("---").map(|s| s.kind), Some(BlockKind::Divider));
     assert_eq!(note_blocks::shortcut("```rust"), None);
     assert_eq!(note_blocks::shortcut("#hashtag"), None);
+    assert_eq!(note_blocks::shortcut("1) a"), None, "stored text stays text");
+    assert_eq!(note_blocks::typed_shortcut("1) ").map(|s| (s.kind, s.len)), Some((BlockKind::Numbered, 3)));
+    assert_eq!(note_blocks::typed_shortcut("• a").map(|s| (s.kind, s.len)), Some((BlockKind::Bullet, 4)));
+    assert_eq!(note_blocks::typed_shortcut("- a"), note_blocks::shortcut("- a"));
     assert_eq!(note_blocks::slash_matches("tiêu"), [BlockKind::Heading1, BlockKind::Heading2, BlockKind::Heading3]);
     assert_eq!(note_blocks::slash_matches("todo"), [BlockKind::Todo]);
     assert_eq!(note_blocks::slash_matches("").len(), BlockKind::ALL.len());
@@ -225,8 +229,10 @@ fn zalo_message_blocks_keep_their_source() {
 }
 
 #[test]
-fn enter_starts_a_block_only_in_lists_and_headings() {
+fn enter_starts_a_block_but_in_quotes_cards_and_code() {
     let splits = [
+        BlockKind::Text,
+        BlockKind::Image,
         BlockKind::Heading1,
         BlockKind::Heading2,
         BlockKind::Heading3,

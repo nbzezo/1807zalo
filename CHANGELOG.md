@@ -5,6 +5,20 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Chọn nhiều khối trong ghi chú**: Kéo chuột qua nhiều dòng, Shift+↑/↓, Shift+bấm hoặc Ctrl+A hai lần để chọn cả khối, rồi chép, cắt, dán, xoá hay thụt lề cùng lúc.
+
+### Thay đổi
+
+- **Enter trong ghi chú và mô tả công việc**: Enter tạo khối mới, Shift+Enter xuống dòng trong khối. Trong Trích dẫn và Khung lưu ý, Enter ở dòng trống cuối cùng sẽ thoát ra ngoài.
+- **Phím mũi tên trong ghi chú**: ↑/↓ sang khối bên cạnh ngay và giữ vị trí ngang của con trỏ, ←/→ đi tiếp qua đầu và cuối khối, Delete ở cuối khối nối khối bên dưới lên.
+
+### Sửa lỗi
+
+- **Gõ ghi chú**: Dòng mới nhận "/", "- ", "1. " và các dấu khác như dòng đầu tiên, kể cả trong đoạn nhiều dòng đã lưu trước đây. "1) " và "• " cũng tạo danh sách.
+- **Menu "/"**: Enter không còn bị kẹt khi không có loại khối nào phù hợp.
+
 ## [0.30.0] - 2026-12-28
 
 Gọi video không cần cài thêm `ffmpeg`, có dấu "@" khi ai đó nhắc bạn, dấu chưa đọc đồng bộ với điện thoại. Sửa nhiều lỗi về gửi tin, sao lưu và bảo mật.

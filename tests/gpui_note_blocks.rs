@@ -225,6 +225,9 @@ fn enter_starts_the_next_item_or_breaks_the_line(cx: &mut TestAppContext) {
     note.type_text("a");
     note.keys("enter");
     note.type_text("b");
+    assert_eq!(note.shown()[2..], [(BlockKind::Text, "a".into()), (BlockKind::Text, "b".into())]);
+    note.keys("backspace backspace shift-enter");
+    note.type_text("b");
     assert_eq!(note.shown()[2], (BlockKind::Text, "a\nb".into()));
     note.keys(if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" });
     note.type_text("c");
@@ -255,22 +258,30 @@ fn the_arrows_go_on_to_the_next_block(cx: &mut TestAppContext) {
     let mut note = open(blocks, cx);
     note.focus(0, None);
     note.keys("down");
-    assert_eq!((note.focused(), note.field(2).1), (Some(2), 0..0));
+    assert_eq!((note.focused(), note.field(2).1), (Some(2), 3..3));
     note.keys("up");
     assert_eq!((note.focused(), note.field(0).1), (Some(0), 5..5));
     assert_eq!(note.heard(), [""; 0]);
 }
 
 #[gpui::test]
-fn the_arrows_reach_the_edge_of_the_text_first(cx: &mut TestAppContext) {
-    let mut note = open(vec![text("một hai"), text("trên\ndưới"), text("ba")], cx);
-    note.focus(0, Some(3));
+fn the_arrows_keep_their_place_from_block_to_block(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("một hai"), text("dong tren\nduoi"), text("ba")], cx);
+    note.focus(0, Some(2));
     note.keys("down");
-    assert_eq!((note.focused(), note.field(0).1), (Some(0), 9..9));
-    note.keys("down right down");
+    assert_eq!(note.focused(), Some(1));
+    let place = note.field(1).1.start;
+    assert!((1..9).contains(&place), "not at an edge: {place}");
+    note.keys("down");
     assert_eq!(note.focused(), Some(1), "the first of two lines leads to the second");
-    note.keys("down down");
+    note.keys("down");
     assert_eq!(note.focused(), Some(2));
+    note.keys("end down");
+    assert_eq!((note.focused(), note.field(2).1), (Some(2), 2..2));
+    note.sync(Some(vec![text("mot hai ba"), text(""), text("mot hai ba")]), BlockEdit::default());
+    note.focus(0, Some(6));
+    note.keys("down down");
+    assert_eq!((note.focused(), note.field(2).1), (Some(2), 6..6), "an empty line between does not matter");
     note.focus(0, Some(3));
     note.keys("up");
     assert_eq!((note.focused(), note.field(0).1), (Some(0), 0..0));
@@ -346,12 +357,10 @@ fn the_slash_menu_picks_a_kind(cx: &mut TestAppContext) {
     assert_eq!(note.shown()[0].0, BlockKind::Code);
     note.keys("backspace");
     note.type_text("/khong co");
-    note.keys("enter");
-    assert_eq!(note.shown(), [(BlockKind::Text, "/khong co".into())], "nothing fits");
     note.keys("escape");
     assert_eq!(note.read(NoteBlocks::slash_block), None);
     assert_eq!(note.shown()[0].1, "/khong co");
-    note.keys("enter");
+    note.keys("shift-enter");
     assert_eq!(note.shown()[0].1, "/khong co\n");
 }
 
@@ -380,7 +389,7 @@ fn a_word_being_composed_is_not_cut(cx: &mut TestAppContext) {
     note.focus(0, None);
     note.type_text("xin ");
     note.compose(0, "chaof");
-    note.keys("backspace enter up escape");
+    note.keys("enter up escape");
     assert_eq!(note.blocks().len(), 2, "the keys belong to the input method");
     note.view.update(note.cx, |view, cx| view.set_enabled(true, cx));
     let taken = note.view.update(note.cx, NoteBlocks::take_blocks);
@@ -839,4 +848,148 @@ fn the_slash_menu_stays_clear_of_what_is_typed(cx: &mut TestAppContext) {
         assert!(first.top() >= line.bottom() || first.bottom() <= line.top(), "{first:?} covers {line:?}");
         note.keys("escape");
     }
+}
+
+#[gpui::test]
+fn every_line_takes_its_own_kind(cx: &mut TestAppContext) {
+    let mut note = open(Vec::new(), cx);
+    note.focus(0, None);
+    note.type_text("Chợ");
+    note.keys("enter");
+    note.type_text("- cá");
+    note.keys("enter");
+    note.type_text("rau");
+    note.keys("enter enter");
+    note.type_text("1. xe");
+    note.keys("enter");
+    note.type_text("vé");
+    note.keys("enter enter");
+    note.type_text("/");
+    assert_eq!(note.read(NoteBlocks::slash_block), Some(5));
+    note.type_text("trich");
+    note.keys("enter");
+    note.type_text("hết");
+    let is = |kind, text: &str| (kind, text.to_owned());
+    let all = [
+        is(BlockKind::Text, "Chợ"),
+        is(BlockKind::Bullet, "cá"),
+        is(BlockKind::Bullet, "rau"),
+        is(BlockKind::Numbered, "xe"),
+        is(BlockKind::Numbered, "vé"),
+        is(BlockKind::Quote, "hết"),
+    ];
+    assert_eq!(note.shown(), all);
+    note.keys("enter enter");
+    note.type_text("x");
+    assert_eq!(note.shown()[5..], [is(BlockKind::Quote, "hết"), is(BlockKind::Text, "x")]);
+}
+
+#[gpui::test]
+fn a_line_of_an_older_text_takes_its_own_kind(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("một\nhai\nba")], cx);
+    note.focus(0, Some(4));
+    note.type_text("- ");
+    note.type_text("x");
+    let is = |kind, text: &str| (kind, text.to_owned());
+    let all = [is(BlockKind::Text, "một"), is(BlockKind::Bullet, "xhai"), is(BlockKind::Text, "ba")];
+    assert_eq!(note.shown(), all);
+    assert_eq!((note.focused(), note.field(1)), (Some(1), ("xhai".into(), 1..1)));
+    note.keys(UNDO);
+    note.keys(UNDO);
+    assert_eq!(note.shown(), [is(BlockKind::Text, "một\n- hai\nba")], "undo leaves what was typed");
+    note.type_text("y");
+    assert_eq!(note.shown(), [is(BlockKind::Text, "một\n- yhai\nba")]);
+    note.sync(Some(vec![text("một")]), BlockEdit::default());
+    note.focus(0, None);
+    note.keys("shift-enter");
+    note.type_text("/");
+    assert_eq!(note.read(NoteBlocks::slash_block), Some(1));
+    note.keys("enter");
+    assert_eq!(note.shown(), [is(BlockKind::Text, "một"), is(BlockKind::Text, "")]);
+}
+
+#[gpui::test]
+fn enter_goes_on_when_nothing_fits_the_slash(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("")], cx);
+    note.focus(0, None);
+    note.type_text("/zzz");
+    note.keys("enter");
+    note.type_text("a");
+    assert_eq!(note.shown(), [(BlockKind::Text, "/zzz".into()), (BlockKind::Text, "a".into())]);
+}
+
+#[gpui::test]
+fn left_right_and_delete_cross_blocks(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("ab"), text("cd")], cx);
+    note.focus(0, None);
+    note.keys("right");
+    assert_eq!((note.focused(), note.field(1).1), (Some(1), 0..0));
+    note.keys("left");
+    assert_eq!((note.focused(), note.field(0).1), (Some(0), 2..2));
+    note.keys("delete");
+    assert_eq!(note.shown(), [(BlockKind::Text, "abcd".into())]);
+    note.type_text("x");
+    assert_eq!(note.shown()[0].1, "abxcd");
+}
+
+#[gpui::test]
+fn whole_blocks_are_chosen_with_the_keys(cx: &mut TestAppContext) {
+    let todo = NoteBlock { checked: true, ..NoteBlock::new(BlockKind::Todo, "**hai**") };
+    let blocks = vec![text("một"), todo.clone(), text("ba")];
+    let mut note = open(blocks.clone(), cx);
+    note.focus(0, Some(1));
+    note.keys(SELECT_ALL);
+    assert_eq!((note.field(0).1, note.read(NoteBlocks::chosen_blocks)), (0..5, None), "the text first");
+    note.keys(SELECT_ALL);
+    assert_eq!(note.read(NoteBlocks::chosen_blocks), Some((0, 2)));
+    note.keys("escape");
+    assert_eq!((note.focused(), note.read(NoteBlocks::chosen_blocks)), (Some(2), None));
+    note.focus(0, None);
+    note.keys("shift-down");
+    assert_eq!(note.read(NoteBlocks::chosen_blocks), Some((0, 1)));
+    let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    note.keys(&format!("{modifier}-c"));
+    let copied = note.cx.update(|_, cx| cx.read_from_clipboard()).and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("một\n[x] hai"));
+    note.keys("backspace");
+    assert_eq!((note.shown(), note.focused()), (vec![(BlockKind::Text, "ba".into())], Some(0)));
+    note.keys(UNDO);
+    assert_eq!(note.blocks(), blocks);
+    note.focus(2, None);
+    note.keys("enter");
+    note.keys(PASTE);
+    assert_eq!(note.blocks(), [text("một"), todo.clone(), text("ba"), text("một"), todo.clone()]);
+    note.keys("shift-up tab");
+    assert_eq!(note.levels()[3..], [(1, "một".into()), (1, "**hai**".into())]);
+    note.type_text("x");
+    assert_eq!(note.blocks(), [text("một"), todo, text("ba"), text("x")], "a letter goes in their place");
+    note.type_text("y");
+    assert_eq!(note.blocks()[3].text, "xy");
+}
+
+#[gpui::test]
+fn whole_blocks_are_chosen_with_the_mouse(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("một"), text("hai"), text("ba")], cx);
+    let at = |note: &Note, index| note.field_area(index).origin + point(px(8.0), px(6.0));
+    let places = [at(&note, 0), at(&note, 1), at(&note, 2)];
+    let left = Some(MouseButton::Left);
+    note.cx.simulate_mouse_move(places[0], None, Modifiers::none());
+    note.cx.simulate_mouse_down(places[0], MouseButton::Left, Modifiers::none());
+    note.cx.run_until_parked();
+    for (to, chosen) in [(2, Some((0, 2))), (0, None), (1, Some((0, 1)))] {
+        note.cx.simulate_mouse_move(places[to], left, Modifiers::none());
+        note.cx.run_until_parked();
+        assert_eq!(note.read(NoteBlocks::chosen_blocks), chosen);
+    }
+    note.cx.simulate_mouse_up(places[1], MouseButton::Left, Modifiers::none());
+    note.cx.run_until_parked();
+    note.cx.simulate_mouse_move(places[2], None, Modifiers::none());
+    assert_eq!(note.read(NoteBlocks::chosen_blocks), Some((0, 1)));
+    note.click(places[2].x.as_f32(), places[2].y.as_f32());
+    assert_eq!((note.read(NoteBlocks::chosen_blocks), note.focused()), (None, Some(2)));
+    note.cx.simulate_click(places[1], Modifiers::shift());
+    note.cx.run_until_parked();
+    assert_eq!(note.read(NoteBlocks::chosen_blocks), Some((1, 2)));
+    note.keys("delete");
+    assert_eq!(note.blocks(), [text("một")]);
 }

@@ -1,7 +1,7 @@
 //! The text of a note as blocks, each a text field of its own. What the keys and menus do to the
 //! blocks is in [`crate::ui_core::note_block_edit`]; [`super::note_block_row`] draws one block,
-//! [`super::note_block_bar`] the bar over selected text and [`super::note_block_drag`] moves blocks
-//! with the pointer.
+//! [`super::note_block_bar`] the bar over selected text, [`super::note_block_drag`] moves blocks with
+//! the pointer and [`super::note_block_choice`] is for several blocks at once.
 //!
 //! A field shows the text without its Markdown marks. Those are only in [`NoteBlocks::blocks`].
 //!
@@ -13,27 +13,30 @@ use std::sync::Arc;
 
 use gpui::{
     canvas, div, point, px, App, AppContext, Bounds, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Font, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderImage,
-    ScrollHandle, Styled, Subscription, Window,
+    FocusHandle, Font, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Point,
+    Render, RenderImage, ScrollHandle, Styled, Subscription, Window,
 };
 use gpui_component::input::{
-    Backspace, Copy, Cut, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, OutdentInline, Paste, Redo,
-    TextareaState, Undo,
+    Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveLeft, MoveRight, MoveUp,
+    OutdentInline, Paste, Redo, SelectAll, TextareaState, Undo,
 };
 
 use super::note_block_bar::LinkEdit;
+use super::note_block_choice::{copied_blocks, Choice, ChoiceKey};
 use super::note_block_drag::{BlockDrag, Drop};
 use super::note_block_marks::{typed_marks, MarkInk};
 use super::note_block_menus::Menu;
 use super::note_block_row::{block_height, field_font, text_width, wrapped_lines, FIELD_SPARE, GAP, GUTTER};
 use crate::gpui_ui::components::button::TextButton;
-use crate::gpui_ui::shortcuts::{DuplicateBlock, MarkText, MoveBlock};
+use crate::gpui_ui::shortcuts::{DuplicateBlock, ExtendBlocks, MarkText, MoveBlock};
 use crate::gpui_ui::theme::{palette, pt, pt_px};
-use crate::note_blocks::{hidden, numbering, shortcut, slash_matches, BlockKind, NoteBlock};
+use crate::note_blocks::{hidden, numbering, paste_blocks, slash_matches, typed_shortcut, BlockKind, NoteBlock};
 use crate::note_rich::{self, web_address, Pending, Style};
 use crate::personal_notes::MessageSource;
 use crate::ui_core::lucide;
-use crate::ui_core::note_block_edit::{placeholder, reveal, rich, shown, stored, BlockEdit, Op};
+use crate::ui_core::note_block_edit::{
+    enter_leaves, placeholder, reveal, rich, shown, stored, text_neighbor, typed_line, BlockEdit, Op,
+};
 use crate::ui_core::note_undo::{Caret, History};
 
 /// How far beyond the visible part blocks are drawn, in points.
@@ -119,6 +122,15 @@ pub struct NoteBlocks {
     pub(super) drop: Option<Drop>,
     /// The left button is down: text may still be getting selected.
     pub(super) pressed: bool,
+    /// The block with the text that was pressed.
+    pub(super) pressed_block: Option<u64>,
+    /// Whole blocks that are chosen, and what has the keys then.
+    pub(super) choice: Option<Choice>,
+    pub(super) choice_focus: Option<FocusHandle>,
+    /// Where the blocks are in the window.
+    pub(super) area: Option<Bounds<Pixels>>,
+    /// Where the arrows put the text cursor last, and how far right they try to stay.
+    column: Option<(u64, usize, Pixels)>,
     history: History,
     /// Looks of the next letter typed at a place.
     pending: Option<(u64, Pending)>,
@@ -171,6 +183,11 @@ impl NoteBlocks {
             link: None,
             drop: None,
             pressed: false,
+            pressed_block: None,
+            choice: None,
+            choice_focus: None,
+            area: None,
+            column: None,
             history: History::default(),
             pending: None,
             place: None,
@@ -231,6 +248,9 @@ impl NoteBlocks {
 
     /// Put pasted `text` where the text cursor is.
     pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice.is_some() {
+            return self.replace_chosen(paste_blocks(text), window, cx);
+        }
         let Some((index, field)) = self.acting(window, cx) else { return };
         if self.is_paste_of_blocks(index, text) {
             let (from, to) = Self::selected(&field, cx);
@@ -364,6 +384,9 @@ impl NoteBlocks {
         self.last = self.last.filter(|key| !gone(key));
         self.menu = self.menu.filter(|menu| !gone(&menu.key));
         self.link = self.link.take().filter(|link| !gone(&link.key));
+        if self.chosen_blocks().is_none() {
+            self.choice = None;
+        }
     }
 
     /// Take the word an input method is still putting together, which its field does not report
@@ -389,6 +412,27 @@ impl NoteBlocks {
         self.history.typed(index, old, block, before, Some((index, caret)));
         self.place = Some((key, caret));
         true
+    }
+
+    /// The same when the text loses the keys.
+    pub(super) fn finish_word(&mut self, cx: &mut Context<Self>) {
+        if self.take_marked(cx) {
+            cx.emit(NoteBlocksEvent::Changed);
+        }
+    }
+
+    /// Give the block at `index` the keys, with the text cursor after `place` letters.
+    pub(super) fn put_cursor(
+        &mut self,
+        index: usize,
+        place: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_word(cx);
+        self.edit.focus = Some((index, place));
+        self.settle(window, cx);
+        cx.notify();
     }
 
     /// Carry out `op`, which came from a key or a menu.
@@ -465,9 +509,10 @@ impl NoteBlocks {
     /// Take the last step back, or do it again.
     fn undo(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
         let composing = |field: &Entity<TextareaState>| field.read(cx).is_composing();
-        let Some(index) = self.focused_block().filter(|index| !self.field(*index).is_some_and(composing)) else {
+        let focused = self.focused_block().filter(|index| !self.field(*index).is_some_and(composing));
+        if focused.is_none() && self.choice.is_none() {
             return;
-        };
+        }
         cx.stop_propagation();
         if !self.enabled {
             return;
@@ -479,7 +524,7 @@ impl NoteBlocks {
         self.follow(&before);
         self.edit.slash = None;
         self.pending = None;
-        let (index, place) = caret.map_or((index, None), |(index, place)| (index, Some(place)));
+        let (index, place) = caret.map_or((focused.unwrap_or(0), None), |(index, place)| (index, Some(place)));
         let index = index.min(self.blocks.len() - 1);
         self.edit.focus = (caret.is_some() || self.focused.is_none()).then_some((index, place));
         self.show_wanted(cx);
@@ -514,6 +559,7 @@ impl NoteBlocks {
             InputEvent::Focus => {
                 self.focused = Some(key);
                 self.last = Some(key);
+                self.choice = None;
                 self.edit.current = Some(index);
                 self.edit.slash = self.edit.slash.filter(|open| *open == index);
             }
@@ -587,9 +633,11 @@ impl NoteBlocks {
         let before = self.place.filter(|(of, _)| *of == key).map(|(_, place)| (index, place));
         self.place = Some((key, now));
         self.history.typed(index, old.clone(), block, before, Some((index, now)));
-        let known = shortcut(&old.text).is_some_and(|known| shortcut(&block.text) == Some(known));
+        let known = typed_shortcut(&old.text).is_some_and(|known| typed_shortcut(&block.text) == Some(known));
+        let grew = shown(block).chars().count() > shown(&old).chars().count();
+        let line = if grew { typed_line(block, index, now) } else { None };
         let read = block.clone();
-        let op = self.edit.typed(block, index, known);
+        let op = line.or_else(|| self.edit.typed(block, index, known));
         if read != *block {
             field.stale = true;
             row.lines = None;
@@ -606,6 +654,7 @@ impl NoteBlocks {
 
     /// The mouse button is up again: what it selected gets its bar.
     fn released(&mut self, cx: &mut Context<Self>) {
+        self.pressed_block = None;
         if std::mem::take(&mut self.pressed) {
             cx.notify();
         }
@@ -639,25 +688,48 @@ impl NoteBlocks {
     }
 
     fn enter(&mut self, enter: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(ChoiceKey::End, window, cx) {
+            return;
+        }
         let Some((index, field)) = self.acting(window, cx) else { return };
-        let kind = self.blocks[index].kind;
         if self.choosing(index) {
             if enter.shift {
                 return;
             }
-            cx.stop_propagation();
-            let choice = self.edit.slash_choice(&self.blocks[index].text[1..]).filter(|_| !enter.secondary);
-            if let Some(kind) = choice {
-                self.apply(Op::Slash(index, kind), window, cx);
+            if let Some(kind) = self.edit.slash_choice(&self.blocks[index].text[1..]) {
+                cx.stop_propagation();
+                if !enter.secondary {
+                    self.apply(Op::Slash(index, kind), window, cx);
+                }
+                return;
             }
-        } else if enter.secondary || (kind.enter_splits() && !enter.shift) {
+            self.edit.slash = None;
+        }
+        let ((from, to), block) = (Self::selected(&field, cx), &self.blocks[index]);
+        let splits = block.kind.enter_splits() || enter_leaves(block, from, to);
+        if enter.secondary || (splits && !enter.shift) {
             cx.stop_propagation();
-            let (from, to) = Self::selected(&field, cx);
             self.apply(Op::Split { index, from, to }, window, cx);
         }
     }
 
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(ChoiceKey::Remove, window, cx) {
+            return;
+        }
+        let Some((index, field)) = self.acting(window, cx) else { return };
+        let end = field.read(cx).value().chars().count();
+        if self.choosing(index) || window.modifiers().modified() || Self::selected(&field, cx) != (end, end) {
+            return;
+        }
+        cx.stop_propagation();
+        self.apply(Op::MergeDown(index), window, cx);
+    }
+
     fn backspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(ChoiceKey::Remove, window, cx) {
+            return;
+        }
         let Some((index, field)) = self.acting(window, cx) else { return };
         if self.choosing(index) || window.modifiers().modified() || Self::selected(&field, cx) != (0, 0) {
             return;
@@ -667,24 +739,51 @@ impl NoteBlocks {
         self.apply(if plain { Op::MergeUp(index) } else { Op::DropKind(index) }, window, cx);
     }
 
+    /// Where the text cursor of `field` is from the left, when it is in the first (`step` -1) or last
+    /// (`step` 1) line on screen.
+    fn end_line(field: &Entity<TextareaState>, step: isize, cx: &App) -> Option<Pixels> {
+        let state = field.read(cx);
+        let (caret, area) = (state.prepaint_caret_geometry()?.cursor_bounds().center(), state.input_bounds());
+        let line = state.line_height().unwrap_or_default();
+        let ends = if step < 0 { caret.y < area.top() + line } else { caret.y > area.bottom() - line };
+        ends.then_some(caret.x)
+    }
+
+    /// The letter below or above `x` in the block at `index`, entered from the side of `step`.
+    fn place_under(&self, index: usize, step: isize, x: Pixels, cx: &App) -> Option<usize> {
+        let field = self.field(index)?.read(cx);
+        let area = field.input_bounds();
+        if area.size.height <= px(2.0) || self.rows[index].field.as_ref()?.stale {
+            return None;
+        }
+        let y = if step < 0 { area.bottom() - px(1.0) } else { area.top() + px(1.0) };
+        Some(char_at(&field.value(), field.index_for_mouse_position(point(x, y)).0))
+    }
+
     fn step(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let out = if step < 0 { ChoiceKey::Start } else { ChoiceKey::End };
+        if self.choice_key(out, window, cx) {
+            return;
+        }
         let Some((index, field)) = self.acting(window, cx) else { return };
         if self.choosing(index) {
             return self.step_slash(index, step, cx);
         }
+        let (from, to) = Self::selected(&field, cx);
+        let (ends, next) = (Self::end_line(&field, step, cx), text_neighbor(&self.blocks, index, step));
+        if let (Some(x), Some(next), true) = (ends, next, from == to) {
+            let key = self.rows[index].key;
+            let x = self.column.filter(|(of, place, _)| (*of, *place) == (key, from)).map_or(x, |(.., x)| x);
+            let edge = if step < 0 { None } else { Some(0) };
+            cx.stop_propagation();
+            self.put_cursor(next, self.place_under(next, step, x, cx).or(edge), window, cx);
+            self.column = self.place.map(|(key, place)| (key, place, x));
+            return;
+        }
         let state = field.read(cx);
         let edge = if step < 0 { 0 } else { state.value().chars().count() };
-        let ends = state.prepaint_caret_geometry().is_some_and(|caret| {
-            let (caret, area) = (caret.cursor_bounds().center().y, state.input_bounds());
-            let line = state.line_height().unwrap_or_default();
-            if step < 0 {
-                caret < area.top() + line
-            } else {
-                caret > area.bottom() - line
-            }
-        });
-        let at_edge = Self::selected(&field, cx) == (edge, edge);
-        if ends && !at_edge {
+        let at_edge = (from, to) == (edge, edge);
+        if ends.is_some() && !at_edge {
             let at = if step < 0 { 0 } else { state.value().len() };
             cx.stop_propagation();
             return field.update(cx, |field, cx| field.set_selected_range(at..at, cx));
@@ -695,7 +794,50 @@ impl NoteBlocks {
         }
     }
 
+    /// Left (-1) and right (1) go on in the next block at the ends of a text.
+    fn step_letter(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let out = if step < 0 { ChoiceKey::Start } else { ChoiceKey::End };
+        if self.choice_key(out, window, cx) {
+            return;
+        }
+        let Some((index, field)) = self.acting(window, cx) else { return };
+        let edge = if step < 0 { 0 } else { field.read(cx).value().chars().count() };
+        if Self::selected(&field, cx) == (edge, edge) && !self.choosing(index) {
+            cx.stop_propagation();
+            self.apply(if step < 0 { Op::FocusPrev(index) } else { Op::FocusNext(index) }, window, cx);
+        }
+    }
+
+    /// Shift with the arrows chooses whole blocks once it leaves a text. Before that the key is left to
+    /// the field.
+    fn extend(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(ChoiceKey::Extend(step), window, cx) {
+            return;
+        }
+        let Some((index, field)) = self.acting(window, cx) else { return };
+        let next = self.next_block(index, step).filter(|_| !self.choosing(index));
+        if let (Some(_), Some(next)) = (Self::end_line(&field, step, cx), next) {
+            cx.stop_propagation();
+            self.choose_blocks(index, next, window, cx);
+        }
+    }
+
+    /// All of the text, then all blocks.
+    fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(ChoiceKey::All, window, cx) {
+            return;
+        }
+        let Some((_, field)) = self.acting(window, cx) else { return };
+        if Self::selected(&field, cx) == (0, field.read(cx).value().chars().count()) {
+            cx.stop_propagation();
+            self.choose_all(window, cx);
+        }
+    }
+
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(ChoiceKey::End, window, cx) {
+            return;
+        }
         let field = self.focused_block().and_then(|index| self.field(index));
         self.ends_input = field.is_some_and(|field| field.read(cx).is_composing());
         if self.link.is_some() {
@@ -724,7 +866,16 @@ impl NoteBlocks {
             cx.stop_propagation();
             return cx.emit(NoteBlocksEvent::PasteFiles);
         }
+        if self.choice_key(ChoiceKey::Paste, window, cx) {
+            return;
+        }
         let Some((index, field)) = self.acting(window, cx) else { return };
+        let blocks = item.as_ref().and_then(copied_blocks).filter(|_| self.blocks[index].kind != BlockKind::Code);
+        if let Some(blocks) = blocks {
+            cx.stop_propagation();
+            let ((from, to), blocks) = (Self::selected(&field, cx), self.with_own_pictures(blocks));
+            return self.apply(Op::PasteBlocks { index, from, to, blocks }, window, cx);
+        }
         let marked = item.as_ref().and_then(|item| item.metadata()?.strip_prefix(COPIED).map(str::to_owned));
         let marked = marked.filter(|_| self.blocks[index].kind != BlockKind::Code);
         let Some(text) = item.and_then(|item| item.text()) else { return };
@@ -743,6 +894,9 @@ impl NoteBlocks {
 
     /// Copy the selected text with its marks. Text without any is left to the field.
     fn copy(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(if cut { ChoiceKey::Cut } else { ChoiceKey::Copy }, window, cx) {
+            return;
+        }
         let Some((index, field)) = self.acting(window, cx) else { return };
         let (from, to) = Self::selected(&field, cx);
         let part = rich(&self.blocks[index]).slice(from, to);
@@ -808,6 +962,9 @@ impl NoteBlocks {
     }
 
     fn tab(&mut self, step: i8, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(ChoiceKey::Indent(step), window, cx) {
+            return;
+        }
         cx.stop_propagation();
         match self.acting(window, cx) {
             Some((index, _)) if self.choosing(index) => {}
@@ -905,6 +1062,7 @@ impl NoteBlocks {
         field.update(cx, |field, cx| field.set_selected_range(at..at, cx));
         self.focused = Some(self.rows[index].key);
         self.last = self.focused;
+        self.choice = None;
         self.edit.current = Some(index);
         self.edit.slash = self.edit.slash.filter(|open| *open == index);
         self.caret = None;
@@ -923,6 +1081,25 @@ impl NoteBlocks {
         let mut offset = self.scroll.offset();
         offset.y = -(px(self.top) + pt_px(above, window));
         self.scroll.set_offset(offset);
+    }
+
+    /// Scroll as little as needed to see the block at `index`.
+    pub(super) fn show_block(&mut self, index: usize, window: &Window, cx: &App) {
+        let (Some(width), Some(area), view) = (self.width, self.area, self.scroll.bounds()) else { return };
+        let hidden = hidden(&self.blocks);
+        let above = (0..index).filter(|index| !hidden[*index]);
+        let above: f32 = above.map(|index| self.height(index, width, window, cx) + GAP).sum();
+        let top = area.top() + pt_px(above, window);
+        let bottom = top + pt_px(self.height(index, width, window, cx), window);
+        let by = if top < view.top() {
+            view.top() - top
+        } else {
+            (view.bottom() - bottom).min(px(0.0)).max(view.top() - top)
+        };
+        if view.size.height > px(0.0) && by != px(0.0) {
+            let offset = self.scroll.offset();
+            self.scroll.set_offset(point(offset.x, offset.y + by));
+        }
     }
 
     /// Which blocks to draw, and the room for the others.
@@ -970,6 +1147,7 @@ impl NoteBlocks {
 
     /// The blocks were laid out in `area`.
     fn laid_out(&mut self, area: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.area = Some(area);
         self.top = (area.origin.y - self.scroll.bounds().origin.y - self.scroll.offset().y).as_f32();
         let width = area.size.width / pt_px(1.0, window);
         if self.width != Some(width) || (self.edit.scroll_to.is_some() && self.scroll.bounds().size.height > px(0.0)) {
@@ -1002,8 +1180,17 @@ impl Render for NoteBlocks {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let measure = canvas(
-            move |area, window, cx| view.update(cx, |view, cx| view.laid_out(area, window, cx)),
-            |_, (), _, _| {},
+            move |area, window, cx| {
+                view.update(cx, |view, cx| view.laid_out(area, window, cx));
+                view
+            },
+            |_, view, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() && event.pressed_button == Some(MouseButton::Left) {
+                        view.update(cx, |view, cx| view.drag_choice(event, window, cx));
+                    }
+                });
+            },
         );
         let page = div().relative().flex().flex_col().w_full().gap(pt(GAP));
         let page = page.child(measure.absolute().inset_0());
@@ -1026,7 +1213,7 @@ impl Render for NoteBlocks {
         }
         let add = TextButton::new("note-block-add", Some(lucide::PLUS), "Thêm khối")
             .enabled(self.enabled)
-            .tooltip("Tạo khối mới ở cuối (Ctrl+Enter: khối mới ngay tại con trỏ)")
+            .tooltip("Tạo khối mới ở cuối (Enter: khối mới · Shift+Enter: xuống dòng trong khối)")
             .on_click(cx.listener(|view, _, window, cx| view.apply(Op::Append, window, cx)));
         let view = cx.entity();
         let caret =
@@ -1035,6 +1222,11 @@ impl Render for NoteBlocks {
             .key_context("NoteBlocks")
             .capture_action(cx.listener(|view, enter, window, cx| view.enter(enter, window, cx)))
             .capture_action(cx.listener(|view, _: &Backspace, window, cx| view.backspace(window, cx)))
+            .capture_action(cx.listener(|view, _: &Delete, window, cx| view.delete(window, cx)))
+            .capture_action(cx.listener(|view, _: &MoveLeft, window, cx| view.step_letter(-1, window, cx)))
+            .capture_action(cx.listener(|view, _: &MoveRight, window, cx| view.step_letter(1, window, cx)))
+            .capture_action(cx.listener(|view, by: &ExtendBlocks, window, cx| view.extend(by.0, window, cx)))
+            .capture_action(cx.listener(|view, _: &SelectAll, window, cx| view.select_all(window, cx)))
             .capture_action(cx.listener(|view, _: &MoveUp, window, cx| view.step(-1, window, cx)))
             .capture_action(cx.listener(|view, _: &MoveDown, window, cx| view.step(1, window, cx)))
             .capture_action(cx.listener(|view, _: &Escape, window, cx| view.escape(window, cx)))
@@ -1052,6 +1244,7 @@ impl Render for NoteBlocks {
             }))
             .capture_any_mouse_down(cx.listener(|view, _, _, cx| {
                 view.pressed = true;
+                view.drop_choice(cx);
                 if view.menu.take_if(|menu| menu.in_bar).is_some() {
                     cx.notify();
                 }
@@ -1075,6 +1268,7 @@ impl Render for NoteBlocks {
             }))
             .children(drawn)
             .children(self.drop_line(cx))
+            .children(self.choice_keys(cx))
             .child(div().flex().items_center().h(pt(21.0)).pl(pt(GUTTER)).child(add))
             .child(caret.absolute())
             .into_any_element()

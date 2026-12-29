@@ -187,6 +187,7 @@ impl NoteBlocks {
             }))
             .children(backdrop)
             .child(div().when(!self.enabled, |el| el.opacity(0.5)).child(body))
+            .children(self.choice_tint(index, left, cx))
             .children(tools.then(|| self.gutter(index, window, cx)))
             .children(focused.then(|| self.slash_menu(index, page, window, cx)).flatten())
     }
@@ -306,9 +307,19 @@ impl NoteBlocks {
             hint.text_color(pal.text_muted).child("Gõ để lọc")
         });
         let field = field.children(filter).children(self.format_bar(index, window, cx));
-        let follow = cx.listener(move |view, press: &MouseDownEvent, _, cx| {
-            if press.button == MouseButton::Left && press.modifiers.secondary(cx) {
+        let key = self.key(index);
+        let follow = cx.listener(move |view, press: &MouseDownEvent, window, cx| {
+            if press.button != MouseButton::Left {
+                return;
+            }
+            if press.modifiers.secondary(cx) {
                 view.follow_link(index, press.position, cx);
+            } else if let Some(from) = view.focused_block().filter(|from| press.modifiers.shift && *from != index) {
+                cx.stop_propagation();
+                window.prevent_default();
+                view.choose_blocks(from, index, window, cx);
+            } else {
+                view.pressed_block = Some(key);
             }
         });
         let press = cx.listener(move |view, press: &MouseDownEvent, window, cx| {

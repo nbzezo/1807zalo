@@ -443,6 +443,8 @@ Các phần dùng chung ở `src/gpui_ui/components/`; trang mới dùng chúng 
 - **Soạn:** ngăn kéo bên phải 460px: hàng icon Thêm ảnh / Đính kèm / Tệp hội thoại, Nhãn, Nhắc lịch, Đóng và trạng thái lưu; tiêu đề và nội dung lên đầu, rồi checklist, tệp, Màu (ô tròn 18px, màu chọn có vòng `primary`) và Ghim / Lưu trữ.
 - **Trình soạn khối** (dùng chung cho mô tả công việc):
   - Chữ hiện đúng kiểu, dấu Markdown chỉ có trong dữ liệu. Liên kết màu `primary-text`, gạch chân.
+  - Enter tạo khối mới, Shift+Enter xuống dòng trong khối. Khối Trích dẫn, Khung lưu ý, Mã và Tin nhắn thì Enter xuống dòng; Enter ở dòng trống cuối thoát ra (trừ Mã).
+  - Nhiều khối đang chọn: phủ `primary` 20% lên cả khối, bo 4px.
   - Lề trái 40px chứa nút "+" và nút sáu chấm, chỉ hiện ở khối đang trỏ hoặc đang gõ. Mỗi cấp lùi 26px, tối đa 6 cấp.
   - Thanh định dạng: nền `bg-elevated` bo 10px, đệm 4px, nút 32px, nằm trên đoạn chữ đang chọn 6px; chỉ hiện khi đã thả chuột. Khối Mã không có thanh này.
   - Menu "/": rộng 320px, hàng 40px với ô biểu tượng 28px, tối đa 7 hàng rồi cuộn; mở xuống dưới, thiếu chỗ thì mở lên trên, không che dòng đang gõ.

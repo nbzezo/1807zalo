@@ -128,10 +128,11 @@ impl BlockKind {
         self != BlockKind::Divider
     }
 
-    /// Whether plain Enter starts a new block: the next list item, or the text under a
-    /// heading. In every other kind Enter is a line break inside the block.
+    /// Whether plain Enter starts a new block: the next paragraph or list item, or the text under
+    /// a heading or picture. In every other kind Enter is a line break inside the block, as
+    /// Shift+Enter is everywhere.
     pub fn enter_splits(self) -> bool {
-        self.continues() || matches!(self, BlockKind::Heading1 | BlockKind::Heading2 | BlockKind::Heading3)
+        !matches!(self, BlockKind::Quote | BlockKind::Callout | BlockKind::Code | BlockKind::Message | BlockKind::Divider)
     }
 
     /// Whether Enter at the end of this block continues with the same kind.
@@ -577,6 +578,20 @@ pub fn shortcut(text: &str) -> Option<Shortcut> {
         return Some(Shortcut { kind: BlockKind::Numbered, len: digits + 2, checked: false });
     }
     None
+}
+
+/// [`shortcut`] with what people also type for a list: `1) ` and `• `. Stored text that starts like
+/// this stays as it is.
+pub fn typed_shortcut(text: &str) -> Option<Shortcut> {
+    const DOT: &str = "• ";
+    shortcut(text).or_else(|| {
+        if text.starts_with(DOT) {
+            return Some(Shortcut { kind: BlockKind::Bullet, len: DOT.len(), checked: false });
+        }
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        let numbered = (1..=3).contains(&digits) && text[digits..].starts_with(") ");
+        numbered.then_some(Shortcut { kind: BlockKind::Numbered, len: digits + 2, checked: false })
+    })
 }
 
 /// Kinds whose name or keywords contain `query` (what follows "/"), in menu order.
