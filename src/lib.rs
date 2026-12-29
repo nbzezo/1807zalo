@@ -34,6 +34,7 @@ pub mod endpoints;
 pub mod event_budget;
 pub mod external_media;
 pub mod feed;
+pub mod file_forward;
 pub mod generation_cell;
 pub mod google_contacts;
 /// Changes of friendship told by `act_type: "fr"` control events.

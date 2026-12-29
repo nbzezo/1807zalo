@@ -714,6 +714,53 @@ async fn fetch(
     Err(failure)
 }
 
+/// Bring the file of `msg` into `dir` under `name`, to send it again: from a copy on this machine
+/// or Zalo, else from Drive.
+pub(crate) async fn fetch_to_share(
+    session: &tokio::sync::Mutex<Session>,
+    origin: &AccountStamp,
+    msg: &ChatMessage,
+    name: &str,
+    dir: &Path,
+) -> Result<PathBuf, String> {
+    const FAILED: &str = "Không tải được tệp để chuyển tiếp, hãy thử lại";
+    let video = crate::file_forward::is_video(msg);
+    let (db, id) = (crate::store::db_path_for_account(&origin.uin), msg.id.clone());
+    let known = tokio::task::spawn_blocking(move || drive_store::origin(&drive_store::connect(Path::new(&db))?, &id));
+    let mut from = known.await.ok().and_then(Result::ok).unwrap_or_default();
+    let link = msg.link_url.as_deref().map(str::trim).unwrap_or_default();
+    if link.starts_with("https://") || link.starts_with("http://") {
+        from.link = Some(link.to_owned());
+    }
+    let item = Item {
+        msg_id: msg.id.clone(),
+        thread_id: String::new(),
+        kind: if video { drive_store::Kind::Video } else { drive_store::Kind::Document },
+        ts: msg.ts,
+        bytes: None,
+        forced: true,
+    };
+    let (fetched, sent) = (dir.join("fetched"), dir.join("sent"));
+    for folder in [&fetched, &sent] {
+        tokio::fs::create_dir(folder).await.map_err(|_| "Không ghi được tệp vào máy")?;
+    }
+    let target = sent.join(name);
+    let reason = match fetch(session, origin, item, from, fetched, u64::MAX).await {
+        Ok(path) if crate::file_forward::is_whole(&path, name) => {
+            tokio::fs::rename(&path, &target).await.map_err(|_| "Không ghi được tệp vào máy")?;
+            return Ok(target);
+        }
+        Ok(_) | Err(FetchError::Gone) => drive_sync::EXPIRED.to_owned(),
+        Err(FetchError::Other(reason)) => reason,
+        Err(FetchError::Offline | FetchError::TooLarge(_)) => FAILED.to_owned(),
+    };
+    match Ask::message(link, &msg.id).save(target.clone()).await {
+        Ok(Some(_)) => Ok(target),
+        Ok(None) => Err(reason),
+        Err(from_drive) => Err(from_drive),
+    }
+}
+
 /// Client that plays videos: the proxy of the account, without its cookies. The video servers
 /// answer it where they may refuse the one of the session.
 async fn playback_client(asked: bool) -> Option<reqwest::Client> {

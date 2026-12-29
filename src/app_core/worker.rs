@@ -2463,6 +2463,25 @@ pub(crate) fn stale_origin(s: &Session, origin: &crate::account_manager::Account
     !ok
 }
 
+/// Send the file of `msg` to another conversation. `None` when the account changed meanwhile.
+async fn forward_file(
+    session: &tokio::sync::Mutex<Session>,
+    origin: &crate::account_manager::AccountStamp,
+    target_id: &str,
+    target_is_group: bool,
+    msg: &ChatMessage,
+    name: &str,
+) -> Result<Option<ChatMessage>, String> {
+    let dir = crate::history_sync::TempDirGuard::create("1807zalo_share").map_err(|_| "Không ghi được tệp vào máy")?;
+    let path = super::drive_files::fetch_to_share(session, origin, msg, name, dir.path()).await?;
+    let s = session.lock().await.clone();
+    if stale_origin(&s, origin, "forward") {
+        return Ok(None);
+    }
+    let sent = crate::file_forward::send(&s, target_id, target_is_group, msg, &path).await;
+    sent.map(|(_, sent)| Some(sent)).map_err(|e| e.to_string())
+}
+
 /// Add the sender uid kept in SQLite to rows restored without one; a group receipt names it.
 async fn fill_seen_senders(
     uin: &str,
@@ -7528,6 +7547,28 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             tokio::spawn(async move {
                 let s = session_clone.lock().await.clone();
                 if stale_origin(&s, &origin, "forward") {
+                    return;
+                }
+                if let Some(name) = crate::file_forward::file_name(&msg) {
+                    drop(s);
+                    let shared = forward_file(&session_clone, &origin, &target_id, target_is_group, &msg, &name).await;
+                    let error = match shared {
+                        Ok(Some(sent)) => {
+                            let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                origin: origin.clone(),
+                                thread_id: target_id,
+                                msg: sent,
+                            });
+                            None
+                        }
+                        Ok(None) => return,
+                        Err(reason) => {
+                            crate::logger::log_error("gui::forward", &reason);
+                            Some(reason)
+                        }
+                    };
+                    let _ = gui_tx_clone.send(GuiEvent::ForwardFinished { origin, target_name, error });
+                    gui_tx_clone.wake();
                     return;
                 }
                 let client_id = crate::chat::next_client_message_id();
