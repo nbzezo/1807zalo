@@ -227,6 +227,7 @@ impl Workspace {
         if self.planning_waits(cx) {
             return;
         }
+        self.tag_by_zalo_names();
         let model = &mut self.compose.model;
         let text = model.input_message.trim().to_owned();
         if text.is_empty() {

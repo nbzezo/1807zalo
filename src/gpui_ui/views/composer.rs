@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, ClipboardEntry, Context, Entity, EntityInputHandler, RenderImage, ScrollHandle, Subscription,
-    Task, Window,
+    App, AppContext, ClipboardEntry, Context, Entity, EntityInputHandler, Focusable, RenderImage, ScrollHandle,
+    Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 
@@ -22,6 +22,7 @@ use crate::app_core::model::composer::{
     group_candidates, peer_candidate, Composer, DraftWrite, Drafts, FailedEdit, MentionCandidate, Submit, Switched,
 };
 use crate::app_core::model::sending::{ack_outbox, Outgoing, SendFailure, Unsent};
+use crate::app_core::model::thread_info as info;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::audio::VoiceRecorder;
 use crate::chat::{can_edit_message, extract_first_url, ChatMessage, LinkMetadata};
@@ -77,6 +78,8 @@ pub(super) struct ComposeBox {
     hint: String,
     enter_sends: Option<bool>,
     pub wants_focus: bool,
+    /// Another conversation was opened: the box gives up the keys until the user goes back into it.
+    leaves_focus: bool,
     /// Who can be tagged with the name being typed.
     pub names: Vec<MentionCandidate>,
     pub names_scroll: ScrollHandle,
@@ -131,6 +134,7 @@ impl ComposeBox {
             hint: String::new(),
             enter_sends: None,
             wants_focus: false,
+            leaves_focus: false,
             names: Vec::new(),
             names_scroll: ScrollHandle::new(),
             paste_menu,
@@ -251,9 +255,17 @@ impl Workspace {
         if replaced {
             self.look_for_link(cx);
         }
+        let leaves_focus = std::mem::take(&mut self.compose.leaves_focus);
         if std::mem::take(&mut self.compose.wants_focus) {
             let field = self.compose.field.clone();
             window.defer(cx, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+        } else if leaves_focus {
+            let field = self.compose.field.clone();
+            window.defer(cx, move |window, cx| {
+                if field.focus_handle(cx).is_focused(window) {
+                    window.blur(cx);
+                }
+            });
         }
         self.find_names(cx);
         self.suggest_stickers(cx);
@@ -272,7 +284,7 @@ impl Workspace {
                 if is_due && !self.stored_only && self.data.fetching_group_members.insert(open.id.clone()) {
                     send(WorkerCmd::FetchGroupMembers { group_id: open.id.clone() });
                 }
-                group_candidates(&query, members.map(Vec::as_slice))
+                group_candidates(&query, members.map(Vec::as_slice), |id| self.chat.members.saved(id))
             }
             Some(query) => peer_candidate(&query, &open.name, open.avatar.as_deref()).into_iter().collect(),
             None => Vec::new(),
@@ -446,6 +458,7 @@ impl Workspace {
         compose.shown = None;
         compose.cursor = None;
         compose.wants_focus = false;
+        compose.leaves_focus = true;
         compose.voice_steps = None;
         self.stickers.model.forget_dismissed();
         self.stickers.model.compact();
@@ -456,6 +469,22 @@ impl Workspace {
     pub(super) fn track_previews(&mut self) {
         let compose = &mut self.compose;
         compose.previews = compose.model.thumbs().cloned().collect();
+    }
+
+    /// The name the user gave the member `uid` of the open group, and the one from Zalo.
+    fn both_names(&self, uid: &str) -> Option<(&str, &str)> {
+        let open = self.data.selected().filter(|open| open.is_group)?;
+        let member = info::members(&self.data, open).iter().find(|member| member.id == uid)?;
+        let from_zalo = Some(member.name.trim()).filter(|name| !name.is_empty())?;
+        Some((self.chat.members.saved(uid)?, from_zalo))
+    }
+
+    /// Tag people in the open group by the names it knows them by: the text is about to be sent.
+    pub(super) fn tag_by_zalo_names(&mut self) {
+        let Some((id, true)) = self.open_chat() else { return };
+        let mut model = std::mem::take(&mut self.compose.model);
+        model.tag_by_zalo_names(&self.account.uin, &id, |uid| self.both_names(uid));
+        self.compose.model = model;
     }
 
     /// Nothing is sent while another account is being opened, and the user is told so.
@@ -473,6 +502,7 @@ impl Workspace {
         }
         self.take_marked(cx);
         let Some((id, is_group)) = self.open_chat() else { return };
+        self.tag_by_zalo_names();
         let submitted = self.compose.model.submit(&self.account.uin, &self.data, &id);
         if !matches!(submitted, Submit::Nothing) {
             self.stickers.model.forget_dismissed();
@@ -562,11 +592,12 @@ impl Workspace {
         self.focus_box(cx);
     }
 
-    /// Tag `name` at the end of what is typed.
+    /// Tag the member called `name` at Zalo at the end of what is typed, by the name the user gave them.
     pub(super) fn tag_person(&mut self, name: &str, uid: &str, cx: &mut Context<Self>) {
         self.take_marked(cx);
+        let name = self.both_names(uid).map_or(name, |(own, _)| own).to_owned();
         let model = &mut self.compose.model;
-        model.confirmed_mentions.tag_member(&mut model.input_message, name, uid);
+        model.confirmed_mentions.tag_member(&mut model.input_message, &name, uid);
         self.focus_box(cx);
     }
 

@@ -1962,6 +1962,62 @@ fn what_is_typed_stays_with_its_conversation(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_box_gives_up_the_keys_when_another_conversation_opens(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let has_keys = |app: &mut App| {
+        let field = app.read(|view, _| view.compose_field().clone());
+        app.cx.update(|window, cx| gpui::Focusable::focus_handle(&field, cx).is_focused(window))
+    };
+    let typed = |app: &App| app.read(|view, _| view.compose_text().to_owned());
+    let names = app.listed();
+
+    app.click(BOX.0, BOX.1);
+    app.type_text("một");
+    app.click(330.0, 206.0);
+    assert_eq!(app.selected(), names[0]);
+    assert!(has_keys(&mut app), "the open conversation was clicked again");
+
+    app.keys(NEXT_THREAD_KEYS);
+    assert_eq!(app.selected(), names[1]);
+    assert!(!has_keys(&mut app), "stepped with the keys");
+    app.type_text("lạc");
+    assert_eq!(typed(&app), "");
+    app.keys("up");
+    assert_eq!(app.selected(), names[0], "the keys of the page work at once");
+
+    app.keys(NEXT_THREAD_KEYS);
+    app.click(BOX.0, BOX.1);
+    assert!(has_keys(&mut app));
+    app.click(330.0, 206.0);
+    assert_eq!((app.selected(), typed(&app).as_str()), (names[0].clone(), "một"));
+    assert!(!has_keys(&mut app), "opened with the mouse");
+
+    app.click(BOX.0, BOX.1);
+    app.keys(QUICK_SWITCH_KEYS);
+    app.type_text(&names[1]);
+    app.keys("enter");
+    assert_eq!(app.selected(), names[1]);
+    assert!(!has_keys(&mut app), "opened from the switcher");
+}
+
+#[gpui::test]
+fn a_member_is_tagged_by_the_name_the_user_gave(cx: &mut TestAppContext) {
+    let own = serde_json::json!({ UIN: { "102": { "name": "Chị Kho", "from_zalo": "Bình" } } });
+    let mut app = open_group(vec![message(1)], settings(serde_json::json!({ "own_names_by_uin": own })), cx);
+    let member = |id: &str, name: &str| SidebarMember { id: id.into(), name: name.into(), ..Default::default() };
+    let members = vec![member("102", "Thanh Bình"), member("8", "Lan")];
+    app.send(GuiEvent::GroupMembersLoaded { group_id: "201".into(), members });
+    app.click(BOX.0, BOX.1);
+    app.type_text("@chị k");
+    app.keys("enter");
+    app.type_text("xem nhé");
+    assert_eq!(app.read(|view, _| view.compose_text().to_owned()), "@Chị Kho xem nhé");
+    app.keys("enter");
+    let sent = app.read(|view, _| view.thread("201").and_then(|open| open.messages.last()).map(|m| m.text.clone()));
+    assert_eq!(sent.as_deref(), Some("@Thanh Bình xem nhé"), "the group sees the name from Zalo");
+}
+
+#[gpui::test]
 fn a_member_is_tagged_with_the_keyboard(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
     let member = |id: &str, name: &str| SidebarMember { id: id.into(), name: name.into(), ..Default::default() };

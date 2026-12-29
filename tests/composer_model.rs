@@ -366,14 +366,50 @@ fn members_are_found_without_accents() {
         |id: &str, name: &str| SidebarMember { id: id.into(), name: name.into(), avatar: None, role: String::new() };
     let members = [member("1", "Đặng Bình"), member("2", "Lan"), member("3", " ")];
     let names = |query: &str| -> Vec<String> {
-        group_candidates(query, Some(&members)).into_iter().map(|person| person.name).collect()
+        group_candidates(query, Some(&members), |_| None).into_iter().map(|person| person.name).collect()
     };
     assert_eq!(names(""), ["All", "Đặng Bình", "Lan"]);
     assert_eq!(names("binh"), ["Đặng Bình"]);
     assert_eq!(names("tất cả"), ["All"]);
-    assert_eq!(group_candidates("", None).len(), 1, "members not loaded yet");
+    assert_eq!(group_candidates("", None, |_| None).len(), 1, "members not loaded yet");
     assert!(peer_candidate("lan", "Lan", None).is_some_and(|peer| peer.uid.is_empty()));
     assert!(peer_candidate("x", "Lan", None).is_none() && peer_candidate("", "", None).is_none());
+}
+
+#[test]
+fn members_are_found_and_shown_by_the_name_the_user_gave() {
+    let member = |id: &str, name: &str| SidebarMember { id: id.into(), name: name.into(), ..Default::default() };
+    let members = [member("1", "Thanh Bình"), member("2", "Lan")];
+    let saved = |id: &str| (id == "1").then_some("Chị Kho");
+    let names = |query: &str| -> Vec<String> {
+        group_candidates(query, Some(&members), saved).into_iter().map(|person| person.name).collect()
+    };
+    assert_eq!(names("chi kho"), ["Chị Kho"]);
+    assert_eq!(names("thanh"), ["Chị Kho"], "the name from Zalo finds them too");
+    assert_eq!(names(""), ["All", "Chị Kho", "Lan"]);
+}
+
+#[test]
+fn a_group_gets_tags_with_the_names_from_zalo() {
+    let mut composer = typed("Chị Kho ơi @");
+    for (name, uid) in [("Lan", "2"), ("Chị Kho", "1"), ("Chị Kho", "3")] {
+        let end = composer.input_message.chars().count();
+        composer.mention_query(ME, "g", Some(end));
+        composer.confirm_mention(Some(end), name, uid);
+        composer.input_message.push('@');
+    }
+    composer.input_message.pop();
+    composer.input_message.push_str("xem nhé");
+    composer.tag_by_zalo_names(ME, "g", |uid| (uid == "1").then_some(("Chị Kho", "Nguyễn Thanh Bình")));
+    let Submit::Text { text, mentions, .. } = composer.submit(ME, &list(), "g") else { panic!("nothing sent") };
+    assert_eq!(text, "Chị Kho ơi @Lan @Nguyễn Thanh Bình @Chị Kho xem nhé", "only the tag of that member changes");
+    let wire = zalo_rust::outgoing_mentions::wire_mentions(&text, &mentions);
+    let tags: Vec<_> = wire.iter().map(|tag| (tag["pos"].as_u64(), tag["len"].as_u64(), tag["uid"].as_str())).collect();
+    assert_eq!(tags, [
+        (Some(11), Some(4), Some("2")),
+        (Some(16), Some(18), Some("1")),
+        (Some(35), Some(8), Some("3")),
+    ]);
 }
 
 #[test]

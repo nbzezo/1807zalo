@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Con trỏ khi chuyển hội thoại**: Mở hội thoại khác thì con trỏ rời ô chat; bấm vào ô chat khi muốn viết. Bản nháp vẫn được giữ.
+
+### Sửa lỗi
+
+- **Tag tên**: Gõ "@" tìm và hiện thành viên theo tên bạn đã lưu, tên Zalo vẫn tìm được. Khi gửi, tên trong tag đổi thành tên Zalo để tên bạn tự đặt không lộ ra nhóm.
+
 ## [0.31.0] - 2026-12-29
 
 Nghe lại cuộc gọi đã ghi âm ngay trong khung chat, chuyển tiếp được tập tin, video và tin nhắn thoại thật, soạn ghi chú theo từng khối. Cuộc gọi nghe trên điện thoại không còn bị báo nhỡ.

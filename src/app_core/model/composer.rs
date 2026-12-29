@@ -316,6 +316,39 @@ impl<T> Composer<T> {
         Some(next)
     }
 
+    /// Turn the tags that show the name the user knows a member by into the member's name from Zalo:
+    /// the group does not know the other one, which may be private. `names` gives both names, the
+    /// user's first, of a member the user has a name for.
+    pub fn tag_by_zalo_names<'a>(
+        &mut self,
+        uin: &str,
+        thread_id: &str,
+        names: impl Fn(&str) -> Option<(&'a str, &'a str)>,
+    ) {
+        self.confirmed_mentions.sync(uin, thread_id, &self.input_message);
+        let mut tags = self.confirmed_mentions.snapshot();
+        tags.sort_by_key(|(range, _)| range.start);
+        let typed: Vec<char> = self.input_message.chars().collect();
+        let (mut text, mut length, mut copied) = (String::new(), 0, 0);
+        for (range, uid) in &mut tags {
+            text.extend(&typed[copied..range.start]);
+            length += range.start - copied;
+            copied = range.end;
+            let label: String = typed[range.clone()].iter().collect();
+            let from_zalo = names(uid).filter(|(own, _)| label.strip_prefix('@') == Some(*own));
+            let label = from_zalo.map_or(label, |(_, name)| format!("@{name}"));
+            let start = length;
+            length += label.chars().count();
+            text.push_str(&label);
+            *range = start..length;
+        }
+        text.extend(&typed[copied..]);
+        if text != self.input_message {
+            self.confirmed_mentions.restore(&text, tags);
+            self.input_message = text;
+        }
+    }
+
     /// Whether to tell the peer now that the user types.
     pub fn typing_due(&mut self, thread_id: &str, now: Instant) -> bool {
         let last = self.last_typing_sent_at.as_ref();
@@ -893,9 +926,14 @@ pub struct MentionCandidate {
     pub is_all: bool,
 }
 
-/// The members of a group whose name has `query` in it, and the whole group when its name begins so.
+/// The members of a group with `query` in their name, and the whole group when its name begins so.
+/// `saved` gives the name the user knows a member by. It is the one shown; the name from Zalo is found too.
 /// It comes first only for "@" and "@All": elsewhere a member is meant, and Enter takes the first.
-pub fn group_candidates(query: &str, members: Option<&[SidebarMember]>) -> Vec<MentionCandidate> {
+pub fn group_candidates<'a>(
+    query: &str,
+    members: Option<&'a [SidebarMember]>,
+    saved: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<MentionCandidate> {
     let query = query.trim();
     let folded = crate::chat::strip_vn_for_sticker_kw(query);
     let everyone = query.is_empty() || ["all", "tat ca", "nhom"].iter().any(|word| word.starts_with(&folded));
@@ -906,10 +944,13 @@ pub fn group_candidates(query: &str, members: Option<&[SidebarMember]>) -> Vec<M
         role: "Nhắc cả nhóm (@All)".to_owned(),
         is_all: true,
     });
-    let named = members.unwrap_or_default().iter().filter(|member| !member.name.trim().is_empty());
-    let named = named.filter(|member| has_name(&member.name, query, &folded)).map(|member| MentionCandidate {
+    let named = members.unwrap_or_default().iter();
+    let named = named.map(|member| (member, saved(&member.id).unwrap_or(&member.name)));
+    let named = named.filter(|(_, shown)| !shown.trim().is_empty());
+    let named = named.filter(|(member, shown)| [*shown, &member.name].iter().any(|name| has_name(name, query, &folded)));
+    let named = named.map(|(member, shown)| MentionCandidate {
         uid: member.id.clone(),
-        name: member.name.clone(),
+        name: shown.to_owned(),
         avatar: member.avatar.clone(),
         role: member.role.clone(),
         is_all: false,
