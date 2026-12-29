@@ -5,9 +5,19 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-29
+
+Nghe lại cuộc gọi đã ghi âm ngay trong khung chat, chuyển tiếp được tập tin, video và tin nhắn thoại thật, soạn ghi chú theo từng khối. Cuộc gọi nghe trên điện thoại không còn bị báo nhỡ.
+
+**Lỗi và giới hạn đã biết**
+
+- Nghe lại ghi âm, chuyển tiếp tập tin, video, tin nhắn thoại và thẻ cuộc gọi nghe trên điện thoại mới chỉ được kiểm tra tự động, chưa thử với tài khoản Zalo và cuộc gọi thật.
+- Thẻ "Cuộc gọi nhỡ" bị ghi sai từ các bản trước vẫn giữ nguyên.
+- Chuyển tiếp tập tin lớn mất thời gian hơn vì phải tải về rồi gửi lại; lời nhắn kèm theo có thể tới trước.
+
 ### Thêm mới
 
-- **Nghe lại cuộc gọi đã ghi âm**: Thẻ cuộc gọi trong khung chat có trình phát ngay sau khi cúp máy: nghe, tạm dừng, tua, đổi tốc độ 1×, 1,5×, 2× và mở thư mục chứa file. Bản ghi cũ cũng hiện khi giờ gọi, tên và độ dài khớp chắc chắn với một cuộc gọi. Chưa thử với cuộc gọi thật.
+- **Nghe lại cuộc gọi đã ghi âm**: Thẻ cuộc gọi trong khung chat có trình phát ngay sau khi cúp máy: nghe, tạm dừng, tua, đổi tốc độ 1×, 1,5×, 2× và mở thư mục chứa file. Bản ghi cũ cũng hiện khi giờ gọi, tên và độ dài khớp chắc chắn với một cuộc gọi.
 - **Chọn nhiều khối trong ghi chú**: Kéo chuột qua nhiều dòng, Shift+↑/↓, Shift+bấm hoặc Ctrl+A hai lần để chọn cả khối, rồi chép, cắt, dán, xoá hay thụt lề cùng lúc.
 
 ### Thay đổi
