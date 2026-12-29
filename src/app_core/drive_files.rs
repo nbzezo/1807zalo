@@ -724,18 +724,24 @@ pub(crate) async fn fetch_to_share(
     dir: &Path,
 ) -> Result<PathBuf, String> {
     const FAILED: &str = "Không tải được tệp để chuyển tiếp, hãy thử lại";
-    let video = crate::file_forward::is_video(msg);
+    let voice = crate::file_forward::is_voice(msg);
+    let kind = match crate::file_forward::is_video(msg) {
+        _ if voice => drive_store::Kind::Voice,
+        true => drive_store::Kind::Video,
+        false => drive_store::Kind::Document,
+    };
     let (db, id) = (crate::store::db_path_for_account(&origin.uin), msg.id.clone());
     let known = tokio::task::spawn_blocking(move || drive_store::origin(&drive_store::connect(Path::new(&db))?, &id));
     let mut from = known.await.ok().and_then(Result::ok).unwrap_or_default();
-    let link = msg.link_url.as_deref().map(str::trim).unwrap_or_default();
+    let link = if voice { msg.voice_playback_url() } else { msg.link_url.clone() }.unwrap_or_default();
+    let link = link.trim();
     if link.starts_with("https://") || link.starts_with("http://") {
         from.link = Some(link.to_owned());
     }
     let item = Item {
         msg_id: msg.id.clone(),
         thread_id: String::new(),
-        kind: if video { drive_store::Kind::Video } else { drive_store::Kind::Document },
+        kind,
         ts: msg.ts,
         bytes: None,
         forced: true,

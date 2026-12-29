@@ -17,6 +17,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Sửa lỗi
 
+- **Chuyển tiếp tin nhắn thoại**: Bên nhận có tin nhắn thoại nghe được với đúng thời lượng, thay vì chữ kèm link.
 - **Chuyển tiếp tập tin và video**: Bên nhận có tập tin hoặc video thật, đúng tên gốc, thay vì tên kèm link. Tập tin đã hết hạn trên Zalo thì lấy từ máy hoặc Google Drive; nếu không còn ở đâu, ứng dụng báo lỗi và không gửi link.
 - **Gõ ghi chú**: Dòng mới nhận "/", "- ", "1. " và các dấu khác như dòng đầu tiên, kể cả trong đoạn nhiều dòng đã lưu trước đây. "1) " và "• " cũng tạo danh sách.
 - **Menu "/"**: Enter không còn bị kẹt khi không có loại khối nào phù hợp.

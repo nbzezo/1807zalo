@@ -1,10 +1,11 @@
-//! Sharing a file or video sends the file itself, never its address as text.
+//! Sharing a file, video or voice message sends the file itself, never its address as text.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
+use serde_json::json;
 use zalo_rust::chat::ChatMessage;
-use zalo_rust::file_forward::{file_name, is_whole, send};
+use zalo_rust::file_forward::{file_name, is_whole, send, sound_type, voice_secs};
 use zalo_rust::message_model::MessageKind;
 use zalo_rust::session::{LoginInfo, Session};
 
@@ -42,7 +43,7 @@ fn files_and_videos_are_sent_again_under_their_own_name() {
 
 #[test]
 fn other_messages_go_their_usual_way() {
-    for kind in [MessageKind::Text, MessageKind::Photo, MessageKind::Voice, MessageKind::Link, MessageKind::Sticker] {
+    for kind in [MessageKind::Text, MessageKind::Photo, MessageKind::Link, MessageKind::Sticker] {
         let link_url = Some("https://example.invalid/video-1".into());
         assert_eq!(file_name(&ChatMessage { kind, link_url, ..Default::default() }), None);
     }
@@ -63,18 +64,50 @@ fn a_page_in_place_of_the_file_is_not_sent() {
     assert!(!is_whole(&dir.path().join("missing"), NAME));
 }
 
+fn voice() -> ChatMessage {
+    ChatMessage {
+        id: "2".into(),
+        text: "[Tin nhắn thoại]".into(),
+        link_url: Some("https://f2-voice-aac-dl.zdn.vn/1.aac".into()),
+        link_title: Some("Tin nhắn thoại (01:05)".into()),
+        link_src: Some("Thoại Zalo".into()),
+        kind: MessageKind::Voice,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_voice_message_keeps_its_length() {
+    assert_eq!(voice_secs(&voice()), Some(65), "one the app sent itself");
+    let received = ChatMessage { history_source: Some(json!({"duration": 7400})), ..voice() };
+    assert_eq!(voice_secs(&received), Some(7));
+    for title in [None, Some("Tin nhắn thoại"), Some("a (b:c)"), Some("(00:00)")] {
+        assert_eq!(voice_secs(&ChatMessage { link_title: title.map(str::to_owned), ..voice() }), None);
+    }
+    assert!(file_name(&ChatMessage { kind: MessageKind::Text, ..voice() }).is_some(), "kept without its type");
+}
+
+#[test]
+fn the_type_of_a_recording_is_read_from_its_content() {
+    let extension = |head: &[u8]| sound_type(head).map(|(extension, _)| extension);
+    assert_eq!(extension(b"#!AMR\n"), Some("amr"));
+    assert_eq!(extension(b"\0\0\0\x18ftypM4A "), Some("m4a"));
+    assert_eq!(extension(&[0xFF, 0xF1, 0x60]), Some("aac"));
+    assert_eq!(extension(&[0xFF, 0xF9, 0x60]), Some("aac"));
+    assert_eq!(extension(&[0xFF, 0xFB, 0x60]), Some("mp3"));
+    assert_eq!(extension(b"ID3\x04"), Some("mp3"));
+    assert_eq!(extension(b"{\"error\":1}"), None);
+    assert_eq!(extension(b""), None);
+}
+
 /// Path and body.
 type Request = (String, Vec<u8>);
 
-/// Answer two requests and give back their paths and bodies.
-fn server() -> (String, std::thread::JoinHandle<Vec<Request>>) {
+/// Give these answers to as many requests, and give back what was asked.
+fn server<const N: usize>(answers: [&'static str; N]) -> (String, std::thread::JoinHandle<Vec<Request>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let host = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
-        let answers = [
-            r#"{"error_code":0,"data":{"fileId":"77","clientFileId":5,"fileUrl":"https://file-2.dlfl.vn/new"}}"#,
-            r#"{"error_code":0,"data":{"msgId":"900"}}"#,
-        ];
         answers
             .map(|answer| {
                 let (mut stream, _) = listener.accept().unwrap();
@@ -129,7 +162,10 @@ fn session(host: &str) -> Session {
 #[tokio::test]
 async fn the_other_conversation_gets_the_file_itself() {
     for (is_group, to, scope) in [(true, "g200", "group"), (false, "300", "message")] {
-        let (host, served) = server();
+        let (host, served) = server([
+            r#"{"error_code":0,"data":{"fileId":"77","clientFileId":5,"fileUrl":"https://file-2.dlfl.vn/new"}}"#,
+            r#"{"error_code":0,"data":{"msgId":"900"}}"#,
+        ]);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(NAME);
         std::fs::write(&path, b"PK\x03\x04 the content").unwrap();
@@ -142,6 +178,33 @@ async fn the_other_conversation_gets_the_file_itself() {
         assert!(requests[0].1.windows(11).any(|part| part == b"the content"), "the content is uploaded");
         assert!(requests[1].0.starts_with(&format!("/api/{scope}/asyncfile/msg")), "{}", requests[1].0);
     }
+}
+
+#[tokio::test]
+async fn a_voice_message_arrives_as_one() {
+    for (is_group, to, scope) in [(true, "g200", "group"), (false, "300", "message")] {
+        let (host, served) =
+            server([r#"{"error_code":0,"data":{"msgId":"901","fileUrl":"https://f2-voice-aac-dl.zdn.vn/2.aac"}}"#]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thoai");
+        std::fs::write(&path, b"\xFF\xF1 the sound").unwrap();
+        let (_, sent) = send(&session(&host), to, is_group, &voice(), &path).await.unwrap();
+        assert_eq!((sent.id.as_str(), sent.kind), ("901", MessageKind::Voice));
+        assert_eq!(sent.link_title.as_deref(), Some("Tin nhắn thoại (01:05)"));
+        let requests = served.join().unwrap();
+        assert!(requests[0].0.starts_with(&format!("/api/{scope}/voice/upload")), "{}", requests[0].0);
+        let body = String::from_utf8_lossy(&requests[0].1);
+        assert!(body.contains("thoai.aac") && body.contains("the sound"));
+    }
+}
+
+#[tokio::test]
+async fn something_that_is_no_sound_is_not_sent_as_voice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("thoai");
+    std::fs::write(&path, b"{}").unwrap();
+    let refused = send(&session("http://127.0.0.1:9"), "300", false, &voice(), &path).await.unwrap_err();
+    assert!(refused.to_string().contains("định dạng"), "{refused}");
 }
 
 /// The worker never gets to the text fallback with a file, not even when the file is gone.
