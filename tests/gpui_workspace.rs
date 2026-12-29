@@ -3206,3 +3206,16 @@ fn the_knob_of_a_switch_slides_and_stops(cx: &mut TestAppContext) {
     assert_eq!(way(knobs(&mut app)), 16.0);
     assert!(!frame(&mut app, 16));
 }
+
+#[gpui::test]
+fn the_filter_of_labels_is_as_wide_as_its_text(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.settle();
+    let text = app.cx.update(|window, cx| {
+        let mut run = window.text_style().to_run("Phân loại".len());
+        run.font.family = gpui_component::Theme::global(cx).font_family.clone();
+        window.text_system().shape_line("Phân loại".into(), px(13.5), &[run], None).width
+    });
+    let width = app.cx.debug_bounds("Phân loại: Phân loại").expect("drawn").size.width;
+    assert!(width >= text + px(42.0), "{width} for a text of {text}");
+}

@@ -15,6 +15,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Sửa lỗi
 
 - **Tag tên**: Gõ "@" tìm và hiện thành viên theo tên bạn đã lưu, tên Zalo vẫn tìm được. Khi gửi, tên trong tag đổi thành tên Zalo để tên bạn tự đặt không lộ ra nhóm.
+- **Nút "Phân loại"**: Nút lọc theo nhãn tự rộng theo chữ, không còn bị cắt thành "Phân l…".
 
 ## [0.31.0] - 2026-12-29
 

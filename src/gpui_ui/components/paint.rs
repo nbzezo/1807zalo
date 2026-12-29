@@ -59,6 +59,9 @@ pub(in crate::gpui_ui) fn receipt(mark: Receipt, color: Hsla) -> impl IntoElemen
     canvas(|_, _, _| (), paint).flex_none().w(pt(mark.width())).h(pt(Receipt::HEIGHT))
 }
 
+/// Width in points of [`drop_arrow`].
+pub(super) const ARROW_WIDTH: f32 = 9.8;
+
 /// Filled arrow of a dropdown.
 pub(super) fn drop_arrow(color: Hsla) -> impl IntoElement {
     let paint = move |bounds: gpui::Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut gpui::App| {
@@ -71,7 +74,7 @@ pub(super) fn drop_arrow(color: Hsla) -> impl IntoElement {
             window.paint_path(path, color);
         }
     };
-    canvas(|_, _, _| (), paint).flex_none().w(pt(9.8)).h(pt(6.3))
+    canvas(|_, _, _| (), paint).flex_none().w(pt(ARROW_WIDTH)).h(pt(6.3))
 }
 
 /// Outline of an empty check mark in a box of `size` points; the stroke straddles the box edge.

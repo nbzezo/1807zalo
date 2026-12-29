@@ -11,16 +11,23 @@ use gpui::{
 use gpui_component::popover::Popover;
 use gpui_component::Selectable;
 
-use super::paint::drop_arrow;
+use super::paint::{drop_arrow, ARROW_WIDTH};
 use super::popup::{measure, padded_popover, place_of, popup_anchor, Close, Place, MENU_PAD};
 use super::press::Press;
 use crate::gpui_ui::fonts::line_ratio;
-use crate::gpui_ui::text::TextRoleExt;
+use crate::gpui_ui::text::{text_width, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, transparent};
 use crate::ui_core::type_scale::{size, TextRole};
 
 /// Between two values of the list.
 const ROW_GAP: f32 = 6.0;
+
+/// Beside the text, between the text and the arrow, and beside the arrow.
+const PAD: f32 = 9.0;
+const ARROW_GAP: f32 = 8.0;
+const ARROW_PAD: f32 = 2.1;
+/// What the closed box holds besides its text: both edges, the padding and the arrow.
+const AROUND_TEXT: f32 = 2.0 * (1.0 + PAD) + ARROW_GAP + 2.0 * ARROW_PAD + ARROW_WIDTH;
 
 /// Color of the closed box.
 #[derive(Clone, Copy, PartialEq)]
@@ -86,7 +93,8 @@ impl Select {
     }
 }
 
-/// Box like a closed [`Select`] that shows `text` and opens `rows` of its own.
+/// Box like a closed [`Select`] that shows `text` and opens `rows` of its own. It is `width` wide,
+/// or as wide as its text needs.
 pub fn drop_down(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
@@ -95,8 +103,16 @@ pub fn drop_down(
     rows: impl Fn(&Close, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
 ) -> Popover {
     let id = id.into();
-    let trigger =
-        Trigger { id: (id.clone(), "value").into(), name: name.into(), text: text.into(), width, look: Look::Raised, open: false, place: None };
+    let trigger = Trigger {
+        id: (id.clone(), "value").into(),
+        name: name.into(),
+        text: text.into(),
+        width,
+        grows: true,
+        look: Look::Raised,
+        open: false,
+        place: None,
+    };
     padded_popover(id, trigger, MENU_PAD, width - 14.0, rows)
 }
 
@@ -139,6 +155,8 @@ struct Trigger {
     name: SharedString,
     text: SharedString,
     width: f32,
+    /// Whether a longer text makes the box wider instead of being cut.
+    grows: bool,
     look: Look,
     open: bool,
     place: Option<Place>,
@@ -164,16 +182,22 @@ impl RenderOnce for Trigger {
             (false, Look::Filled) if !pal.is_dark => pal.bg_input_track,
             _ => pal.bg_hover,
         };
+        let width = if self.grows {
+            let text = text_width(self.text.clone(), size(TextRole::Body), window);
+            self.width.max((text + AROUND_TEXT).ceil())
+        } else {
+            self.width
+        };
         let hovered_edge = if self.look == Look::Sunken && !self.open { pal.border } else { pal.primary };
         let highlight = |fill, border| move |style: gpui::StyleRefinement| style.bg(fill).border_color(border);
         Press::new(self.id, format!("{}: {}", self.name, self.text))
             .role(Role::ComboBox)
             .radius(8.0)
             .render(window, cx)
-            .w(pt(self.width))
-            .px(pt(9.0))
+            .w(pt(width))
+            .px(pt(PAD))
             .py(pt(5.0))
-            .gap(pt(8.0))
+            .gap(pt(ARROW_GAP))
             .border(pt(1.0))
             .role_text(TextRole::Body)
             .text_color(pal.text_primary)
@@ -182,7 +206,7 @@ impl RenderOnce for Trigger {
             .hover(highlight(pal.bg_hover, hovered_edge))
             .children(self.place.map(measure))
             .child(div().flex_1().min_w_0().truncate().child(self.text))
-            .child(div().px(pt(2.1)).child(drop_arrow(pal.text_primary)))
+            .child(div().px(pt(ARROW_PAD)).child(drop_arrow(pal.text_primary)))
     }
 }
 
@@ -195,7 +219,7 @@ impl RenderOnce for Select {
         let height = options.len() as f32 * (row + ROW_GAP) - ROW_GAP + 2.0 * (MENU_PAD + 1.0);
         let anchor = popup_anchor(&place, height, window);
         let value = (id.clone(), "value").into();
-        let trigger = Trigger { id: value, name, text, width, look, open: false, place: Some(place) };
+        let trigger = Trigger { id: value, name, text, width, grows: false, look, open: false, place: Some(place) };
         let row_id = id.clone();
         padded_popover(id, trigger, MENU_PAD, width - 14.0, move |close, window, cx| {
             let rows = options.iter().enumerate().map(|(index, option)| {
