@@ -5,6 +5,26 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.32.0-beta.1] - 2026-12-29
+
+Bản thử nghiệm đầu tiên của 0.32: giao diện khung chat mới với tin nhắn hình viên thuốc, sự kiện một dòng và màu nhấn xanh tím.
+
+**Cách dùng thử**
+
+1. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+2. Để nhận bản thử nghiệm ngay trong ứng dụng, bật kênh Beta trong phần cập nhật của Cài đặt.
+
+**Nên thử**
+
+- Mở vài hội thoại, nhóm và cuộc gọi cũ ở cả nền sáng và nền tối, xem chữ có dễ đọc không.
+- Gõ dở trong ô chat rồi mở hội thoại khác: con trỏ rời ô chat, bản nháp vẫn còn.
+- Trong nhóm, gõ "@" và tìm theo tên bạn đã lưu.
+
+**Lỗi và giới hạn đã biết**
+
+- Giao diện mới mới được xem với dữ liệu mẫu trên Linux, chưa thử với tài khoản Zalo thật hay trên Windows và macOS.
+- Nếu bạn đã tự chọn màu nhấn, màu đó vẫn được giữ; màu tin nhắn gửi đi không đổi theo.
+
 ### Thay đổi
 
 - **Con trỏ khi chuyển hội thoại**: Mở hội thoại khác thì con trỏ rời ô chat; bấm vào ô chat khi muốn viết. Bản nháp vẫn được giữ.
