@@ -831,6 +831,31 @@ fn new_messages_do_not_move_the_reader(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_wheel_scrolls_while_messages_are_picked(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 60, cx);
+    let picked = |app: &App| app.read(|workspace, _| workspace.picked().map(|picked| picked.len()));
+    for y in (300..500).step_by(10) {
+        let at = point(px(690.0), px(y as f32));
+        app.cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+        app.cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+        app.cx.run_until_parked();
+        for key in ["up", "up", "enter"] {
+            app.keys(key);
+        }
+        if picked(&app).is_some() {
+            break;
+        }
+    }
+    assert_eq!(picked(&app), Some(1), "picking started from the menu of a message");
+    app.settle();
+    let (before, ..) = app.reading();
+    app.scroll_messages(300.0);
+    let (after, ..) = app.reading();
+    assert!(after > before + 180.0, "{before} {after}");
+    assert_eq!(picked(&app), Some(1), "scrolling picks nothing");
+}
+
+#[gpui::test]
 fn older_messages_come_above_the_reader(cx: &mut TestAppContext) {
     let mut app = open_with_messages(100, 160, cx);
     for _ in 0..10 {

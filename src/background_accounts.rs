@@ -245,6 +245,7 @@ async fn listen(account: AccountProfile, sink: ActivitySink) {
         let db_path = crate::store::db_path_for_account(&uin);
         let snapshot = account_manager::session_snapshot_path(&uin);
         let persist_uin = uin.clone();
+        let recalls = crate::late_recall::take(&mut touched, |_| Some(&[]));
         // History writes fail open: a lost cache row must not stop notifications.
         let _ = tokio::task::spawn_blocking(move || {
             if !snapshot.exists() {
@@ -255,6 +256,9 @@ async fn listen(account: AccountProfile, sink: ActivitySink) {
                     let _ = store.conn.busy_timeout(Duration::from_secs(DB_BUSY_SECS));
                     if store.ensure_storage_owner(&persist_uin).is_ok() {
                         let _ = crate::store::persist_received_messages(&mut store, &touched);
+                        for recall in &recalls {
+                            let _ = store.recall_stored(recall);
+                        }
                     }
                 }
             });

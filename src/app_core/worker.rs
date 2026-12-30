@@ -4817,6 +4817,8 @@ async fn start_background_work(
                                                         let gui_tx_bg = gui_tx_ws.clone();
                                                         tokio::spawn(async move {
                                                             let mut resolved = ws_threads;
+                                                            // The live batch before told of the recalls.
+                                                            let _ = crate::late_recall::take(&mut resolved, |_| Some(&[]));
                                                             crate::chat::resolve_thread_names(
                                                                 &s_bg,
                                                                 &mut resolved,

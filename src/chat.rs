@@ -1228,6 +1228,15 @@ pub(crate) fn client_message_id(message: &ChatMessage) -> Option<String> {
     }
 }
 
+/// Whether `messages` hold the message `incoming` is about, so that a merge finds it.
+pub(crate) fn holds_message(messages: &[ChatMessage], incoming: &ChatMessage) -> bool {
+    let mut identities = MessageIdentityIndex::default();
+    for (index, message) in messages.iter().enumerate() {
+        identities.insert(message, index);
+    }
+    identities.find(messages, incoming).is_some()
+}
+
 #[derive(Default)]
 struct MessageIdentityIndex {
     rows: std::collections::HashMap<(u8, String), std::collections::HashSet<usize>>,
@@ -11042,7 +11051,11 @@ pub fn merge_previews_for_account(
                 continue;
             }
 
-            let Some(parsed) = parse_chat_message_for_account(m_val, self_uin) else {
+            // A delete marker has the time of the deletion but nothing to show: kept as a message it
+            // would move its conversation to the top with an empty preview.
+            let Some(parsed) =
+                parse_chat_message_for_account(m_val, self_uin).filter(|m| !m.is_blank_placeholder())
+            else {
                 continue;
             };
 
@@ -11368,7 +11381,8 @@ pub fn merge_group_history_for_account(thread: &mut Thread, resp: &Value, self_u
                 }
             }
         }
-        if let Some(m) = parse_chat_message_for_account(it, self_uin) {
+        let parsed = parse_chat_message_for_account(it, self_uin).filter(|m| !m.is_blank_placeholder());
+        if let Some(m) = parsed {
             if let Some(row) = identities.find(&thread.messages, &m) {
                 let existing = &mut thread.messages[row];
                 identities.remove(existing, row);

@@ -8,6 +8,7 @@ use super::inbox::{is_hidden_locked, locked_threads};
 use super::moved_contacts::Moved;
 use super::own_names;
 use super::threads::ThreadDataState;
+use crate::late_recall::{self, LateRecall};
 use crate::app_core::settings::{AppSettings, TrayBubbleMode};
 use crate::chat::{sidebar_sender_id, threads_represent_same_contact, ChatMessage, Thread};
 use crate::member_lookup::saved_name;
@@ -100,6 +101,8 @@ pub struct Merged {
     pub moved: Vec<Moved>,
     /// Conversations may have been joined or renamed, so all of them have to be written.
     pub rewrite_all: bool,
+    /// Recalls of messages that are not loaded, to apply to the stored ones.
+    pub late_recalls: Vec<LateRecall>,
 }
 
 /// Name and shortened text of a message for a notification.
@@ -485,6 +488,16 @@ impl ThreadDataState {
         let open = was_open.as_ref().map(|t| t.id.clone()).unwrap_or_default();
         let mut merged = Merged::default();
         let brought = self.bring_home(&mut updates, &mut merged.touched);
+        if how.live {
+            let held = |id: &str| self.threads.iter().find(|t| t.id == id).map(|t| t.messages.as_slice());
+            merged.late_recalls = late_recall::take(&mut updates, held);
+            for late in &merged.late_recalls {
+                let thread = self.threads.iter_mut().find(|t| t.id == late.thread_id);
+                if thread.is_some_and(|thread| late_recall::show_in_preview(thread, &late.recall)) {
+                    merged.touched.insert(late.thread_id.clone());
+                }
+            }
+        }
         let mut pass = Pass { how, reader, now, open, shown, record_parked, merged };
         let muted_threads = &reader.settings.muted_threads;
         for mut update in updates {

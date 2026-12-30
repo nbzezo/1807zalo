@@ -217,8 +217,11 @@ impl ThreadDataState {
     /// Drop a message deleted for the user. Returns whether its conversation is listed.
     pub fn delete_message(&mut self, thread_id: &str, message_id: &str, ts: i64) -> bool {
         let Some(t) = self.thread_mut(thread_id) else { return false };
+        let before = t.messages.len();
         t.messages.retain(|m| !is_message(m, message_id, ts));
-        preview_newest(t);
+        if t.messages.len() != before {
+            crate::tombstone::rebuild_preview(t);
+        }
         true
     }
 

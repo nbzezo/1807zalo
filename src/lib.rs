@@ -97,6 +97,7 @@ pub mod persist_queue;
 pub mod pin_pending;
 /// Group poll detail, vote state and request params.
 pub mod poll;
+pub mod late_recall;
 pub mod qr;
 pub mod quote_index;
 pub mod reactions;

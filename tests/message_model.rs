@@ -626,3 +626,39 @@ fn a_group_notice_names_the_sender_as_the_user_knows_them() {
     assert_eq!(merged.banners[0].0, "Chị An kho · Bình");
     assert_eq!(f.data.incoming_popup.as_ref().unwrap().sender, "Chị An kho");
 }
+
+#[test]
+fn deleting_the_only_message_leaves_no_trace_in_the_list() {
+    let mut f = Fixture::new();
+    f.data.threads[1].refresh_sidebar_presentation();
+    assert!(f.data.delete_message("2", "không có", 0));
+    assert_eq!(f.data.threads[1].presentation.last_message_ts, 1_000_000, "nothing was deleted");
+    assert!(f.data.delete_message("2", "100", 0));
+    let left = &f.data.threads[1];
+    assert!(left.messages.is_empty() && left.preview.is_empty() && left.time.is_empty());
+    assert_eq!(left.presentation.last_message_ts, 0);
+}
+
+#[test]
+fn a_recall_of_a_message_that_is_not_loaded_moves_nothing() {
+    let mut f = Fixture::new();
+    f.data.threads[1].refresh_sidebar_presentation();
+    let recall = |id: &str| vec![thread("2", "", vec![message(id, "[Tin nhắn đã thu hồi]", 9_000_000)])];
+    f.data.threads[1].preview = "cũ".into();
+    let merged = f.merge(LIVE, recall("50"));
+    assert_eq!((f.texts(1), f.data.threads[1].preview.as_str()), (vec!["cũ"], "cũ"));
+    assert!(!merged.alert && f.unread("2") == 0 && merged.touched.is_empty());
+    let late: Vec<_> = merged.late_recalls.iter().map(|it| (it.thread_id.as_str(), it.recall.id.as_str())).collect();
+    assert_eq!(late, [("2", "50")]);
+
+    let merged = f.merge(LIVE, recall("100"));
+    assert!(merged.late_recalls.is_empty());
+    assert_eq!((f.texts(1), f.data.threads[1].messages[0].ts), (vec!["[Đã thu hồi] cũ"], 1_000_000));
+
+    // The list was read without messages, and the newest one is recalled.
+    f.data.threads[1].messages.clear();
+    f.data.threads[1].preview = "cũ".into();
+    let merged = f.merge(LIVE, recall("100"));
+    assert!(f.data.threads[1].messages.is_empty() && merged.touched.contains("2"));
+    assert_eq!(f.data.threads[1].preview, "[Đã thu hồi] cũ");
+}

@@ -5120,7 +5120,17 @@ impl MessageStore {
         let mut latest = self.conn.prepare(
             "SELECT msg_id, COALESCE(sender_id, ''), COALESCE(sender_name, ''),
                     COALESCE(substr(text, 1, 512), ''), ts, COALESCE(is_outgoing, 0)
-             FROM messages WHERE thread_id = ?1 ORDER BY ts DESC LIMIT 1",
+             FROM messages
+             WHERE thread_id = ?1
+               -- Not a delete marker stored by an older version (`ChatMessage::is_blank_placeholder`).
+               AND NOT (TRIM(COALESCE(text, '')) = '' AND COALESCE(msg_type, '') IN ('chat.text', 'chat.delete')
+                        AND msg_id NOT LIKE 'call!_%' ESCAPE '!'
+                        AND COALESCE(raw_json, '') NOT LIKE '%\"link!_%' ESCAPE '!'
+                        AND COALESCE(raw_json, '') NOT LIKE '%\"photo!_original!_url\"%' ESCAPE '!'
+                        AND COALESCE(raw_json, '') NOT LIKE '%\"reply!_to!_id\"%' ESCAPE '!'
+                        AND COALESCE(raw_json, '') NOT LIKE '%\"oa!_card\"%' ESCAPE '!'
+                        AND COALESCE(raw_json, '') NOT LIKE '%\"media!_group\"%' ESCAPE '!')
+             ORDER BY ts DESC LIMIT 1",
         )?;
         let mut owner_of = self.conn.prepare("SELECT thread_id FROM messages WHERE msg_id = ?1")?;
         for thread in threads {
@@ -6096,7 +6106,8 @@ impl MessageStore {
                         existing.media_group = cm.media_group;
                     }
                     match_index.insert(pos, existing);
-                } else {
+                } else if !cm.is_blank_placeholder() {
+                    // Older versions stored delete markers, which must not count as the newest message.
                     match_index.insert(t.messages.len(), &cm);
                     t.messages.push(cm);
                     loaded_count += 1;
@@ -6313,9 +6324,10 @@ pub fn merge_stored_read_point(unread: &mut crate::unread::UnreadState, stored: 
     }
 }
 
-/// Whether [`persist_threads`] writes `m` (placeholder bubbles and unconfirmed sends are not).
+/// Whether [`persist_threads`] writes `m` (placeholder bubbles, messages with nothing to show and
+/// unconfirmed sends are not).
 pub fn is_persisted_message(m: &ChatMessage) -> bool {
-    m.text != "sendBubbleMessage" && !crate::outgoing::is_unconfirmed(m)
+    m.text != "sendBubbleMessage" && !m.is_blank_placeholder() && !crate::outgoing::is_unconfirmed(m)
 }
 
 /// Persist threads and their messages to SQLite store, returning the count of newly inserted messages.

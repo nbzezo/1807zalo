@@ -574,6 +574,15 @@ impl Workspace {
             let uin = self.account.uin.clone();
             self.change_settings(cx, |settings, _| own_names::learn(settings, &uin, merged.zalo_names));
         }
+        if !merged.late_recalls.is_empty() {
+            let (db, recalls) = (crate::store::db_path_for_account(&self.account.uin), merged.late_recalls);
+            crate::store_jobs::shared().submit(db, "gpui::late_recall", move |store| {
+                for recall in &recalls {
+                    store.recall_stored(recall)?;
+                }
+                Ok(())
+            });
+        }
         if let Some((thread_id, message_id)) = merged.read_point {
             save_read_point(&self.account.uin, &thread_id, message_id);
         }

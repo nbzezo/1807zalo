@@ -15,6 +15,9 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Tên trong tag**: Người được tag hiện theo tên bạn đã lưu trong tin nhắn, phần trích dẫn và danh sách hội thoại. Người khác trong nhóm vẫn thấy tên Zalo.
 - **Chọn cảm xúc**: Hàng cảm xúc không còn biến mất khi đi chuột chéo từ nút tim lên, hoặc khi lỡ đi quá một chút.
+- **Xóa tin nhắn**: Hội thoại không còn nhảy lên đầu và ghi "Chưa có tin nhắn" sau khi xóa tin.
+- **Thu hồi tin nhắn**: Thu hồi một tin cũ chưa được nạp không còn đẩy hội thoại lên đầu; tin gốc giữ nguyên giờ gửi.
+- **Chọn nhiều tin nhắn**: Lăn chuột được trong lúc đang chọn tin để xóa.
 
 ## [0.32.1] - 2026-12-30
 

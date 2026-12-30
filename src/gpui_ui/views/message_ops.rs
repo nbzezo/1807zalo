@@ -316,7 +316,8 @@ impl Workspace {
             .render(window, cx)
             .absolute()
             .inset_0()
-            .occlude()
+            // The wheel still scrolls the list below.
+            .block_mouse_except_scroll()
             .map(|el| {
                 if on {
                     el.bg(pal.primary.opacity(0.12))
