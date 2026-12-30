@@ -5,6 +5,25 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.32.0-beta.2] - 2026-12-30
+
+Bản thử nghiệm thứ hai của 0.32: bong bóng tin nhắn đúng màu ở nền tối, tin chưa đọc và mục đang mở nổi rõ hơn.
+
+**Cách dùng thử**
+
+1. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+2. Để nhận bản thử nghiệm ngay trong ứng dụng, bật kênh Beta trong phần cập nhật của Cài đặt.
+
+**Nên thử**
+
+- Nếu bạn từng tự chọn màu bong bóng, chuyển qua lại nền sáng và nền tối rồi đọc vài tin có link.
+- Để vài tin chưa đọc và xem danh sách hội thoại.
+
+**Lỗi và giới hạn đã biết**
+
+- Ở nền sáng, màu bong bóng tự chọn vẫn được giữ. Muốn dùng màu mới, bấm nút khôi phục mặc định cạnh từng màu trong Cài đặt.
+- Các thay đổi của bản này mới được xem với dữ liệu mẫu trên Linux.
+
 ### Thay đổi
 
 - **Tin chưa đọc và mục đang mở nổi rõ hơn**: Trong danh sách, tên hội thoại có tin chưa đọc hoặc đang mở được in đậm. Trên thanh điều hướng và hàng bộ lọc, mục đang mở được in đậm theo màu nhấn.
