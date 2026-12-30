@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-30
+
+Tin đang trả lời nằm gọn trong khung soạn tin, bấm vào để tới tin gốc, Esc để hủy. Hội thoại không còn nhảy lên đầu sau khi xóa hoặc thu hồi tin. Tin vị trí và cách soạn ghi chú cũng gọn hơn.
+
+**Lỗi và giới hạn đã biết**
+
+- Các thay đổi của bản này mới được kiểm tra tự động và xem với dữ liệu mẫu trên Linux, chưa thử với tài khoản Zalo thật.
+
 ### Thay đổi
 
 - **Khu vực đang trả lời**: Tin đang trả lời nằm ngay trong khung soạn tin, có vạch màu, tên người gửi và một dòng nội dung. Bấm vào để tới tin gốc, tin đó có viền màu trong hội thoại. Esc hoặc nút ✕ để hủy; chữ đã gõ vẫn giữ nguyên. Khi sửa tin nhắn cũng cùng kiểu này.
