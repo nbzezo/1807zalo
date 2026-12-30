@@ -368,12 +368,13 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - **Hình:** bốn góc bo 22px (`ui_core::bubble::RADIUS`), nên tin một dòng là viên thuốc. Không viền, không bóng.
 - **Tin gửi đi:** căn phải, nền `bubble-out-bg`. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được; palette này theo độ sáng của nền bong bóng (`is_out_dark`), kể cả màu người dùng tự đặt. Giờ (chữ 11px, nghiêng khi phông có kiểu nghiêng) nằm ở góc dưới phải, cùng dòng cuối nếu đủ chỗ, kèm dấu trạng thái: đồng hồ là đang gửi, một dấu tích là đã gửi, hai dấu tích sáng màu là đã xem, dấu than là lỗi. Trên ảnh, giờ và dấu nằm trong một viên thuốc tối ở góc ảnh. Không có trạng thái "Đã nhận" vì máy chủ không báo việc đó.
 - **Video:** bấm vào video là tải rồi mở ngay bằng trình xem của máy; vòng tiến độ vẽ trên chính bong bóng, bấm lần nữa để dừng. Tải hỏng thì nút "Thử lại" hiện tại chỗ.
+- **Tin nhắn vị trí:** bong bóng rộng 320px, bản đồ 16:9 tràn mép trên và hai bên, nút mở lớn ở góc trên phải. Dưới là tên hoặc số nhà in đậm, phần còn lại của địa chỉ (tọa độ khi không có địa chỉ), rồi nút Google Maps, nút tròn sao chép tọa độ và giờ trên cùng một hàng. Không tải được thì nút "Tải lại bản đồ" nằm trên hình nền đường phố.
 - **Bản đồ:** mở ra phủ kín khung chat (không phủ danh sách hội thoại), có thẻ nơi chốn ở góc dưới trái và cụm phóng to, thu nhỏ, về ghim ở góc dưới phải. Esc hoặc nút X để đóng.
 - **Tin nhận:** căn trái, nền `bubble-in-bg`, avatar 30px ở đầu cụm. Trong nhóm, tên người gửi đứng trên bong bóng, chữ đậm một màu `text-secondary`.
 - **Sự kiện:** thành viên vào, ra, đổi tên nhóm và cuộc gọi đã kết thúc là một dòng không nền: icon 17px dưới cột avatar, giờ, rồi nội dung, màu `text-muted`. Cuộc gọi có bản ghi âm, có dấu sao hoặc cảm xúc, cuộc gọi nhỡ và cuộc gọi không thành giữ thẻ của nó. Ngày là chữ `text-muted` ở giữa, không nền.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
-- **Tên được tag:** chữ đậm màu `link-text`; bề rộng bong bóng đo theo chữ đậm (`markdown::tag_runs`).
-- **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc. Tên người gửi và tên được tag không có tooltip vì sẽ che tin nhắn: chỉ có nền nhạt khi trỏ vào. Bấm vào tên hoặc ảnh đại diện mở hồ sơ nhanh: ảnh, tên, vai trò và quan hệ bạn bè; hàng nút tròn 42px (Nhắn tin, Gọi thoại, Gọi video, Nhắc tên), rồi các dòng Kết bạn hoặc Đồng ý kết bạn và Xem trang cá nhân.
+- **Tên được tag:** chữ đậm màu `link-text`; bề rộng bong bóng đo theo chữ đậm (`markdown::tag_runs`). Hiện tên người dùng đã lưu (`member_lookup`); nội dung gửi đi giữ tên Zalo.
+- **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc; hàng cảm xúc đã mở thì giữ nguyên khi chuột đi qua thanh hoặc lệch ra ngoài tới 18px. Tên người gửi và tên được tag không có tooltip vì sẽ che tin nhắn: chỉ có nền nhạt khi trỏ vào. Bấm vào tên hoặc ảnh đại diện mở hồ sơ nhanh: ảnh, tên, vai trò và quan hệ bạn bè; hàng nút tròn 42px (Nhắn tin, Gọi thoại, Gọi video, Nhắc tên), rồi các dòng Kết bạn hoặc Đồng ý kết bạn và Xem trang cá nhân.
 - **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Tin có cảm xúc hoặc dấu sao: pill ở góc dưới trái bên trong bong bóng, giờ gửi ở góc phải cùng hàng.
 
 ### Pill cảm xúc
@@ -446,7 +447,8 @@ Các phần dùng chung ở `src/gpui_ui/components/`; trang mới dùng chúng 
 - **Soạn:** ngăn kéo bên phải 460px: hàng icon Thêm ảnh / Đính kèm / Tệp hội thoại, Nhãn, Nhắc lịch, Đóng và trạng thái lưu; tiêu đề và nội dung lên đầu, rồi checklist, tệp, Màu (ô tròn 18px, màu chọn có vòng `primary`) và Ghim / Lưu trữ.
 - **Trình soạn khối** (dùng chung cho mô tả công việc):
   - Chữ hiện đúng kiểu, dấu Markdown chỉ có trong dữ liệu. Liên kết màu `primary-text`, gạch chân.
-  - Enter tạo khối mới, Shift+Enter xuống dòng trong khối. Khối Trích dẫn, Khung lưu ý, Mã và Tin nhắn thì Enter xuống dòng; Enter ở dòng trống cuối thoát ra (trừ Mã).
+  - Khối mới chỉ do người dùng tạo: nút "+", "Thêm khối", Ctrl+Enter, menu "/" hoặc ký hiệu đầu dòng (`- `, `# `…). Enter xuống dòng trong khối. Riêng danh sách, việc cần làm và mục gập mở thì Enter sang mục kế tiếp; Enter ở mục trống kết thúc danh sách.
+  - "/" ở đầu dòng nào cũng mở menu tại dòng đó. Chọn một loại thì chỉ dòng đó thành khối; Esc thì "/" là chữ thường, không tách khối.
   - Nhiều khối đang chọn: phủ `primary` 20% lên cả khối, bo 4px.
   - Lề trái 40px chứa nút "+" và nút sáu chấm, chỉ hiện ở khối đang trỏ hoặc đang gõ. Mỗi cấp lùi 26px, tối đa 6 cấp.
   - Thanh định dạng: nền `bg-elevated` bo 10px, đệm 4px, nút 32px, nằm trên đoạn chữ đang chọn 6px; chỉ hiện khi đã thả chuột. Khối Mã không có thanh này.

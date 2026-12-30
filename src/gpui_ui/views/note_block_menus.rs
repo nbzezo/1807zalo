@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    anchored, canvas, deferred, div, Anchor, App, Bounds, Context, Div, InteractiveElement, IntoElement, KeyDownEvent,
+    anchored, canvas, deferred, div, px, Anchor, App, Bounds, Context, Div, InteractiveElement, IntoElement, KeyDownEvent,
     MouseDownEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
@@ -19,7 +19,7 @@ use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::shortcuts::DuplicateBlock;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px, Palette};
-use crate::note_blocks::{slash_matches, BlockKind};
+use crate::note_blocks::BlockKind;
 use crate::personal_notes::NoteColor;
 use crate::ui_core::lucide;
 use crate::ui_core::note_block_edit::{kind_about, kind_icon, Op};
@@ -65,11 +65,7 @@ impl NoteBlocks {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let block = &self.blocks[index];
-        if !self.edit.slash_open(index, block) {
-            return None;
-        }
-        let kinds = slash_matches(&block.text[1..]);
+        let kinds = self.slash_kinds(index)?;
         self.edit.slash_step(0, kinds.len());
         let (pal, picked, key) = (palette(cx), self.edit.slash_pick, self.key(index));
         let mut rows = Vec::with_capacity(kinds.len());
@@ -100,9 +96,17 @@ impl NoteBlocks {
         }
         let nothing =
             rows.is_empty().then(|| div().px(pt(8.0)).py(pt(4.0)).child(caption("Không có loại khối phù hợp", &pal)));
-        let text = self.field(index)?.read(cx).input_bounds();
+        let state = self.field(index)?.read(cx);
+        let text = state.input_bounds();
+        // In a text of several lines the menu belongs to the one being typed.
+        let caret = state.prepaint_caret_geometry().map(|caret| caret.cursor_bounds());
+        let beside = |gap: Pixels, line: Pixels| if gap > line * 0.6 { gap } else { px(0.0) };
+        let (over, under) = caret.map_or((px(0.0), px(0.0)), |caret| {
+            let line = caret.size.height;
+            (beside(caret.top() - text.top(), line), beside(text.bottom() - caret.bottom(), line))
+        });
         let (unit, high) = (pt_px(1.0, window), window.viewport_size().height);
-        let (above, below) = (text.top() / unit, (high - text.bottom()) / unit);
+        let (above, below) = ((text.top() + over) / unit, (high - text.bottom() + under) / unit);
         let up = below < SLASH_LIST + SLASH_REST && above > below;
         let room = (if up { above } else { below } - SLASH_REST).clamp(2.0 * SLASH_ROW, SLASH_LIST);
         let list = div().id("note-slash-list").flex().flex_col().max_h(pt(room)).overflow_y_scroll();
@@ -132,7 +136,11 @@ impl NoteBlocks {
         let popup = anchored().snap_to_window_with_margin(pt_px(4.0, window)).child(card);
         let popup = if up { popup.anchor(Anchor::BottomLeft) } else { popup };
         let place = self.under_text(index, page);
-        let place = if up { place.top_0().mt(pt(-4.0)) } else { place };
+        let place = match (up, under > px(0.0)) {
+            (true, _) => place.top_0().mt(pt(over / unit - 4.0)),
+            (false, true) => place.mt(pt(4.0 - under / unit)),
+            (false, false) => place,
+        };
         Some(place.child(deferred(popup).with_priority(MENU_PRIORITY)))
     }
 

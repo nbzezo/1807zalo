@@ -128,11 +128,10 @@ impl BlockKind {
         self != BlockKind::Divider
     }
 
-    /// Whether plain Enter starts a new block: the next paragraph or list item, or the text under
-    /// a heading or picture. In every other kind Enter is a line break inside the block, as
-    /// Shift+Enter is everywhere.
+    /// Whether plain Enter starts a new block: only the next item of a list. In every other kind
+    /// Enter is a line break inside the block, as Shift+Enter is everywhere.
     pub fn enter_splits(self) -> bool {
-        !matches!(self, BlockKind::Quote | BlockKind::Callout | BlockKind::Code | BlockKind::Message | BlockKind::Divider)
+        self.continues()
     }
 
     /// Whether Enter at the end of this block continues with the same kind.

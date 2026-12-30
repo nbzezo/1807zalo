@@ -145,7 +145,7 @@ pub(super) struct Bleed {
 }
 
 /// Corners of a photo: those of the bubble edge it touches, or its own when it has no bubble.
-fn photo_corners(bleed: Option<Bleed>) -> [f32; 4] {
+pub(super) fn photo_corners(bleed: Option<Bleed>) -> [f32; 4] {
     match bleed {
         Some(Bleed { top: true, corners: [left, right, ..], .. }) => [left, right, 0.0, 0.0],
         Some(_) => [0.0; 4],
@@ -153,12 +153,12 @@ fn photo_corners(bleed: Option<Bleed>) -> [f32; 4] {
     }
 }
 
-fn rounded<T: Styled>(el: T, [top_left, top_right, bottom_right, bottom_left]: [f32; 4]) -> T {
+pub(super) fn rounded<T: Styled>(el: T, [top_left, top_right, bottom_right, bottom_left]: [f32; 4]) -> T {
     el.rounded_tl(pt(top_left)).rounded_tr(pt(top_right)).rounded_br(pt(bottom_right)).rounded_bl(pt(bottom_left))
 }
 
 /// Move a photo over the padding of its bubble.
-fn reach_out<T: Styled + FluentBuilder>(el: T, bleed: Option<Bleed>) -> T {
+pub(super) fn reach_out<T: Styled + FluentBuilder>(el: T, bleed: Option<Bleed>) -> T {
     el.when_some(bleed, |el, bleed| {
         let (across, down) = bleed.pad;
         el.ml(pt(-across)).when(bleed.top, |el| el.mt(pt(-down)))

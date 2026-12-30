@@ -121,6 +121,20 @@ fn a_place_says_its_name_and_what_the_sender_wrote() {
     let named = LocationData { label: Some("Hồ Tây".into()), address: Some("Hồ Tây".into()), ..point() };
     assert_eq!(location_words(&named), ("Hồ Tây", None), "nothing is said twice");
     assert_eq!(location_words(&point()), ("Vị trí được chia sẻ", None));
+    let at = |label: Option<&str>, address: Option<&str>| LocationData {
+        label: label.map(Into::into),
+        address: address.map(Into::into),
+        ..point()
+    };
+    let long = "T06/1905 Tổ 23F, Khu đô thị Times City, Vĩnh Tuy, Hà Nội, Vietnam";
+    let cut = ("T06/1905 Tổ 23F, Khu đô thị Times City", Some("Vĩnh Tuy, Hà Nội, Vietnam"));
+    for place in [at(None, Some(long)), at(Some(long), None), at(Some(long), Some(long)), at(Some(" "), Some(long))] {
+        assert_eq!(location_words(&place), cut);
+        assert_eq!(text_beside_location(&text("1", long), &place), None, "the address is not said twice");
+    }
+    assert_eq!(location_words(&at(Some("Nhà An"), Some(long))), ("Nhà An", Some(long)));
+    assert_eq!(location_words(&at(None, Some("Hồ Tây, Hà Nội"))), ("Hồ Tây", Some("Hà Nội")));
+    assert_eq!(location_words(&at(None, Some("Hồ Tây,"))), ("Hồ Tây,", None));
     let own = text("1", &point().summary_text());
     for own in [own, text("1", ""), text("1", "[Vị trí]"), text("1", "[Đã thu hồi] [Vị trí]")] {
         assert_eq!(text_beside_location(&own, &point()), None, "{}", own.text);
@@ -134,10 +148,10 @@ fn point() -> LocationData {
 
 #[test]
 fn a_map_fits_its_bubble() {
-    assert_eq!(location_width(500.0), 280.0);
-    assert_eq!(location_width(180.0), 180.0);
-    assert_eq!(inline_map_size(180.0)[0], 220.0);
-    assert!(inline_map_size(900.0)[1] <= 172.0);
+    assert_eq!(location_width(500.0, 12.0), 296.0);
+    assert_eq!(location_width(180.0, 12.0), 180.0);
+    assert_eq!(inline_map_size(320.0), [320.0, 180.0]);
+    assert_eq!(inline_map_size(180.0)[0], 244.0);
 }
 
 #[test]

@@ -129,13 +129,12 @@ pub enum Op {
         from: usize,
         to: usize,
     },
-    /// The line `from..to` of a text becomes a block of its own: of the kind its prefix stands for,
-    /// or with the "/" menu when it has none.
+    /// The line `from..to` of a text becomes a block of its own, of the kind its prefix stands for.
     Line {
         index: usize,
         from: usize,
         to: usize,
-        found: Option<Shortcut>,
+        found: Shortcut,
     },
     MergeUp(usize),
     /// Delete at the end of the text: what is below comes up.
@@ -200,8 +199,9 @@ pub enum Op {
 pub struct BlockEdit {
     /// Block to focus next and where the cursor goes (`None`: the end).
     pub focus: Option<(usize, Option<usize>)>,
-    /// Block whose "/" menu is open, and the highlighted entry.
+    /// Block whose "/" menu is open, the letter of its text the "/" is, and the highlighted entry.
     pub slash: Option<usize>,
+    pub slash_at: usize,
     pub slash_pick: usize,
     /// Block to scroll into view next.
     pub scroll_to: Option<usize>,
@@ -252,29 +252,45 @@ fn holds_more_than_text(block: &NoteBlock) -> bool {
     matches!(block.kind, BlockKind::Image | BlockKind::Message)
 }
 
-/// Whether Enter at `from..to` leaves `block`, one where it is a line break otherwise: its last line
-/// is empty and has the cursor.
-pub fn enter_leaves(block: &NoteBlock, from: usize, to: usize) -> bool {
+/// Whether a new block made at `from..to` takes the place of the last line of `block`, an empty one
+/// with the cursor. Code may end with an empty line.
+pub fn leaves_empty_line(block: &NoteBlock, from: usize, to: usize) -> bool {
     let text = shown(block);
-    matches!(block.kind, BlockKind::Quote | BlockKind::Callout | BlockKind::Message)
+    !block.kind.enter_splits()
+        && block.kind != BlockKind::Code
         && from == to
         && from == text.chars().count()
-        && (text.is_empty() || text.ends_with('\n'))
+        && text.ends_with('\n')
 }
 
-/// The line of `block` whose Markdown prefix, or "/", was finished at `caret`. Only for a text of
-/// several lines: a single one is up to [`BlockEdit::typed`].
-pub fn typed_line(block: &NoteBlock, index: usize, caret: usize) -> Option<Op> {
-    let text: Vec<char> = shown(block).chars().collect();
-    if block.kind != BlockKind::Text || !text.contains(&'\n') || caret > text.len() {
-        return None;
-    }
+/// Whether one line of a `kind` block with several can become a block of its own.
+fn parts_with_lines(kind: BlockKind) -> bool {
+    is_heading(kind) || matches!(kind, BlockKind::Text | BlockKind::Quote | BlockKind::Callout)
+}
+
+fn is_heading(kind: BlockKind) -> bool {
+    matches!(kind, BlockKind::Heading1 | BlockKind::Heading2 | BlockKind::Heading3)
+}
+
+/// The letters `from..to` of `text` that are the line with `caret`.
+fn line_at(text: &[char], caret: usize) -> (usize, usize) {
     let from = text[..caret].iter().rposition(|letter| *letter == '\n').map_or(0, |at| at + 1);
     let to = text[caret..].iter().position(|letter| *letter == '\n').map_or(text.len(), |at| caret + at);
+    (from, to)
+}
+
+/// The line of `block` whose Markdown prefix was finished at `caret`. Only for a text of several
+/// lines: a single one is up to [`BlockEdit::typed`].
+pub fn typed_line(block: &NoteBlock, index: usize, caret: usize) -> Option<Op> {
+    let text: Vec<char> = shown(block).chars().collect();
+    let takes = block.kind == BlockKind::Text || is_heading(block.kind);
+    if !takes || !text.contains(&'\n') || caret > text.len() {
+        return None;
+    }
+    let (from, to) = line_at(&text, caret);
     let line: String = text[from..to].iter().collect();
-    let found = note_blocks::typed_shortcut(&line);
-    let done = found.map_or(line == "/", |found| line[..found.len].chars().count() == caret - from);
-    done.then_some(Op::Line { index, from, to, found })
+    let found = note_blocks::typed_shortcut(&line)?;
+    (line[..found.len].chars().count() == caret - from).then_some(Op::Line { index, from, to, found })
 }
 
 impl BlockEdit {
@@ -291,7 +307,33 @@ impl BlockEdit {
 
     /// Whether the "/" menu is open on `block`, the one at `index`.
     pub fn slash_open(&self, index: usize, block: &NoteBlock) -> bool {
-        self.slash == Some(index) && block.text.starts_with('/')
+        self.slash_query(index, block).is_some()
+    }
+
+    /// What follows the "/" of the open menu, up to the end of its line.
+    pub fn slash_query(&self, index: usize, block: &NoteBlock) -> Option<String> {
+        self.slash.filter(|open| *open == index)?;
+        let text: Vec<char> = shown(block).chars().collect();
+        let first = self.slash_at == 0 || text.get(self.slash_at - 1) == Some(&'\n');
+        if !first || text.get(self.slash_at) != Some(&'/') {
+            return None;
+        }
+        Some(text[self.slash_at + 1..line_at(&text, self.slash_at).1].iter().collect())
+    }
+
+    /// Open the menu when the line of `block` with `caret`, one of several, is now a "/".
+    pub fn typed_slash(&mut self, block: &NoteBlock, index: usize, caret: usize) {
+        let text: Vec<char> = shown(block).chars().collect();
+        if parts_with_lines(block.kind) && text.contains(&'\n') && caret <= text.len() {
+            let (from, to) = line_at(&text, caret);
+            if text[from..to] == ['/'] && caret == to {
+                self.open_slash(index, from);
+            }
+        }
+    }
+
+    fn open_slash(&mut self, index: usize, at: usize) {
+        (self.slash, self.slash_at, self.slash_pick) = (Some(index), at, 0);
     }
 
     /// Move the highlight of the "/" menu among `count` entries.
@@ -309,10 +351,9 @@ impl BlockEdit {
     /// its kind. `busy`: another change of this block is already on its way.
     pub fn typed(&mut self, block: &mut NoteBlock, index: usize, busy: bool) -> Option<Op> {
         if block.text == "/" {
-            self.slash = Some(index);
-            self.slash_pick = 0;
+            self.open_slash(index, 0);
         } else if self.slash == Some(index) {
-            if !block.text.starts_with('/') {
+            if !self.slash_open(index, block) {
                 self.slash = None;
             }
         } else if !busy {
@@ -388,7 +429,7 @@ impl BlockEdit {
             self.focus = Some((index + 1, Some(0)));
             return;
         }
-        let left = if enter_leaves(block, from, to) { from.saturating_sub(1) } else { from };
+        let left = if leaves_empty_line(block, from, to) { from.saturating_sub(1) } else { from };
         let (left, right) = (text.slice(0, left), text.slice(to, text.len()));
         let mut next = NoteBlock::new(next_kind, stored(&right, next_kind));
         next.indent = block.indent;
@@ -408,22 +449,19 @@ impl BlockEdit {
         self.focus = Some((at, Some(0)));
     }
 
-    fn line(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, (from, to): (usize, usize), found: Option<Shortcut>) {
+    /// Make the line `from..to` of block `index` a block as `found` says, without its prefix.
+    fn line(&mut self, blocks: &mut Vec<NoteBlock>, index: usize, (from, to): (usize, usize), found: Shortcut) {
         let block = &blocks[index];
         let text = rich(block);
         let line = text.slice(from, to);
         let letters = line.text();
-        let prefix = found.map_or(0, |found| letters[..found.len].chars().count());
-        let part = |text: Rich| NoteBlock { text: stored(&text, BlockKind::Text), ..block.clone() };
+        let prefix = letters[..found.len].chars().count();
+        let part = |text: Rich| NoteBlock { text: stored(&text, block.kind), ..block.clone() };
         let above = (from > 0).then(|| part(text.slice(0, from - 1)));
         let below = (to < text.len()).then(|| part(text.slice(to + 1, text.len())));
         let own = part(line.slice(prefix, line.len()));
         let at = index + usize::from(above.is_some());
         blocks.splice(index..=index, above.into_iter().chain([own]).chain(below));
-        let Some(found) = found else {
-            (self.slash, self.slash_pick) = (Some(at), 0);
-            return self.focus_end(at);
-        };
         self.convert(blocks, at, found.kind);
         if found.kind != BlockKind::Divider {
             blocks[at].checked = found.checked;
@@ -612,9 +650,17 @@ impl BlockEdit {
                 }
             }
             Op::Slash(index, kind) => {
-                blocks[index].text.clear();
+                let query = self.slash_query(index, &blocks[index]);
+                let query = query.filter(|_| shown(&blocks[index]).contains('\n'));
                 self.slash = None;
-                self.convert(blocks, index, kind);
+                if let Some(query) = query {
+                    // Only the line with the "/" becomes the new block.
+                    let line = (self.slash_at, self.slash_at + 1 + query.chars().count());
+                    self.line(blocks, index, line, Shortcut { kind, len: 1 + query.len(), checked: false });
+                } else {
+                    blocks[index].text.clear();
+                    self.convert(blocks, index, kind);
+                }
             }
             Op::Move(index, step) => {
                 self.step(blocks, index, step);
@@ -647,8 +693,7 @@ impl BlockEdit {
                 blocks.insert(at, new);
                 self.focus_end(at);
                 if slash {
-                    self.slash = Some(at);
-                    self.slash_pick = 0;
+                    self.open_slash(at, 0);
                 }
             }
             Op::FocusPrev(index) => {

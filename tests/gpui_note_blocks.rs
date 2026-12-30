@@ -17,6 +17,7 @@ use zalo_rust::personal_notes::{MessageSource, NoteColor};
 use zalo_rust::ui_core::note_block_edit::BlockEdit;
 
 const PASTE: &str = if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" };
+const NEW_BLOCK: &str = if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" };
 const UNDO: &str = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
 const REDO: &str = if cfg!(target_os = "macos") { "cmd-shift-z" } else { "ctrl-y" };
 const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
@@ -225,17 +226,19 @@ fn enter_starts_the_next_item_or_breaks_the_line(cx: &mut TestAppContext) {
     note.type_text("a");
     note.keys("enter");
     note.type_text("b");
-    assert_eq!(note.shown()[2..], [(BlockKind::Text, "a".into()), (BlockKind::Text, "b".into())]);
+    assert_eq!(note.shown()[2..], [(BlockKind::Text, "a\nb".into())]);
     note.keys("backspace backspace shift-enter");
     note.type_text("b");
     assert_eq!(note.shown()[2], (BlockKind::Text, "a\nb".into()));
-    note.keys(if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" });
+    note.keys(NEW_BLOCK);
     note.type_text("c");
     assert_eq!(note.shown()[3], (BlockKind::Text, "c".into()));
     note.sync(Some(vec![NoteBlock::new(BlockKind::Heading1, "A")]), BlockEdit::default());
     note.focus(0, None);
-    note.keys("shift-enter");
+    note.keys("enter");
     assert_eq!(note.shown(), [(BlockKind::Heading1, "A\n".into())]);
+    note.keys(NEW_BLOCK);
+    assert_eq!(note.shown(), [(BlockKind::Heading1, "A".into()), (BlockKind::Text, String::new())]);
 }
 
 #[gpui::test]
@@ -840,7 +843,7 @@ fn the_slash_menu_stays_clear_of_what_is_typed(cx: &mut TestAppContext) {
     let mut note = open((0..30).map(|_| text("a")).chain([text("")]).collect(), cx);
     for index in [0, 30] {
         note.focus(index, None);
-        note.keys(if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" });
+        note.keys(NEW_BLOCK);
         note.type_text("/");
         let at = note.focused().expect("a text cursor");
         let line = note.field_area(at);
@@ -851,10 +854,26 @@ fn the_slash_menu_stays_clear_of_what_is_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_slash_menu_opens_at_the_line_being_typed(cx: &mut TestAppContext) {
+    let mut note = open(vec![text("một\n\nba\nbốn\nnăm\nsáu\nbảy")], cx);
+    note.focus(0, Some(4));
+    note.type_text("/");
+    let field = note.field_area(0);
+    let first = note.area("Văn bản").expect("the menu");
+    let line = field.size.height / 7.0;
+    assert!(first.top() >= field.top() + line * 2.0, "{first:?} covers its line in {field:?}");
+    assert!(first.top() < field.bottom(), "{first:?} is far from its line in {field:?}");
+    note.keys("escape");
+    assert_eq!(note.blocks().len(), 1);
+}
+
+#[gpui::test]
 fn every_line_takes_its_own_kind(cx: &mut TestAppContext) {
     let mut note = open(Vec::new(), cx);
     note.focus(0, None);
     note.type_text("Chợ");
+    note.keys("enter");
+    note.type_text("sáng");
     note.keys("enter");
     note.type_text("- cá");
     note.keys("enter");
@@ -871,7 +890,7 @@ fn every_line_takes_its_own_kind(cx: &mut TestAppContext) {
     note.type_text("hết");
     let is = |kind, text: &str| (kind, text.to_owned());
     let all = [
-        is(BlockKind::Text, "Chợ"),
+        is(BlockKind::Text, "Chợ\nsáng"),
         is(BlockKind::Bullet, "cá"),
         is(BlockKind::Bullet, "rau"),
         is(BlockKind::Numbered, "xe"),
@@ -879,7 +898,8 @@ fn every_line_takes_its_own_kind(cx: &mut TestAppContext) {
         is(BlockKind::Quote, "hết"),
     ];
     assert_eq!(note.shown(), all);
-    note.keys("enter enter");
+    note.keys("enter");
+    note.keys(NEW_BLOCK);
     note.type_text("x");
     assert_eq!(note.shown()[5..], [is(BlockKind::Quote, "hết"), is(BlockKind::Text, "x")]);
 }
@@ -901,11 +921,18 @@ fn a_line_of_an_older_text_takes_its_own_kind(cx: &mut TestAppContext) {
     assert_eq!(note.shown(), [is(BlockKind::Text, "một\n- yhai\nba")]);
     note.sync(Some(vec![text("một")]), BlockEdit::default());
     note.focus(0, None);
-    note.keys("shift-enter");
-    note.type_text("/");
-    assert_eq!(note.read(NoteBlocks::slash_block), Some(1));
     note.keys("enter");
-    assert_eq!(note.shown(), [is(BlockKind::Text, "một"), is(BlockKind::Text, "")]);
+    note.type_text("/");
+    assert_eq!(note.read(NoteBlocks::slash_block), Some(0));
+    assert_eq!(note.shown(), [is(BlockKind::Text, "một\n/")], "the sign alone makes no block");
+    note.keys("escape");
+    assert_eq!((note.read(NoteBlocks::slash_block), note.shown().len()), (None, 1));
+    note.keys("backspace");
+    note.type_text("/trich");
+    note.keys("enter");
+    assert_eq!(note.shown(), [is(BlockKind::Text, "một"), is(BlockKind::Quote, "")]);
+    note.type_text("x");
+    assert_eq!(note.shown()[1], is(BlockKind::Quote, "x"));
 }
 
 #[gpui::test]
@@ -915,7 +942,7 @@ fn enter_goes_on_when_nothing_fits_the_slash(cx: &mut TestAppContext) {
     note.type_text("/zzz");
     note.keys("enter");
     note.type_text("a");
-    assert_eq!(note.shown(), [(BlockKind::Text, "/zzz".into()), (BlockKind::Text, "a".into())]);
+    assert_eq!(note.shown(), [(BlockKind::Text, "/zzz\na".into())]);
 }
 
 #[gpui::test]
@@ -956,7 +983,7 @@ fn whole_blocks_are_chosen_with_the_keys(cx: &mut TestAppContext) {
     note.keys(UNDO);
     assert_eq!(note.blocks(), blocks);
     note.focus(2, None);
-    note.keys("enter");
+    note.keys(NEW_BLOCK);
     note.keys(PASTE);
     assert_eq!(note.blocks(), [text("một"), todo.clone(), text("ba"), text("một"), todo.clone()]);
     note.keys("shift-up tab");

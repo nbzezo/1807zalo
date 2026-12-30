@@ -23,7 +23,7 @@ use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures::{self, has_content, Shown};
 use crate::gpui_ui::text::{icon, measure, measure_runs, text_width, Measured, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, transparent, white, Palette};
-use crate::member_lookup::MemberLookup;
+use crate::member_lookup::{preview_as_saved, MemberLookup};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::lucide;
 use crate::ui_core::message_text::{
@@ -50,7 +50,10 @@ impl Quote {
     const PICTURE: f32 = 36.0;
 
     pub fn of(msg: &ChatMessage, quoted: Option<&ChatMessage>, members: &MemberLookup, cx: &mut App) -> Option<Self> {
-        let view = resolve_quote_view(msg, quoted)?;
+        let mut view = resolve_quote_view(msg, quoted)?;
+        if let Some(quoted) = quoted {
+            view.text = preview_as_saved(&view.text, quoted, |id| members.saved(id)).into_owned();
+        }
         let mut load = |key: String, url: &str| match pictures::picture(key, url, cx) {
             Shown::Ready(image) if has_content(&image) => Ok(image),
             Shown::Missing => Err(true),

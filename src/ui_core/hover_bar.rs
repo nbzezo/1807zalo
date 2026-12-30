@@ -83,7 +83,7 @@ pub const PICKER_MORE_CELL_H: f32 = 30.0;
 /// Space with the divider between the quick row and the further reactions.
 pub const PICKER_DIVIDER: f32 = 9.0;
 /// The pointer may stray this far outside the picker before it closes.
-pub const PICKER_SLACK: f32 = 8.0;
+pub const PICKER_SLACK: f32 = 18.0;
 
 /// Reactions offered while the pointer rests on the heart: the quick row, plus more after "+".
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -175,6 +175,8 @@ impl<K: Clone + PartialEq> HoverBar<K> {
         let bar = current.place(view);
         let in_picker =
             current.picker_place(view).is_some_and(|picker| picker.area.grown(PICKER_SLACK).contains(pointer));
+        // On the way from the heart to a reaction the pointer often crosses the rest of the bar.
+        let on_way = current.picker.is_some() && bar.grown(BAR_SLACK).contains(pointer);
         let stays = in_picker || bar.grown(ZONE).contains(pointer) || under(&&current.bubble);
         if !stays {
             if let Some(new) = new() {
@@ -185,13 +187,15 @@ impl<K: Clone + PartialEq> HoverBar<K> {
             }
         }
         let on_heart = Area::sized(bar.left + BAR_PAD.0, bar.top + BAR_PAD.1, BAR_BUTTON, BAR_BUTTON).contains(pointer);
-        current.picker = (on_heart || in_picker).then_some(current.picker.unwrap_or(false));
+        current.picker = (on_heart || in_picker || on_way).then_some(current.picker.unwrap_or(false));
         Some(current)
     }
 }
 
 /// The pointer may stray this far from the message and its bar before the bar goes.
 const ZONE: f32 = 10.0;
+/// How far from the bar the open reactions stay.
+const BAR_SLACK: f32 = 4.0;
 /// Room around the buttons of the bar, and their size and distance.
 pub const BAR_PAD: (f32, f32) = (5.0, 2.0);
 pub const BAR_BUTTON: f32 = 24.0;

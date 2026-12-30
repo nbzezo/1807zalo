@@ -8,7 +8,7 @@ use gpui::{
 
 use super::phone_book::second_name;
 use super::workspace::Workspace;
-use crate::app_core::model::inbox::{is_hidden_locked, is_pinned, MsgHit};
+use crate::app_core::model::inbox::{is_hidden_locked, is_pinned, locked_threads, MsgHit};
 use crate::chat::Thread;
 use crate::gpui_ui::components::avatar::{corner_pill, dot_at, heart_pill, photo, pill};
 use crate::gpui_ui::components::paint::pencil_icon;
@@ -17,6 +17,7 @@ use crate::gpui_ui::text::{icon, sign, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, solid, white};
 use crate::labels::Label;
 use crate::login::unix_now;
+use crate::member_lookup::{preview_as_saved, saved_name};
 use crate::text_norm::{nfc, truncate_chars};
 use crate::ui_core::a11y::accessible_row_label;
 use crate::ui_core::count_pill::{badge_count_label, badge_pill_width, BADGE_PILL_HEIGHT};
@@ -159,7 +160,12 @@ impl Workspace {
             });
 
         let time = row_time(thread.messages.last().map_or(0, |m| m.ts), unix_now(), &thread.time);
-        let (call, preview) = row_preview(thread, locked);
+        let (call, mut preview) = row_preview(thread, locked);
+        if let Some(last) = thread.messages.last().filter(|_| thread.is_group && !locked && preview.contains('@')) {
+            let threads = &self.data.threads;
+            let hidden = locked_threads(self.settings.read(cx), &self.unlocked, threads);
+            preview = preview_as_saved(&preview, last, |id| saved_name(threads, id, &hidden)).into_owned();
+        }
         let said = typing.as_deref().unwrap_or(&preview);
         let labels = self.labels_of(&thread.id);
         let label_names = labels.iter().map(|label| label.name.as_str()).collect::<Vec<_>>().join(", ");

@@ -18,7 +18,7 @@ use super::message_cards::{
 use super::message_media::{album, album_width, Bleed, FileCard, Ink, MediaAsk, Photo};
 use super::message_oa::{oa_card, oa_width};
 use super::message_ops::GUTTER;
-use super::message_place::{location_card, mark_card};
+use super::message_place::{location_card, mark_card, Placed};
 use super::rich_text::{RichText, TimePlace, GAP};
 use super::selected_text::MessageTexts;
 use super::workspace::Workspace;
@@ -272,7 +272,7 @@ impl Workspace {
             Content::Sticker(..) => STICKER,
             Content::Call(_) => call_width(widest),
             Content::Contact(_) => contact_width(widest),
-            Content::Location(_) => location_width(widest),
+            Content::Location(_) => location_width(widest, pad_x),
             Content::Oa(card) => oa_width(card, widest),
             Content::Link(link) => link_width(link, msg, widest, window, cx),
             Content::Photo => match &photo {
@@ -317,7 +317,7 @@ impl Workspace {
         let inside = inside.min((shape.width - start - 2.0 * pad_x - 16.0).max(120.0));
         // A map has a least width.
         let inside =
-            if matches!(content, Content::Location(_)) { inside.max(inline_map_size(inside)[0]) } else { inside };
+            if matches!(content, Content::Location(_)) { inline_map_size(inside + 2.0 * pad_x)[0] - 2.0 * pad_x } else { inside };
         let inner = if bare || is_photo || matches!(content, Content::Location(_) | Content::Oa(_)) {
             inside
         } else {
@@ -406,10 +406,16 @@ impl Workspace {
                     let text = text_emoticons_to_emoji(text);
                     rows(rich.draw(&text, inner, None, window, cx).0).pb(pt(GAP + 6.0))
                 });
+                let bleed = Bleed {
+                    pad: (pad_x, pad_y),
+                    top: quote.is_none() && !kept && !secret && beside.is_none(),
+                    corners: [RADIUS; 4],
+                };
+                let time = note.take().map(|(note, color)| time_text(note, color, mark, msg, words).into_any_element());
                 let card = location_card(
                     place,
                     MapView::new(place, sharer(msg, &thread.name), &msg.time),
-                    inside,
+                    Placed { width: inside, bleed, time },
                     meta,
                     &paint,
                     window,

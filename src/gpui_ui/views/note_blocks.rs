@@ -35,7 +35,7 @@ use crate::note_rich::{self, web_address, Pending, Style};
 use crate::personal_notes::MessageSource;
 use crate::ui_core::lucide;
 use crate::ui_core::note_block_edit::{
-    enter_leaves, placeholder, reveal, rich, shown, stored, text_neighbor, typed_line, BlockEdit, Op,
+    placeholder, reveal, rich, shown, stored, text_neighbor, typed_line, BlockEdit, Op,
 };
 use crate::ui_core::note_undo::{Caret, History};
 
@@ -636,6 +636,9 @@ impl NoteBlocks {
         let known = typed_shortcut(&old.text).is_some_and(|known| typed_shortcut(&block.text) == Some(known));
         let grew = shown(block).chars().count() > shown(&old).chars().count();
         let line = if grew { typed_line(block, index, now) } else { None };
+        if grew {
+            self.edit.typed_slash(block, index, now);
+        }
         let read = block.clone();
         let op = line.or_else(|| self.edit.typed(block, index, known));
         if read != *block {
@@ -680,8 +683,13 @@ impl NoteBlocks {
         self.edit.slash_open(index, &self.blocks[index])
     }
 
+    /// The kinds the open "/" menu of block `index` shows.
+    pub(super) fn slash_kinds(&self, index: usize) -> Option<Vec<BlockKind>> {
+        self.edit.slash_query(index, &self.blocks[index]).map(|query| slash_matches(&query))
+    }
+
     fn step_slash(&mut self, index: usize, step: isize, cx: &mut Context<Self>) {
-        self.edit.slash_step(step, slash_matches(&self.blocks[index].text[1..]).len());
+        self.edit.slash_step(step, self.slash_kinds(index).map_or(0, |kinds| kinds.len()));
         self.slash_scroll.scroll_to_item(self.edit.slash_pick);
         cx.stop_propagation();
         cx.notify();
@@ -694,9 +702,11 @@ impl NoteBlocks {
         let Some((index, field)) = self.acting(window, cx) else { return };
         if self.choosing(index) {
             if enter.shift {
+                self.edit.slash = None;
                 return;
             }
-            if let Some(kind) = self.edit.slash_choice(&self.blocks[index].text[1..]) {
+            let query = self.edit.slash_query(index, &self.blocks[index]).unwrap_or_default();
+            if let Some(kind) = self.edit.slash_choice(&query) {
                 cx.stop_propagation();
                 if !enter.secondary {
                     self.apply(Op::Slash(index, kind), window, cx);
@@ -706,8 +716,7 @@ impl NoteBlocks {
             self.edit.slash = None;
         }
         let ((from, to), block) = (Self::selected(&field, cx), &self.blocks[index]);
-        let splits = block.kind.enter_splits() || enter_leaves(block, from, to);
-        if enter.secondary || (splits && !enter.shift) {
+        if enter.secondary || (block.kind.enter_splits() && !enter.shift) {
             cx.stop_propagation();
             self.apply(Op::Split { index, from, to }, window, cx);
         }
@@ -1213,7 +1222,11 @@ impl Render for NoteBlocks {
         }
         let add = TextButton::new("note-block-add", Some(lucide::PLUS), "Thêm khối")
             .enabled(self.enabled)
-            .tooltip("Tạo khối mới ở cuối (Enter: khối mới · Shift+Enter: xuống dòng trong khối)")
+            .tooltip(if cfg!(target_os = "macos") {
+                "Tạo khối mới ở cuối (Cmd+Enter: khối mới dưới dòng đang gõ · Enter: xuống dòng trong khối)"
+            } else {
+                "Tạo khối mới ở cuối (Ctrl+Enter: khối mới dưới dòng đang gõ · Enter: xuống dòng trong khối)"
+            })
             .on_click(cx.listener(|view, _, window, cx| view.apply(Op::Append, window, cx)));
         let view = cx.entity();
         let caret =

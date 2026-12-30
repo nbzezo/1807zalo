@@ -70,6 +70,22 @@ struct Room {
     note: Option<f32>,
 }
 
+/// Let a button say for a while that it copied something.
+pub(super) fn tell_copied(copied: &Entity<bool>, cx: &mut App) {
+    copied.update(cx, |copied, cx| {
+        *copied = true;
+        cx.notify();
+        cx.spawn(async move |copied, cx| {
+            cx.background_executor().timer(Duration::from_secs_f64(CODE_COPIED_FEEDBACK_SECS)).await;
+            let _ = copied.update(cx, |copied, cx| {
+                *copied = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    });
+}
+
 /// How the text of a message is drawn.
 pub(super) struct RichText<'a> {
     pub pal: &'a Palette,
@@ -375,18 +391,7 @@ impl RichText<'_> {
             .tooltip(CODE_COPY_TOOLTIP)
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(source.clone()));
-                copied.update(cx, |copied, cx| {
-                    *copied = true;
-                    cx.notify();
-                    cx.spawn(async move |copied, cx| {
-                        cx.background_executor().timer(Duration::from_secs_f64(CODE_COPIED_FEEDBACK_SECS)).await;
-                        let _ = copied.update(cx, |copied, cx| {
-                            *copied = false;
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                });
+                tell_copied(&copied, cx);
             });
         let title = if lang.is_empty() { "code" } else { lang }.to_owned();
         let title = div()

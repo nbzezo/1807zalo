@@ -154,10 +154,37 @@ fn the_bar_follows_the_pointer_and_opens_the_reactions() {
     let more = HoverBar { picker: Some(true), ..open.clone() };
     let inside = (picker.left + 20.0, picker.top + 20.0);
     assert_eq!(follow(Some(&more), inside).map(|bar| bar.picker), Some(Some(true)), "all of them stay");
-    let beside = follow(Some(&open), (place.right - 10.0, place.top + 14.0)).expect("still on the bar");
-    assert_eq!(beside.picker, None, "the reactions close");
+    let away = follow(Some(&open), (500.0, 220.0)).expect("back on the message");
+    assert_eq!(away.picker, None, "the reactions close");
     assert_eq!(follow(Some(&bar), (900.0, 500.0)), None);
     assert_eq!(HoverBar::follow(Some(&bar), (500.0, 220.0), VIEW, &bubbles[1..]), None, "its message went away");
+}
+
+/// The pointer goes from the heart to each reaction in a straight line, or a little past it.
+#[test]
+fn the_reactions_stay_open_on_the_way_to_them() {
+    for (top, right) in [(300.0, 600.0), (300.0, 950.0), (70.0, 600.0)] {
+        let bubbles = [bubble(1, 440.0, top, right, top + 40.0), bubble(2, 440.0, top - 44.0, 960.0, top - 4.0)];
+        let mut bar = HoverBar { bubble: bubbles[0].clone(), picker: None };
+        let place = bar.place(VIEW);
+        let heart = (place.left + 15.0, place.top + 14.0);
+        bar = HoverBar::follow(Some(&bar), heart, VIEW, &bubbles).expect("on the heart");
+        let picker = bar.picker_place(VIEW).expect("open");
+        let beyond = if picker.area.top < place.top { picker.area.top - 12.0 } else { picker.area.bottom + 12.0 };
+        for column in 0..7 {
+            let cell = picker.quick_cell(column);
+            let x = (cell.left + cell.right) * 0.5;
+            for goal in [(x, (cell.top + cell.bottom) * 0.5), (x, beyond)] {
+                let mut now = bar.clone();
+                for step in 0..=20 {
+                    let part = step as f32 / 20.0;
+                    let at = (heart.0 + (goal.0 - heart.0) * part, heart.1 + (goal.1 - heart.1) * part);
+                    now = HoverBar::follow(Some(&now), at, VIEW, &bubbles).expect("the bar stays");
+                    assert_eq!((now.bubble.key, now.picker), (1, Some(false)), "{column}: {at:?} of {picker:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

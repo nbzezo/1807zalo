@@ -5,6 +5,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Tin nhắn vị trí**: Bản đồ tràn sát mép bong bóng, địa chỉ chỉ hiện một lần với số nhà in đậm. Tọa độ chỉ hiện khi không có địa chỉ; nút sao chép tọa độ vẫn còn. Bấm bản đồ để mở lớn.
+- **Soạn ghi chú**: Enter xuống dòng trong khối đang viết, không tự tạo khối mới. Tạo khối bằng nút "+", "Thêm khối", Ctrl+Enter (Cmd+Enter trên macOS) hoặc "/". Danh sách và việc cần làm vẫn sang mục kế tiếp khi Enter. Mô tả công việc cũng theo cách này.
+- **Lệnh "/" trong ghi chú**: Menu mở ngay tại dòng đang gõ, kể cả ở giữa khối nhiều dòng. Chỉ khi chọn một loại thì dòng đó mới thành khối.
+
+### Sửa lỗi
+
+- **Tên trong tag**: Người được tag hiện theo tên bạn đã lưu trong tin nhắn, phần trích dẫn và danh sách hội thoại. Người khác trong nhóm vẫn thấy tên Zalo.
+- **Chọn cảm xúc**: Hàng cảm xúc không còn biến mất khi đi chuột chéo từ nút tim lên, hoặc khi lỡ đi quá một chút.
+
 ## [0.32.1] - 2026-12-30
 
 Bản sửa lỗi: trong nhóm, bấm vào tên hoặc ảnh của bất kỳ ai cũng mở được hồ sơ nhanh.

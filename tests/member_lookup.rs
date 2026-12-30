@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use zalo_rust::chat::{ChatMessage, SidebarMember, Thread};
-use zalo_rust::member_lookup::{build_member_maps, saved_name, MemberLookup};
+use zalo_rust::member_lookup::{build_member_maps, preview_as_saved, saved_name, MemberLookup};
 use zalo_rust::message_model::WireMessageRef;
 
 /// The maps as `workspace.rs` built them every frame before `MemberLookup`.
@@ -153,4 +153,58 @@ fn the_saved_name_wins_in_a_group_unless_the_conversation_is_locked() {
     assert_eq!(saved_name(&threads, "7", &locked), None);
     assert_eq!(saved_name(&threads, "7", &HashSet::new()), Some("An"));
     assert_eq!(saved_name(&threads, "u2", &HashSet::new()), None);
+}
+
+/// A message that tags people, each with the place and length of the tag and the account.
+fn tagging(text: &str, tags: &[(usize, usize, &str)]) -> ChatMessage {
+    let tags = tags.iter().map(|(pos, len, uid)| serde_json::json!({ "pos": pos, "len": len, "uid": uid }));
+    let mut message = ChatMessage { text: text.into(), is_outgoing: true, ..ChatMessage::default() };
+    message.wire_ref.fields.insert("mentions".into(), tags.collect());
+    message
+}
+
+/// The group knows a person as "Andy"; the user reads the name they saved.
+#[test]
+fn tags_show_the_names_the_user_saved() {
+    let mut andy = contact("7", "MPT Anh ThắngND", None);
+    andy.presentation.contact_name = true;
+    let threads = [andy, contact("8", "Lạ", None)];
+    let mut lookup = MemberLookup::default();
+    lookup.ensure("me", "g", &threads, &[member("7", "Andy", None), member("8", "Bình", None)], &HashSet::new());
+
+    let sent = tagging("😀 @Andy và @Bình, @Andy ơi", &[(3, 5, "7"), (12, 5, "8"), (19, 5, "7")]);
+    let shown = lookup.as_saved(&sent);
+    assert_eq!(shown.text, "😀 @MPT Anh ThắngND và @Bình, @MPT Anh ThắngND ơi");
+    let names = zalo_rust::ui_core::markdown::mention_names(&shown, &shown.text);
+    assert_eq!(names, Some(vec!["MPT Anh ThắngND".to_owned(), "Bình".to_owned()]), "the tags are still tags");
+    let clicked = zalo_rust::ui_core::markdown::clicked_mention_uid(&shown, &shown.text, "MPT Anh ThắngND", 1, 2);
+    assert_eq!(clicked.as_deref(), Some("7"));
+    assert_eq!(sent.text, "😀 @Andy và @Bình, @Andy ơi", "what was sent stays as it is");
+
+    let kept = tagging("[Đã thu hồi] @Andy ơi", &[(0, 5, "7")]);
+    assert_eq!(lookup.as_saved(&kept).text, "[Đã thu hồi] @MPT Anh ThắngND ơi");
+    for same in [
+        tagging("@Bình ơi", &[(0, 5, "8")]),
+        tagging("@Andy ơi", &[(0, 50, "7")]),
+        tagging("@Andy ơi", &[(0, 5, "7"), (2, 4, "7")]),
+        ChatMessage { text: "@Andy ơi".into(), ..ChatMessage::default() },
+    ] {
+        assert_eq!(lookup.as_saved(&same).text, same.text);
+    }
+    let stored = ChatMessage {
+        history_source: Some(serde_json::json!({ "meta": { "mentionsList": "[{\"pos\":\"0\",\"len\":\"5\",\"uid\":7}]" } })),
+        text: "@Andy ơi".into(),
+        ..ChatMessage::default()
+    };
+    assert_eq!(lookup.as_saved(&stored).text, "@MPT Anh ThắngND ơi");
+}
+
+#[test]
+fn a_preview_shows_the_same_names() {
+    let saved = |id: &str| (id == "7").then_some("Anh Thắng");
+    let sent = tagging("@An và @An Bình", &[(0, 3, "7"), (7, 8, "8")]);
+    assert_eq!(preview_as_saved("Bạn: @An và @An Bình, a@An", &sent, saved), "Bạn: @Anh Thắng và @An Bình, a@Anh Thắng");
+    assert_eq!(preview_as_saved("@Anh ơi", &sent, saved), "@Anh ơi", "that is another word");
+    let twins = tagging("@An @An", &[(0, 3, "7"), (4, 3, "8")]);
+    assert_eq!(preview_as_saved("@An @An", &twins, saved), "@An @An", "one of them is somebody else");
 }

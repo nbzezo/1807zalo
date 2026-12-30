@@ -7,7 +7,7 @@ use zalo_rust::personal_notes::{
     ChecklistItem, MessageSource, NoteColor, NoteReminder, NoteRepeat, NoteView, PersonalNote,
 };
 use zalo_rust::ui_core::note_block_edit::{
-    drop_levels, enter_leaves, placeholder, push_block, reveal, typed_line, BlockEdit, CardPreview, Op, EMPTY_NOTE_HINT,
+    drop_levels, leaves_empty_line, placeholder, push_block, reveal, typed_line, BlockEdit, CardPreview, Op, EMPTY_NOTE_HINT,
 };
 use zalo_rust::ui_core::note_source::SourceCard;
 use zalo_rust::ui_core::type_scale::TextRole;
@@ -433,12 +433,13 @@ fn enter_at_the_start_moves_the_block_down_as_it_is() {
 }
 
 #[test]
-fn enter_in_an_empty_last_line_leaves_a_quote() {
+fn a_new_block_takes_the_place_of_an_empty_last_line() {
     let quote = |text| block(BlockKind::Quote, text);
-    assert!(!enter_leaves(&quote("a"), 1, 1));
-    assert!(!enter_leaves(&quote("a\n\nb"), 2, 2));
-    assert!(!enter_leaves(&block(BlockKind::Code, "a\n"), 2, 2), "code may have empty lines");
-    assert!(enter_leaves(&quote("a\n"), 2, 2));
+    assert!(!leaves_empty_line(&quote("a"), 1, 1));
+    assert!(!leaves_empty_line(&quote("a\n\nb"), 2, 2));
+    assert!(!leaves_empty_line(&block(BlockKind::Code, "a\n"), 2, 2), "code may have empty lines");
+    assert!(leaves_empty_line(&quote("a\n"), 2, 2));
+    assert_eq!(after(&[text("a\n")], Op::Split { index: 0, from: 2, to: 2 }).0, [text("a"), text("")]);
     assert_eq!(after(&[quote("a\n")], Op::Split { index: 0, from: 2, to: 2 }).0, [quote("a"), text("")]);
 }
 
@@ -453,13 +454,39 @@ fn a_prefix_in_one_of_several_lines_changes_that_line() {
     );
     let (now, _) = after(&[text("1) hai\nba")], typed_line(&text("1) hai\nba"), 0, 3).expect("a number"));
     assert_eq!(now, [block(BlockKind::Numbered, "hai"), text("ba")]);
-    let (now, edit) = after(&[text("a\n/")], typed_line(&text("a\n/"), 0, 3).expect("a menu"));
-    assert_eq!((now, edit.slash), (vec![text("a"), text("/")], Some(1)));
+    let (now, _) = after(&[block(BlockKind::Heading1, "a\n- ")], typed_line(&block(BlockKind::Heading1, "a\n- "), 0, 4).expect("an item"));
+    assert_eq!(now, [block(BlockKind::Heading1, "a"), block(BlockKind::Bullet, "")]);
     let (now, edit) = after(&[text("a\n---")], typed_line(&text("a\n---"), 0, 5).expect("a line"));
     assert_eq!((now, edit.focus), (vec![text("a"), block(BlockKind::Divider, ""), text("")], Some((2, Some(0)))));
     assert_eq!(typed_line(&text("a\n- b"), 0, 5), None, "it was there before");
     assert_eq!(typed_line(&text("- a"), 0, 2), None, "one line is up to the whole block");
     assert_eq!(typed_line(&block(BlockKind::Quote, "a\n- "), 0, 4), None);
+}
+
+#[test]
+fn the_slash_menu_opens_in_any_line_and_only_a_choice_makes_a_block() {
+    let mut edit = BlockEdit::default();
+    let lines = |kind| block(kind, "**mộ**t\n/\nba");
+    for kind in [BlockKind::Text, BlockKind::Heading1, BlockKind::Quote] {
+        edit.slash = None;
+        edit.typed_slash(&lines(kind), 0, 5);
+        assert_eq!(edit.slash_query(0, &lines(kind)).as_deref(), Some(""));
+    }
+    let typed = [block(BlockKind::Quote, "**mộ**t\n/mã\nba")];
+    assert_eq!(edit.slash_query(0, &typed[0]).as_deref(), Some("mã"));
+    assert_eq!(edit.slash_query(1, &typed[0]), None);
+    let mut blocks = typed.to_vec();
+    edit.apply(&mut blocks, Op::Slash(0, BlockKind::Code));
+    let quote = |text| block(BlockKind::Quote, text);
+    assert_eq!((blocks, edit.slash), (vec![quote("**mộ**t"), block(BlockKind::Code, ""), quote("ba")], None));
+    edit.typed_slash(&block(BlockKind::Code, "a\n/"), 0, 3);
+    edit.typed_slash(&text("a\n/b"), 0, 3);
+    edit.typed_slash(&text("a /"), 0, 3);
+    assert_eq!(edit.slash, None);
+    edit.typed_slash(&text("a\n/"), 0, 3);
+    let mut changed = text("a\nb/");
+    edit.typed(&mut changed, 0, false);
+    assert_eq!(edit.slash, None, "the sign is not at the start of its line any more");
 }
 
 #[test]

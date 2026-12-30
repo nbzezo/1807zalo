@@ -229,13 +229,8 @@ fn zalo_message_blocks_keep_their_source() {
 }
 
 #[test]
-fn enter_starts_a_block_but_in_quotes_cards_and_code() {
+fn enter_starts_a_block_only_in_lists() {
     let splits = [
-        BlockKind::Text,
-        BlockKind::Image,
-        BlockKind::Heading1,
-        BlockKind::Heading2,
-        BlockKind::Heading3,
         BlockKind::Todo,
         BlockKind::Bullet,
         BlockKind::Numbered,
