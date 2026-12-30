@@ -5,6 +5,25 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.32.0-beta.3] - 2026-12-30
+
+Bản thử nghiệm thứ ba của 0.32: hội thoại kết bạn cũ không còn nhảy lên đầu, tên được tag in đậm, cảm xúc nằm gọn trong bong bóng.
+
+**Cách dùng thử**
+
+1. Cài đè lên bản đang dùng rồi mở như bình thường. Dữ liệu và phiên đăng nhập giữ nguyên.
+2. Để nhận bản thử nghiệm ngay trong ứng dụng, bật kênh Beta trong phần cập nhật của Cài đặt.
+
+**Nên thử**
+
+- Mở lại ứng dụng vài lần và xem các hội thoại có dòng "đã trở thành bạn bè" có đứng yên không.
+- Thả cảm xúc trong nhóm, vào tin chữ, ảnh và tệp, rồi bấm vào cảm xúc để xem ai đã thả.
+
+**Lỗi và giới hạn đã biết**
+
+- Hội thoại đã bị đẩy lên đầu từ trước vẫn giữ vị trí đó cho đến khi các hội thoại khác có tin mới hơn.
+- Các thay đổi của bản này mới được xem với dữ liệu mẫu trên Linux.
+
 ### Thay đổi
 
 - **Tên được tag**: Tên người được tag trong tin nhắn in đậm theo màu nhấn.
