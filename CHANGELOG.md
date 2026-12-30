@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-30
+
+Bản sửa lỗi: trong nhóm, bấm vào tên hoặc ảnh của bất kỳ ai cũng mở được hồ sơ nhanh.
+
+**Lỗi và giới hạn đã biết**
+
+- Bản sửa mới được kiểm tra tự động với dữ liệu mẫu, chưa thử với tài khoản Zalo thật.
+
 ### Sửa lỗi
 
 - **Mở hồ sơ nhanh**: Bấm vào tên của ai trong hội thoại cũng mở được hồ sơ; trước đây chỉ người ở tin đầu tiên trên màn hình phản hồi. Bấm vào ảnh đại diện cũng mở hồ sơ. Tin cũ thiếu mã người gửi được nhận ra qua các tin khác của cùng người đó. Nếu vẫn chưa biết là ai, hồ sơ nói rõ lý do thay vì để trống.
