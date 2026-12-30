@@ -342,7 +342,7 @@ impl Workspace {
         );
         let dot =
             mark.dot.map(|tone| div().flex_none().mr(pt(0.5)).size(pt(7.0)).rounded(pt(3.5)).bg(tone_color(tone, cx)));
-        let sync = Self::fill_row(sync, icon(lucide::REFRESH, 16.0), mark.label, "", cx).children(dot);
+        let sync = Self::fill_row(sync, icon(lucide::REFRESH, 16.0), mark.label, "", self.sync_open, cx).children(dot);
         rows.push(sync.into_any_element());
         let updates = self.updates.read(cx);
         let (newer, hint) = (updates.newer().is_some(), updates.settings_hint(true));
@@ -354,10 +354,9 @@ impl Workspace {
             window,
             cx,
         );
-        rows.push(
-            Self::fill_row(settings, icon(lucide::SETTINGS, 16.0), "Cài đặt", if newer { "Mới" } else { "" }, cx)
-                .into_any_element(),
-        );
+        let news = if newer { "Mới" } else { "" };
+        let gear = icon(lucide::SETTINGS, 16.0);
+        rows.push(Self::fill_row(settings, gear, "Cài đặt", news, self.settings_open, cx).into_any_element());
         rows
     }
 
@@ -387,7 +386,7 @@ impl Workspace {
             .pl(pt(6.0))
             .hover(|style| style.bg(pal.text_primary.opacity(0.06)))
             .child(picture)
-            .child(name.role_text(TextRole::Body).text_color(pal.text_primary).child(self.account_name().to_owned()))
+            .child(name.role_text(TextRole::Body).strong().text_color(pal.text_primary).child(self.account_name().to_owned()))
             .child(status)
             .into_any_element()
     }
@@ -416,7 +415,7 @@ impl Workspace {
             _ => String::new(),
         };
         let row = Self::source_row(entry.id, entry.hint.clone(), Some(selected), self.go_to(page, cx), window, cx);
-        Self::fill_row(row, entry.icon(16.0), entry.label, &count, cx).into_any_element()
+        Self::fill_row(row, entry.icon(16.0), entry.label, &count, selected, cx).into_any_element()
     }
 
     /// Row without its content; `selected` is `None` for a command.
@@ -448,13 +447,18 @@ impl Workspace {
         icon: Div,
         label: impl Into<SharedString>,
         count: &str,
+        selected: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let pal = palette(cx);
+        let (ink, count_ink) = if selected { (pal.primary_text, pal.primary_text) } else { (pal.text_primary, pal.text_muted) };
         let text = div().flex_1().min_w_0().ml(pt(9.0)).truncate().role_text(TextRole::Body);
-        row.child(icon).child(text.text_color(pal.text_primary).child(label.into())).when(!count.is_empty(), |el| {
-            let count = div().flex_none().ml(pt(8.0)).role_text(TextRole::Caption).child(count.to_owned());
-            el.child(count.text_color(pal.text_muted))
-        })
+        row.when(selected, |el| el.strong())
+            .child(icon)
+            .child(text.text_color(ink).child(label.into()))
+            .when(!count.is_empty(), |el| {
+                let count = div().flex_none().ml(pt(8.0)).role_text(TextRole::Caption).child(count.to_owned());
+                el.child(count.text_color(count_ink))
+            })
     }
 }

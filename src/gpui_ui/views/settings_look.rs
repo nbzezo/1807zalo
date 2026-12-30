@@ -311,6 +311,13 @@ impl SettingsWindow {
             cx.emit(SettingsEvent::Look);
             view.told("Đã khôi phục cài đặt phông chữ và màu sắc về mặc định", cx);
         }));
+        let darkened = [CustomColor::BubbleOut, CustomColor::BubbleIn].iter().any(|color| {
+            let own = color.custom(self.settings.read(cx)).map(see_through);
+            own.is_some_and(|own| rgba(own) != rgba(color.of(&pal)))
+        });
+        let note = "Ở nền tối, màu bong bóng quá sáng tự chuyển sang tông đậm để dễ đọc.";
+        let note = (pal.is_dark && darkened)
+            .then(|| div().role_text(TextRole::Caption).text_color(pal.text_muted).pt(pt(8.0)).child(note));
         card(cx)
             .child(part("Bảng màu gợi ý"))
             .child(swatches)
@@ -320,6 +327,7 @@ impl SettingsWindow {
             .child(divider(cx))
             .child(part("Xem trước"))
             .child(self.sample(cx))
+            .children(note)
             .child(div().flex().pt(pt(16.0)).child(reset))
     }
 
@@ -358,7 +366,8 @@ impl SettingsWindow {
     fn sample(&self, cx: &Context<Self>) -> Div {
         let pal = palette(cx);
         let bubble = |color: CustomColor, outgoing: bool, text: &'static str, time: &'static str| {
-            let fill = self.color(color, cx);
+            // The palette may hold a darker tone than the one picked.
+            let fill = color.of(&pal);
             let (ink, time_ink) = sample_inks(rgba(fill), outgoing);
             let edge = if outgoing { 0.0 } else { 1.0 };
             let time = div().role_text(TextRole::Caption).text_color(solid(time_ink)).child(time);

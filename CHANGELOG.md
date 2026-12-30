@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Tin chưa đọc và mục đang mở nổi rõ hơn**: Trong danh sách, tên hội thoại có tin chưa đọc hoặc đang mở được in đậm. Trên thanh điều hướng và hàng bộ lọc, mục đang mở được in đậm theo màu nhấn.
+
+### Sửa lỗi
+
+- **Màu bong bóng ở nền tối**: Màu bong bóng sáng tự chọn trong Cài đặt không còn hiện trắng trên nền tối mà chuyển sang tông đậm. Link trong tin nhắn đọc rõ hơn. Nền sáng giữ đúng màu đã chọn.
+
 ## [0.32.0-beta.1] - 2026-12-29
 
 Bản thử nghiệm đầu tiên của 0.32: giao diện khung chat mới với tin nhắn hình viên thuốc, sự kiện một dòng và màu nhấn xanh tím.

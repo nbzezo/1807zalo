@@ -262,6 +262,7 @@ Bảng màu xám xanh lạnh, một nhấn xanh tím, màu trạng thái dịu. 
 ### Bong bóng chat
 - **Tin gửi đi** (`*-bubble-out-*`): xanh tím đậm ở bản tối, xanh tím nhạt ở bản sáng. Chữ phụ (giờ, trạng thái) dùng `bubble-out-meta`; hai dấu tích "Đã xem" dùng `bubble-out-read`.
 - **Tin nhận** (`*-bubble-in-*`): trắng (sáng) hoặc xám đậm (tối), không viền: `bubble-in-border` trùng `bubble-in-bg`. Viền chỉ hiện khi `theme.json` đặt màu khác.
+- **Màu bong bóng tự chọn:** một màu dùng cho cả hai chế độ. Ở bản tối, màu quá sáng (dưới 2:1 với trắng) đổi sang tông đậm cùng sắc; màu gần xám dùng màu dựng sẵn.
 - **Màu avatar chữ cái**: tám màu cố định trong `tokens::fixed`, lấy qua `ui_core::avatar::color`, chọn theo băm tên để cùng một người luôn cùng màu.
 
 ### Named Rules
@@ -386,13 +387,13 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - Trỏ vào tim mở bảng chọn: sáu cảm xúc của Zalo (👍 ❤️ 😆 😮 😢 😠) và nút `+` mở thêm 18 cảm xúc. Hàng sáu cảm xúc luôn sát thanh, phần thêm mở ra phía xa để nút `+` không chạy khỏi con trỏ.
 
 ### Sidebar nguồn / thanh điều hướng trái
-- **Rộng (>= 880px):** 212px, nền `bg-app`. Đầu là avatar 32px + tên + "Đang hoạt động" (mở menu tài khoản). Hàng cao 30px, bo 15px: icon 16px `text-secondary`, nhãn 13px, số đếm 11.5px `text-muted` bên phải. Chọn = nền `bg-selected`, icon `primary-text`. Đồng bộ và Cài đặt nằm dưới đường kẻ ở đáy.
+- **Rộng (>= 880px):** 212px, nền `bg-app`. Đầu là avatar 32px + tên + "Đang hoạt động" (mở menu tài khoản). Hàng cao 30px, bo 15px: icon 16px `text-secondary`, nhãn 13px, số đếm 11.5px `text-muted` bên phải. Chọn = nền `bg-selected`; icon, nhãn và số đếm `primary-text`, chữ đậm. Đồng bộ và Cài đặt nằm dưới đường kẻ ở đáy.
 - **Hẹp (< 880px):** thanh icon 62px như cũ, avatar 40px. Popover tài khoản / đồng bộ neo theo bề rộng thật của cột.
 
 ### Sidebar hội thoại
-- Rộng 300px. Hàng danh sách bo 16px; hover `bg-hover`; đang chọn = nền `bg-selected`, chữ phụ đậm hơn một bậc (palette `on_selected_row()`). Tên đậm hơn khi có tin chưa đọc.
+- Rộng 300px. Hàng danh sách bo 16px; hover `bg-hover`; đang chọn = nền `bg-selected`, chữ phụ đậm hơn một bậc (palette `on_selected_row()`). Tên đậm khi có tin chưa đọc hoặc hội thoại đang mở; tin chưa đọc thì dòng xem trước dùng `text-primary`.
 
-- **Hàng tab bộ lọc** (Ưu tiên, Khác, Cá nhân, Nhóm, Người lạ): không bao giờ cắt giữa chữ. Tab không đủ chỗ chuyển từ cuối hàng vào nút **"…"** (chấm `danger` khi bên trong có tin chưa đọc); tab đang chọn luôn hiện (`responsive::filter_tabs_fit`), nền `bg-selected` hình viên thuốc, chữ `primary-text`.
+- **Hàng tab bộ lọc** (Ưu tiên, Khác, Cá nhân, Nhóm, Người lạ): không bao giờ cắt giữa chữ. Tab không đủ chỗ chuyển từ cuối hàng vào nút **"…"** (chấm `danger` khi bên trong có tin chưa đọc); tab đang chọn luôn hiện (`responsive::filter_tabs_fit`), nền `bg-selected` hình viên thuốc, chữ `primary-text` đậm.
 
 ### Ô soạn tin
 - Nền vùng soạn = `bg-chat-canvas`. **Một khung duy nhất** bo 26px, không viền khi nghỉ, viền `primary` khi focus, từ trên xuống: tệp đính kèm đang chờ (nếu có), hàng công cụ, ô nhập với nút gửi bên phải.

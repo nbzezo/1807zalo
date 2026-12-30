@@ -209,7 +209,13 @@ impl Workspace {
             .items_center()
             .gap(pt(6.0))
             .text_color(row_pal.text_primary)
-            .child(div().max_w_full().truncate().child(written(nfc(&shown).into_owned())))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .when(unread > 0 || is_open, |el| el.strong())
+                    .child(written(nfc(&shown).into_owned())),
+            )
             .children(second.map(|second| second_name(second, row_pal.text_muted)));
         let group = thread.is_group.then(|| {
             let place = div().absolute().left(pt(65.0 - 6.25)).top(pt(top + 19.5 - 6.25));
@@ -316,13 +322,14 @@ impl Workspace {
         }
         let time = row_time(strangers.latest_ts, unix_now(), &strangers.latest_time);
         let time_width = if time.is_empty() { 0.0 } else { caption_width(&time, window) };
+        let has_unread = strangers.unread_total > 0;
         let title = line(TextRole::Body, top + 12.0)
             .left(pt(60.0))
             .right(pt(if time_width > 0.0 { time_width + 20.0 } else { 14.0 }))
             .truncate()
             .text_color(pal.text_primary)
+            .when(has_unread, |el| el.strong())
             .child(TITLE);
-        let has_unread = strangers.unread_total > 0;
         let clock = line(TextRole::Caption, top + 13.5)
             .right(pt(9.0))
             .text_color(if has_unread { pal.primary } else { pal.text_muted })

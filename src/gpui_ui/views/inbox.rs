@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, fill, point, px, size, AnyElement, App, Bounds, ContentMask, Context, Div, InteractiveElement,
+    canvas, div, fill, point, px, size, AnyElement, App, Bounds, ContentMask, Context, Div, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Pixels, RenderOnce, ScrollStrategy, SharedString, Size, Stateful,
     StatefulInteractiveElement, Styled, Window,
 };
@@ -30,7 +30,7 @@ use crate::gpui_ui::components::search_box::SearchBox;
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::motion::{motion, over_mark, travel};
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
-use crate::gpui_ui::text::{icon, sign, text_width, TextRoleExt};
+use crate::gpui_ui::text::{icon, line_width, sign, text_width, TextRoleExt};
 use crate::gpui_ui::theme::{mix, palette, pt, pt_px, soft_stroke, soft_tint, through, white};
 use crate::message_search::SearchState;
 use crate::store::{parse_search_query, SearchHas};
@@ -310,9 +310,11 @@ impl Workspace {
         // The fill of the open tab reaches into the room between the words.
         let gap = (room - 2.0 * (TAB_PAD - 2.0)).max(0.0);
         let caption = type_scale::size(TextRole::Caption);
-        let tab_width = |(_, label, unread): &(ThreadFilter, &'static str, usize), window: &Window| {
+        let tab_width = |(filter, label, unread): &(ThreadFilter, &'static str, usize), window: &Window| {
+            // The words of the open tab are bold.
+            let weight = if *filter == self.filter { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
             let badge = badge_pill_width(text_width(badge_count_label(*unread, 99), caption, window)) + 4.0;
-            text_width(*label, font, window) + 2.0 * TAB_PAD + if *unread > 0 { badge } else { 0.0 }
+            line_width(label, font, weight, window) + 2.0 * TAB_PAD + if *unread > 0 { badge } else { 0.0 }
         };
         let widths: Vec<f32> = self.list.tabs.iter().map(|tab| tab_width(tab, window)).collect();
         let active = self.list.tabs.iter().position(|(filter, ..)| *filter == self.filter).unwrap_or(0);
@@ -333,6 +335,7 @@ impl Workspace {
             let name = if unread > 0 { format!("{label}, {unread} tin chưa đọc") } else { label.to_owned() };
             let half = 0.5 * font * fonts::line_ratio();
             let text = div().absolute().left(pt(TAB_PAD)).top(pt(0.5 * TAB_HEIGHT - half)).whitespace_nowrap().sized_text(font);
+            let text = text.when(selected, |el| el.strong());
             let tab = Press::new(("tab", index), name)
                 .role(Role::Tab)
                 .radius(0.5 * TAB_HEIGHT)

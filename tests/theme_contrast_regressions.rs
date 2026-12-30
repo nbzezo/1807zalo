@@ -183,6 +183,37 @@ fn a_custom_accent_tints_the_selection() {
     }
 }
 
+/// The user stores one color for both modes; a pale one must not glare in the dark mode.
+#[test]
+fn a_pale_bubble_color_turns_dark_in_the_dark_mode() {
+    use zalo_rust::ui_core::palette::ThemePalette;
+    let rgb = |[r, g, b, _]: [u8; 4]| [r, g, b];
+    let shown = |dark: bool, style, color| {
+        let mut pal = ThemePalette::<[u8; 4]>::built_in_styled(dark, style);
+        pal.apply_custom_colors(None, None, Some(color), Some(color));
+        pal
+    };
+    for style in ThemeStyle::ALL {
+        let built_in = ThemePalette::<[u8; 4]>::built_in_styled(true, style);
+        for grey in ["#FFFFFF", "#E5E7EB"] {
+            let pal = shown(true, style, grey);
+            assert_eq!((pal.bubble_out_bg, pal.bubble_in_bg), (built_in.bubble_out_bg, built_in.bubble_in_bg), "{grey}");
+            assert!(pal.is_out_dark);
+        }
+        for pale in ["#FFFFFF", "#E5E7EB", "#FFD6E0", "#C8F7DC", "#FFE066", "#B3E5FC"] {
+            let pal = shown(true, style, pale);
+            for ink in [pal.bubble_in_text, pal.bubble_in_meta, pal.link_text] {
+                let ratio = contrast_ratio(rgb(ink), rgb(pal.bubble_in_bg));
+                assert!(ratio >= AA_TEXT, "{style:?} {pale} {ink:?}: {ratio:.2}:1");
+            }
+        }
+        let [r, g, b, _] = shown(true, style, "#FFD6E0").bubble_in_bg;
+        assert!(r > g && r > b && r < 128, "it keeps its hue");
+        assert_eq!(shown(true, style, "#005FE8").bubble_out_bg, [0, 0x5F, 0xE8, 255], "a dark one stays");
+        assert_eq!(shown(false, style, "#FFD6E0").bubble_in_bg, [0xFF, 0xD6, 0xE0, 255], "so does the light mode");
+    }
+}
+
 #[test]
 fn accent_fill_is_not_reused_as_text_color() {
     for (name, t) in PALETTES {

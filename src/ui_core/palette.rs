@@ -150,6 +150,30 @@ fn tint(color: Rgba, background: Rgba, share: f32) -> Rgba {
     [mix(0), mix(1), mix(2), u8::MAX]
 }
 
+/// A bubble color of the user for the dark mode. One color is stored for both modes, and a pale
+/// one glares there and takes the pale links of that mode, so it gives way to a dark tone of its
+/// hue, or to `built_in` when it is nearly grey.
+fn bubble_in_the_dark(color: Rgba, built_in: Rgba, canvas: Rgba) -> Rgba {
+    const PALE: f32 = 2.0;
+    const NEARLY_GREY: u8 = 24;
+    const DARK_ENOUGH: f32 = 12.0;
+    let shown = blend_over(color, canvas);
+    if contrast(shown, WHITE) >= PALE {
+        return color;
+    }
+    let [r, g, b, _] = shown;
+    let (least, most) = (r.min(g).min(b), r.max(g).max(b));
+    let spread = most - least;
+    if spread < NEARLY_GREY {
+        return built_in;
+    }
+    let pure = |v: u8| (f32::from(v - least) / f32::from(spread) * 255.0).round() as u8;
+    let hue = [pure(r), pure(g), pure(b), u8::MAX];
+    // The strongest tone on which the time of a message still reads.
+    let mut tones = [0.2, 0.17, 0.14, 0.11].map(|share| tint(hue, canvas, share)).into_iter();
+    tones.find(|tone| contrast(*tone, WHITE) >= DARK_ENOUGH).unwrap_or(built_in)
+}
+
 fn takes_light_text(fill: Rgba) -> bool {
     more_readable(DARK_INK, WHITE, fill) == WHITE
 }
@@ -376,7 +400,12 @@ impl ThemePalette<Rgba> {
         if let Some(c) = color(accent_hex) {
             self.accent_online = c;
         }
-        if let Some(c) = color(bubble_out_hex) {
+        let bubble = |hex, built_in| {
+            let own = color(hex)?;
+            Some(if self.is_dark { bubble_in_the_dark(own, built_in, self.bg_chat_canvas) } else { own })
+        };
+        let (bubble_out, bubble_in) = (bubble(bubble_out_hex, self.bubble_out_bg), bubble(bubble_in_hex, self.bubble_in_bg));
+        if let Some(c) = bubble_out {
             let effective = blend_over(c, self.bg_chat_canvas);
             self.bubble_out_bg = c;
             self.is_out_dark = takes_light_text(effective);
@@ -384,7 +413,7 @@ impl ThemePalette<Rgba> {
             self.bubble_out_meta = more_readable(opaque([67, 88, 117]), opaque([157, 178, 204]), effective);
             self.bubble_out_read = more_readable(opaque([0, 85, 204]), self.bubble_out_read, effective);
         }
-        if let Some(c) = color(bubble_in_hex) {
+        if let Some(c) = bubble_in {
             let effective = blend_over(c, self.bg_chat_canvas);
             self.bubble_in_bg = c;
             self.bubble_in_border = c;
