@@ -2102,7 +2102,8 @@ fn ask_preview(commands: &mut UnboundedReceiver<WorkerCmd>, cx: &mut VisualTestC
         WorkerCmd::FetchDocPreview { msg_id, .. } => Some(msg_id),
         _ => None,
     };
-    let rows = (0..44).map(|row| 100.0 + 12.0 * row as f32);
+    // Stops above the message box: a click on one of its tools opens a window over the messages.
+    let rows = (0..42).map(|row| 100.0 + 12.0 * row as f32);
     rows.into_iter().find_map(|y| click_along(commands, cx, (y, 390.0, 800.0), asks))
 }
 
@@ -2125,7 +2126,7 @@ fn read(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<(String, Option
 /// Click over the messages until the document opens.
 fn open_document(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
     let mut y = 100.0;
-    while y < 640.0 {
+    while y < 600.0 {
         for x in [660.0, 680.0, 700.0] {
             cx.simulate_click(point(px(x), px(y)), Modifiers::none());
             cx.run_until_parked();
