@@ -115,6 +115,24 @@ impl FriendEvent {
         }
     }
 
+    /// Id of the line in the conversation. The same for every repetition of the event.
+    fn notice_id(&self, own_id: &str) -> String {
+        format!("{}{}_{}", crate::group_events::FRIEND_NOTICE_PREFIX, self.person(own_id), self.action_id)
+    }
+
+    /// Whether the user was told of this event before. The server repeats events after each
+    /// connection without the time they happened, so a repetition would look like news.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be read.
+    pub fn was_told(&self, own_id: &str, store: &crate::store::MessageStore) -> anyhow::Result<bool> {
+        if self.action_id.is_empty() {
+            return Ok(false);
+        }
+        let befriended = self.act == FriendAct::Befriended;
+        store.friend_notice_told(self.person(own_id), &self.notice_id(own_id), befriended)
+    }
+
     /// The conversation with the other person as the event leaves it, with its notice as a line.
     /// An event without an id gives no line, because it could not be told from its repetition.
     pub fn thread(&self, own_id: &str, name: &str, avatar: Option<String>, now_ms: i64) -> Thread {
@@ -126,7 +144,7 @@ impl FriendEvent {
         if let Some(text) = self.notice(own_id, name).filter(|_| !self.action_id.is_empty()) {
             thread.messages.push(ChatMessage {
                 kind: crate::message_model::MessageKind::System,
-                id: format!("{}{}_{}", crate::group_events::FRIEND_NOTICE_PREFIX, thread.id, self.action_id),
+                id: self.notice_id(own_id),
                 text,
                 time: crate::clock::message_time(now_ms),
                 ts: now_ms,

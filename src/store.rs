@@ -4029,6 +4029,34 @@ impl MessageStore {
         Ok(())
     }
 
+    /// Whether the friendship notice `msg_id` of `thread_id` was shown before, also when the user
+    /// deleted it since. With `befriended`, another notice of a new friend counts as well.
+    ///
+    /// # Errors
+    /// Returns an error if SQLite cannot be read.
+    pub fn friend_notice_told(
+        &self,
+        thread_id: &str,
+        msg_id: &str,
+        befriended: bool,
+    ) -> Result<bool> {
+        let stored = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = ?1
+                AND (msg_id = ?2 OR (?3 AND msg_id LIKE 'sys_fr_%' AND text LIKE '%đã trở thành bạn bè')))",
+            params![thread_id, msg_id, befriended],
+            |row| row.get(0),
+        )?;
+        if stored || !Self::table_exists(&self.conn, "deleted_messages")? {
+            return Ok(stored);
+        }
+        let deleted = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE msg_id = ?1)",
+            [msg_id],
+            |row| row.get(0),
+        )?;
+        Ok(deleted)
+    }
+
     pub fn mark_outgoing_recalled(&mut self, thread_id: &str, msg_id: &str, ts: i64) -> Result<()> {
         if !msg_id.is_empty() {
             self.conn.execute(

@@ -103,3 +103,43 @@ fn the_line_in_the_conversation_stays_a_notice_once_stored() {
 
     assert!(FriendEvent::begun(LAN).thread(ME, "Lan", None, 5).messages.is_empty(), "the app told of it already");
 }
+
+/// After a restart the list holds no messages, so only the database knows that a repeated event is old.
+#[test]
+fn an_event_repeated_after_a_restart_was_told() {
+    let event = only("add", json!(LAN));
+    let mut store = MessageStore::open(":memory:").unwrap();
+    assert!(!event.was_told(ME, &store).unwrap(), "it is news");
+    let first = event.thread(ME, "Lan", None, 1_766_400_000_000);
+    persist_threads(&mut store, &[first]).unwrap();
+    assert!(event.was_told(ME, &store).unwrap());
+
+    let again = FriendEvent {
+        action_id: "78".into(),
+        ..event.clone()
+    };
+    assert!(
+        again.was_told(ME, &store).unwrap(),
+        "they were friends already"
+    );
+    let asked = FriendEvent {
+        act: FriendAct::Asked,
+        action_id: "79".into(),
+        ..event.clone()
+    };
+    assert!(
+        !asked.was_told(ME, &store).unwrap(),
+        "a request is something else"
+    );
+    let other = FriendEvent {
+        from: "2002".into(),
+        ..event.clone()
+    };
+    assert!(!other.was_told(ME, &store).unwrap(), "so is another person");
+
+    store.delete_thread(LAN).unwrap();
+    assert!(
+        event.was_told(ME, &store).unwrap(),
+        "a deleted conversation does not come back"
+    );
+}

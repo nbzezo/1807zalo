@@ -28,6 +28,9 @@ checked against a capture from a real account. The parser only reads, and ignore
   system line (`sys_fr_<user>_<actionId>`), then `FriendshipChanged`.
 - The window keeps its list of friends in step and tells the user once per new status, so the copy of an
   event from the second channel stays silent.
+- The events carry no time, so a line is stamped on receipt. The worker asks the database whether the
+  line was told (`FriendEvent::was_told`) before it sends the conversation: an event repeated after a
+  restart or reconnection must not lift the conversation again.
 - An initial-cursor `lp_control` poll gives no friend events.
 - Group membership events also send `GroupMembersChanged`: known members are read again. While a name is
   tagged, members read more than a minute ago are read again too.

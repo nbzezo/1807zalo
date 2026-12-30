@@ -3118,6 +3118,23 @@ fn dispatch_group_member_events(
     });
 }
 
+/// `events` and, for each, whether the user `uin` was told of it before.
+async fn told_friend_events(
+    events: Vec<crate::friend_events::FriendEvent>,
+    uin: String,
+) -> (Vec<crate::friend_events::FriendEvent>, Vec<bool>) {
+    let asked = events.clone();
+    let read = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<bool>> {
+        let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&uin))?;
+        asked.iter().map(|event| event.was_told(&uin, &store)).collect()
+    });
+    let told = read.await.map_err(anyhow::Error::from).and_then(|told| told).unwrap_or_else(|e| {
+        crate::logger::log_error("worker::friend_notices", &format!("{e:#}"));
+        vec![false; events.len()]
+    });
+    (events, told)
+}
+
 /// Tell of changed friendships. The conversation with the other person comes first, under the name
 /// known here or on their profile, so that a new friend is listed right away.
 fn dispatch_friend_events(
@@ -3133,19 +3150,21 @@ fn dispatch_friend_events(
     let (session, uin, gui_tx) = (s_snap.clone(), uin.to_string(), gui_tx.clone());
     tokio::spawn(async move {
         let people: Vec<String> = events.iter().map(|event| event.person(&uin).to_string()).collect();
+        let (events, told) = told_friend_events(events, uin.clone()).await;
         let profiles = crate::chat::get_mini_profiles(&session, &people).await.unwrap_or_default();
         if !session_matches_activation(&session, &uin, activation_gen) {
             return;
         }
         let contacts = known_contact_names(&uin, activation_gen);
         let origin = crate::account_manager::AccountStamp::new(uin.clone(), activation_gen);
-        for (event, user_id) in events.iter().zip(people).filter(|(_, id)| !id.is_empty() && *id != uin) {
+        let events = events.iter().zip(told).zip(people);
+        for ((event, told), user_id) in events.filter(|(_, id)| !id.is_empty() && *id != uin) {
             let profile = profiles.get(&user_id);
             let field = |keys: &[&str]| profile.and_then(|profile| crate::chat::pick_str(profile, keys));
             let known = contacts.get(&user_id).filter(|name| !crate::chat::is_placeholder_thread_name(name, &user_id));
             let name = known.cloned().or_else(|| field(&["displayName", "zaloName", "name"]));
             let status = event.status(&uin);
-            let notice = event.notice(&uin, name.as_deref().unwrap_or("Một người dùng Zalo"));
+            let notice = event.notice(&uin, name.as_deref().unwrap_or("Một người dùng Zalo")).filter(|_| !told);
             if notice.is_some() {
                 let now_ms = crate::login::unix_now().saturating_mul(1000);
                 let avatar = field(&["avatar", "avt"]).filter(|url| !url.ends_with("/default"));
