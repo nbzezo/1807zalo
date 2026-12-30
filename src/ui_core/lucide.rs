@@ -83,6 +83,7 @@ pub const CHEVRON_UP: &str = "\u{e070}";
 pub const GRIP_VERTICAL: &str = "\u{e0eb}";
 pub const PENCIL: &str = "\u{e1f9}";
 pub const LOG_OUT: &str = "\u{e10e}";
+pub const REPLY: &str = "\u{e22a}";
 pub const FILE_TEXT: &str = "\u{e0cc}";
 pub const FILM: &str = "\u{e0d0}";
 pub const ALERT_TRIANGLE: &str = "\u{e193}";

@@ -666,8 +666,8 @@ impl Workspace {
         false
     }
 
-    /// Esc in the box with nothing over it: end an edit and drop the waiting files. Returns
-    /// whether there was any.
+    /// Esc in the box with nothing over it: end an edit and drop the waiting files, or else stop
+    /// answering a message. Returns whether there was any.
     pub fn escape_composer(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.can_compose(cx) {
             return false;
@@ -678,7 +678,14 @@ impl Workspace {
         if waited {
             self.drop_files(cx);
         }
-        edited || waited
+        if edited || waited {
+            return true;
+        }
+        let answered = self.compose.model.replying_to.is_some();
+        if answered {
+            self.cancel_reply(cx);
+        }
+        answered
     }
 
     pub(super) fn pick_files(&mut self, mode: PickMode) {

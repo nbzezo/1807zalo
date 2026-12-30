@@ -7,6 +7,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Thay đổi
 
+- **Khu vực đang trả lời**: Tin đang trả lời nằm ngay trong khung soạn tin, có vạch màu, tên người gửi và một dòng nội dung. Bấm vào để tới tin gốc, tin đó có viền màu trong hội thoại. Esc hoặc nút ✕ để hủy; chữ đã gõ vẫn giữ nguyên. Khi sửa tin nhắn cũng cùng kiểu này.
 - **Tin nhắn vị trí**: Bản đồ tràn sát mép bong bóng, địa chỉ chỉ hiện một lần với số nhà in đậm. Tọa độ chỉ hiện khi không có địa chỉ; nút sao chép tọa độ vẫn còn. Bấm bản đồ để mở lớn.
 - **Soạn ghi chú**: Enter xuống dòng trong khối đang viết, không tự tạo khối mới. Tạo khối bằng nút "+", "Thêm khối", Ctrl+Enter (Cmd+Enter trên macOS) hoặc "/". Danh sách và việc cần làm vẫn sang mục kế tiếp khi Enter. Mô tả công việc cũng theo cách này.
 - **Lệnh "/" trong ghi chú**: Menu mở ngay tại dòng đang gõ, kể cả ở giữa khối nhiều dòng. Chỉ khi chọn một loại thì dòng đó mới thành khối.

@@ -238,7 +238,7 @@ Bảng màu xám xanh lạnh, một nhấn xanh tím, màu trạng thái dịu. 
 ### Primary
 - **Xanh hành động** (`dark-primary` / `light-primary`): nút chính, viền focus, avatar đang chọn, trạng thái "Đã xem" của tin gửi đi, viền chọn. Bản tối là sắc nhạt, chữ trên nền này dùng `primary-fg` (đậm), không dùng trắng.
 - **Xanh hover** (`*-primary-hover`): trạng thái hover của phần tử dùng primary; cũng là màu viền focus (>= 3:1 trên `bg-input`).
-- **Xanh chữ** (`*-primary-text`): khi màu nhấn dùng làm **màu chữ** (tiêu đề "Đang trả lời…", "Tin ghim", "Đã xem", nhãn đang chọn) trên canvas, sidebar, hàng hover/chọn. Đạt >= 4.5:1 trên mọi nền chính. `primary` (nền/viền) không dùng làm màu chữ vì bản tối chỉ đạt ~3:1. Khi người dùng đặt màu nhấn riêng, `primary-text` được dẫn xuất tự động cho đủ tương phản.
+- **Xanh chữ** (`*-primary-text`): khi màu nhấn dùng làm **màu chữ** (tên người đang được trả lời, "Tin ghim", "Đã xem", nhãn đang chọn) trên canvas, sidebar, hàng hover/chọn. Đạt >= 4.5:1 trên mọi nền chính. `primary` (nền/viền) không dùng làm màu chữ vì bản tối chỉ đạt ~3:1. Khi người dùng đặt màu nhấn riêng, `primary-text` được dẫn xuất tự động cho đủ tương phản.
 
 ### Neutral
 - **Nền app** (`*-bg-app`): thanh điều hướng trái và khung ngoài cùng.
@@ -398,11 +398,12 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - **Hàng tab bộ lọc** (Ưu tiên, Khác, Cá nhân, Nhóm, Người lạ): không bao giờ cắt giữa chữ. Tab không đủ chỗ chuyển từ cuối hàng vào nút **"…"** (chấm `danger` khi bên trong có tin chưa đọc); tab đang chọn luôn hiện (`responsive::filter_tabs_fit`), nền `bg-selected` hình viên thuốc, chữ `primary-text` đậm.
 
 ### Ô soạn tin
-- Nền vùng soạn = `bg-chat-canvas`. **Một khung duy nhất** bo 26px, không viền khi nghỉ, viền `primary` khi focus, từ trên xuống: tệp đính kèm đang chờ (nếu có), hàng công cụ, ô nhập với nút gửi bên phải.
+- Nền vùng soạn = `bg-chat-canvas`. **Một khung duy nhất** bo 26px, không viền khi nghỉ, viền `primary` khi focus, từ trên xuống: khối tin đang trả lời hoặc đang sửa (nếu có), tệp đính kèm đang chờ (nếu có), hàng công cụ, ô nhập với nút gửi bên phải.
 - Nút gửi cao 36px, bo tròn, cạnh ô nhập: chưa có nội dung thì xám, có nội dung thì màu nhấn. Chỉ có icon; khi có tệp đang chờ và đủ chỗ thì kèm chữ ("Gửi 2 ảnh", "Gửi 3 tệp"). Hẹn giờ ở cuối hàng công cụ. Khi ô trống và đủ chỗ, cạnh nó hiện gợi ý phím gửi.
+- **Khối đang trả lời / đang sửa:** nền `bg-input` bo 18px, vạch `primary` 3px bên trái, ảnh nhỏ hoặc biểu tượng tệp 34px (nếu có), rồi hai dòng: "Trả lời **Tên**" (`Label`, tên `primary-text` đậm) và một dòng nội dung (`Body`). Nút ✕ tròn 30px ở cuối. Bấm khối trả lời để tới tin gốc; tin đó có viền `primary` 2px. Esc hủy sửa và bỏ tệp chờ trước, rồi mới hủy trả lời; gợi ý phím Esc thay chỗ gợi ý phím gửi.
 - Công tắc **"Gửi ảnh HD"** chỉ hiện ở dải tệp đính kèm khi có ảnh đang chờ.
 - Hàng công cụ trên ô nhập **luôn một hàng** (nút 30px, cách 2px), chia nhóm: ảnh, tệp, chụp màn hình | nhãn dán, ghi âm. Thiếu chỗ thì nút cuối danh sách ưu tiên gom vào nút **"…"** mở menu; thứ tự giữ lại: Nhãn dán & Emoji → Gửi ảnh → Đính kèm → Ghi âm → Chụp màn hình → Hẹn giờ. Chat từ 290px trở lên hiện đủ 6 nút.
-- Chiều cao vùng soạn tin (kể cả các dải trả lời / sửa / ghi âm / tệp đính kèm) được **đo thật** mỗi frame; danh sách tin nhận phần còn lại (sàn 48px), nên khung soạn tin không bị đẩy khỏi đáy. Số dòng ô nhập (tối đa 5) tính theo font thật.
+- Chiều cao vùng soạn tin (kể cả khối trả lời / sửa, dải ghi âm và tệp đính kèm) được **đo thật** mỗi frame; danh sách tin nhận phần còn lại (sàn 48px), nên khung soạn tin không bị đẩy khỏi đáy. Số dòng ô nhập (tối đa 5) tính theo font thật.
 
 ### Header chat
 - Tên hội thoại giữ tối thiểu 140px (hoặc cả tên nếu ngắn hơn) trước cụm nút. Thiếu chỗ thì gom vào menu **"…"** theo thứ tự Tìm trong hội thoại → Tin tự xoá → Gọi video; Gọi thoại và nút Info Drawer luôn còn. Dòng phụ cắt bằng "…", rê chuột xem đủ.

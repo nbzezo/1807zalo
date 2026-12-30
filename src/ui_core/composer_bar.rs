@@ -169,6 +169,15 @@ pub fn input_hint(peer: &str, is_group: bool, with_files: bool) -> String {
     }
 }
 
+/// Text of the empty box while a message is being answered.
+pub fn reply_hint(is_group: bool) -> &'static str {
+    if is_group {
+        "Nhập câu trả lời (gõ @ để nhắc tên)…"
+    } else {
+        "Nhập câu trả lời…"
+    }
+}
+
 /// Which keys send. `ctrl`: only together with Ctrl, or Cmd on macOS.
 pub fn keys_hint(ctrl: bool) -> &'static str {
     match (ctrl, cfg!(target_os = "macos")) {
@@ -187,7 +196,7 @@ pub fn restricted_notice(language: &str) -> &'static str {
     }
 }
 
-/// The message being answered, above the box.
+/// The message being answered, at the top of the box.
 pub struct ReplyBanner {
     pub who: String,
     pub preview: String,
@@ -195,6 +204,7 @@ pub struct ReplyBanner {
     pub picture: Option<(String, String)>,
     pub is_media: bool,
     pub is_sticker: bool,
+    pub is_file: bool,
 }
 
 impl ReplyBanner {
@@ -209,6 +219,9 @@ impl ReplyBanner {
         };
         let preview = quote_preview_text(message);
         let preview = if preview.trim().is_empty() { &message.text } else { &preview };
+        let is_file = message.kind == MessageKind::File;
+        // The sign of a file stands beside its name.
+        let preview = preview.strip_prefix("[Tập tin] ").filter(|_| is_file).unwrap_or(preview);
         let picture = match photo_effective_url(message, exhausted) {
             Some(url) => Some((thumb_cache_key(url), url.to_owned())),
             None => is_sticker_message(message)
@@ -221,11 +234,16 @@ impl ReplyBanner {
             is_media: picture.is_some() || is_sticker || is_zalo_photo_message(message),
             picture,
             is_sticker,
+            is_file,
         }
     }
 }
 
-pub const EDIT_NOTICE: &str = "Đang sửa tin nhắn (Enter để lưu — bên kia sẽ thấy thu hồi + tin mới)";
+/// What saving an edit looks like to the others.
+pub const EDIT_NOTICE: &str = "bên kia sẽ thấy thu hồi + tin mới";
+/// Say beside the box what Esc does.
+pub const ESC_REPLY: &str = "Esc để hủy trả lời";
+pub const ESC_EDIT: &str = "Esc để hủy sửa";
 
 /// How long a voice message is so far.
 pub fn recording_label(secs: u64, held: bool) -> String {

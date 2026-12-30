@@ -236,3 +236,26 @@ fn filter_tabs_and_menu_stay_inside_the_row() {
         }
     }
 }
+
+#[test]
+fn a_file_being_answered_is_told_apart_from_a_picture() {
+    use zalo_rust::chat::ChatMessage;
+    use zalo_rust::message_model::MessageKind;
+    use zalo_rust::ui_core::composer_bar::ReplyBanner;
+    let of = |kind, text: &str| {
+        let message = ChatMessage { kind, text: text.into(), sender: "An".into(), ..ChatMessage::default() };
+        let banner = ReplyBanner::of(&message, "Bình", |_| false);
+        assert_eq!(banner.who, "An");
+        (banner.is_file, banner.is_media, banner.preview)
+    };
+    assert_eq!(of(MessageKind::File, "[Tập tin] Danh sách.xlsx"), (true, false, "Danh sách.xlsx".to_owned()));
+    assert_eq!(of(MessageKind::Photo, "[Hình ảnh]"), (false, true, "[Hình ảnh]".to_owned()));
+    assert_eq!(of(MessageKind::Text, "Chào"), (false, false, "Chào".to_owned()));
+}
+
+#[test]
+fn the_empty_box_asks_for_an_answer() {
+    use zalo_rust::ui_core::composer_bar::reply_hint;
+    assert_eq!(reply_hint(false), "Nhập câu trả lời…");
+    assert!(reply_hint(true).contains('@'), "a group can still tag its members");
+}

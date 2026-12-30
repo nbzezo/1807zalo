@@ -517,6 +517,12 @@ impl Workspace {
             .children(time_foot)
             .children(unsent)
             .children(left);
+        let answered = self.compose.model.replying_to.as_ref().map(|message| message.id.as_str());
+        let answered = answered.is_some_and(|id| std::iter::once(msg).chain(photos).any(|shown| shown.id == id));
+        let ring = answered.then(|| {
+            let ring = div().absolute().inset(pt(-2.0)).rounded(pt(RADIUS + 2.0));
+            ring.border(pt(2.0)).border_color(palette(cx).primary)
+        });
         let bubble = div()
             .id(("bubble", shape.place))
             .role(Role::ListItem)
@@ -524,6 +530,7 @@ impl Workspace {
             .relative()
             .flex_none()
             .child(frame)
+            .children(ring)
             .children(self.chat.actions.mark(msg, photos.len() + 1, card).filter(|_| photos.is_empty()));
 
         let line = div().w_full().flex().items_start();

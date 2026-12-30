@@ -1349,6 +1349,31 @@ fn a_double_click_answers_a_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_message_being_answered_is_in_the_box_until_esc(cx: &mut TestAppContext) {
+    const JUMP: &str = "Đi tới tin nhắn đang trả lời";
+    let messages = (0..40).map(|number| from_an(number, "Chào")).collect();
+    let mut app = open_group_with(messages, cx);
+    assert!(sweep(&mut app, double_click_below, answers_an));
+    app.settle();
+    let block = app.cx.debug_bounds(JUMP).expect("the message answered is shown");
+    let cross = app.cx.debug_bounds("Hủy trả lời").expect("and can be let go");
+    assert!(block.right() <= cross.left() && cross.right() < px(1020.0));
+
+    app.scroll_messages(900.0);
+    let away = app.reading().0;
+    assert!(away > 500.0, "{away}");
+    app.press(JUMP);
+    let_highlight_end(&mut app);
+    assert!(app.reading().0 < away - 300.0, "the block leads to the message");
+    assert!(app.toasts().is_empty());
+
+    app.click(BOX.0, BOX.1);
+    app.keys("escape");
+    assert!(app.cx.debug_bounds(JUMP).is_none(), "Esc lets go of the message");
+    assert!(answers_an(&app), "what was typed stays");
+}
+
+#[gpui::test]
 fn a_double_click_does_nothing_when_turned_off(cx: &mut TestAppContext) {
     let own = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..message(0) };
     let off = settings(serde_json::json!({ "double_click_to_reply": false }));

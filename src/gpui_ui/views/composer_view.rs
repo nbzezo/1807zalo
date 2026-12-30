@@ -22,20 +22,19 @@ use crate::chat::LinkMetadata;
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::context_menu::{menu_popup, Close, MenuLook};
 use crate::gpui_ui::components::menu::MenuItem;
-use crate::gpui_ui::components::paint::{clock_icon, dots_icon, pencil_icon};
+use crate::gpui_ui::components::paint::{clock_icon, dots_icon};
 use crate::gpui_ui::components::popup::popover;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::pictures::{gave_up, picture, Shown};
 use crate::gpui_ui::text::{icon, line_width, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{
     elevation, link_card_shadow, mention_shadow, palette, pt, pt_px, soft_stroke, soft_tint, through, transparent,
-    Palette,
 };
 use crate::media::mic_level_permille;
 use crate::text_norm::truncate_chars;
 use crate::ui_core::composer_bar::{
     composer_bar_layout, compute_composer_layout, hd_hint, input_hint, keys_hint, level_meter, link_subtitle,
-    mention_role, recording_label, restricted_notice, send_label, tile_hint, tile_label, ComposerTool, ReplyBanner,
+    mention_role, recording_label, restricted_notice, send_label, tile_hint, tile_label, ComposerTool, ReplyBanner, reply_hint, ESC_EDIT, ESC_REPLY,
     COMPOSER_SEND_ICON_W, COMPOSER_TOOL_BUTTON_W, COMPOSER_TOOL_DIVIDER_W, COMPOSER_TOOL_GAP, EDIT_NOTICE,
 };
 use crate::ui_core::lucide;
@@ -136,31 +135,92 @@ fn cross(
         .child(icon(lucide::X, type_scale::size(TextRole::Label)))
 }
 
-/// Row above the box about what sending will do.
-fn banner(border: Hsla, pal: &Palette) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(pt(8.0))
-        .px(pt(13.0))
-        .py(pt(5.0))
-        .bg(pal.bg_elevated)
-        .border(pt(1.0))
-        .border_color(border)
+/// Block at the top of the box about the message that sending answers or changes.
+struct Subject {
+    glyph: &'static str,
+    /// What happens, to whose message, and what else to know about it.
+    verb: &'static str,
+    who: String,
+    note: Option<&'static str>,
+    text: String,
+    thumb: Option<Div>,
 }
 
-/// Two lines of a banner: what happens, and to which text.
-fn banner_words(title: String, text: String, pal: &Palette) -> Div {
-    let line = || div().w_full().truncate().role_text(TextRole::Label);
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(pt(6.0))
-        .child(line().text_color(pal.primary_text).child(written(title)))
-        .child(line().text_color(pal.text_muted).child(written(text.replace('\n', " "))))
+impl Subject {
+    /// Follows the corners of the box around it.
+    const RADIUS: f32 = 18.0;
+
+    /// `jump`: leads to the message. `cross`: takes the block away.
+    fn draw(
+        self,
+        id: &'static str,
+        jump: Option<ClickHandler>,
+        cross: impl IntoElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        const JUMP: &str = "Đi tới tin nhắn đang trả lời";
+        let pal = palette(cx);
+        let glyph = icon(self.glyph, type_scale::size(TextRole::Label));
+        let title = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(pt(5.0))
+            .role_text(TextRole::Label)
+            .text_color(pal.text_muted)
+            .child(div().flex_none().text_color(pal.primary_text).child(glyph))
+            .child(div().flex_none().whitespace_nowrap().child(self.verb))
+            .child(div().min_w_0().truncate().strong().text_color(pal.primary_text).child(written(self.who)))
+            .children(self.note.map(|note| div().flex_1().min_w_0().truncate().child(format!("· {note}"))));
+        let text = written(self.text.replace('\n', " "));
+        let text = div().w_full().truncate().role_text(TextRole::Body).text_color(pal.text_primary).child(text);
+        let words = div().flex_1().min_w_0().flex().flex_col().gap(pt(2.0)).child(title).child(text);
+        let bar = div().flex_none().w(pt(3.0)).h(pt(34.0)).rounded(pt(2.0)).bg(pal.primary);
+        let inside = [Some(bar), self.thumb, Some(words)].into_iter().flatten();
+        let inside = match jump {
+            Some(jump) => Press::new(id, JUMP)
+                .radius(8.0)
+                .tooltip(Some(JUMP.into()))
+                .on_click(Some(jump))
+                .render(window, cx)
+                .flex_1()
+                .min_w_0()
+                .gap(pt(10.0))
+                .children(inside)
+                .into_any_element(),
+            None => div().flex_1().min_w_0().flex().items_center().gap(pt(10.0)).children(inside).into_any_element(),
+        };
+        // The box itself has the color of a field in that theme.
+        let fill = if pal.is_deep && pal.is_dark { pal.bg_hover } else { pal.bg_input };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(pt(6.0))
+            .pl(pt(12.0))
+            .pr(pt(6.0))
+            .py(pt(6.0))
+            .rounded(pt(Self::RADIUS))
+            .bg(fill)
+            .child(inside)
+            .child(cross)
+    }
+}
+
+/// Round button at the end of such a block.
+fn drop_subject(
+    id: &'static str,
+    name: &'static str,
+    click: ClickHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let pal = palette(cx);
+    let press = Press::new(id, name).radius(15.0).tooltip(Some(format!("{name} (Esc)").into()));
+    let button = press.on_click(Some(click)).render(window, cx).size(pt(30.0)).justify_center();
+    let button = button.text_color(pal.text_secondary);
+    button.hover(|style| style.bg(pal.bg_selected).text_color(pal.text_primary)).child(icon(lucide::X, 15.0))
 }
 
 impl Workspace {
@@ -185,7 +245,11 @@ impl Workspace {
             return notice.relative().child(self.floor.mark());
         }
         let hint = self.data.selected().map_or(String::new(), |open| {
-            input_hint(&open.name, open.is_group, !self.compose.model.pending_attachments.is_empty())
+            let model = &self.compose.model;
+            match model.replying_to {
+                Some(_) if model.pending_attachments.is_empty() => reply_hint(open.is_group).to_owned(),
+                _ => input_hint(&open.name, open.is_group, !model.pending_attachments.is_empty()),
+            }
         });
         self.sync_field(hint, window, cx);
         let names = self.name_list(width, window, cx);
@@ -203,8 +267,6 @@ impl Workspace {
             .flex_none()
             .gap(pt(6.0))
             .children(picking)
-            .children(self.reply_banner(window, cx))
-            .children(self.edit_banner(window, cx))
             .children(self.voice_banner(window, cx))
             .children(self.schedule_strip(cx))
             .child(
@@ -217,53 +279,58 @@ impl Workspace {
             .child(self.floor.mark())
     }
 
-    fn reply_banner(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// The message being answered.
+    fn reply_block(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let message = self.compose.model.replying_to.as_ref()?;
         let pal = palette(cx);
         let peer = self.data.selected().map_or("", |open| &open.name);
-        let ReplyBanner { who, preview, picture: thumb, is_media, is_sticker } =
+        let ReplyBanner { who, preview, picture: thumb, is_media, is_sticker, is_file } =
             ReplyBanner::of(&self.as_saved(message), peer, |key| gave_up(key, cx));
-        let thumb = is_media.then(|| {
+        let thumb = (is_media || is_file).then(|| {
             let shown = thumb.map(|(key, url)| picture(key, &url, cx));
             let frame = div().flex_none().size(pt(34.0)).rounded(pt(5.0));
+            let glyph = match (is_sticker, is_media) {
+                (true, _) => lucide::SMILE,
+                (false, true) => lucide::IMAGE,
+                (false, false) => lucide::FILE_TEXT,
+            };
             match shown {
                 Some(Shown::Ready(image)) => {
-                    frame.child(img(image).size_full().rounded(pt(5.0)).object_fit(ObjectFit::Fill))
+                    frame.child(img(image).size_full().rounded(pt(5.0)).object_fit(ObjectFit::Cover))
                 }
                 _ => frame
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(pal.bg_hover)
+                    .bg(pal.bg_elevated)
                     .border(pt(1.0))
                     .border_color(pal.border)
                     .text_color(pal.text_secondary)
-                    .child(icon(if is_sticker { lucide::SMILE } else { lucide::IMAGE }, 15.0)),
+                    .child(icon(glyph, 16.0)),
             }
         });
+        let id = message.id.clone();
+        let jump = Self::on_click(cx, move |view, _, cx| view.open_message(&id, None, cx));
         let cancel = Self::on_click(cx, |view, _, cx| view.cancel_reply(cx));
-        Some(
-            banner(pal.border, &pal)
-                .id("reply-banner")
-                .children(thumb)
-                .child(banner_words(format!("Đang trả lời {who}"), preview, &pal))
-                .child(cross("reply-cancel", "Hủy trả lời", cancel, window, cx)),
-        )
-        .map(|banner| div().flex_none().child(banner))
+        let cross = drop_subject("reply-cancel", "Hủy trả lời", cancel, window, cx);
+        let subject = Subject { glyph: lucide::REPLY, verb: "Trả lời", who, note: None, text: preview, thumb };
+        Some(subject.draw("reply-jump", Some(jump), cross, window, cx))
     }
 
-    fn edit_banner(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// The message being changed.
+    fn edit_block(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let editing = self.compose.model.editing_message.as_ref()?;
-        let pal = palette(cx);
-        let old = truncate_chars(&editing.old_text, 100).into_owned();
+        let subject = Subject {
+            glyph: lucide::PENCIL,
+            verb: "Đang sửa",
+            who: "tin nhắn của bạn".to_owned(),
+            note: Some(EDIT_NOTICE),
+            text: truncate_chars(&editing.old_text, 100).into_owned(),
+            thumb: None,
+        };
         let cancel = Self::on_click(cx, |view, _, cx| view.cancel_edit(cx));
-        let pencil = div().flex_none().size(pt(12.0)).text_color(pal.primary_text).child(pencil_icon(11.5));
-        Some(
-            banner(pal.primary, &pal)
-                .child(pencil)
-                .child(banner_words(EDIT_NOTICE.to_owned(), old, &pal))
-                .child(cross("edit-cancel", "Hủy sửa", cancel, window, cx)),
-        )
+        let cross = drop_subject("edit-cancel", "Hủy sửa", cancel, window, cx);
+        Some(subject.draw("edit-subject", None, cross, window, cx))
     }
 
     fn voice_banner(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -329,6 +396,8 @@ impl Workspace {
             .when(pal.is_deep, |el| el.shadow(elevation(2, &pal, window)))
             .border(pt(1.0))
             .border_color(if focused { pal.primary } else { fill })
+            .children(self.reply_block(window, cx))
+            .children(self.edit_block(window, cx))
             .children(self.waiting_files(layout.row_inner_w, window, cx))
             .child(tools)
             .child(
@@ -588,10 +657,16 @@ impl Workspace {
             tools = tools.child(self.more_tools(&bar.tools.overflowed, cx));
         }
         let send_width = if bar.send_label { label_width } else { COMPOSER_SEND_ICON_W.min(row) };
-        let hint = keys_hint(self.sends_with_ctrl(cx));
+        // What Esc does stays while text is typed, the keys that send do not.
+        let esc = match (&model.editing_message, &model.replying_to) {
+            (Some(_), _) => Some(ESC_EDIT),
+            (None, Some(_)) if model.pending_attachments.is_empty() => Some(ESC_REPLY),
+            _ => None,
+        };
+        let hint = esc.unwrap_or_else(|| keys_hint(self.sends_with_ctrl(cx)));
         let hint_width = text_width(hint, type_scale::size(TextRole::Caption), window);
         let left = row - bar.tools.width() - send_width - 2.0 * COMPOSER_TOOL_GAP;
-        let hint = (!ready && hint_width + 24.0 <= left).then(|| {
+        let hint = ((esc.is_some() || !ready) && hint_width + 24.0 <= left).then(|| {
             let hint = div().whitespace_nowrap().role_text(TextRole::Caption).text_color(pal.text_muted).child(hint);
             hint.mr(pt(6.0))
         });
