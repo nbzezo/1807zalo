@@ -158,6 +158,25 @@ pub fn parse_inline_md_runs_for_message(
     parse_named_md_runs(text, zalo_bold, mention_names(msg, text).as_deref())
 }
 
+/// Lengths of the parts of `text` and whether each is a tagged name, which is bold. `text` is that of
+/// `msg` without its marks; `None` when it tags nobody or holds other marks still.
+pub fn tag_runs(msg: &ChatMessage, text: &str, zalo_bold: bool) -> Option<Vec<(usize, bool)>> {
+    if !text.contains('@') || msg.text.contains('*') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for run in parse_inline_md_runs_for_message(msg, text, zalo_bold) {
+        match run {
+            InlineMdRun::Plain(label) | InlineMdRun::Link { label, .. } => {
+                parts.push((label.len(), false))
+            }
+            InlineMdRun::Mention(label) => parts.push((label.len(), true)),
+            _ => return None,
+        }
+    }
+    (parts.iter().map(|(len, _)| len).sum::<usize>() == text.len()).then_some(parts)
+}
+
 pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
     parse_named_md_runs(text, zalo_bold, None)
 }

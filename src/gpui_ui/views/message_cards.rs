@@ -13,6 +13,8 @@ use crate::app_core::textures::thumb_cache_key;
 use crate::call_card::{CallCardView, CallOutcome};
 use crate::chat::{sidebar_sender_id, ChatMessage};
 use crate::contact_card::CONTACT_LINK_SRC;
+use crate::app_core::model::message_actions::ReactorFaces;
+use crate::gpui_ui::components::avatar::face;
 use crate::gpui_ui::components::context_menu::{context_menu, Close, ContextMenu, MenuRow};
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::menu::MenuItem;
@@ -424,20 +426,33 @@ pub(super) struct Reactions {
     total: u64,
     /// Emoji just given, with how much bigger they are now.
     popping: Vec<(String, f32)>,
+    faces: ReactorFaces,
 }
 
 impl Reactions {
-    const HEIGHT: f32 = 20.0;
-    const STAR: f32 = 22.0;
-    const EMOJI: f32 = 15.0;
+    const HEIGHT: f32 = 24.0;
+    const STAR: f32 = 24.0;
+    const EMOJI: f32 = 16.0;
     const SPACE: f32 = 2.0;
     const PAD: f32 = 7.0;
-    /// How far they hang below a bubble.
-    pub const OVERHANG: f32 = 11.0;
+    const FACE: f32 = 18.0;
+    /// How far a face covers the one before it.
+    const COVER: f32 = 5.0;
+    /// Pictures of people shown at most.
+    pub const FACES: usize = 3;
 
-    pub fn of(msg: &ChatMessage, popping: Vec<(String, f32)>) -> Option<Self> {
+    pub fn of(msg: &ChatMessage, popping: Vec<(String, f32)>, faces: ReactorFaces) -> Option<Self> {
         let (items, total) = reaction_counts(msg);
-        (total > 0 || msg.is_starred).then_some(Self { starred: msg.is_starred, items, total, popping })
+        (total > 0 || msg.is_starred).then_some(Self { starred: msg.is_starred, items, total, popping, faces })
+    }
+
+    /// How many reacted besides the people shown, or how many did when nobody is.
+    fn count(&self) -> Option<String> {
+        match (self.faces.people.is_empty(), self.faces.others) {
+            (true, _) => Some(self.total.to_string()),
+            (false, 0) => None,
+            (false, others) => Some(format!("+{others}")),
+        }
     }
 
     pub fn width(&self, window: &Window) -> f32 {
@@ -446,18 +461,21 @@ impl Reactions {
             return star;
         }
         let between = if self.starred { 2.0 * Self::SPACE } else { 0.0 };
-        let count = text_width(self.total.to_string(), size_of(TextRole::Label), window).ceil();
+        let count = |count| text_width(count, size_of(TextRole::Label), window).ceil() + 2.0 * Self::SPACE;
+        let count = self.count().map_or(0.0, count);
         let shown = self.items.len().min(3) as f32;
-        star + between + 2.0 * Self::PAD + shown * (Self::EMOJI + Self::SPACE) + Self::SPACE + count
+        let faces = self.faces.people.len() as f32 * (Self::FACE + 2.0 - Self::COVER);
+        let faces = if faces > 0.0 { faces + Self::COVER + Self::SPACE } else { 0.0 };
+        star + between + 2.0 * Self::PAD + shown * (Self::EMOJI + Self::SPACE) + faces + count
     }
 
     pub fn draw(self, pal: &Palette, who: ClickHandler, window: &mut Window, cx: &mut App) -> Div {
-        let pill = |edge: Hsla| {
+        let pill = || {
             let pill = div().flex().flex_none().items_center().h(pt(Self::HEIGHT)).rounded(pt(Self::HEIGHT * 0.5));
-            pill.bg(pal.bg_elevated).border(pt(1.0)).border_color(edge)
+            pill.bg(pal.text_primary.opacity(0.14))
         };
         let star = self.starred.then(|| {
-            pill(pal.reaction_star)
+            pill()
                 .justify_center()
                 .w(pt(Self::STAR))
                 .text_color(pal.reaction_star)
@@ -501,9 +519,16 @@ impl Reactions {
                     };
                     tooltip::card(list, cx)
                 });
-            let total = div().pl(pt(Self::SPACE)).child(self.total.to_string());
-            let inside = pill(pal.border).gap(pt(Self::SPACE)).px(pt(Self::PAD - 1.0)).role_text(TextRole::Label);
-            button.child(inside.text_color(pal.text_primary).whitespace_nowrap().children(shown).child(total))
+            let faces = self.faces.people.iter().enumerate().map(|(at, (name, url))| {
+                let face = face(name, url.as_deref(), Self::FACE, pal.bg_elevated, cx);
+                if at == 0 { face.ml(pt(Self::SPACE)) } else { face.ml(pt(-Self::COVER)) }
+            });
+            let faces: Vec<_> = faces.collect();
+            let faces = (!faces.is_empty()).then(|| div().flex().flex_none().items_center().children(faces));
+            let total = self.count().map(|count| div().px(pt(Self::SPACE)).child(count));
+            let inside = pill().gap(pt(Self::SPACE)).px(pt(Self::PAD - 1.0)).role_text(TextRole::Label);
+            let inside = inside.text_color(pal.text_primary).whitespace_nowrap();
+            button.child(inside.children(shown).children(faces).children(total))
         });
         div().flex().gap(pt(2.0 * Self::SPACE)).children(star).children(counts)
     }

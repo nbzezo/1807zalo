@@ -262,6 +262,7 @@ impl RichText<'_> {
                     (label, None)
                 }
                 InlineMdRun::Mention(label) => {
+                    run.font.weight = FontWeight::SEMIBOLD;
                     run.color = pal.link_text;
                     let name = label.trim_start_matches('@').to_owned();
                     let spot = (!is_all_mention(&label)).then(|| self.person(name.into()));

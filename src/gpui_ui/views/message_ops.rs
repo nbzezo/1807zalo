@@ -190,8 +190,11 @@ impl Workspace {
 
     /// Who reacted to a message, of the kind `tab` or of any.
     pub fn reactors(&self, thread_id: &str, msg_id: &str, tab: Option<i32>) -> Option<Reactors> {
-        let me = Me { uin: &self.account.uin, name: &self.account.name, avatar: self.account.avatar.as_deref() };
-        self.data.reactors(thread_id, msg_id, tab, me)
+        self.data.reactors(thread_id, msg_id, tab, self.me())
+    }
+
+    pub(super) fn me(&self) -> Me<'_> {
+        Me { uin: &self.account.uin, name: &self.account.name, avatar: self.account.avatar.as_deref() }
     }
 
     /// Take back the reaction of the user to a message that may be of a conversation no longer open.

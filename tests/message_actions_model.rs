@@ -154,4 +154,24 @@ fn only_known_people_are_named_and_the_rest_is_counted() {
     assert_eq!((one.total, one.rows.len(), one.tab), (6, 1, Some(3)));
     assert_eq!(data.reactors("g", "m", Some(99), ME).unwrap().tab, None, "a kind nobody chose any more");
     assert!(data.reactors("g", "gone", None, ME).is_none());
+
+    let group = &data.threads[0];
+    let faces = |most| {
+        let faces = data.reactor_faces(group, &group.messages[0], most, ME);
+        (
+            faces
+                .people
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+                .join(", "),
+            faces.others,
+        )
+    };
+    assert_eq!(
+        faces(3),
+        ("Hoa, Bình, Tôi".into(), 2),
+        "strangers have no picture"
+    );
+    assert_eq!(faces(1), ("Hoa".into(), 4));
 }

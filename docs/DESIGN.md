@@ -204,10 +204,10 @@ components:
     textColor: "{colors.dark-bubble-out-text}"
     rounded: "{rounded.bubble}"
   reaction-pill:
-    backgroundColor: "{colors.dark-bg-elevated}"
+    backgroundColor: "rgba(255, 255, 255, 0.14)"
     textColor: "{colors.dark-text-primary}"
     rounded: "{rounded.pill}"
-    padding: "6px 2.5px"
+    padding: "0 6px"
 ---
 
 # Design System: 1807zalo (ứng dụng desktop)
@@ -355,7 +355,7 @@ Người dùng chọn ở Cài đặt → Giao diện (`theme_style`), dùng v�
 
 ## Shapes
 
-Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `components/check_box.rs`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, ô nhỏ), **8px** (nút, mặc định của widget), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal), **16px** (thanh hover, hàng hội thoại), **22px** (bong bóng), **26px** (khung soạn tin). Hàng sidebar nguồn, tab bộ lọc, ô tìm kiếm và nút gửi bo bằng nửa chiều cao. Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
+Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `components/check_box.rs`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, ô nhỏ), **8px** (nút, mặc định của widget), **11px** (chip), **12px** (pill cảm xúc), **12px** (khung panel/modal), **16px** (thanh hover, hàng hội thoại), **22px** (bong bóng), **26px** (khung soạn tin). Hàng sidebar nguồn, tab bộ lọc, ô tìm kiếm và nút gửi bo bằng nửa chiều cao. Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
 
 **Viền nút và mép cuộn.** Viền tính vào kích thước nút, nên mọi trạng thái dùng cùng bề dày viền 1px; nút không viền có viền 1px trong suốt để không đổi cỡ khi hover. Vùng cuộn không nảy quá mép và không có dải mờ ở mép.
 
@@ -372,11 +372,12 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - **Tin nhận:** căn trái, nền `bubble-in-bg`, avatar 30px ở đầu cụm. Trong nhóm, tên người gửi đứng trên bong bóng, chữ đậm một màu `text-secondary`.
 - **Sự kiện:** thành viên vào, ra, đổi tên nhóm và cuộc gọi đã kết thúc là một dòng không nền: icon 17px dưới cột avatar, giờ, rồi nội dung, màu `text-muted`. Cuộc gọi có bản ghi âm, có dấu sao hoặc cảm xúc, cuộc gọi nhỡ và cuộc gọi không thành giữ thẻ của nó. Ngày là chữ `text-muted` ở giữa, không nền.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
+- **Tên được tag:** chữ đậm màu `link-text`; bề rộng bong bóng đo theo chữ đậm (`markdown::tag_runs`).
 - **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.
-- **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Cảm xúc của tin chữ gắn trên mép dưới bong bóng; thẻ và nhãn dán giữ cảm xúc bên trong.
+- **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Tin có cảm xúc hoặc dấu sao: pill ở góc dưới trái bên trong bong bóng, giờ gửi ở góc phải cùng hàng.
 
 ### Pill cảm xúc
-- **Một pill duy nhất** dưới tin nhắn, giống Zalo: tối đa 3 icon (loại nhiều nhất trước, ảnh 16px) rồi tổng số (11.5px, đậm). Nền `bg-elevated`, viền 1px `border`, bo 11px, đệm 6×2.5px.
+- **Một pill duy nhất** dưới tin nhắn, giống Zalo: tối đa 3 icon (loại nhiều nhất trước, ảnh 16px) rồi tối đa 3 ảnh đại diện 18px xếp chồng của người đã thả. Còn người khác thì thêm `+N`; chưa rõ ai thả thì hiện tổng số. Cao 24px, bo 12px, nền `text-primary` 14%, không viền.
 - **Hover:** con trỏ thành bàn tay; tooltip hiện từng loại bằng icon 18px kèm số.
 - **Nhấp:** mở hộp thoại "Cảm xúc" (tab "Tất cả" và từng loại; mỗi dòng avatar, tên, icon). Phần số không rõ người thả hiện ở dòng "Chưa rõ người thả", không gán cho ai.
 - **Dữ liệu:** số lấy từ sổ cái cảm xúc (`ReactionInbox`), không sửa tại chỗ. Không bao giờ cộng thêm 1 khi người dùng nhấn; chờ sự kiện thật từ Zalo.

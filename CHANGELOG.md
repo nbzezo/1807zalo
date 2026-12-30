@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Tên được tag**: Tên người được tag trong tin nhắn in đậm theo màu nhấn.
+- **Cảm xúc**: Cảm xúc của tin nhắn nằm trong bong bóng, ở góc dưới bên trái, kèm ảnh đại diện của những người đã thả; giờ gửi ở góc phải cùng hàng.
+
+### Sửa lỗi
+
+- **Thông báo kết bạn**: Hội thoại có dòng "đã trở thành bạn bè" hoặc lời mời kết bạn cũ không còn nhảy lên đầu danh sách mỗi khi mở ứng dụng hoặc kết nối lại.
+
 ## [0.32.0-beta.2] - 2026-12-30
 
 Bản thử nghiệm thứ hai của 0.32: bong bóng tin nhắn đúng màu ở nền tối, tin chưa đọc và mục đang mở nổi rõ hơn.

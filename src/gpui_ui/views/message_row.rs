@@ -47,7 +47,7 @@ use crate::ui_core::chat_rows::{
 use crate::ui_core::location_card::{inline_map_size, location_width, text_beside_location};
 use crate::ui_core::lucide;
 use crate::ui_core::map_viewer::{sharer, MapView};
-use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
+use crate::ui_core::markdown::{mention_names, tag_runs, strip_markdown_syntax_for_width, MdOptions};
 use crate::ui_core::media::{caption_source, photo_caption};
 use crate::ui_core::message_kind::{attachment_download_target, notice_icon};
 use crate::ui_core::message_text::{
@@ -60,8 +60,6 @@ const AVATAR: f32 = 30.0;
 const AVATAR_GAP: f32 = 8.0;
 /// Right of a bubble sent from here.
 const OUTGOING_MARGIN: f32 = 14.0;
-/// Room between the last thing in a bubble and the reactions on its edge.
-const EDGE_CLEARANCE: f32 = 4.0;
 /// Below something that happened in the conversation.
 const EVENT_GAP: f32 = 10.0;
 
@@ -236,8 +234,9 @@ impl Workspace {
             if out { (pal.bubble_out_text, pal.bubble_out_meta) } else { (pal.bubble_in_text, pal.bubble_in_meta) };
         let quote_width = quote.as_ref().map_or(0.0, |quote| quote.width(widest, window));
         let time = self.chat.time(cx.background_executor().now());
-        let reactions = Reactions::of(msg, self.chat.pops.of(message_key(msg), time, self.motion(cx)));
-        let on_edge = !card && !is_sticker;
+        let faces = self.data.reactor_faces(thread, msg, Reactions::FACES, self.me());
+        let reactions = Reactions::of(msg, self.chat.pops.of(message_key(msg), time, self.motion(cx)), faces);
+        let is_marked = reactions.is_some();
 
         let time = shows_time(msg, shape.continued, card);
         let unsettled =
@@ -253,6 +252,9 @@ impl Workspace {
         let note_width = note
             .as_ref()
             .map(|(note, _)| (text_width(note.clone(), small, window) + Receipt::room(msg)).ceil() + TIME_GAP);
+        // The time stands beside the reactions when there are any, not beside the text.
+        let foot_width = reactions.as_ref().map_or(0.0, |marks| marks.width(window) + note_width.unwrap_or(0.0));
+        let note_width = note_width.filter(|_| !is_marked);
 
         let named = sender_is_name(msg);
         let (fallback, picture) = sender_fallback(msg, thread, &self.chat.members);
@@ -284,18 +286,24 @@ impl Workspace {
                     _ => strip_markdown_syntax_for_width(&nfc(without_recall_mark(&msg.text))),
                 };
                 // Bold letters are wider, so text that may hold some is measured with them.
-                let mut run = window.text_style().to_run(text.len());
-                if !gone && msg.text.contains('*') {
-                    run.font.weight = FontWeight::SEMIBOLD;
-                }
-                let size = measure_runs(&text, &color_emoji(&text, vec![run]), MEASURE_SIZE, widest, window);
+                let run = |len: usize, bold: bool| {
+                    let mut run = window.text_style().to_run(len);
+                    if bold {
+                        run.font.weight = FontWeight::SEMIBOLD;
+                    }
+                    run
+                };
+                let runs = match tag_runs(msg, &text, options.zalo_bold).filter(|_| !gone) {
+                    Some(parts) => parts.into_iter().map(|(len, bold)| run(len, bold)).collect(),
+                    None => vec![run(text.len(), !gone && msg.text.contains(['*', '@']))],
+                };
+                let size = measure_runs(&text, &color_emoji(&text, runs), MEASURE_SIZE, widest, window);
                 let beside = Some(size.last + note_width.unwrap_or(0.0)).filter(|width| *width <= widest);
-                let marks = reactions.as_ref().filter(|_| on_edge).map_or(0.0, |marks| marks.width(window));
                 let least = if time && shape.latest && out { 96.0 } else { 44.0 };
                 // A time that does not fit beside the text still needs a row as wide as itself.
                 let alone = note_width.map_or(0.0, |width| width - TIME_GAP);
                 let text = size.longest.max(beside.unwrap_or(alone));
-                text.max(quote_width).max(marks).max(least).min(widest).ceil() + 4.0
+                text.max(quote_width).max(foot_width).max(least).min(widest).ceil() + 4.0
             }
         };
         let inside =
@@ -444,11 +452,19 @@ impl Workspace {
             line.child(words.written("Mã hóa đầu cuối"))
         });
         let foot = if card { GAP + 8.0 } else { GAP + 3.5 };
+        let (time_place, foot) = if is_marked { (TimePlace::Foot, 0.0) } else { (time_place, foot) };
         let time = note.map(|(note, color)| time_line(time_text(note, color, mark, msg, words), time_place, foot));
         let (time_beside, time_foot) = if time_place == TimePlace::Foot { (None, time) } else { (time, None) };
         let translated = translation(msg, &pal, words);
-        let (marks, edge_marks) = if on_edge { (None, reactions) } else { (reactions, None) };
-        let marks = marks.map(|marks| marks.draw(&pal, who.clone(), window, cx).pt(pt(GAP + 3.0)));
+        let marks = reactions.map(|marks| marks.draw(&pal, who, window, cx).flex_none());
+        // Reactions on the left, the time on the right of the same line.
+        let time_foot = match marks {
+            Some(marks) => {
+                let line = div().w_full().flex().items_end().justify_between().pt(pt(GAP + 4.0)).child(marks);
+                Some(line.children(time_foot.map(|time| time.w_auto().flex_none())))
+            }
+            None => time_foot,
+        };
         let unsent = (out && can_retry(msg)).then(|| {
             let (first, second) = (msg.id.clone(), msg.id.clone());
             let again = Self::on_click(cx, move |view, _, cx| view.send_again(&first, cx));
@@ -468,7 +484,6 @@ impl Workspace {
 
         let status = if is_call { None } else { Receipt::of(msg).map(Receipt::words) };
         let name = spoken_label(msg, thread.is_group, &thread.name, status);
-        let hangs = edge_marks.is_some();
         let frame = if bare {
             div().flex().flex_col().p(pt(pad_x))
         } else {
@@ -485,31 +500,23 @@ impl Workspace {
         let frame = frame
             .w(pt(inner + 2.0 * pad_x))
             .when(kept && !bare, |el| el.border(pt(1.2)).border_color(pal.warning))
-            .when(hangs, |el| el.pb(pt(pad_y + GAP + EDGE_CLEARANCE)))
             .children(quote)
             .children(safe)
             .when(kept && !is_sticker && !is_call, |el| el.child(kept_badge(words, cx)))
             .child(body)
             .children(time_beside)
             .children(translated)
-            .children(marks)
             .children(time_foot)
             .children(unsent)
             .children(left);
-        let edge_marks = edge_marks.map(|marks| {
-            let marks = marks.draw(&palette(cx), who, window, cx);
-            marks.absolute().right(pt(10.0)).bottom(pt(-Reactions::OVERHANG))
-        });
         let bubble = div()
             .id(("bubble", shape.place))
             .role(Role::ListItem)
             .aria_label(name)
             .relative()
             .flex_none()
-            .when(hangs, |el| el.mb(pt(Reactions::OVERHANG)))
             .child(frame)
-            .children(self.chat.actions.mark(msg, photos.len() + 1, card).filter(|_| photos.is_empty()))
-            .children(edge_marks);
+            .children(self.chat.actions.mark(msg, photos.len() + 1, card).filter(|_| photos.is_empty()));
 
         let line = div().w_full().flex().items_start();
         if out {

@@ -48,6 +48,34 @@ pub fn person(name: &str, diameter: f32, ring: Hsla) -> Div {
         .child(avatar::initials(name))
 }
 
+/// Photo of a contact, or both initials however small it is. `ring` sets it off from what is behind.
+pub fn face(name: &str, url: Option<&str>, diameter: f32, ring: Hsla, cx: &mut App) -> Div {
+    let inside = match avatar::photo_url(url).and_then(|url| pictures::avatar(url, cx)) {
+        Some(picture) => round_picture(picture, diameter),
+        None => {
+            let disc = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(pt(diameter));
+            let disc = disc
+                .rounded(pt(diameter * 0.5))
+                .bg(solid(avatar::color(name, false)));
+            disc.sized_text(diameter * 0.42)
+                .strong()
+                .text_color(white())
+                .child(avatar::initials(name))
+        }
+    };
+    div()
+        .flex_none()
+        .p(pt(1.0))
+        .rounded(pt(diameter * 0.5 + 1.0))
+        .bg(ring)
+        .child(inside)
+}
+
 /// Photo of a contact or group, or the initials until it is loaded. A group without a photo shows
 /// those of its members.
 pub fn photo(name: &str, is_group: bool, url: Option<&str>, diameter: f32, cx: &mut App) -> Div {

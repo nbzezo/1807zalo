@@ -250,6 +250,15 @@ pub struct Reactors {
     pub rows: Vec<Reactor>,
 }
 
+/// The people whose pictures stand beside the reactions of a message.
+#[derive(Debug, Default, PartialEq)]
+pub struct ReactorFaces {
+    /// Name and picture.
+    pub people: Vec<(String, Option<String>)>,
+    /// Reactions of anybody else.
+    pub others: u64,
+}
+
 /// The account in use: its id, name and picture.
 #[derive(Clone, Copy)]
 pub struct Me<'a> {
@@ -381,20 +390,44 @@ impl ThreadDataState {
     }
 
     /// Name and picture of someone who reacted, as far as what is loaded tells.
-    fn reactor(&self, thread: &Thread, id: &str, me: Me) -> (String, Option<String>) {
+    fn known_reactor(&self, thread: &Thread, id: &str, me: Me) -> Option<(String, Option<String>)> {
         if id == "0" || (!me.uin.is_empty() && id == me.uin) {
             let name = if me.name.is_empty() { "Bạn" } else { me.name };
-            return (name.to_owned(), me.avatar.map(str::to_owned));
+            return Some((name.to_owned(), me.avatar.map(str::to_owned)));
         }
         let loaded = self.group_members_map.get(&thread.id).into_iter().flatten();
         let mut members = loaded.chain(&thread.presentation.members);
         if let Some(member) = members.find(|m| m.id == id && !m.name.is_empty()) {
-            return (member.name.clone(), member.avatar.clone());
+            return Some((member.name.clone(), member.avatar.clone()));
         }
-        match self.threads.iter().find(|t| !t.is_group && t.id == id) {
-            Some(person) => (person.name.clone(), person.avatar.clone()),
-            None => ("Người dùng Zalo".to_owned(), None),
+        let person = self.threads.iter().find(|t| !t.is_group && t.id == id)?;
+        Some((person.name.clone(), person.avatar.clone()))
+    }
+
+    /// The first `most` people known to have reacted to `msg`, and how many reactions are not theirs.
+    pub fn reactor_faces(&self, thread: &Thread, msg: &ChatMessage, most: usize, me: Me) -> ReactorFaces {
+        let mut kinds: Vec<&ReactionSummary> = msg.reaction_summaries.iter().filter(|s| s.count > 0).collect();
+        kinds.sort_by_key(|s| Reverse(s.count));
+        let mut ids: Vec<&str> = Vec::new();
+        let mut people = Vec::new();
+        for id in kinds.iter().flat_map(|kind| &kind.reactor_ids) {
+            if people.len() == most {
+                break;
+            }
+            if !ids.contains(&id.as_str()) {
+                if let Some(person) = self.known_reactor(thread, id, me) {
+                    ids.push(id);
+                    people.push(person);
+                }
+            }
         }
+        let theirs = kinds.iter().map(|kind| {
+            let given = kind.reactor_ids.iter().filter(|id| ids.contains(&id.as_str()));
+            given.map(|id| kind.reactor_counts.get(id).copied().unwrap_or(1)).sum::<u64>()
+        });
+        let theirs = theirs.sum();
+        let total = crate::ui_core::message_text::reaction_counts(msg).1;
+        ReactorFaces { people, others: total.saturating_sub(theirs) }
     }
 
     /// Who reacted to a message, of one kind of reaction if `tab` names one it has.
@@ -412,7 +445,7 @@ impl ThreadDataState {
                 let count = kind.reactor_counts.get(id).copied().unwrap_or(1);
                 known += count;
                 let at = *places.entry(id).or_insert_with(|| {
-                    rows.push(Reactor { who: Some(self.reactor(thread, id, me)), emoji: Vec::new() });
+                    rows.push(Reactor { who: Some(self.known_reactor(thread, id, me).unwrap_or_else(|| ("Người dùng Zalo".to_owned(), None))), emoji: Vec::new() });
                     rows.len() - 1
                 });
                 if let Some(row) = rows.get_mut(at) {

@@ -254,3 +254,25 @@ fn a_label_with_a_line_break_is_sent_as_plain_text() {
     assert_eq!(info.as_array().unwrap().len(), 1);
     assert_eq!(info[0]["uid"], "200");
 }
+
+/// A bubble is measured with its tagged names bold, as they are drawn.
+#[test]
+fn tagged_names_are_measured_bold() {
+    use zalo_rust::ui_core::markdown::tag_runs;
+    let message = |text: &str| ChatMessage {
+        text: text.into(),
+        ..Default::default()
+    };
+    let text = "nhờ @Bích xem";
+    let runs = tag_runs(&message(text), text, true).unwrap();
+    assert_eq!(runs.iter().map(|(len, _)| len).sum::<usize>(), text.len());
+    let bold: usize = runs
+        .iter()
+        .filter(|(_, bold)| *bold)
+        .map(|(len, _)| len)
+        .sum();
+    assert_eq!(bold, "@Bích".len());
+    for text in ["không nhắc ai", "*đậm* @Bích"] {
+        assert_eq!(tag_runs(&message(text), text, true), None, "{text}");
+    }
+}
