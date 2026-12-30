@@ -5,13 +5,34 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-30
+
+Giao diện khung chat mới với tin nhắn hình viên thuốc và cảm xúc nằm gọn trong bong bóng. Bấm vào tên người gửi để nhắn tin, gọi hoặc kết bạn ngay. Hội thoại kết bạn cũ không còn nhảy lên đầu danh sách.
+
+**Lỗi và giới hạn đã biết**
+
+- Các thay đổi của bản này mới được kiểm tra tự động và xem với dữ liệu mẫu trên Linux, chưa thử với tài khoản Zalo thật.
+- Hội thoại đã bị đẩy lên đầu từ trước vẫn giữ vị trí đó cho đến khi các hội thoại khác có tin mới hơn.
+- Nếu bạn đã tự chọn màu nhấn hoặc màu bong bóng, màu đó vẫn được giữ ở nền sáng. Muốn dùng màu mới, bấm nút khôi phục mặc định cạnh từng màu trong Cài đặt.
+
 ### Thay đổi
 
+- **Giao diện khung chat**: Tin nhắn hình viên thuốc, không viền; tin đến nền trắng, tin đi nền xanh tím nhạt, trên nền xám nhạt. Tên người gửi đứng trên tin và dùng một màu. Ô chat bo tròn, các nút công cụ nằm trên ô nhập.
 - **Hồ sơ nhanh**: Bấm vào tên người gửi hoặc tên được tag sẽ mở hồ sơ có sẵn nút Nhắn tin, Gọi thoại, Gọi video và Nhắc tên. Hồ sơ cho biết hai bên đã là bạn bè chưa; nếu chưa thì có nút Kết bạn hoặc Đồng ý kết bạn.
+- **Cảm xúc**: Cảm xúc của tin nhắn nằm trong bong bóng, ở góc dưới bên trái, kèm ảnh đại diện của những người đã thả; giờ gửi ở góc phải cùng hàng.
+- **Tên được tag**: Tên người được tag trong tin nhắn in đậm theo màu nhấn.
+- **Sự kiện trong khung chat**: Vào nhóm, rời nhóm, đổi tên và cuộc gọi đã kết thúc hiện thành một dòng có biểu tượng và giờ. Cuộc gọi có ghi âm, cuộc gọi nhỡ hoặc không thành vẫn có thẻ riêng.
+- **Màu nhấn**: Mặc định chuyển từ xanh Zalo sang xanh tím, cả nền sáng và nền tối. Muốn dùng lại màu cũ, chọn "Zalo Blue" trong Cài đặt → Giao diện.
+- **Tin chưa đọc và mục đang mở nổi rõ hơn**: Trong danh sách, tên hội thoại có tin chưa đọc hoặc đang mở được in đậm. Trên thanh điều hướng và hàng bộ lọc, mục đang mở được in đậm theo màu nhấn.
+- **Con trỏ khi chuyển hội thoại**: Mở hội thoại khác thì con trỏ rời ô chat; bấm vào ô chat khi muốn viết. Bản nháp vẫn được giữ.
 
 ### Sửa lỗi
 
-- **Trỏ vào tên người gửi**: Không còn hiện ô "Xem thông tin…" che tin nhắn và nút thả cảm xúc. Tên chỉ có nền nhạt khi trỏ vào. Tên được tag cũng không còn hiện ô này.
+- **Thông báo kết bạn**: Hội thoại có dòng "đã trở thành bạn bè" hoặc lời mời kết bạn cũ không còn nhảy lên đầu danh sách mỗi khi mở ứng dụng hoặc kết nối lại.
+- **Trỏ vào tên người gửi**: Không còn hiện ô "Xem thông tin…" che tin nhắn và nút thả cảm xúc.
+- **Tag tên**: Gõ "@" tìm và hiện thành viên theo tên bạn đã lưu, tên Zalo vẫn tìm được. Khi gửi, tên trong tag đổi thành tên Zalo để tên bạn tự đặt không lộ ra nhóm.
+- **Màu bong bóng ở nền tối**: Màu bong bóng sáng tự chọn trong Cài đặt không còn hiện trắng trên nền tối mà chuyển sang tông đậm. Link trong tin nhắn đọc rõ hơn.
+- **Nút "Phân loại"**: Nút lọc theo nhãn tự rộng theo chữ, không còn bị cắt thành "Phân l…".
 
 ## [0.32.0-beta.3] - 2026-12-30
 
