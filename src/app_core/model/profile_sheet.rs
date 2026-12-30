@@ -23,6 +23,7 @@ pub fn card_width(window: f32) -> f32 {
 pub const CANCEL: &str = "Hủy";
 /// Told while the call that the sheet asked for is being set up.
 pub const CALLING: &str = "Đang kết nối cuộc gọi thoại…";
+pub const CALLING_VIDEO: &str = "Đang kết nối cuộc gọi video…";
 
 /// The mark on the picture of who leads a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,18 +50,31 @@ pub enum SheetAction {
     /// Write to the person alone.
     Chat,
     Call,
+    VideoCall,
     /// Put the name into the message box of the group.
     Tag,
+    /// Ask a stranger to be friends.
+    Befriend,
+    /// Say yes to who asked.
+    Accept,
 }
 
 impl SheetAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Profile => "Xem trang cá nhân",
-            Self::Chat => "Nhắn tin riêng",
-            Self::Call => "Gọi Zalo miễn phí",
-            Self::Tag => "Nhắc tên trong nhóm",
+            Self::Chat => "Nhắn tin",
+            Self::Call => "Gọi thoại",
+            Self::VideoCall => "Gọi video",
+            Self::Tag => "Nhắc tên",
+            Self::Befriend => "Kết bạn",
+            Self::Accept => "Đồng ý kết bạn",
         }
+    }
+
+    /// Whether it stands as a round button under the picture instead of a row of its own.
+    pub fn is_quick(self) -> bool {
+        matches!(self, Self::Chat | Self::Call | Self::VideoCall | Self::Tag)
     }
 }
 
@@ -264,18 +278,37 @@ impl ProfileSheet {
     }
 
     /// What the account `uin` can do from here, in the order shown.
-    pub fn actions(&self, uin: &str, has_feed: bool) -> Vec<SheetAction> {
+    pub fn actions(&self, uin: &str, has_feed: bool, friendship: Option<FriendshipStatus>) -> Vec<SheetAction> {
         if self.uid.is_empty() {
             return Vec::new();
         }
         let is_other = self.uid != uin;
         let offered = [
-            (SheetAction::Profile, has_feed),
             (SheetAction::Chat, is_other),
             (SheetAction::Call, is_other),
+            (SheetAction::VideoCall, is_other),
             (SheetAction::Tag, self.in_group && !self.name.is_empty()),
+            (SheetAction::Befriend, is_other && friendship == Some(FriendshipStatus::Stranger)),
+            (SheetAction::Accept, is_other && friendship == Some(FriendshipStatus::IncomingPending)),
+            (SheetAction::Profile, has_feed),
         ];
         offered.into_iter().filter_map(|(action, can)| can.then_some(action)).collect()
+    }
+
+    /// What stands under the name: the place in the group, and whether the two are friends.
+    pub fn about(&self, uin: &str, friendship: Option<FriendshipStatus>) -> String {
+        let friends = match friendship.filter(|_| !self.uid.is_empty() && self.uid != uin) {
+            Some(FriendshipStatus::Friend) => "Bạn bè",
+            Some(FriendshipStatus::Stranger) => "Chưa kết bạn",
+            Some(FriendshipStatus::OutgoingPending) => "Đã gửi lời mời kết bạn",
+            Some(FriendshipStatus::IncomingPending) => "Đang chờ bạn đồng ý kết bạn",
+            Some(FriendshipStatus::Unknown) | None => return self.role_label.to_owned(),
+        };
+        if self.role_label == friends {
+            friends.to_owned()
+        } else {
+            format!("{} · {friends}", self.role_label)
+        }
     }
 
     /// The person, to open the conversation with them.

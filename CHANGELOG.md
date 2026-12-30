@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Hồ sơ nhanh**: Bấm vào tên người gửi hoặc tên được tag sẽ mở hồ sơ có sẵn nút Nhắn tin, Gọi thoại, Gọi video và Nhắc tên. Hồ sơ cho biết hai bên đã là bạn bè chưa; nếu chưa thì có nút Kết bạn hoặc Đồng ý kết bạn.
+
+### Sửa lỗi
+
+- **Trỏ vào tên người gửi**: Không còn hiện ô "Xem thông tin…" che tin nhắn và nút thả cảm xúc. Tên chỉ có nền nhạt khi trỏ vào. Tên được tag cũng không còn hiện ô này.
+
 ## [0.32.0-beta.3] - 2026-12-30
 
 Bản thử nghiệm thứ ba của 0.32: hội thoại kết bạn cũ không còn nhảy lên đầu, tên được tag in đậm, cảm xúc nằm gọn trong bong bóng.

@@ -373,7 +373,7 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - **Sự kiện:** thành viên vào, ra, đổi tên nhóm và cuộc gọi đã kết thúc là một dòng không nền: icon 17px dưới cột avatar, giờ, rồi nội dung, màu `text-muted`. Cuộc gọi có bản ghi âm, có dấu sao hoặc cảm xúc, cuộc gọi nhỡ và cuộc gọi không thành giữ thẻ của nó. Ngày là chữ `text-muted` ở giữa, không nền.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
 - **Tên được tag:** chữ đậm màu `link-text`; bề rộng bong bóng đo theo chữ đậm (`markdown::tag_runs`).
-- **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.
+- **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc. Tên người gửi và tên được tag không có tooltip vì sẽ che tin nhắn: chỉ có nền nhạt khi trỏ vào. Bấm mở hồ sơ nhanh: ảnh, tên, vai trò và quan hệ bạn bè; hàng nút tròn 42px (Nhắn tin, Gọi thoại, Gọi video, Nhắc tên), rồi các dòng Kết bạn hoặc Đồng ý kết bạn và Xem trang cá nhân.
 - **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Tin có cảm xúc hoặc dấu sao: pill ở góc dưới trái bên trong bong bóng, giờ gửi ở góc phải cùng hàng.
 
 ### Pill cảm xúc

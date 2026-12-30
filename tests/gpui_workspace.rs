@@ -417,6 +417,20 @@ fn a_group_calls_people_what_the_user_does(cx: &mut TestAppContext) {
     assert!(!shows("Xem thông tin Thanh Bình"));
 }
 
+/// A hint under the name would cover the message and its bar of reactions.
+#[gpui::test]
+fn resting_on_the_name_of_a_sender_covers_nothing(cx: &mut TestAppContext) {
+    const NAME: &str = "Xem thông tin Lê An";
+    let app = open_group_with(vec![from_an(0, "nhé")], cx);
+    let place = app.cx.debug_bounds(NAME).expect("the name is drawn").center();
+    app.cx.simulate_mouse_move(place, None, Modifiers::default());
+    app.cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    app.cx.run_until_parked();
+    assert!(app.cx.debug_bounds("hint: Xem thông tin Lê An").is_none());
+    app.cx.simulate_click(place, Modifiers::default());
+    assert!(app.person().is_some(), "a click still tells about them");
+}
+
 #[gpui::test]
 fn a_group_renamed_elsewhere_changes_its_name_but_not_the_one_given_here(cx: &mut TestAppContext) {
     let renamed = |group: &str, name: &str, turns: u64| GuiEvent::GroupNamesSynced {

@@ -96,7 +96,7 @@ fn others_are_known_from_elsewhere() {
     assert_eq!((me.uid.as_str(), me.avatar.as_deref(), me.role_label), (ME, Some("me"), "Tài khoản của bạn"));
     let nobody = find(&data, "3", &message, "Không ai", None);
     assert_eq!((nobody.uid.as_str(), nobody.role_label), ("", "Người dùng Zalo"));
-    assert!(nobody.actions(ME, true).is_empty());
+    assert!(nobody.actions(ME, true, None).is_empty());
 
     let mine = ChatMessage { sender: "Biệt danh".into(), is_outgoing: true, ..Default::default() };
     assert_eq!(find(&data, "g", &mine, "Biệt danh", None).uid, ME);
@@ -104,14 +104,20 @@ fn others_are_known_from_elsewhere() {
 
 #[test]
 fn only_what_makes_sense_is_offered() {
-    use SheetAction::{Call, Chat, Profile, Tag};
+    use FriendshipStatus::{Friend, IncomingPending, OutgoingPending, Stranger};
+    use SheetAction::{Accept, Befriend, Call, Chat, Profile, Tag, VideoCall};
     let data = data();
     let message = ChatMessage::default();
     let an = find(&data, "g", &message, "An", None);
-    assert_eq!(an.actions(ME, true), [Profile, Chat, Call, Tag]);
-    assert_eq!(an.actions(ME, false), [Chat, Call, Tag], "the feed is off");
-    assert_eq!(an.actions("1", true), [Profile, Tag], "the user");
-    assert_eq!(find(&data, "3", &message, "Chi", None).actions(ME, true), [Profile, Chat, Call]);
+    assert_eq!(an.actions(ME, true, None), [Chat, Call, VideoCall, Tag, Profile]);
+    assert_eq!(an.actions(ME, false, Some(Friend)), [Chat, Call, VideoCall, Tag], "the feed is off");
+    assert_eq!(an.actions("1", true, Some(Stranger)), [Tag, Profile], "the user");
+    let chi = find(&data, "3", &message, "Chi", None);
+    assert_eq!(chi.actions(ME, true, Some(OutgoingPending)), [Chat, Call, VideoCall, Profile]);
+    assert_eq!(chi.actions(ME, false, Some(Stranger)), [Chat, Call, VideoCall, Befriend]);
+    assert_eq!(chi.actions(ME, false, Some(IncomingPending)), [Chat, Call, VideoCall, Accept]);
+    assert_eq!(chi.about(ME, Some(Stranger)), "Người dùng Zalo · Chưa kết bạn");
+    assert_eq!((chi.about(ME, None), chi.about("3", Some(Stranger))), (chi.role_label.into(), chi.role_label.into()));
     assert!(an.belongs_to(Some("g")) && !an.belongs_to(Some("3")) && !an.belongs_to(None));
 }
 

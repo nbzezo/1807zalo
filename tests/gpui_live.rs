@@ -3486,7 +3486,7 @@ fn the_sheet_of_a_person_does_what_it_offers(cx: &mut TestAppContext) {
         assert!(sheet(&shell, cx).is_none());
     };
     let own = ask(UIN, cx);
-    assert_eq!(own.read_with(cx, |own, cx| own.actions(cx)), [SheetAction::Profile, SheetAction::Tag]);
+    assert_eq!(own.read_with(cx, |own, cx| own.actions(cx)), [SheetAction::Tag, SheetAction::Profile]);
     // Beside the card.
     cx.simulate_click(point(px(100.0), px(400.0)), Modifiers::none());
     cx.run_until_parked();
@@ -3505,6 +3505,23 @@ fn the_sheet_of_a_person_does_what_it_offers(cx: &mut TestAppContext) {
     shell.read_with(cx, |shell, _| shell.calls().clone()).update(cx, |calls, cx| calls.hang_up(cx));
     cx.run_until_parked();
     feed_permits(&mut commands);
+
+    let answer = |status, cx: &mut VisualTestContext| {
+        let origin = AccountStamp::new(UIN, account_epoch());
+        let user_id = "777".to_owned();
+        let told = GuiEvent::FriendStatusChecked { origin, user_id, status, online: None, is_oa: false };
+        assert!(events.send(told).is_ok());
+        take_events(cx);
+        ask("777", cx).read_with(cx, |open, cx| open.actions(cx))
+    };
+    assert!(answer(FriendshipStatus::IncomingPending, cx).contains(&SheetAction::Accept));
+    assert!(answer(FriendshipStatus::Stranger, cx).contains(&SheetAction::Befriend));
+    act(SheetAction::Befriend, cx);
+    let asked = sent(&mut commands, |command| match command {
+        WorkerCmd::AddFriend { user_id, .. } => Some(user_id),
+        _ => None,
+    });
+    assert_eq!(asked, ["777"], "asked once");
     act(SheetAction::Profile, cx);
     assert!(view.read_with(cx, |view, _| view.page() == Page::Feed));
     let (posts, profiles) = feed_permits(&mut commands);

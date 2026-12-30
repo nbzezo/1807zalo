@@ -326,16 +326,18 @@ impl Workspace {
 
         let head = shows_sender.then(|| {
             Press::new("sender", format!("Xem thông tin {sender}"))
-                .tooltip(Some(format!("Xem thông tin {sender}").into()))
                 .on_click(Some(Self::opens_sender(sent, &sent.sender, cx)))
                 .render(window, cx)
                 .self_start()
-                .ml(pt(2.0))
+                .ml(pt(-2.0))
+                .px(pt(4.0))
                 .mb(pt(4.0))
                 .whitespace_nowrap()
                 .role_text(TextRole::Label)
                 .strong()
                 .text_color(palette(cx).text_secondary)
+                // A hint would cover the message and its reactions.
+                .hover(|name| name.bg(palette(cx).bg_hover))
                 .child(written(label))
         });
         let quote = quote.map(|quote| quote.draw(&pal, out, Self::jumps_to(msg, cx), words, window, cx));

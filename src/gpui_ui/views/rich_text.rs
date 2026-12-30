@@ -102,10 +102,11 @@ enum Spot {
 }
 
 impl Spot {
-    fn hint(&self) -> SharedString {
+    /// Where a link leads. A name says enough itself, and a hint would cover the message.
+    fn hint(&self) -> Option<SharedString> {
         match self {
-            Self::Link(url) => url.clone(),
-            Self::Person(name, _) => format!("Xem thông tin {name}").into(),
+            Self::Link(url) => Some(url.clone()),
+            Self::Person(..) => None,
         }
     }
 }
@@ -343,7 +344,7 @@ impl RichText<'_> {
                 point_at(&moved, at.and_then(&find), cx);
             })
             .tooltip(move |at, _, cx| {
-                let hint = hints.get(find_hint(at)?)?.hint();
+                let hint = hints.get(find_hint(at)?)?.hint()?;
                 Some(tooltip::card(move |_| hint.clone().into_any_element(), cx))
             });
         // GPUI tells neither which button was used on a text nor that the mouse left it.
