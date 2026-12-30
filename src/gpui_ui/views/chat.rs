@@ -1221,7 +1221,9 @@ impl Workspace {
             Some(look) => row.relative().top(pt(look.rise)).opacity(look.opacity),
             None => row,
         });
-        item.children(row).into_any_element()
+        // Without an id of the row, its buttons share their state with those of the other rows, and only
+        // the first on screen gets its clicks.
+        item.id(("row", place)).children(row).into_any_element()
     }
 
     fn stream_top(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {

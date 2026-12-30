@@ -20,7 +20,7 @@ use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::model::calls::Callee;
 use crate::app_core::model::friendship::asking;
 use crate::app_core::model::profile_sheet::{
-    card_width, LeaderBadge, Met, People, ProfileSheet, SheetAction, CALLING, CALLING_VIDEO, CANCEL,
+    card_width, LeaderBadge, Met, People, ProfileSheet, SheetAction, CALLING, CALLING_VIDEO, CANCEL, UNKNOWN,
 };
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::{sidebar_sender_id, ChatMessage, FriendshipStatus};
@@ -247,6 +247,10 @@ impl Render for ProfileWindow {
         let quick: Vec<_> = quick.into_iter().map(|action| self.quick(action, &pal, window, cx)).collect();
         let quick = (!quick.is_empty())
             .then(|| div().flex().justify_center().gap(pt(4.0)).px(pt(8.0)).pb(pt(12.0)).children(quick));
+        let unknown = self.sheet.uid.is_empty().then(|| {
+            let told = text(UNKNOWN, TextRole::Label).px(pt(20.0)).pb(pt(18.0));
+            told.text_color(pal.text_secondary)
+        });
         let count = more.len();
         let rows: Vec<_> = more
             .into_iter()
@@ -278,7 +282,7 @@ impl Render for ProfileWindow {
             .occlude()
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(WindowClosed)))
-            .child(card(RADIUS, window).child(person).children(quick).children(rows))
+            .child(card(RADIUS, window).child(person).children(quick).children(unknown).children(rows))
             .child(card(CANCEL_RADIUS, window).child(cancel))
             .focus_trap("profile-sheet-focus", &self.focus)
     }

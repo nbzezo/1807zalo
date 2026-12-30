@@ -3233,3 +3233,28 @@ fn the_filter_of_labels_is_as_wide_as_its_text(cx: &mut TestAppContext) {
     let width = app.cx.debug_bounds("Phân loại: Phân loại").expect("drawn").size.width;
     assert!(width >= text + px(42.0), "{width} for a text of {text}");
 }
+
+/// Everybody who writes can be reached from their name and from their picture.
+#[gpui::test]
+fn the_name_and_the_picture_of_a_sender_open_the_same_person(cx: &mut TestAppContext) {
+    let known = ChatMessage { stored_sender_id: Some("901".into()), ..from_an(0, "trước") };
+    let other = ChatMessage { sender: "Bình".into(), stored_sender_id: Some("902".into()), ..from_an(3, "nhé") };
+    let nobody = ChatMessage { sender: "Hoa".into(), ..from_an(1, "ơi") };
+    // An's message was stored without the account of its sender, but an earlier one was not.
+    let app = open_group_with(vec![known, nobody, other, from_an(6, "tiếp")], cx);
+    let mut uid = |place: &'static str| {
+        let at = app.cx.debug_bounds(place).unwrap_or_else(|| panic!("{place} is not drawn")).center();
+        app.cx.simulate_click(at, Modifiers::default());
+        app.cx.run_until_parked();
+        let sheet = app.cx.read(|cx| app.shell.read(cx).about_message::<ProfileWindow>()).expect("a sheet opens");
+        let uid = sheet.read_with(app.cx, |sheet, _| sheet.sheet().uid.clone());
+        app.cx.simulate_keystrokes("escape");
+        app.cx.run_until_parked();
+        uid
+    };
+    assert_eq!(uid("Xem thông tin Lê An"), "901", "not only the first name on screen answers");
+    assert_eq!(uid("Ảnh của Lê An"), "901");
+    assert_eq!(uid("Xem thông tin Bình"), "902");
+    assert_eq!(uid("Ảnh của Bình"), "902");
+    assert_eq!(uid("Xem thông tin Hoa"), "", "nothing tells who that is");
+}

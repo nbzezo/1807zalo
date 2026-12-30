@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Mở hồ sơ nhanh**: Bấm vào tên của ai trong hội thoại cũng mở được hồ sơ; trước đây chỉ người ở tin đầu tiên trên màn hình phản hồi. Bấm vào ảnh đại diện cũng mở hồ sơ. Tin cũ thiếu mã người gửi được nhận ra qua các tin khác của cùng người đó. Nếu vẫn chưa biết là ai, hồ sơ nói rõ lý do thay vì để trống.
+
 ## [0.32.0] - 2026-12-30
 
 Giao diện khung chat mới với tin nhắn hình viên thuốc và cảm xúc nằm gọn trong bong bóng. Bấm vào tên người gửi để nhắn tin, gọi hoặc kết bạn ngay. Hội thoại kết bạn cũ không còn nhảy lên đầu danh sách.

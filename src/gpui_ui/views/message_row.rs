@@ -529,7 +529,16 @@ impl Workspace {
             );
         }
         let avatar = div().flex_none().w(pt(AVATAR)).mr(pt(AVATAR_GAP));
-        let avatar = avatar.when(!shape.continues, |el| el.child(avatar_photo(sender, false, picture, AVATAR, cx)));
+        let face = (!shape.continues).then(|| {
+            let name = if named { &sent.sender } else { sender };
+            Press::new("sender-face", format!("Ảnh của {sender}"))
+                .untabbed()
+                .radius(AVATAR * 0.5)
+                .on_click(Some(Self::opens_sender(sent, name, cx)))
+                .render(window, cx)
+                .child(avatar_photo(sender, false, picture, AVATAR, cx))
+        });
+        let avatar = avatar.children(face);
         let bubble = div().flex().flex_col().items_start().flex_none().children(head).child(bubble);
         (line.child(avatar).child(bubble), start + inner + 2.0 * pad_x, says_state)
     }

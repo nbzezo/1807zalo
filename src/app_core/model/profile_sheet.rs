@@ -19,6 +19,8 @@ pub fn card_width(window: f32) -> f32 {
     CARD_WIDTH.min((window - BESIDE).max(LEAST_WIDTH))
 }
 
+/// Told on a sheet that offers nothing, because the account behind the name is not known.
+pub const UNKNOWN: &str = "Chưa xác định được tài khoản của người này nên chưa thể nhắn tin hay gọi. Hãy thử bấm vào một tin mới hơn của họ.";
 /// Ends the sheet without doing anything.
 pub const CANCEL: &str = "Hủy";
 /// Told while the call that the sheet asked for is being set up.
@@ -156,6 +158,15 @@ fn tags(message: &ChatMessage, name: &str) -> Option<Vec<String>> {
     Some(list.iter().filter_map(account).collect())
 }
 
+/// The only account that wrote in `thread` under a name that is the `same`. Old messages may lack
+/// the account of their sender while others by the same person have it.
+fn namesake(thread: &Thread, same: &impl Fn(&str) -> bool) -> Option<String> {
+    let theirs = thread.messages.iter().filter(|message| !message.is_outgoing && same(&message.sender));
+    let mut accounts = theirs.filter_map(sidebar_sender_id);
+    let first = accounts.next()?;
+    accounts.all(|account| account == first).then_some(first)
+}
+
 impl People<'_> {
     /// Who wrote `message`.
     fn writer(&self, message: &ChatMessage) -> Option<String> {
@@ -221,6 +232,9 @@ impl People<'_> {
                 let quoted = message.reply_to_id.as_deref();
                 let quoted = quoted.and_then(|id| thread.messages.iter().find(|m| message_matches_reference(m, id)));
                 uid = quoted.and_then(|quoted| self.writer(quoted)).unwrap_or_default();
+            }
+            if uid.is_empty() {
+                uid = namesake(thread, &same).unwrap_or_default();
             }
         }
 
