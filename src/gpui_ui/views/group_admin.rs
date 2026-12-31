@@ -1,6 +1,7 @@
 //! "Quản lý nhóm", the menu of a member and "Nhóm chung" in the panel with the details of a
 //! conversation, and the question before a change that is hard to take back.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -58,6 +59,8 @@ pub(super) struct GroupAdminState {
     pub rosters: Rosters,
     /// A file dialog for the picture of a group is open.
     picking: bool,
+    /// Groups read for the menu of "+". The user is not told when that fails.
+    aside: HashSet<String>,
 }
 
 impl Workspace {
@@ -66,7 +69,7 @@ impl Workspace {
     }
 
     /// What the user may do in the group `id`, as far as is known.
-    fn own_rank(&self, id: &str) -> Rank {
+    pub(super) fn own_rank(&self, id: &str) -> Rank {
         if let Some(group) = self.group_admin.desk.get(id) {
             return group.rank(&self.account.uin);
         }
@@ -81,6 +84,15 @@ impl Workspace {
         self.info.page_scroll = Default::default();
         self.read_group(&id, cx);
         cx.notify();
+    }
+
+    /// Learn what members may do in the group `id`, once.
+    pub(super) fn know_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let desk = &self.group_admin.desk;
+        if desk.get(id).is_none() && !desk.is_reading(id) && !desk.could_not_read(id) {
+            self.group_admin.aside.insert(id.to_owned());
+            self.read_group(id, cx);
+        }
     }
 
     fn read_group(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -101,7 +113,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Changed {
         let picture = result.as_ref().ok().and_then(|group| group.avatar.clone());
-        if let Some(told) = self.group_admin.desk.read(id, result) {
+        let is_aside = self.group_admin.aside.remove(id);
+        if let Some(told) = self.group_admin.desk.read(id, result).filter(|_| !is_aside) {
             cx.emit(WorkspaceEvent::Failed(told));
         }
         cx.notify();

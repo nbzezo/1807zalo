@@ -199,6 +199,8 @@ pub struct FloatingWindow {
     size: Option<(f32, f32)>,
     /// The card has the measures of a window that shows a document.
     roomy: bool,
+    /// The card holds a form: much room around it and the title at its start.
+    form: bool,
     /// Width of a card in the upper left corner, as high as its content.
     corner: Option<f32>,
     /// Room to the right of it and below, for a card in the lower right corner.
@@ -250,6 +252,7 @@ impl FloatingWindow {
             content: content.into_any_element(),
             size: None,
             roomy: false,
+            form: false,
             corner: None,
             lower: None,
             framed: None,
@@ -328,6 +331,13 @@ impl FloatingWindow {
         self
     }
 
+    /// Card around a form this wide, as high as it, with much room around it.
+    pub fn for_form(mut self, width: f32) -> Self {
+        self.form = true;
+        self.wide = Some(width + 2.0 * (ROOMY_PAD + 1.0));
+        self
+    }
+
     /// Window for a document, as large as given. Its content is narrower by twice [`ROOMY_PAD`].
     pub fn holding(mut self, width: f32, height: f32) -> Self {
         self.roomy = true;
@@ -340,7 +350,7 @@ impl RenderOnce for FloatingWindow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
         let (pad, header) = match self.framed {
-            _ if self.roomy => (ROOMY_PAD, HEADER),
+            _ if self.roomy || self.form => (ROOMY_PAD, HEADER),
             _ if self.on_close.is_none() => (ASKING_PAD, 56.0),
             _ if self.size.is_some() || self.corner.or(self.wide).is_some() => (SMALL_PAD, 36.0),
             Some(_) => (19.0, 52.0),
@@ -358,9 +368,10 @@ impl RenderOnce for FloatingWindow {
                 .child(close_cross())
         });
         let title = div().min_w_0().truncate().role_text(TextRole::Heading).child(self.title.clone());
+        let title = title.when(self.form, |el| el.strong());
         let glyph = self.glyph.map(|glyph| icon(glyph, type_scale::size(TextRole::Heading)));
-        let title =
-            div().flex().flex_1().min_w_0().items_center().justify_center().gap(pt(5.0)).children(glyph).child(title);
+        let title = div().flex().flex_1().min_w_0().items_center().gap(pt(5.0)).children(glyph).child(title);
+        let title = title.when(!self.form, |el| el.justify_center());
         let place = self.free.map(|_| ()).or(self.least.map(|_| ())).map(|()| place_of(&self.id, cx));
         let header = div()
             .id((self.id.clone(), "title"))

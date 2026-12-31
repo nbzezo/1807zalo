@@ -34,8 +34,11 @@ use super::title_bar::TitleBar;
 use super::toasts::{ToastAction, Toasts};
 use super::views::account_menu::{AccountMenu, AccountMenuEvent};
 use super::views::backup_welcome::RestoreWelcome;
+use super::views::bank_dialog::BankDialog;
 use super::views::calls::{Calls, CallsEvent};
+use super::views::chat_tools::ToolAsk;
 use super::views::composer::PastedBy;
+use super::views::contact_dialog::ContactDialog;
 use super::views::corner_popup::{Asked, CornerPopup};
 use super::views::document_viewer::{self, DocumentViewer};
 use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
@@ -53,9 +56,12 @@ use super::views::message_windows::{HistoryWindow, ReactorWindow, WindowClosed};
 use super::views::note_stickies::{store_stickies, store_typed};
 use super::views::notes_files::files_too_late;
 use super::views::notes_page::{store_drafts, FILES_FIRST, MESSAGE_FIRST, OTHERS_UNSAVED};
+use super::views::own_code::OwnCodeWindow;
+use super::views::own_profile::OwnProfileWindow;
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::photo_viewer::{PhotoViewer, ViewerClosed};
+use super::views::poll_dialog::PollDialog;
 use super::views::print_window::{PrintEvent, PrintView};
 use super::views::profile_sheet::ProfileWindow;
 use super::views::quick_switch::{Picked, QuickSwitch};
@@ -65,6 +71,8 @@ use super::views::schedule_window::ScheduleWindow;
 use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::settings_update::{notes_window, placed_card, update_window, CardClicks, UpdateClicks};
 use super::views::share_dialog::{ShareClosed, ShareDialog};
+use super::views::shared_cards::{CodeWindow, ToolQuestionWindow};
+use super::views::shared_reminder_dialog::SharedReminderDialog;
 use super::views::sync_menu::{SyncMenu, SyncMenuEvent};
 use super::views::tasks_capture::{CaptureClosed, TaskCapture};
 use super::views::thread_removal::{RemovalAsk, RemovalWindow, ThreadAsk};
@@ -443,6 +451,7 @@ impl Shell {
             WorkspaceEvent::SyncMenu => shell.toggle_sync_menu(window, cx),
             WorkspaceEvent::SyncSettings => shell.open_settings_at(SettingsTab::Sync, window, cx),
             WorkspaceEvent::BackupSettings => shell.open_settings_at(SettingsTab::Backup, window, cx),
+            WorkspaceEvent::PrivacySettings => shell.open_settings_at(SettingsTab::Privacy, window, cx),
             WorkspaceEvent::StartAgain => shell.start_again(None, window, cx),
             WorkspaceEvent::InstallUpdate => {
                 shell.change_updates(cx, |updates| updates.show(false));
@@ -1234,6 +1243,9 @@ impl Shell {
             GuiEvent::PollVoted { origin, poll_id, result } => {
                 self.on_loaded(cx, |view, cx| view.poll_voted(&origin, poll_id, result, cx));
             }
+            GuiEvent::ToolDone { origin, ticket, result } => {
+                self.on_loaded(cx, |view, cx| view.tool_done(&origin, ticket, result, cx));
+            }
             GuiEvent::ZInstantCardLoaded { msg_id, card } => {
                 self.on_loaded(cx, |view, cx| view.oa_card_loaded(&msg_id, &card, cx));
             }
@@ -1749,6 +1761,9 @@ impl Shell {
             Overlay::LeaveGroupConfirm,
             Overlay::GroupConfirm,
             Overlay::GroupInvite,
+            Overlay::ChatTool,
+            Overlay::OwnProfile,
+            Overlay::OwnCode,
         ];
         self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).asks_about_tasks())
             || self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).asks_about_files())
@@ -1802,6 +1817,8 @@ impl Shell {
             AccountMenuEvent::Closed => {}
             AccountMenuEvent::Open(uin) => self.open_account(uin.clone(), window, cx),
             AccountMenuEvent::Add => self.add_account(window, cx),
+            AccountMenuEvent::Profile => self.on_workspace(cx, |view, cx| view.ask_with_tool(ToolAsk::Profile, cx)),
+            AccountMenuEvent::OwnCode => self.on_workspace(cx, |view, cx| view.ask_with_tool(ToolAsk::OwnCode, cx)),
             AccountMenuEvent::Manage => self.open_settings_at(SettingsTab::Account, window, cx),
             AccountMenuEvent::Update => {
                 self.open_settings_at(SettingsTab::Update, window, cx);
@@ -2153,10 +2170,58 @@ impl Shell {
                 let asks = cx.new(|cx| GroupQuestionWindow::new(question, workspace, window, cx));
                 self.show_window(Overlay::GroupConfirm, asks, window, cx);
             }
+            ThreadAsk::Tool(ask) => self.ask_tool(ask, workspace, window, cx),
             ThreadAsk::Invite => {
                 let dialog = cx.new(|cx| InviteDialog::new(workspace, window, cx));
                 self.show_window(Overlay::GroupInvite, dialog, window, cx);
             }
+        }
+    }
+
+    /// Open a window that sends something to the open conversation, or one about the account.
+    fn ask_tool(
+        &mut self,
+        ask: ToolAsk,
+        workspace: Entity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chat = Overlay::ChatTool;
+        let place = workspace.read(cx).open_place();
+        match (ask, place) {
+            (ToolAsk::Question(question), _) => {
+                let asks = cx.new(|cx| ToolQuestionWindow::new(*question, workspace, window, cx));
+                self.show_window(chat, asks, window, cx);
+            }
+            (ToolAsk::Code(card), _) => {
+                let code = cx.new(|cx| CodeWindow::new(card, window, cx));
+                self.show_window(chat, code, window, cx);
+            }
+            (ToolAsk::Profile, _) => {
+                let own = cx.new(|cx| OwnProfileWindow::new(workspace, window, cx));
+                self.show_window(Overlay::OwnProfile, own, window, cx);
+            }
+            (ToolAsk::OwnCode, _) => {
+                let code = cx.new(|cx| OwnCodeWindow::new(workspace, window, cx));
+                self.show_window(Overlay::OwnCode, code, window, cx);
+            }
+            (ToolAsk::Poll, Some(place)) => {
+                let poll = cx.new(|cx| PollDialog::new(place, workspace, window, cx));
+                self.show_window(chat, poll, window, cx);
+            }
+            (ToolAsk::Cards, Some(place)) => {
+                let cards = cx.new(|cx| ContactDialog::new(place, workspace, window, cx));
+                self.show_window(chat, cards, window, cx);
+            }
+            (ToolAsk::Reminder(form), Some(place)) => {
+                let reminder = cx.new(|cx| SharedReminderDialog::new(form, place, workspace, window, cx));
+                self.show_window(chat, reminder, window, cx);
+            }
+            (ToolAsk::Account, Some(place)) => {
+                let account = cx.new(|cx| BankDialog::new(place, workspace, window, cx));
+                self.show_window(chat, account, window, cx);
+            }
+            (ToolAsk::Poll | ToolAsk::Cards | ToolAsk::Reminder(_) | ToolAsk::Account, None) => {}
         }
     }
 
@@ -2593,7 +2658,10 @@ impl Shell {
             | Overlay::DeleteThreadConfirm
             | Overlay::ClearHistoryConfirm
             | Overlay::LeaveGroupConfirm
-            | Overlay::GroupConfirm => self.end_about(overlay),
+            | Overlay::GroupConfirm
+            | Overlay::ChatTool
+            | Overlay::OwnProfile
+            | Overlay::OwnCode => self.end_about(overlay),
             Overlay::GroupInvite => {
                 if let Some(workspace) = &self.workspace {
                     workspace.update(cx, |view, _| view.end_invite());
@@ -2771,7 +2839,10 @@ impl Shell {
             | Overlay::ClearHistoryConfirm
             | Overlay::LeaveGroupConfirm
             | Overlay::GroupConfirm
-            | Overlay::GroupInvite => self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element()),
+            | Overlay::GroupInvite
+            | Overlay::ChatTool
+            | Overlay::OwnProfile
+            | Overlay::OwnCode => self.about_message.as_ref().map(|(_, view)| view.clone().into_any_element()),
             Overlay::ReminderList => self.reminders.clone().map(IntoElement::into_any_element),
             Overlay::LabelManager => self.label_window.clone().map(IntoElement::into_any_element),
             Overlay::FolderManager => self.folder_window.clone().map(IntoElement::into_any_element),

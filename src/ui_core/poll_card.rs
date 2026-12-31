@@ -52,6 +52,8 @@ pub enum PollCardAction {
     Toggle(i64),
     Submit(Vec<i64>),
     CancelDraft,
+    /// Its creator wants to end it.
+    End,
 }
 
 /// A poll whose card stands under a message.

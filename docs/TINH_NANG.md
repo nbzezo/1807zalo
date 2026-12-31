@@ -43,11 +43,14 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Thả cảm xúc (reaction) | ✅ | Nút thả tim nhanh `❤️` trực tiếp trên thanh hover + bảng emoji đầy đủ | [#174](https://github.com/ctdoteam1110/ctdozlite/pull/174) |
 | Nhắc tên (`@mention`) chính xác theo UTF-16 | ✅ | Đọc `pos`/`len` UTF-16 từ metadata + kiểm tra ranh giới từ (`@An` != `@Anh`), giữ fallback 5 từ tiếng Việt | [#174](https://github.com/ctdoteam1110/ctdozlite/pull/174) |
 | Dấu "@" khi có người nhắc bạn, dấu chưa đọc theo tài khoản | ✅ | Đếm từ danh sách tag của tin chưa đọc; dấu đặt tay lấy từ `getUnreadMark` (`src/unread.rs`), chưa thử với tài khoản thật | — |
-| Bình chọn nhóm (Group Polls) | ✅ | Hiển thị thẻ bình chọn và bầu chọn trực tiếp trong nhóm | [#193](https://github.com/ctdoteam1110/ctdozlite/pull/193) |
+| Bình chọn nhóm (Group Polls) | ✅ | Hiển thị thẻ bình chọn, bầu chọn, thêm phương án; tạo và kết thúc bình chọn (chưa thử với tài khoản thật) | [#193](https://github.com/ctdoteam1110/ctdozlite/pull/193) |
 | Thu hồi tin nhắn | ✅ | Thu hồi với mọi người & chống thu hồi cục bộ (Anti-Recall) | |
 | Xoá tin nhắn phía tôi & Tin nhắn tự xóa | ✅ | Gia cố `VANISH_TOMBSTONE_JSON` không để lộ lại media/text đã hết hạn | [#192](https://github.com/ctdoteam1110/ctdozlite/pull/192) |
 | Ghim / đánh dấu sao | ✅ | Lưu trữ bền vững trong SQLite, sắp xếp mới nhất trước | [#9](https://github.com/ctdoteam1110/ctdozlite/issues/9) |
 | Hẹn giờ gửi tin nhắn & Nhắc hẹn | ✅ | Bấm nút `🕒` cạnh ô nhập tin nhắn; hỗ trợ mốc nhanh (`+15m`, `+1h`, `18:00`, `08:00 mai`) và giờ tùy chỉnh | [#38](https://github.com/ctdoteam1110/ctdozlite/issues/38), [#24](https://github.com/ctdoteam1110/ctdozlite/issues/24) |
+| Nhắc hẹn chung | 🟡 | Tạo, sửa, hủy, xem danh sách và được báo khi đến giờ, trong nhóm và trò chuyện hai người; chưa thử với tài khoản thật | |
+| Gửi danh thiếp | 🟡 | Chọn một hoặc nhiều người trong danh bạ, hoặc danh thiếp của chính bạn; chưa thử với tài khoản thật | |
+| Gửi số tài khoản ngân hàng | 🟡 | Dùng tài khoản đã lưu trên Zalo; thẻ có nút chép số và mã VietQR. Chưa thử với tài khoản thật và ứng dụng ngân hàng | |
 | Gửi nhiều ảnh / Album lưới & Giữ tỷ lệ khi tải | ✅ | Gom album 2–3 cột; lưu `media_size` vào SQLite giữ khung đúng tỷ lệ tránh nhảy cuộn | [#127](https://github.com/ctdoteam1110/ctdozlite/pull/127), [#192](https://github.com/ctdoteam1110/ctdozlite/pull/192) |
 | Xem trước tài liệu & Lưu media về `download_dir` | ✅ | Xem trực tiếp 40+ định dạng thuần Rust (PDF `hayro`, SVG `resvg`, Office/tệp nén/mã nguồn), duyệt ảnh hội thoại (`ImageViewerModal`) & lưu đúng thư mục tải (`download_dir`) | [#167](https://github.com/ctdoteam1110/ctdozlite/pull/167), [#177](https://github.com/ctdoteam1110/ctdozlite/pull/177), [#275](https://github.com/ctdoteam1110/ctdozlite/pull/275) |
 | Gửi sticker, emoji màu & Open Sans | ✅ | Có kho sticker + `custom_stickers.json` + emoji màu của hệ điều hành & font Open Sans | [#7](https://github.com/ctdoteam1110/ctdozlite/issues/7), [#189](https://github.com/ctdoteam1110/ctdozlite/pull/189) |
@@ -98,6 +101,10 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Gửi lời mời kết bạn | ✅ | | |
 | Chấp nhận / từ chối lời mời | ✅ | | |
 | Huỷ lời mời đã gửi | ✅ | | |
+| Lời mời đã nhận và gợi ý kết bạn | 🟡 | Trang **Danh bạ → Lời mời và gợi ý**. Ẩn một gợi ý chỉ có tác dụng trên máy này; chưa thử với tài khoản thật | |
+| Mã QR của tôi | 🟡 | Mở từ menu tài khoản; chép, lưu hoặc gửi vào trò chuyện. Chưa thử với tài khoản thật | |
+| Đổi tên, giới thiệu, ngày sinh, giới tính, ảnh đại diện | 🟡 | Mở từ menu tài khoản; tài khoản kinh doanh chỉ đổi được lời giới thiệu. Chưa thử với tài khoản thật | |
+| Xem thiết bị đang đăng nhập | 🟡 | **Cài đặt → Tài khoản**; Zalo có thể không cho biết tên máy, và ứng dụng không đăng xuất hộ thiết bị khác được | |
 
 ---
 

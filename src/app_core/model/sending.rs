@@ -5,12 +5,13 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::{ChatMessage, Thread};
+use crate::contact_card::SharedPerson;
 use crate::message_model::DeliveryState;
 use crate::outbox::RecoveryBook;
 use crate::outgoing::{self, FailureOutcome};
 use crate::outgoing_mentions::{of_message, wire_mentions, OutgoingMention};
 
-/// A text message to send.
+/// A text message to send, or the card of somebody.
 pub struct Outgoing {
     pub client_id: u64,
     pub thread_id: String,
@@ -18,6 +19,8 @@ pub struct Outgoing {
     pub text: String,
     pub quoted: Option<ChatMessage>,
     pub mentions: Vec<OutgoingMention>,
+    /// Whose card is sent in the place of a text.
+    pub person: Option<SharedPerson>,
 }
 
 impl Outgoing {
@@ -29,7 +32,13 @@ impl Outgoing {
         mentions: Vec<OutgoingMention>,
     ) -> Self {
         let client_id = crate::chat::next_client_message_id();
-        Self { client_id, thread_id: thread_id.to_owned(), is_group, text, quoted, mentions }
+        Self { client_id, thread_id: thread_id.to_owned(), is_group, text, quoted, mentions, person: None }
+    }
+
+    /// The card of `person`.
+    pub fn card(thread_id: &str, is_group: bool, person: SharedPerson) -> Self {
+        let card = Self::new(thread_id, is_group, String::new(), None, Vec::new());
+        Self { person: Some(person), ..card }
     }
 
     /// The message to show until the server answers.
@@ -40,11 +49,17 @@ impl Outgoing {
         if self.is_group && !tagged.is_empty() {
             echo.wire_ref.fields.insert("mentions".into(), serde_json::Value::Array(tagged));
         }
+        if let Some(person) = &self.person {
+            person.show_in(&mut echo);
+        }
         echo
     }
 
     pub fn command(self, origin: AccountStamp) -> WorkerCmd {
-        let Self { client_id, thread_id: to_id, is_group, text, quoted, mentions } = self;
+        let Self { client_id, thread_id: to_id, is_group, text, quoted, mentions, person } = self;
+        if let Some(person) = person {
+            return WorkerCmd::SendContact { origin, client_id, to_id, is_group, person };
+        }
         match quoted {
             Some(quoted) => WorkerCmd::SendQuote { origin, client_id, to_id, text, quoted, is_group, mentions },
             None => WorkerCmd::SendMessage { origin, client_id: Some(client_id), to_id, text, is_group, mentions },
@@ -92,8 +107,13 @@ impl ThreadDataState {
         }
         let is_group = thread.is_group;
         let Some(unsent) = outgoing::take_unsent(thread, message_id) else { return Ok(None) };
-        let mentions = of_message(&unsent);
-        let message = Outgoing::new(thread_id, is_group, unsent.text, quoted, mentions);
+        let message = match SharedPerson::on(&unsent) {
+            Some(person) => Outgoing::card(thread_id, is_group, person),
+            None => {
+                let mentions = of_message(&unsent);
+                Outgoing::new(thread_id, is_group, unsent.text, quoted, mentions)
+            }
+        };
         Ok(Some((message, unsent.client_message_id)))
     }
 

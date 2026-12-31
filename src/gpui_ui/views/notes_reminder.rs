@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use gpui::{
-    div, point, size, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity,
+    div, point, size, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, Div, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, Stateful, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity,
     Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
 };
 use gpui_component::Root;
@@ -15,6 +15,7 @@ use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_manager::account_epoch;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::note_reminders::ReminderPopup;
+use crate::app_core::model::shared_due::{self, SharedDue};
 use crate::app_core::model::withheld::PIN_FIRST;
 use crate::app_core::settings::TrayBubbleMode;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
@@ -50,7 +51,7 @@ fn finish_first(open: &str) -> String {
 }
 
 impl Workspace {
-    fn may_remind(&self, cx: &App) -> bool {
+    pub(super) fn may_remind(&self, cx: &App) -> bool {
         let settings = self.settings.read(cx);
         !self.notes.seat.locked
             && !self.switching
@@ -98,8 +99,9 @@ impl Workspace {
         let reminders = &mut self.notes.data.reminders;
         reminders.suspend(!may);
         if !may {
-            return;
+            return self.hush_shared();
         }
+        self.desk.due.wake(now_ms(), time);
         let (account, epoch) = (self.account.uin.clone(), account_epoch());
         reminders.wake_snoozed(&account, epoch, now_ms(), time);
         // Only Windows shows notes and tasks that are due.
@@ -256,6 +258,23 @@ impl Workspace {
         self.follow_reminder(cx);
     }
 
+    /// Let go of the reminders of conversations when their window is off. Behind the lock they
+    /// wait: Zalo tells of each only once.
+    fn hush_shared(&mut self) {
+        if !self.notes.seat.locked {
+            self.desk.due.silence();
+        }
+    }
+
+    /// Close what the window shows.
+    fn close_corner(&mut self, cx: &mut Context<Self>) {
+        if self.notes.data.reminders.popup.is_some() {
+            self.close_reminder(cx);
+        } else {
+            self.close_due(cx);
+        }
+    }
+
     fn close_reminder(&mut self, cx: &mut Context<Self>) {
         self.notes.data.reminders.close();
         self.follow_reminder(cx);
@@ -272,6 +291,16 @@ impl Workspace {
         if reminders.popup.as_ref().is_some_and(is_over) {
             reminders.popup = None;
         }
+        // The one of a conversation waits behind a note or a task.
+        let is_behind = self.notes.data.reminders.popup.is_some();
+        if let Some(popup) = self.desk.due.popup.as_mut().filter(|_| held || is_behind) {
+            popup.shown_at = time;
+        }
+        if !may {
+            self.hush_shared();
+        } else if self.desk.due.is_over(time) {
+            self.desk.due.close(time);
+        }
         self.follow_reminder(cx);
     }
 
@@ -287,7 +316,11 @@ impl Workspace {
         if let Some(popup) = self.notes.data.reminders.popup.as_mut().filter(|_| waits) {
             popup.shown_at = time;
         }
-        let wanted = self.notes.data.reminders.popup.is_some() && self.may_remind(cx) && !covered;
+        if let Some(popup) = self.desk.due.popup.as_mut().filter(|_| waits) {
+            popup.shown_at = time;
+        }
+        let is_due = self.notes.data.reminders.popup.is_some() || self.desk.due.popup.is_some();
+        let wanted = is_due && self.may_remind(cx) && !covered;
         if self.notes.seat.turning || wanted == self.notes.seat.window.is_some() {
             return;
         }
@@ -343,7 +376,7 @@ fn open_window(page: WeakEntity<Workspace>, cx: &mut App) {
         let closed = shown.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let closed = closed.clone();
-            cx.spawn(async move |cx| closed.update(cx, |view, cx| view.close_reminder(cx))).detach();
+            cx.spawn(async move |cx| closed.update(cx, |view, cx| view.close_corner(cx))).detach();
             false
         });
         let card = cx.new(|cx| ReminderCard::new(shown, window, cx));
@@ -360,6 +393,7 @@ fn open_window(page: WeakEntity<Workspace>, cx: &mut App) {
         let taken = page.update(cx, |view, cx| {
             if window.is_none() {
                 view.notes.data.reminders.close();
+                view.desk.due.silence();
             }
             view.reminder_turned(window, cx);
         });
@@ -410,6 +444,60 @@ impl ReminderCard {
     }
 }
 
+impl ReminderCard {
+    /// Put the parts of a reminder into `card`.
+    fn frame(
+        &self,
+        card: Div,
+        heading: Div,
+        lines: Vec<Div>,
+        later: Div,
+        buttons: Div,
+        window: &mut Window,
+    ) -> Stateful<Div> {
+        let escape = self.page.clone();
+        let text = div().id("reminder-text").flex().flex_col().gap(pt(6.0)).max_h(pt_px(72.0, window));
+        card.id("note-reminder")
+            .role(gpui::accesskit::Role::Alert)
+            .aria_label(TITLE)
+            .track_focus(&self.focus)
+            .on_key_down(move |event, _, cx| {
+                if event.keystroke.key == "escape" {
+                    let _ = escape.update(cx, |view, cx| view.close_corner(cx));
+                }
+            })
+            .child(heading)
+            .child(text.overflow_y_scroll().children(lines))
+            .child(div().flex_1())
+            .child(later)
+            .child(buttons.flex().flex_none().gap(pt(8.0)))
+    }
+
+    /// The reminder of a whole conversation.
+    fn shared(
+        &self,
+        card: Div,
+        due: &SharedDue,
+        is_secret: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let pal = palette(cx);
+        let line = |role, ink, text: String| div().w_full().role_text(role).text_color(ink).child(written(text));
+        let now = chrono::Local::now().naive_local();
+        let heading = line(TextRole::Label, pal.text_secondary, due.about(is_secret, now));
+        let title = line(TextRole::Body, pal.text_primary, due.title(is_secret).to_owned());
+        let later = Snooze::ALL.map(|(choice, name)| {
+            TextButton::new(name, None, name).on_click(self.on_page(move |view, cx| view.snooze_due(choice, cx)))
+        });
+        let label = div().role_text(TextRole::Label).text_color(pal.text_secondary).child("Để sau:");
+        let later = div().flex().flex_none().items_center().gap(pt(12.0)).child(label).children(later);
+        let open = Button::primary("due-open", shared_due::OPEN).on_click(self.on_page(Workspace::open_due));
+        let close = Button::secondary("due-close", "Đóng").on_click(self.on_page(Workspace::close_due));
+        self.frame(card, heading, vec![title], later, div().child(open).child(close), window)
+    }
+}
+
 impl Render for ReminderCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette(cx);
@@ -429,7 +517,14 @@ impl Render for ReminderCard {
             (view.settings.read(cx).tray_bubble_mode == TrayBubbleMode::Simple, view)
         };
         let reminders = &view.notes.data.reminders;
-        let Some(popup) = &reminders.popup else { return card.into_any_element() };
+        let Some(popup) = &reminders.popup else {
+            let due = view.due_reminders().popup.as_ref().map(|popup| popup.due.clone());
+            let is_secret = simple || view.due_is_secret(cx);
+            return match due {
+                Some(due) => self.shared(card, &due, is_secret, window, cx).into_any_element(),
+                None => card.into_any_element(),
+            };
+        };
         let simple = simple || popup.is_from(view.notes.data.hidden_threads());
         let is_task = popup.is_task();
         let line = |role, ink, text: String| div().w_full().role_text(role).text_color(ink).child(written(text));
@@ -462,30 +557,6 @@ impl Render for ReminderCard {
         window.on_next_frame(move |_, cx| {
             let _ = page.update(cx, |view, cx| view.reminder_drawn(cx));
         });
-        let escape = self.page.clone();
-        card.id("note-reminder")
-            .role(gpui::accesskit::Role::Alert)
-            .aria_label(TITLE)
-            .track_focus(&self.focus)
-            .on_key_down(move |event, _, cx| {
-                if event.keystroke.key == "escape" {
-                    let _ = escape.update(cx, |view, cx| view.close_reminder(cx));
-                }
-            })
-            .child(heading)
-            .child(
-                div()
-                    .id("reminder-text")
-                    .flex()
-                    .flex_col()
-                    .gap(pt(6.0))
-                    .max_h(pt_px(72.0, window))
-                    .overflow_y_scroll()
-                    .children(lines),
-            )
-            .child(div().flex_1())
-            .child(later)
-            .child(div().flex().flex_none().gap(pt(8.0)).child(open).child(close))
-            .into_any_element()
+        self.frame(card, heading, lines, later, div().child(open).child(close), window).into_any_element()
     }
 }

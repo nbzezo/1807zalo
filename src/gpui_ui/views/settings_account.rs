@@ -88,6 +88,7 @@ impl SettingsWindow {
         let sections = [
             self.section("Tài khoản đang đăng nhập", None, current, cx),
             saved,
+            self.devices(cx),
             self.section("Mở nhiều cửa sổ độc lập", Some(about), another, cx),
         ];
         sections.map(IntoElement::into_any_element).into()

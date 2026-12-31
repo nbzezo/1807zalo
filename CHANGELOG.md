@@ -8,10 +8,20 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 **Lỗi và giới hạn đã biết**
 
 - "Mở bằng Google" mới được kiểm tra tự động với máy chủ giả lập, chưa thử với tài khoản Google thật.
+- Tạo bình chọn, gửi danh thiếp, nhắc hẹn chung, số tài khoản, mã QR của tôi, thông tin cá nhân, danh sách thiết bị và gợi ý kết bạn mới được kiểm tra tự động với dữ liệu mẫu, chưa thử với tài khoản Zalo thật. Mã chuyển tiền chưa thử với ứng dụng ngân hàng.
+- Zalo có thể không cho biết tên các máy đang đăng nhập, và ứng dụng không đăng xuất hộ máy khác được. Ẩn một gợi ý kết bạn chỉ có tác dụng trên máy này.
 - Cơ sở dữ liệu được nâng lên phiên bản 24. Bản 0.33.1 trở về trước không mở được dữ liệu đã nâng cấp.
 
 ### Thêm mới
 
+- **Tạo và kết thúc bình chọn**: Nút "+" mới trên ô nhập tin nhắn mở menu có mục Bình chọn trong nhóm. Chọn được lúc kết thúc, cho chọn nhiều, cho thành viên thêm phương án, ẩn kết quả và ẩn tên người bình chọn. Người tạo kết thúc bình chọn bằng nút "…" trên thẻ.
+- **Gửi danh thiếp**: Chọn một hoặc nhiều người trong danh bạ, hoặc danh thiếp của chính bạn. Số điện thoại chỉ gửi kèm khi bạn bật lên.
+- **Nhắc hẹn chung**: Cả nhóm hoặc cả hai người thấy nhắc hẹn và được báo khi đến giờ, lặp lại hằng ngày, hằng tuần hoặc hằng tháng. Người tạo sửa hoặc hủy ngay trên thẻ. "Danh sách nhắc hẹn" trong thông tin hội thoại gồm cả nhắc hẹn chung lẫn của riêng bạn.
+- **Gửi số tài khoản ngân hàng**: Gửi tài khoản đã lưu trên Zalo của bạn hoặc thêm tài khoản mới. Thẻ có nút chép số và mã để quét bằng ứng dụng ngân hàng. Thẻ người khác gửi nhắc bạn so tên chủ tài khoản trước khi chuyển.
+- **Mã QR của tôi**: Mở từ menu tài khoản để người khác quét kết bạn; chép, lưu hoặc gửi vào trò chuyện.
+- **Thông tin cá nhân**: Đổi tên Zalo, lời giới thiệu, ngày sinh, giới tính và ảnh đại diện từ menu tài khoản. Ảnh mới chọn được phần muốn giữ, ảnh cũ dùng lại được.
+- **Thiết bị đang đăng nhập**: Cài đặt, trang Tài khoản liệt kê điện thoại và các máy đang liên kết, kèm hướng dẫn khi thấy máy lạ.
+- **Lời mời và gợi ý kết bạn**: Mục mới trong trang Danh bạ, có số lời mời đang chờ. Đồng ý, từ chối, kết bạn hoặc ẩn ngay trong danh sách.
 - **Mở tài liệu bằng Google**: Mũi tên nhỏ cạnh nút "Mở" trên thẻ tập tin cho mở Word bằng Google Docs, Excel và CSV bằng Google Sheets, PowerPoint bằng Google Slides, còn PDF thì xem trên Google Drive. Ứng dụng tải một bản lên Google Drive của bạn, thư mục "Mở từ 1807zalo", rồi mở trong trình duyệt. Bản này không mã hóa như các bản sao lưu nên ứng dụng hỏi trước khi tải, trừ khi bạn chọn "Không hỏi lại". Thẻ hiện tiến độ và nút "Dừng". Lần sau bấm "Mở lại" là mở đúng bản đó, không tải thêm; "Xóa khỏi Drive" chuyển nó vào thùng rác của Drive. Sửa trên Google không làm đổi tập tin trong tin nhắn. Google Docs nhận tệp tới 50 MB, Sheets và Slides tới 100 MB.
 
 ### Thay đổi

@@ -437,11 +437,24 @@ pub enum GuiEvent {
         act: crate::group_admin::GroupAct,
         result: Result<(), String>,
     },
+    /// The time of reminders that a whole conversation shares came.
+    SharedRemindersDue {
+        origin: crate::account_manager::AccountStamp,
+        due: Vec<crate::shared_reminder::ReminderDue>,
+    },
+    /// The job `WorkerCmd::Tool` with this `ticket` was done, or not.
+    ToolDone {
+        origin: crate::account_manager::AccountStamp,
+        ticket: u64,
+        result: Result<crate::zalo_tools::ToolDone, crate::zalo_tools::Trouble>,
+    },
     /// Who is in the groups of the account.
     RostersRead {
         origin: crate::account_manager::AccountStamp,
         result: Result<Vec<crate::group_admin::Roster>, String>,
     },
+    /// A request about the friendship with `user_id` was refused or did not get through.
+    FriendStepFailed { origin: crate::account_manager::AccountStamp, user_id: String },
     /// The server told of a change of friendship of the `origin` account.
     FriendshipChanged {
         origin: crate::account_manager::AccountStamp,

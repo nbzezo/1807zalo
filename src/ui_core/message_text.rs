@@ -6,10 +6,12 @@ use super::message_kind::{
     AttachmentKind,
 };
 use super::oa_card::extract_oa_card_view;
+use crate::bank_card::BankCard;
 use crate::call_card::CallCardView;
 use crate::chat::{ChatMessage, OaRichCard, VANISH_EXPIRED_TEXT};
 use crate::location::LocationData;
 use crate::message_model::MessageKind;
+use crate::shared_reminder::SharedReminder;
 use crate::text_norm::truncate_chars;
 
 pub fn extract_message_link_view(msg: &ChatMessage) -> Option<(String, String, String)> {
@@ -406,6 +408,9 @@ pub enum Content {
     Location(LocationData),
     /// A small card, as wide as the text it stands for.
     Mark(MarkCard),
+    Bank(BankCard),
+    /// A reminder of the whole conversation.
+    Reminder(SharedReminder),
     /// Card of an official account or mini app.
     Oa(Box<OaRichCard>),
     Link(LinkCard),
@@ -440,7 +445,15 @@ impl Content {
         if let Some(kind) = classify_attachment(msg) {
             return Self::File(kind);
         }
-        let oa = extract_oa_card_view(msg);
+        let mut oa = extract_oa_card_view(msg);
+        if let Some(card) = oa.as_mut() {
+            if let Some(bank) = card.bank.take() {
+                return Self::Bank(bank);
+            }
+            if let Some(reminder) = card.reminder.take() {
+                return Self::Reminder(reminder);
+            }
+        }
         if let Some(place) = msg.resolved_location().filter(|_| oa.is_none()) {
             return Self::Location(place);
         }

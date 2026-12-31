@@ -18,7 +18,7 @@ pub const LIST_COLOR_NAMES: [&str; 6] = ["Cam", "Xanh dương", "Xanh lá", "Tí
 const TITLE_MIN_WIDTH: f32 = 240.0;
 /// Bulk box, round check, row padding and gaps before a row's title.
 const ROW_LEAD_WIDTH: f32 = 18.0 + 22.0 + 16.0 + 20.0;
-const WEEKDAY_NAMES: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
+pub const WEEKDAY_NAMES: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
 const NOTHING: &str = "—";
 
 /// The choices of priority, the most urgent first.

@@ -15,6 +15,8 @@ use gpui_component::input::{InputEvent, TextareaState};
 use super::chat::send;
 use super::incoming::Changed;
 use super::workspace::{Workspace, WorkspaceEvent};
+use crate::contact_card::SharedPerson;
+use crate::zalo_tools::Place;
 use crate::app_core::attachments::{read_clipboard_file_list, PickMode, PreparedAttachment};
 use crate::app_core::desktop::read_clipboard_image_to_png;
 use crate::app_core::events::GuiEvent;
@@ -545,8 +547,11 @@ impl Workspace {
         self.announce_sent(&message.thread_id, &echo, cx);
         let motion = self.motion(cx);
         self.chat.go_to_end(motion);
-        self.compose.drafts.forget(&message.thread_id);
-        self.write_draft(DraftWrite::sent(&message.thread_id, &message.text, &self.compose.recovery));
+        // A card is sent beside what stands in the box.
+        if message.person.is_none() {
+            self.compose.drafts.forget(&message.thread_id);
+            self.write_draft(DraftWrite::sent(&message.thread_id, &message.text, &self.compose.recovery));
+        }
         let origin = self.stamp();
         self.data.send_text(message, echo, origin);
         self.refresh(cx);
@@ -558,6 +563,13 @@ impl Workspace {
         let open = self.data.selected().filter(|open| open.id == thread_id);
         if let Some(open) = open {
             self.chat.announce_sent(open, message, cx.background_executor().now());
+        }
+    }
+
+    /// Send the cards of `people` to the conversation `place`, one message each.
+    pub(super) fn send_cards(&mut self, place: &Place, people: Vec<SharedPerson>, cx: &mut Context<Self>) {
+        for person in people {
+            self.send_shown(Outgoing::card(&place.id, place.is_group, person), cx);
         }
     }
 
@@ -766,7 +778,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn prepare_files(&self, to_id: String, paths: Vec<PathBuf>) {
+    pub(super) fn prepare_files(&self, to_id: String, paths: Vec<PathBuf>) {
         send(WorkerCmd::PrepareAttachments { origin: self.stamp(), to_id, paths });
     }
 

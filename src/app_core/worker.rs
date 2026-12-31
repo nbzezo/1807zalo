@@ -1094,6 +1094,22 @@ pub enum WorkerCmd {
         poll_id: String,
         option_ids: Vec<i64>,
     },
+    /// Send the contact card of someone. The conversation shows it already; answered by
+    /// `GuiEvent::AttachmentSent` or `GuiEvent::SendFailed`.
+    SendContact {
+        origin: crate::account_manager::AccountStamp,
+        client_id: u64,
+        to_id: String,
+        is_group: bool,
+        person: crate::contact_card::SharedPerson,
+    },
+    /// Do a job of one of the windows that ask Zalo for something; answered by
+    /// `GuiEvent::ToolDone` with the same `ticket`.
+    Tool {
+        origin: crate::account_manager::AccountStamp,
+        ticket: u64,
+        job: crate::zalo_tools::ToolJob,
+    },
     /// Pin/unpin a single chat message through the group-board API (#119 follow-up).
     PinMessage {
         origin: crate::account_manager::AccountStamp,
@@ -2195,6 +2211,13 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
             (origin, client_id.unwrap_or_else(crate::chat::next_client_message_id), to_id, text)
         }
         WorkerCmd::SendQuote { origin, client_id, to_id, text, .. } => (origin, *client_id, to_id, text),
+        WorkerCmd::SendContact { origin, client_id, to_id, .. } => {
+            return Some(stale_send_failure(origin, *client_id, to_id, ""));
+        }
+        WorkerCmd::Tool { origin, ticket, .. } => {
+            let result = Err(crate::zalo_tools::Trouble::account_changed());
+            return Some(GuiEvent::ToolDone { origin: origin.clone(), ticket: *ticket, result });
+        }
         WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, seq, .. } => {
             return Some(GuiEvent::MessagePinResult {
                 origin: origin.clone(),
@@ -2260,6 +2283,8 @@ fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp>
         WorkerCmd::SendMessage { origin, .. }
         | WorkerCmd::SendAutoReply { origin, .. }
         | WorkerCmd::SendQuote { origin, .. }
+        | WorkerCmd::SendContact { origin, .. }
+        | WorkerCmd::Tool { origin, .. }
         | WorkerCmd::Forward { origin, .. }
         | WorkerCmd::SendSticker { origin, .. }
         | WorkerCmd::PrepareAttachments { origin, .. }
@@ -2474,6 +2499,62 @@ pub(crate) fn stale_origin(s: &Session, origin: &crate::account_manager::Account
     !ok
 }
 
+/// Do `job`, in words when it does not work.
+async fn do_tool_job(
+    s: &Session,
+    job: &crate::zalo_tools::ToolJob,
+) -> Result<crate::zalo_tools::ToolDone, crate::zalo_tools::Trouble> {
+    let work = tokio::time::timeout(job.patience(), crate::zalo_tools::work(s, job));
+    let result = work.await.unwrap_or_else(|_| Err(crate::zalo_tools::TimedOut.into()));
+    result.map_err(|e| {
+        crate::logger::log_error("worker::tool", &e.to_string());
+        job.trouble(&e)
+    })
+}
+
+/// Read the name and picture of the account from the server, keep them and tell the window.
+/// Returns `s` with them, or `None` when the account changed meanwhile.
+async fn refresh_own_name(
+    session: &tokio::sync::Mutex<Session>,
+    mut s: Session,
+    origin: &crate::account_manager::AccountStamp,
+    gui_tx: &GuiTx,
+) -> Option<Session> {
+    let Some((uid, name)) = s.sync_profile_me().await else { return Some(s) };
+    let is_same = || crate::account_manager::account_epoch() == origin.epoch;
+    if !is_same() || !session_matches_active(&s) {
+        return None;
+    }
+    let synced = s.login.clone().unwrap_or_default();
+    {
+        let mut live = session.lock().await;
+        let is_live = live.login.as_ref().is_some_and(|login| login.uin == origin.uin || login.uin == uid);
+        if !is_live || !is_same() {
+            return None;
+        }
+        if let Some(login) = &mut live.login {
+            login.uin.clone_from(&uid);
+            if !name.is_empty() {
+                login.display_name.clone_from(&name);
+            }
+            if !synced.avatar.is_empty() {
+                login.avatar.clone_from(&synced.avatar);
+            }
+            if !synced.phone.is_empty() {
+                login.phone.clone_from(&synced.phone);
+            }
+        }
+        let _ = live.save_to_file("session.json");
+    }
+    let _ = gui_tx.send(GuiEvent::SessionRefreshed {
+        origin: origin.clone(),
+        name: if name.is_empty() { synced.display_name } else { name },
+        uin: uid,
+        avatar: Some(synced.avatar).filter(|avatar| !avatar.is_empty()),
+    });
+    Some(s)
+}
+
 /// Send the file of `msg` to another conversation. `None` when the account changed meanwhile.
 async fn forward_file(
     session: &tokio::sync::Mutex<Session>,
@@ -2532,6 +2613,8 @@ fn tell_friend_step(
             online: None,
             is_oa: false,
         });
+    } else {
+        let _ = gui_tx.send(GuiEvent::FriendStepFailed { origin: origin.clone(), user_id });
     }
     let text = answer.as_ref().map_or_else(|why| step.failed(name, why), |()| step.done(name));
     let _ = gui_tx.send(GuiEvent::MessageActionTold { origin: origin.clone(), text, failed: answer.is_err() });
@@ -3075,6 +3158,20 @@ fn dispatch_group_name_events(
             epoch: activation_gen,
             threads,
         });
+    }
+}
+
+/// Tell that the time of shared reminders came.
+fn dispatch_reminders_due(
+    due: Vec<crate::shared_reminder::ReminderDue>,
+    s_snap: &Session,
+    uin: &str,
+    activation_gen: u64,
+    gui_tx: &GuiTx,
+) {
+    if !due.is_empty() && session_matches_activation(s_snap, uin, activation_gen) {
+        let origin = crate::account_manager::AccountStamp::new(uin.to_string(), activation_gen);
+        let _ = gui_tx.send(GuiEvent::SharedRemindersDue { origin, due });
     }
 }
 
@@ -4717,6 +4814,13 @@ async fn start_background_work(
                                                 );
                                             }
 
+                                            dispatch_reminders_due(
+                                                crate::shared_reminder::extract_due(data_node),
+                                                &s_snap,
+                                                &ws_uin,
+                                                ws_gen,
+                                                &gui_tx_ws,
+                                            );
                                             dispatch_friend_events(
                                                 crate::friend_events::extract_friend_controls(data_node),
                                                 &s_snap,
@@ -5021,6 +5125,7 @@ async fn start_background_work(
                                             &gui_tx_ctrl,
                                         );
                                     }
+                                    dispatch_reminders_due(batch.reminders, &s_snap, &cur_uin, poll_gen, &gui_tx_ctrl);
                                     dispatch_friend_events(batch.friends, &s_snap, &cur_uin, poll_gen, &gui_tx_ctrl);
                                     dispatch_group_name_events(
                                         &batch.group_names,
@@ -6513,7 +6618,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             let session_clone = session.clone();
             let gui_tx_clone = gui_tx.clone();
             tokio::spawn(async move {
-                let (mut s, gen) = {
+                let (s, gen) = {
                     let g = session_clone.lock().await;
                     (g.clone(), POLL_STATE.current())
                 };
@@ -6566,56 +6671,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     if !session_matches_activation(&s, &expected_uin, req_epoch) {
                         return;
                     }
-                    if let Some((uid, name)) = s.sync_profile_me().await {
-                        if crate::account_manager::account_epoch() != req_epoch
-                            || !session_matches_active(&s)
-                        {
-                            return;
-                        }
-                        let synced = s.login.clone().unwrap_or_default();
-                        {
-                            let mut sl = session_clone.lock().await;
-                            if !sl.login.as_ref().is_some_and(|l| {
-                                l.uin == expected_uin || l.uin == uid
-                            }) || crate::account_manager::account_epoch()
-                                != req_epoch
-                            {
-                                return;
-                            }
-                            if let Some(ref mut li) = sl.login {
-                                li.uin = uid.clone();
-                                if !name.is_empty() {
-                                    li.display_name = name.clone();
-                                }
-                                if !synced.avatar.is_empty() {
-                                    li.avatar = synced.avatar.clone();
-                                }
-                                if !synced.phone.is_empty() {
-                                    li.phone = synced.phone.clone();
-                                }
-                            }
-                            let _ = sl.save_to_file("session.json");
-                        }
-                        let name = if name.is_empty() {
-                            synced.display_name.clone()
-                        } else {
-                            name
-                        };
-                        let u_ava = s
-                            .login
-                            .as_ref()
-                            .map(|l| l.avatar.clone())
-                            .filter(|a| !a.is_empty());
-                        let _ = gui_tx_clone.send(GuiEvent::SessionRefreshed {
-                            origin: crate::account_manager::AccountStamp::new(
-                                expected_uin.clone(),
-                                req_epoch,
-                            ),
-                            name,
-                            uin: uid,
-                            avatar: u_ava,
-                        });
-                    }
+                    let refreshing = crate::account_manager::AccountStamp::new(expected_uin.clone(), req_epoch);
+                    let Some(s) = refresh_own_name(&session_clone, s, &refreshing, &gui_tx_clone).await else {
+                        return;
+                    };
                     let refresh_uin = s
                         .login
                         .as_ref()
@@ -7566,6 +7625,58 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
                 gui_tx_clone.wake();
             }));
+        }
+        WorkerCmd::SendContact { origin, client_id, to_id, is_group, person } => {
+            let (session, gui_tx) = (session.clone(), gui_tx.clone());
+            let gen = POLL_STATE.current();
+            let lane = crate::send_queue::LaneKey::new(&origin, &to_id);
+            crate::send_queue::lanes().submit(lane, Box::pin(async move {
+                let Some(s) = session_for_send(&session, &origin, &gen).await else {
+                    let _ = gui_tx.send(stale_send_failure(&origin, client_id, &to_id, ""));
+                    return;
+                };
+                let place = crate::zalo_tools::Place { id: to_id, is_group };
+                let sent = crate::zalo_tools::send_contact(&s, &place, client_id, &person).await;
+                let thread_id = place.id;
+                let _ = gui_tx.send(match sent {
+                    Ok(answer) => {
+                        let (key, id) = (client_id.to_string(), extract_msg_id(&answer));
+                        let mut msg = crate::outgoing::sent_message(&key, &id, String::new(), None);
+                        person.show_in(&mut msg);
+                        GuiEvent::AttachmentSent { origin, thread_id, msg }
+                    }
+                    Err(e) => {
+                        crate::logger::log_error("gui::send_contact", &e.to_string());
+                        GuiEvent::SendFailed {
+                            origin,
+                            client_message_id: client_id.to_string(),
+                            delivery: crate::outgoing::failure_state(&e),
+                            thread_id,
+                            // A card is not text to put back into the message box.
+                            text: String::new(),
+                            error: e.to_string(),
+                        }
+                    }
+                });
+                gui_tx.wake();
+            }));
+        }
+        WorkerCmd::Tool { origin, ticket, job } => {
+            let (session, gui_tx) = (session.clone(), gui_tx.clone());
+            tokio::spawn(async move {
+                let s = session.lock().await.clone();
+                let result = if stale_origin(&s, &origin, "tool") {
+                    Err(crate::zalo_tools::Trouble::account_changed())
+                } else {
+                    do_tool_job(&s, &job).await
+                };
+                let is_mine_changed = result.is_ok() && job.changes_account();
+                let _ = gui_tx.send(GuiEvent::ToolDone { origin: origin.clone(), ticket, result });
+                gui_tx.wake();
+                if is_mine_changed {
+                    refresh_own_name(&session, s, &origin, &gui_tx).await;
+                }
+            });
         }
         WorkerCmd::Forward {
             origin,

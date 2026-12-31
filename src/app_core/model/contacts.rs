@@ -16,16 +16,19 @@ use crate::vn_search::{fold_vn_search, NameQuery};
 pub enum ContactsTab {
     Friends,
     Groups,
+    /// People who asked to be friends, and those Zalo suggests.
+    People,
     PhoneBook,
 }
 
 impl ContactsTab {
-    pub const ALL: [Self; 3] = [Self::Friends, Self::Groups, Self::PhoneBook];
+    pub const ALL: [Self; 4] = [Self::Friends, Self::Groups, Self::People, Self::PhoneBook];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Friends => "Danh sách bạn bè",
             Self::Groups => "Danh sách nhóm và cộng đồng",
+            Self::People => "Lời mời và gợi ý",
             Self::PhoneBook => "Danh bạ của bạn",
         }
     }
@@ -34,6 +37,7 @@ impl ContactsTab {
         match self {
             Self::Friends => lucide::USER,
             Self::Groups => lucide::USERS,
+            Self::People => lucide::USER_PLUS,
             Self::PhoneBook => lucide::PHONE,
         }
     }
@@ -43,6 +47,7 @@ impl ContactsTab {
         match self {
             Self::Friends => format!("Bạn bè ({count})"),
             Self::Groups => format!("Nhóm và cộng đồng ({count})"),
+            Self::People => "Lời mời và gợi ý kết bạn".to_owned(),
             Self::PhoneBook => format!("Danh bạ đã nhập ({count})"),
         }
     }
@@ -51,6 +56,7 @@ impl ContactsTab {
         match self {
             Self::Friends => "Tìm bạn...",
             Self::Groups => "Tìm nhóm...",
+            Self::People => "Tìm theo tên...",
             Self::PhoneBook => "Tìm tên hoặc số...",
         }
     }
@@ -151,7 +157,7 @@ impl Contacts<'_> {
         let is_shown = match tab {
             ContactsTab::Friends => self.is_friend(thread),
             ContactsTab::Groups => thread.is_group,
-            ContactsTab::PhoneBook => false,
+            ContactsTab::People | ContactsTab::PhoneBook => false,
         };
         is_shown
             && (!is_hidden(self.settings, &thread.id, thread.presentation.hidden) || self.unlocked.contains(&thread.id))

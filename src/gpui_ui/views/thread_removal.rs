@@ -6,6 +6,7 @@ use gpui::{
     Window,
 };
 
+use super::chat_tools::ToolAsk;
 use super::composer::hand_over;
 use super::incoming::Changed;
 use super::message_windows::WindowClosed;
@@ -46,6 +47,8 @@ pub enum ThreadAsk {
     /// Friends are picked for a group, see [`Workspace::invite_to_group`] and
     /// [`Workspace::new_group`].
     Invite,
+    /// A poll, a shared reminder or something else that is sent from a window of its own.
+    Tool(ToolAsk),
 }
 
 pub(super) type Removals = removal::Removals<std::sync::Arc<gpui::RenderImage>>;
@@ -155,6 +158,8 @@ impl Workspace {
                 self.group_work.model.forget_thread(&thread_id);
                 self.script_work.model.forget_thread(&thread_id);
                 self.info.model.forget_thread(&thread_id);
+                self.desk.due.forget_thread(&thread_id);
+                self.desk.reminders.remove(&thread_id);
                 self.read_planned(cx);
                 self.read_saved(cx);
                 if let Some(labels) = &mut self.labels {

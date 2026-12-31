@@ -30,6 +30,10 @@ pub enum AccountMenuEvent {
     /// Open the saved account with this id.
     Open(String),
     Add,
+    /// What the account tells about itself.
+    Profile,
+    /// The code others scan to add the account.
+    OwnCode,
     Manage,
     Feed,
     Refresh,
@@ -206,7 +210,9 @@ impl Render for AccountMenu {
             .flex()
             .flex_col()
             .gap(pt(6.0))
-            .child(Self::item("menu-manage", lucide::USER, "Quản lý tài khoản", AccountMenuEvent::Manage, cx))
+            .child(Self::item("menu-profile", lucide::USER, "Thông tin cá nhân", AccountMenuEvent::Profile, cx))
+            .child(Self::item("menu-code", lucide::QR_CODE, "Mã QR của tôi", AccountMenuEvent::OwnCode, cx))
+            .child(Self::item("menu-manage", lucide::USERS, "Quản lý tài khoản", AccountMenuEvent::Manage, cx))
             .children(feed.then(|| {
                 Self::item("menu-feed", lucide::NEWSPAPER, "Nhật ký & Hồ sơ Social", AccountMenuEvent::Feed, cx)
             }))

@@ -12,7 +12,7 @@ use gpui_component::Selectable;
 
 use super::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
-use crate::gpui_ui::theme::{hovered_fill, palette, pt};
+use crate::gpui_ui::theme::{hovered_fill, palette, pt, soft_stroke, soft_tint};
 use crate::ui_core::control_metrics::{BUTTON_PAD_X, CONTROL_HEIGHT, ICON_SIZE};
 use crate::ui_core::type_scale::TextRole;
 
@@ -23,6 +23,7 @@ enum Kind {
     Primary,
     Secondary,
     Danger,
+    Accent,
 }
 
 /// A 30pt button with a text label.
@@ -31,6 +32,7 @@ pub struct Button {
     id: ElementId,
     kind: Kind,
     text: SharedString,
+    glyph: Option<&'static str>,
     hint: Option<SharedString>,
     tooltip: Option<SharedString>,
     enabled: bool,
@@ -40,7 +42,17 @@ pub struct Button {
 
 impl Button {
     fn new(id: impl Into<ElementId>, kind: Kind, text: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind, text: text.into(), hint: None, tooltip: None, enabled: true, open: false, on_click: None }
+        Self {
+            id: id.into(),
+            kind,
+            text: text.into(),
+            glyph: None,
+            hint: None,
+            tooltip: None,
+            enabled: true,
+            open: false,
+            on_click: None,
+        }
     }
 
     /// The one main action of a page or panel (Tạo, Lưu).
@@ -56,6 +68,17 @@ impl Button {
     /// Destructive confirmation (Xóa vĩnh viễn, Bỏ thay đổi).
     pub fn danger(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self::new(id, Kind::Danger, text)
+    }
+
+    /// The action that stands out in a row of its own, where it is not the main one of the page (Kết bạn).
+    pub fn accent(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Kind::Accent, text)
+    }
+
+    /// Icon before the text.
+    pub fn glyph(mut self, glyph: &'static str) -> Self {
+        self.glyph = Some(glyph);
+        self
     }
 
     /// Keyboard shortcut drawn faintly after the text ("Lưu  Ctrl+S").
@@ -97,14 +120,17 @@ impl RenderOnce for Button {
         let solid = match self.kind {
             Kind::Primary => Some(pal.primary),
             Kind::Danger => Some(pal.danger),
-            Kind::Secondary => None,
+            Kind::Secondary | Kind::Accent => None,
         };
+        let is_accent = self.kind == Kind::Accent && self.enabled;
         let color = match (solid, self.enabled) {
+            _ if is_accent => pal.primary_text,
             (Some(_), _) => pal.primary_fg,
             (None, true) => pal.text_primary,
             (None, false) => pal.text_muted,
         };
         let (fill, hover) = match (solid, self.enabled) {
+            _ if is_accent => (soft_tint(&pal, pal.primary), pal.primary.opacity(if pal.is_dark { 0.34 } else { 0.20 })),
             (Some(fill), true) => (fill, hovered_fill(&pal, fill)),
             (Some(fill), false) => (fill.opacity(DISABLED_FILL), fill.opacity(DISABLED_FILL)),
             (None, true) => (pal.bg_elevated, pal.bg_hover),
@@ -125,10 +151,11 @@ impl RenderOnce for Button {
             .text_color(color)
             .bg(if self.open { hover } else { fill })
             .hover(|style| style.bg(hover))
-            .when(solid.is_some(), |el| el.strong())
+            .when(solid.is_some() || is_accent, |el| el.strong())
             .when(solid.is_none(), |el| {
-                el.px(pt(BUTTON_PAD_X - 1.0)).border(pt(1.0)).border_color(pal.border)
+                el.px(pt(BUTTON_PAD_X - 1.0)).border(pt(1.0)).border_color(if is_accent { soft_stroke(&pal, pal.primary) } else { pal.border })
             })
+            .children(self.glyph.map(|glyph| icon(glyph, 14.0)))
             .child(self.text)
             .when_some(self.hint, |el, hint| {
                 let faint = color.opacity(170.0 / 255.0);

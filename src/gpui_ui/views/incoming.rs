@@ -456,7 +456,17 @@ impl Workspace {
                 if status == FriendshipStatus::Friend && !is_oa {
                     self.count_friend(&user_id, true);
                 }
+                self.people_changed(&user_id, status, cx);
                 self.data.set_friend_status(user_id, status, online, is_oa);
+                Changed::Nothing
+            }
+            GuiEvent::FriendStepFailed { origin, user_id } if ours(&origin) => {
+                self.desk.people.failed(&user_id);
+                cx.notify();
+                Changed::Nothing
+            }
+            GuiEvent::SharedRemindersDue { origin, due } if ours(&origin) => {
+                self.shared_due(due, seat.masked, cx);
                 Changed::Nothing
             }
             GuiEvent::LinkPreviewReady { origin, meta } if ours(&origin) => {
@@ -643,6 +653,7 @@ impl Workspace {
         self.count_friend(&user_id, is_friend);
         self.data.mark_friend(&user_id, is_friend);
         self.data.checking_friend_status.remove(&user_id);
+        self.people_changed(&user_id, status, cx);
         let is_withheld = seat.masked || self.withholds_person(&user_id, cx);
         let is_known = self.data.friend_status_map.insert(user_id, status) == Some(status);
         let Some(notice) = notice.filter(|_| !is_known) else { return };

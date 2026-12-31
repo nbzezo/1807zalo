@@ -14,6 +14,8 @@ use crate::text_norm::truncate_chars;
 /// A button of the composer tool row (above the message input, inside the same box).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerTool {
+    /// "Thêm vào trò chuyện": a poll, a contact card, a shared reminder or a bank account.
+    Add,
     /// "Nhãn dán & Emoji": opens the sticker picker.
     Sticker,
     /// "Gửi hình ảnh": picks images to send.
@@ -28,9 +30,10 @@ pub enum ComposerTool {
     Schedule,
 }
 
-/// Left-to-right order of the composer tools: what to attach, how to express it, when to send.
+/// Left-to-right order of the composer tools: what to add and attach, how to express it, when to send.
 /// The schedule button is drawn at the right end.
-pub const COMPOSER_TOOLS_DISPLAY_ORDER: [ComposerTool; 6] = [
+pub const COMPOSER_TOOLS_DISPLAY_ORDER: [ComposerTool; 7] = [
+    ComposerTool::Add,
     ComposerTool::Image,
     ComposerTool::Attach,
     ComposerTool::Screenshot,
@@ -40,8 +43,9 @@ pub const COMPOSER_TOOLS_DISPLAY_ORDER: [ComposerTool; 6] = [
 ];
 
 /// Order in which toolbar buttons keep their place when the row is short (first = kept longest).
-pub const COMPOSER_TOOLS_PRIORITY: [ComposerTool; 6] = [
+pub const COMPOSER_TOOLS_PRIORITY: [ComposerTool; 7] = [
     ComposerTool::Sticker,
+    ComposerTool::Add,
     ComposerTool::Image,
     ComposerTool::Attach,
     ComposerTool::Voice,
@@ -98,7 +102,7 @@ pub fn toolbar_layout(row_w: f32) -> ToolbarLayout {
             COMPOSER_TOOLS_DISPLAY_ORDER.iter().copied().filter(|t| kept.contains(t)).collect();
         let overflowed: Vec<ComposerTool> =
             COMPOSER_TOOLS_DISPLAY_ORDER.iter().copied().filter(|t| !kept.contains(t)).collect();
-        let show_divider = visible.contains(&ComposerTool::Image);
+        let show_divider = visible.contains(&ComposerTool::Add);
         ToolbarLayout { visible, overflowed, show_divider }
     };
     (1..=total).rev().map(build).find(|layout| layout.width() <= row_w).unwrap_or_else(|| build(1))

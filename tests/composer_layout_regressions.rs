@@ -15,10 +15,11 @@ fn tool_row_for_chat(chat_w: f32) -> f32 {
 }
 
 #[test]
-fn tools_are_grouped_attach_then_express_then_schedule() {
+fn tools_are_grouped_add_and_attach_then_express_then_schedule() {
     assert_eq!(
         COMPOSER_TOOLS_DISPLAY_ORDER,
         [
+            ComposerTool::Add,
             ComposerTool::Image,
             ComposerTool::Attach,
             ComposerTool::Screenshot,
@@ -30,19 +31,19 @@ fn tools_are_grouped_attach_then_express_then_schedule() {
 }
 
 #[test]
-fn chat_268px_keeps_four_tools_and_a_menu_with_screenshot_and_schedule() {
+fn chat_268px_keeps_four_tools_and_a_menu_with_the_rest() {
     let bar = composer_bar_layout(tool_row_for_chat(268.0), None);
     assert_eq!(
         bar.tools.visible,
-        vec![ComposerTool::Image, ComposerTool::Attach, ComposerTool::Sticker, ComposerTool::Voice]
+        vec![ComposerTool::Add, ComposerTool::Image, ComposerTool::Attach, ComposerTool::Sticker]
     );
-    assert_eq!(bar.tools.overflowed, vec![ComposerTool::Screenshot, ComposerTool::Schedule]);
+    assert_eq!(bar.tools.overflowed, vec![ComposerTool::Screenshot, ComposerTool::Voice, ComposerTool::Schedule]);
     assert!(bar.tools.show_divider);
 }
 
 #[test]
-fn chat_from_290px_shows_all_six_tools_without_a_menu() {
-    for chat_w in [290.0_f32, 320.0, 440.0, 652.0, 1200.0] {
+fn chat_from_324px_shows_all_seven_tools_without_a_menu() {
+    for chat_w in [324.0_f32, 340.0, 440.0, 652.0, 1200.0] {
         let bar = composer_bar_layout(tool_row_for_chat(chat_w), None);
         assert_eq!(bar.tools.visible, COMPOSER_TOOLS_DISPLAY_ORDER.to_vec(), "chat {chat_w}");
         assert!(bar.tools.overflowed.is_empty());
@@ -60,7 +61,7 @@ fn tools_and_send_always_fit_one_row() {
             let used = bar.tools.width() + COMPOSER_TOOL_GAP + send_w;
             assert!(used <= row_w, "chat {chat_w}: {used} > {row_w}");
             assert!(bar.tools.visible.contains(&ComposerTool::Sticker));
-            assert_eq!(bar.tools.visible.len() + bar.tools.overflowed.len(), 6);
+            assert_eq!(bar.tools.visible.len() + bar.tools.overflowed.len(), 7);
         }
         chat_w += 2.0;
     }

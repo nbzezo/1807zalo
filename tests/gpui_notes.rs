@@ -871,7 +871,7 @@ fn note_is_small(screen: &Screen<'_>) -> bool {
 
 /// The message box is below the note that floats over the conversation.
 fn click_message_box(screen: &mut Screen<'_>) {
-    screen.click(700.0, 625.0);
+    screen.click(732.0, 625.0);
 }
 
 #[gpui::test]

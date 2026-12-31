@@ -14,19 +14,21 @@ use gpui_component::{v_virtual_list, VirtualListScrollHandle};
 use super::phone_book::second_name;
 use super::thread_menu::WIDTH as MENU_WIDTH;
 use super::workspace::{Columns, Workspace, WorkspaceEvent};
+use crate::app_core::model::acquaintances::{PeopleGroup, PeopleNote};
 use crate::app_core::model::contacts::{
     choice, initial, more_hint, Contacts, ContactsOrder, ContactsTab, ContactsView, EVERYONE, LABEL_MENU, ORDER_MENU,
 };
 use crate::app_core::model::inbox::ThreadFilter;
 use crate::contact_book::BookGroup;
-use crate::gpui_ui::components::avatar::photo;
+use crate::gpui_ui::components::avatar::{photo, pill as count_pill};
 use crate::gpui_ui::components::context_menu::{menu_button, Close, MenuRow};
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::fonts;
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::text::{icon, sign, written, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, sheet, solid, through, view_size};
+use crate::gpui_ui::theme::{palette, pt, pt_px, sheet, solid, through, view_size, white};
+use crate::ui_core::count_pill::badge_count_label;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::type_scale::{self, TextRole};
@@ -35,6 +37,8 @@ use crate::ui_core::workspace_layout::{list_pane_for_width, ListPane};
 const SIDE_WIDTH: f32 = 300.0;
 const HEADER: f32 = 56.0;
 const ROW: f32 = 60.0;
+/// Height of what is said in the place of people.
+const NOTE: f32 = 190.0;
 const PAGE_TOP: f32 = 23.0;
 const CARD_PAD: (f32, f32) = (20.0, 16.0);
 const FILTER_HEIGHT: f32 = 34.0;
@@ -56,6 +60,12 @@ enum Piece {
     Entry(BookGroup, usize),
     /// Stands for the rows of the address book while there are none.
     Note(&'static str),
+    PeopleHead(PeopleGroup, usize),
+    /// Somebody who could become a friend, by their place in [`ContactsPage::people`].
+    Person(PeopleGroup, usize),
+    /// How many suggestions are hidden.
+    Hidden(usize),
+    PeopleNote(PeopleNote),
     End,
 }
 
@@ -69,7 +79,9 @@ pub(super) struct ContactsPage {
     typed: String,
     count: usize,
     pieces: Vec<Piece>,
-    scrolls: [VirtualListScrollHandle; 3],
+    /// Ids of the listed people who are no friends yet.
+    people: Vec<String>,
+    scrolls: [VirtualListScrollHandle; ContactsTab::ALL.len()],
     _subscriptions: [Subscription; 2],
 }
 
@@ -96,6 +108,7 @@ impl ContactsPage {
             typed: String::new(),
             count: 0,
             pieces: Vec::new(),
+            people: Vec::new(),
             scrolls: std::array::from_fn(|_| VirtualListScrollHandle::new()),
             _subscriptions: subscriptions,
         }
@@ -120,8 +133,10 @@ impl Piece {
         match self {
             Self::Heading => PAGE_TOP + line() + 17.0,
             Self::Filter => CARD_PAD.1 + FILTER_HEIGHT + if wraps { FILTER_HEIGHT + 10.0 } else { 0.0 } + 14.0,
-            Self::Letter(_) | Self::Group(..) => 10.0 + line() + 11.0,
-            Self::Row(_) | Self::Entry(..) | Self::Note(_) => ROW + 6.0,
+            Self::Letter(_) | Self::Group(..) | Self::PeopleHead(..) => 10.0 + line() + 11.0,
+            Self::Row(_) | Self::Entry(..) | Self::Note(_) | Self::Person(..) | Self::Hidden(_) => ROW + 6.0,
+            Self::PeopleNote(PeopleNote::Reading) => ROW + 6.0,
+            Self::PeopleNote(_) => NOTE,
             Self::End => CARD_PAD.1 - 7.0 + 18.0,
         }
     }
@@ -149,8 +164,12 @@ impl Workspace {
             return;
         }
         let tab = self.contacts.tab;
-        if tab == ContactsTab::PhoneBook {
-            return self.list_phone_book(cx);
+        // The number at the tab is wanted on every one of them.
+        self.know_people();
+        match tab {
+            ContactsTab::PhoneBook => return self.list_phone_book(cx),
+            ContactsTab::People => return self.list_people(cx),
+            ContactsTab::Friends | ContactsTab::Groups => {}
         }
         let contacts = self.contacts_of(cx);
         let rows = contacts.rows(tab, &self.contacts.typed, self.contacts.shown);
@@ -188,9 +207,48 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Whether the buttons are below the text field. The address book has none.
+    fn list_people(&mut self, cx: &mut Context<Self>) {
+        let query = self.contacts.typed.clone();
+        let is_friend = |id: &str| self.is_friend_now(id);
+        let desk = &self.desk.people;
+        let mut pieces = vec![Piece::Heading, Piece::Filter];
+        let mut people = Vec::new();
+        for group in PeopleGroup::ALL {
+            let listed = desk.listed(group, &query, is_friend);
+            if !listed.is_empty() {
+                pieces.push(Piece::PeopleHead(group, listed.len()));
+                for person in listed {
+                    pieces.push(Piece::Person(group, people.len()));
+                    people.push(person.id.clone());
+                }
+            }
+        }
+        let hidden = desk.hidden();
+        if hidden > 0 {
+            pieces.push(Piece::Hidden(hidden));
+        }
+        let note = desk.note(people.len() + hidden, &query);
+        pieces.splice(2..2, note.map(Piece::PeopleNote));
+        pieces.push(Piece::End);
+        self.contacts.count = people.len();
+        self.contacts.people = people;
+        self.contacts.pieces = pieces;
+        cx.notify();
+    }
+
+    /// Whether the tab has buttons beside its text field.
+    fn has_pills(&self) -> bool {
+        matches!(self.contacts.tab, ContactsTab::Friends | ContactsTab::Groups)
+    }
+
+    /// Whether the buttons are below the text field.
     fn wraps_pills(&self, width: f32) -> bool {
-        self.contacts.tab != ContactsTab::PhoneBook && !has_room_for_pills(width)
+        self.has_pills() && !has_room_for_pills(width)
+    }
+
+    /// The people the page offers as friends, as listed.
+    pub fn listed_people(&self) -> &[String] {
+        &self.contacts.people
     }
 
     pub(super) fn contacts_tab(&self) -> ContactsTab {
@@ -201,9 +259,12 @@ impl Workspace {
         &self.contacts.typed
     }
 
-    fn show_contacts_tab(&mut self, tab: ContactsTab, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_contacts_tab(&mut self, tab: ContactsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.contacts.tab = tab;
         self.contacts.fields[1].update(cx, |field, cx| field.set_placeholder(tab.filter_hint(), window, cx));
+        if tab == ContactsTab::People {
+            self.read_people(cx);
+        }
         self.list_contacts(cx);
     }
 
@@ -340,6 +401,7 @@ impl Workspace {
         });
         let search = self.contacts_field(0, 32.0, cx).flex_1().min_w(pt(120.0));
         let head = div().flex().items_center().gap(pt(6.0)).mb(pt(18.0)).child(search).children(tools);
+        let invites = self.desk.people.invites(|id| self.is_friend_now(id));
         let tabs = ContactsTab::ALL.map(|tab| {
             let active = self.contacts.tab == tab;
             let show = Self::on_click(cx, move |view, window, cx| {
@@ -361,6 +423,9 @@ impl Workspace {
             row.map(|el| if active { el.bg(pal.bg_selected) } else { el.hover(|style| style.bg(pal.bg_hover)) })
                 .child(glyph)
                 .child(title.text_color(ink).child(tab.title()))
+                .children((tab == ContactsTab::People && invites > 0).then(|| {
+                    count_pill(badge_count_label(invites, 99), pal.danger, white()).mr(pt(10.0))
+                }))
         });
         div()
             .flex()
@@ -388,6 +453,7 @@ impl Workspace {
         let id = match self.contacts.tab {
             ContactsTab::Friends => "contact-friends",
             ContactsTab::Groups => "contact-groups",
+            ContactsTab::People => "contact-people",
             ContactsTab::PhoneBook => "contact-book",
         };
         let list = v_virtual_list(cx.entity(), id, Rc::new(sizes), move |view, range, window, cx| {
@@ -425,12 +491,12 @@ impl Workspace {
                 heading.text_color(pal.text_primary).child(text)
             }
             Piece::Filter => {
-                let is_book = self.contacts.tab == ContactsTab::PhoneBook;
-                let pills = if is_book { 0.0 } else { PILLS };
+                let has_pills = self.has_pills();
+                let pills = if has_pills { PILLS } else { 0.0 };
                 let room = if wraps { inner } else { (inner - pills).min(270.0) };
                 let field_width = room.max(120.0);
                 let field = self.contacts_field(1, FILTER_HEIGHT, cx).w(pt(field_width));
-                let pills = (!is_book).then(|| self.contact_pills(cx));
+                let pills = has_pills.then(|| self.contact_pills(cx));
                 let pills = div().flex().gap(pt(10.0)).children(pills.into_iter().flatten());
                 let row = div().flex().gap(pt(10.0)).when(wraps, |el| el.flex_col()).child(field).child(pills);
                 card.border_t(pt(1.0)).rounded_t(pt(10.0)).pt(pt(CARD_PAD.1 - 2.0)).child(row)
@@ -446,6 +512,16 @@ impl Workspace {
             }
             Piece::Entry(group, index) => card.children(self.phone_book_row(group, index, ROW, cx)),
             Piece::Note(note) => card.child(self.phone_book_note(note, cx)),
+            Piece::PeopleHead(group, count) => {
+                let text = div().pt(pt(10.0)).role_text(TextRole::Body).text_color(pal.text_secondary);
+                card.child(text.child(format!("{} ({count})", group.title())))
+            }
+            Piece::Person(group, place) => {
+                let id = self.contacts.people.get(place);
+                card.children(id.and_then(|id| self.acquaintance_row(group, id, ROW, window, cx)))
+            }
+            Piece::Hidden(count) => card.child(self.hidden_people(count, cx)),
+            Piece::PeopleNote(note) => card.child(self.people_note(note, cx)),
             Piece::End => {
                 // Only the foot of the card shows: corners get no rounder than half its height.
                 let foot = card.absolute().bottom_0().h(pt(40.0)).border_b(pt(1.0)).rounded_b(pt(10.0));

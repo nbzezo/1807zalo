@@ -292,6 +292,26 @@ pub(super) fn reaction(emoji: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     Some(image)
 }
 
+/// The QR code of `text`. `None` when the text does not fit in one.
+pub(super) fn code(text: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
+    /// Pixels to a square of the code.
+    const SCALE: u32 = 8;
+    let key = format!("qr-code:{text}");
+    let all = pictures(cx);
+    if let Some(Picture::Ready(image)) = all.kept.get(&key) {
+        all.used.touch(&key);
+        all.drawn.insert(key);
+        return Some(image.clone());
+    }
+    let pixels = crate::app_core::model::chat_tools::code_picture(text, SCALE)?;
+    let bytes = pixels.as_raw().len() as u64;
+    let image = drawable(pixels);
+    for old in keep(key, image.clone(), bytes, cx) {
+        cx.drop_image(old, None);
+    }
+    Some(image)
+}
+
 /// A picture for the graphics card.
 pub(super) fn drawable(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     // GPUI reads blue first.

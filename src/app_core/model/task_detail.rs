@@ -4,7 +4,8 @@ use crate::chat::{ChatMessage, Thread};
 use crate::note_blocks::{from_markdown, to_markdown, BlockKind, NoteBlock};
 use crate::note_message::{is_attachment, MessageImport};
 use crate::personal_notes::{ChecklistItem, NoteAttachment};
-use crate::personal_tasks::{PersonalTask, RelatedKind, RelatedParty, TaskKind};
+use crate::personal_tasks::{PersonalTask, RelatedKind, RelatedParty, TaskKind, TaskRepeat};
+use crate::shared_reminder::{Repeat, SharedReminder};
 use crate::task_editor::{message_quote, TaskEditor, TaskRecovery};
 use crate::task_lists::{TaskEvent, TaskEventKind};
 use crate::ui_core::note_block_edit::BlockEdit;
@@ -209,6 +210,36 @@ pub fn after_choices<'a>(
         .filter(|task| task.content.title.to_lowercase().contains(&query))
         .take(AFTER_ROWS)
         .collect()
+}
+
+/// A new appointment at the next time of `reminder`, which `message` of conversation `thread` tells of.
+///
+/// # Errors
+/// The message cannot be linked.
+pub fn task_from_reminder(
+    account: &str,
+    thread: &str,
+    message: &ChatMessage,
+    reminder: &SharedReminder,
+    now_ms: i64,
+    threads: &[Thread],
+) -> anyhow::Result<PersonalTask> {
+    const LENGTH_MS: i64 = 60 * 60 * 1000;
+    let mut task = task_from_message(account, thread, message, TaskKind::Appointment, threads)?;
+    let start = reminder.next_ms(now_ms);
+    let content = &mut task.content;
+    if !reminder.title.is_empty() {
+        content.title = preview(&reminder.title, 100);
+    }
+    content.description.clear();
+    (content.start_at_ms, content.due_at_ms) = (Some(start), Some(start + LENGTH_MS));
+    content.repeat = match reminder.repeat {
+        Repeat::Never => TaskRepeat::Once,
+        Repeat::Daily => TaskRepeat::Daily,
+        Repeat::Weekly => TaskRepeat::Weekly,
+        Repeat::Monthly => TaskRepeat::Monthly,
+    };
+    Ok(task)
 }
 
 /// A new task made from `message` of conversation `thread`.

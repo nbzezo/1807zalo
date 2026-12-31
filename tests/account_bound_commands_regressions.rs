@@ -246,7 +246,11 @@ fn refresh_results_are_stamped_and_never_a_login() {
     let worker = src("src/app_core/worker.rs");
     let refresh = between(&worker, "ref cmd @ (WorkerCmd::RefreshThreads | WorkerCmd::RefreshThreadsManual) => {", "manual,\n                        });");
     assert!(!refresh.contains("GuiEvent::LoginSuccess"), "refresh must not emit LoginSuccess");
-    assert!(refresh.contains("GuiEvent::SessionRefreshed {"));
+    assert!(refresh.contains("refresh_own_name(&session_clone, s, &refreshing, &gui_tx_clone).await else {\n                        return;"));
+    let own = between(&worker, "async fn refresh_own_name(", "\n}\n");
+    let (check, keep) = (own.find("if !is_same() || !session_matches_active(&s) {"), own.find("session.lock().await"));
+    assert!(check.is_some() && check < keep, "{own}");
+    assert!(own.contains("GuiEvent::SessionRefreshed {\n        origin: origin.clone(),"));
     assert!(refresh.contains("GuiEvent::RefreshFinished {\n                            origin:"));
 }
 

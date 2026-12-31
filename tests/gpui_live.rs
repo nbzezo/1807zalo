@@ -560,7 +560,7 @@ fn a_click_sends_a_sticker_of_the_panel_once(cx: &mut TestAppContext) {
         cx.simulate_click(point(px(x), px(y)), Modifiers::none());
         cx.run_until_parked();
     };
-    click(cx, 724.0, 624.0);
+    click(cx, 756.0, 624.0);
     let asked = sent(&mut commands, |command| matches!(command, WorkerCmd::FetchStickerStore).then_some(()));
     assert_eq!(asked.len(), 1);
     click(cx, 634.0, 330.0);
@@ -572,7 +572,7 @@ fn a_click_sends_a_sticker_of_the_panel_once(cx: &mut TestAppContext) {
 fn the_search_of_stickers_waits_for_a_pause(cx: &mut TestAppContext) {
     let mut commands = worker();
     let (_, cx) = open(AppSettings::default(), cx);
-    for (x, y) in [(724.0, 624.0), (744.0, 250.0)] {
+    for (x, y) in [(756.0, 624.0), (744.0, 250.0)] {
         cx.simulate_click(point(px(x), px(y)), Modifiers::none());
         cx.run_until_parked();
     }
@@ -1734,7 +1734,7 @@ fn picking_ends_with_its_conversation_and_after_what_floats_above(cx: &mut TestA
     cx.run_until_parked();
     assert!(!picking(cx));
     choose_for_message(y, "up up enter", cx);
-    cx.simulate_click(point(px(724.0), px(624.0)), Modifiers::none());
+    cx.simulate_click(point(px(756.0), px(624.0)), Modifiers::none());
     cx.run_until_parked();
     let panel = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.stickers().open);
     assert!(panel(cx));
@@ -1824,7 +1824,10 @@ fn the_viewer_steps_through_the_photos_and_gives_the_keys_back(cx: &mut TestAppC
     assert_eq!(viewed(&shell, cx), Some((3, 2, 1.0)));
     press(cx, "escape");
     assert_eq!(viewed(&shell, cx), None);
-    type_text(cx, "chào");
+    // This window is higher than the usual one, so the message box is lower.
+    cx.simulate_click(point(px(BOX.0), px(BOX.1 + 46.0)), Modifiers::none());
+    cx.simulate_input("chào");
+    cx.run_until_parked();
     assert!(viewed(&shell, cx).is_none() && toasts(&shell, cx).is_empty());
 }
 

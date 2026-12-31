@@ -44,6 +44,7 @@ impl ThreadDataState {
                 return Some(WorkerCmd::VotePoll { origin, poll_id, option_ids });
             }
             PollCardAction::CancelDraft => state.draft = None,
+            PollCardAction::End => {}
         }
         None
     }

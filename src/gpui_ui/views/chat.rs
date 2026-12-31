@@ -56,7 +56,7 @@ use crate::ui_core::lucide;
 use crate::ui_core::markdown::MdOptions;
 use crate::ui_core::message_text::LinkCard;
 use crate::ui_core::navigation::Page;
-use crate::ui_core::poll_card::{poll_places, PollPlace};
+use crate::ui_core::poll_card::{poll_places, PollCardAction, PollPlace};
 use crate::ui_core::type_scale::{self, TextRole};
 use crate::vn_search::VnQuery;
 use gpui::accesskit::Role;
@@ -946,6 +946,9 @@ impl Workspace {
         let (view, id) = (cx.weak_entity(), place.poll_id.clone());
         PollCard::new(format!("poll-{id}"), place.question.clone(), state, viewer, move |action, _, cx| {
             let _ = view.update(cx, |view, cx| {
+                if action == PollCardAction::End {
+                    return view.ask_to_end_poll(&id, cx);
+                }
                 let account = view.stamp();
                 if let Some(command) = view.data.poll_action(id.clone(), action, &account) {
                     send(command);

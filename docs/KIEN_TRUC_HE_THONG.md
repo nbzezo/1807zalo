@@ -56,6 +56,7 @@ Phần vẽ, dùng [GPUI](https://crates.io/crates/gpui) và `gpui-component`, n
 - `views/`: Mỗi màn hình một hoặc vài tệp:
   - `workspace.rs` (khung ba cột của tài khoản đang mở) với `nav.rs`, `inbox.rs`, `thread_row.rs`; `incoming.rs` nhận kết quả từ worker.
   - `chat.rs` và `message_*.rs` (khung chat, bong bóng, ảnh, thẻ), `composer*.rs` (ô soạn tin), `sticker*.rs`.
+  - `chat_tools.rs` mở các cửa sổ gửi yêu cầu riêng lên Zalo và trả lời cho đúng cửa sổ: `poll_dialog.rs`, `contact_dialog.rs`, `shared_reminder_dialog.rs`, `bank_dialog.rs`, `own_profile.rs`, `own_code.rs`; phần chung của chúng ở `form_parts.rs`, thẻ trong khung chat ở `shared_cards.rs`.
   - `notes_*.rs`, `note_*.rs`, `tasks_*.rs` (ghi chú, công việc); `file_chooser.rs` chọn tệp trong lịch sử cho cả hai.
   - `settings*.rs`, `contacts.rs`, `feed.rs`, `cloud_library.rs`, `login.rs`, `lock.rs`.
   - Cửa sổ riêng: `call_window.rs`, `corner_popup.rs`, `note_stickies.rs`, `print_window.rs`.
@@ -75,6 +76,7 @@ Không nhắc tới thư viện giao diện nào ([ADR 0005](adr/0005-gpui-front
 - `settings.rs`: Cài đặt của người dùng trong `app_settings.json`, theo từng tài khoản khi cần (khoá API của AI được mã hoá trên Windows, `auth::stored_key`), và bảng màu sau khi áp màu tuỳ chọn.
 - `desktop.rs`: Mở liên kết, hộp thoại chọn thư mục, đọc ảnh từ clipboard (`CF_DIB`, `NSImage` + `Cmd+V` trên macOS `#273`).
 - `attachments.rs`: Hộp thoại chọn nhiều tệp, danh sách tệp trong clipboard và ảnh xem trước của tệp chờ gửi.
+- Ngoài `app_core/`, `src/zalo_tools.rs` là chỗ gửi duy nhất của các việc đó (`WorkerCmd::Tool` → `GuiEvent::ToolDone`), còn nội dung yêu cầu và cách đọc trả lời nằm ở module thuần của từng việc: `poll.rs`, `shared_reminder.rs`, `bank_card.rs`, `own_profile.rs`, `linked_devices.rs`, `friend_suggestions.rs`. Yêu cầu tạo mới chỉ gửi tới một máy chủ và không tự gửi lại.
 - `drive_files.rs`: Tải tệp chat lên Google Drive ở nền và lấy tệp về.
 - `textures.rs`: Khoá cache của ảnh và cạnh ảnh lớn nhất mà giao diện hiển thị được.
 - `cloud_items.rs`, `feed_lifecycle.rs`: Mục của Kho, quyền áp kết quả Nhật ký theo tài khoản.
@@ -131,7 +133,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 4. **Storage Manager (`src/storage_manager.rs`)**: Thống kê dung lượng root / media / cache / system, hỗ trợ dọn dẹp và di chuyển thư mục dữ liệu (`relocate_storage_root`).
 5. **Invariants & Testing (`scripts/check_invariants.py`, `tests/`)**:
    - 17 luật tự động `R1`–`R17`. Bảng luật nằm trong `AGENTS.md`; `R15` là ratchet số chỗ mở SQLite trên luồng giao diện.
-   - **293 tệp integration tests**, đặt tập trung trong `tests/`.
+   - **322 tệp integration tests**, đặt tập trung trong `tests/`.
    - Bài đo hiệu năng (bị bỏ qua theo mặc định) nằm trong `tests/*_baseline.rs`. Công cụ `db_stats` đọc DB ở chế độ chỉ đọc và in số liệu không kèm nội dung.
 
 ---

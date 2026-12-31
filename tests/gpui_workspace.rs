@@ -2250,7 +2250,7 @@ fn closing_the_window_stores_what_is_typed(cx: &mut TestAppContext) {
 /// Open the sticker panel with its button in the tool row.
 fn open_stickers(app: &mut App) {
     let is_open = |app: &App| app.read(|workspace, _| workspace.stickers().open);
-    app.click(724.0, 624.0);
+    app.press("Nhãn dán & Emoji");
     assert!(is_open(app));
     app.settle();
 }

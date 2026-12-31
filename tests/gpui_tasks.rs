@@ -413,7 +413,7 @@ fn an_open_task_saves_itself_over_a_conversation(cx: &mut TestAppContext) {
     app.keys("end");
     app.type_text(" gấp");
     app.keys(PAGE_KEYS[0]);
-    app.click(700.0, 785.0);
+    app.click(732.0, 785.0);
     app.keys("escape");
     assert!(app.has_pane(), "the key was for the conversation");
     app.wait(5);

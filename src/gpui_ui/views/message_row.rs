@@ -21,6 +21,7 @@ use super::message_ops::GUTTER;
 use super::message_place::{location_card, mark_card, Placed};
 use super::rich_text::{RichText, TimePlace, GAP};
 use super::selected_text::MessageTexts;
+use super::shared_cards::shared_width;
 use super::workspace::Workspace;
 use crate::app_core::model::calls::connecting_label;
 use crate::app_core::model::videos::VideoState;
@@ -215,6 +216,8 @@ impl Workspace {
             Content::Call(_)
             | Content::Contact(_)
             | Content::Location(_)
+            | Content::Bank(_)
+            | Content::Reminder(_)
             | Content::Oa(_)
             | Content::Link(_)
             | Content::Photo
@@ -273,6 +276,7 @@ impl Workspace {
             Content::Call(_) => call_width(widest),
             Content::Contact(_) => contact_width(widest),
             Content::Location(_) => location_width(widest, pad_x),
+            Content::Bank(_) | Content::Reminder(_) => shared_width(widest),
             Content::Oa(card) => oa_width(card, widest),
             Content::Link(link) => link_width(link, msg, widest, window, cx),
             Content::Photo => match &photo {
@@ -403,6 +407,14 @@ impl Workspace {
             Content::Contact(contact) => {
                 let time = note.take().map(|(note, color)| time_text(note, color, mark, msg, words).into_any_element());
                 self.contact_card(contact, time, &pal, words, window, cx)
+            }
+            Content::Bank(account) => {
+                let time = note.take().map(|(note, color)| time_text(note, color, mark, msg, words).into_any_element());
+                self.bank_card(account, out, time, words, window, cx)
+            }
+            Content::Reminder(reminder) => {
+                let time = note.take().map(|(note, color)| time_text(note, color, mark, msg, words).into_any_element());
+                self.reminder_card(reminder, msg, time, words, window, cx)
             }
             Content::Location(place) => {
                 let beside = text_beside_location(msg, place).map(|text| {

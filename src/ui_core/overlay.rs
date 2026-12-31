@@ -36,6 +36,12 @@ pub enum Overlay {
     LeaveGroupConfirm,
     GroupConfirm,
     GroupInvite,
+    /// A window that sends something of its own to the open conversation, or asks before it does.
+    ChatTool,
+    /// What the account tells about itself.
+    OwnProfile,
+    /// The code others scan to add the account.
+    OwnCode,
     InfoDrawer,
     StickerPicker,
 }

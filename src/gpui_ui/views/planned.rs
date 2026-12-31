@@ -111,7 +111,7 @@ impl Workspace {
         );
     }
 
-    fn chime(&self, cx: &mut Context<Self>) {
+    pub(super) fn chime(&self, cx: &mut Context<Self>) {
         let settings = self.settings.read(cx);
         if settings.enable_notifications && settings.play_notification_sound {
             cx.emit(WorkspaceEvent::Alert(Alert { sound: true, flash: false, banners: Vec::new(), tray: None }));

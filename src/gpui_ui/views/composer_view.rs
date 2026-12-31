@@ -14,6 +14,7 @@ use gpui_component::input::{
 };
 use gpui_component::{Selectable, Sizable};
 
+use super::chat_tools::ToolRow;
 use super::composer::PastedBy;
 use super::stickers::StripKey;
 use super::workspace::Workspace;
@@ -723,6 +724,7 @@ impl Workspace {
     fn tool(&self, tool: ComposerTool, cx: &Context<Self>) -> Option<AnyElement> {
         let picks = |mode| Self::on_click(cx, move |view: &mut Self, _, _| view.pick_files(mode));
         Some(match tool {
+            ComposerTool::Add => self.add_menu(cx).into_any_element(),
             ComposerTool::Image => Tool::glyph("composer-image", "Gửi hình ảnh (chọn được nhiều ảnh)", lucide::IMAGE)
                 .on_click(picks(PickMode::Images))
                 .into_any_element(),
@@ -763,6 +765,27 @@ impl Workspace {
         })
     }
 
+    /// "+" with what goes to the conversation from a window of its own.
+    fn add_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        let tool = Tool::glyph("composer-add", "Thêm vào trò chuyện", lucide::PLUS);
+        let menu = popover("composer-add-menu", tool, 270.0, move |close, window, cx| {
+            let known = view.clone();
+            window.defer(cx, move |_, cx| known.update(cx, |view, cx| view.know_open_group(cx)));
+            let rows = view.read(cx).tool_rows().into_iter().map(|row| {
+                let (view, close, ask) = (view.clone(), close.clone(), row.ask);
+                let item = MenuItem::new(row.id, row.name).icon(row.glyph).about(row.about).enabled(row.enabled);
+                item.on_click(move |_, window, cx| {
+                    close(window, cx);
+                    view.update(cx, |view, cx| view.ask_with_tool(ask.clone(), cx));
+                })
+                .into_any_element()
+            });
+            rows.collect()
+        });
+        menu.anchor(Anchor::BottomLeft)
+    }
+
     /// "…" with the tools that have no room.
     fn more_tools(&self, tools: &[ComposerTool], cx: &Context<Self>) -> impl IntoElement {
         let picks = |mode| Self::on_click(cx, move |view: &mut Self, _, _| view.pick_files(mode));
@@ -770,6 +793,14 @@ impl Workspace {
         let rows: Vec<(&'static str, &'static str, &'static str, ClickHandler)> = tools
             .iter()
             .flat_map(|tool| match tool {
+                ComposerTool::Add => {
+                    let row = |row: ToolRow| {
+                        let ask = row.ask;
+                        let open = Self::on_click(cx, move |view, _, cx| view.ask_with_tool(ask.clone(), cx));
+                        (row.id, row.name, row.glyph, open)
+                    };
+                    self.tool_rows().into_iter().filter(|row| row.enabled).map(row).collect()
+                }
                 ComposerTool::Sticker => {
                     let open = Self::on_click(cx, |view, _, cx| view.toggle_stickers(cx));
                     vec![("more-sticker", "Nhãn dán & Emoji", lucide::SMILE, open)]

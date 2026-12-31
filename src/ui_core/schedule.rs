@@ -119,7 +119,7 @@ pub fn quoted(preview: &str) -> String {
 }
 
 pub fn reminders_title(count: usize) -> String {
-    format!("⏰ Tin cần nhắc ({count})")
+    format!("Danh sách nhắc hẹn ({count})")
 }
 
 /// The two lines of a reminder in the list.

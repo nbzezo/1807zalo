@@ -17,6 +17,7 @@ pub mod floating_window;
 pub mod form_button;
 pub(super) mod live;
 pub mod menu;
+pub mod moment_field;
 pub mod notice;
 pub mod pager;
 pub(super) mod paint;

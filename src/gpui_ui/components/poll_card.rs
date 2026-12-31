@@ -6,11 +6,14 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, relative, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    div, relative, Anchor, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, Styled, Window,
 };
+use gpui_component::Selectable;
 
-use super::paint::{check_ring, spinner, SPINNER};
+use super::menu::MenuItem;
+use super::paint::{check_ring, dots_icon, spinner, SPINNER};
+use super::popup::popover;
 use super::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, transparent, Palette};
@@ -170,6 +173,27 @@ impl PollCard {
             .children(end)
     }
 
+    /// "…" for the one who made the poll, while it runs.
+    fn creator_menu(&self) -> Option<Div> {
+        let detail = self.state.detail.as_ref()?;
+        if detail.closed || self.viewer.uid.is_empty() || detail.creator != self.viewer.uid {
+            return None;
+        }
+        let on_action = self.on_action.clone();
+        let dots = Dots { id: (self.id.clone(), "more").into(), open: false };
+        let menu = popover((self.id.clone(), "menu"), dots, 190.0, move |close, _, _| {
+            let (close, on_action) = (close.clone(), on_action.clone());
+            let end = MenuItem::new("poll-end", "Kết thúc bình chọn").icon(lucide::LOCK);
+            let end = end.on_click(move |_, window, cx| {
+                close(window, cx);
+                on_action(PollCardAction::End, window, cx);
+            });
+            vec![end.into_any_element()]
+        });
+        // The button is taller than the line it stands in.
+        Some(div().flex_none().my(pt(-8.0)).mr(pt(-6.0)).child(menu.anchor(Anchor::TopRight)))
+    }
+
     fn body(&self, detail: &PollDetail, window: &mut Window, cx: &mut App) -> Div {
         let block = detail.vote_block(&self.viewer.uid, self.viewer.now_ms);
         let view = OptionView {
@@ -189,6 +213,34 @@ impl PollCard {
             detail.is_hide_vote_preview && block.is_none(),
             |el| el.child(caption(&view.pal).child(self.text("Bạn không thể thay đổi lựa chọn sau khi bình chọn"))),
         )
+    }
+}
+
+/// The button of the menu of the one who made the poll.
+#[derive(IntoElement)]
+struct Dots {
+    id: ElementId,
+    open: bool,
+}
+
+impl Selectable for Dots {
+    fn selected(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for Dots {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const NAME: &str = "Thao tác với bình chọn";
+        let pal = palette(cx);
+        let press = Press::new(self.id, NAME).tooltip((!self.open).then(|| NAME.into()));
+        let button = press.render(window, cx).size(pt(28.0)).justify_center().text_color(pal.text_secondary);
+        button.hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary)).child(dots_icon(15.0))
     }
 }
 
@@ -216,7 +268,12 @@ impl RenderOnce for PollCard {
             .filter(|question| !question.is_empty())
             .map_or_else(|| self.question.clone(), |question| question.to_owned().into());
         let label = || div().pt(pt(6.0)).role_text(TextRole::Label);
-        let head = caption(&pal).child(self.text("BÌNH CHỌN"));
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(caption(&pal).child(self.text("BÌNH CHỌN")))
+            .children(self.creator_menu());
         let question = div().role_text(TextRole::Title).child(self.text(question));
         let body = match (&state.detail, &state.error) {
             (Some(detail), _) => self.body(detail, window, cx),

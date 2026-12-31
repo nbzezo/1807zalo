@@ -107,4 +107,4 @@ jobs:
       - name: Build the app
         run: cargo build --locked --bin 1807zalo
       - name: Run the window tests
-        run: cargo test --locked --no-fail-fast --features gpui-tests --test gpui_bridge --test gpui_live --test gpui_login --test gpui_shell --test gpui_theme --test gpui_workspace --test gpui_notes --test gpui_note_blocks --test gpui_tasks --test gpui_calls --test gpui_corner_popup --test gpui_print --test gpui_backup --test gpui_update --test gpui_phone_book --test gpui_windows
+        run: cargo test --locked --no-fail-fast --features gpui-tests --test gpui_bridge --test gpui_chat_tools --test gpui_live --test gpui_login --test gpui_shell --test gpui_theme --test gpui_workspace --test gpui_notes --test gpui_note_blocks --test gpui_tasks --test gpui_calls --test gpui_corner_popup --test gpui_print --test gpui_backup --test gpui_update --test gpui_phone_book --test gpui_windows

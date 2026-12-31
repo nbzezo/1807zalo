@@ -105,6 +105,7 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::General, "Tự động ghi âm cuộc gọi", "ghi âm thu âm record cuộc gọi"),
     entry(T::General, "Máy chủ Proxy", "proxy mạng"),
     entry(T::Account, "Tài khoản đang đăng nhập", "account đăng xuất"),
+    entry(T::Account, "Thiết bị đang đăng nhập", "máy liên kết điện thoại đăng xuất lạ bảo mật"),
     entry(T::Account, "Mở nhiều cửa sổ độc lập", "nhiều tài khoản"),
     entry(T::Privacy, "Cá nhân", ""),
     entry(T::Privacy, "Hiển thị trạng thái truy cập", "online"),

@@ -77,6 +77,7 @@ use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_rea
 use super::backup_work::BackupWork;
 use super::chat::{send, Chat};
 use super::chat_search::ChatSearch;
+use super::chat_tools::ToolDesk;
 use super::cloud_library::LibraryPage;
 use super::composer::ComposeBox;
 use super::contacts::ContactsPage;
@@ -126,6 +127,8 @@ pub enum WorkspaceEvent {
     SyncSettings,
     /// The settings about backups and files on Drive.
     BackupSettings,
+    /// The settings about who can find the account and add it.
+    PrivacySettings,
     /// Close the app and start it again, to put a restored backup in place.
     StartAgain,
     /// Put the new release in place, after its download unless it is here already.
@@ -264,6 +267,8 @@ pub struct Workspace {
     /// The open "Thêm thành viên" dialog.
     pub(super) invite: Option<GroupInvite>,
     pub(super) group_admin: GroupAdminState,
+    /// Polls, shared reminders and what else windows of their own ask of Zalo.
+    pub(super) desk: ToolDesk,
     /// The panel with the details of the open conversation.
     pub(super) info: InfoPanel,
     /// Account turn that is shown. A login under way starts the next one before this screen closes.
@@ -433,6 +438,7 @@ impl Workspace {
             removals: Removals::default(),
             invite: None,
             group_admin: GroupAdminState::default(),
+            desk: ToolDesk::default(),
             info,
             turn: account_epoch(),
             loaded: false,

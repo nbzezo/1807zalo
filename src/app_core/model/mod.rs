@@ -1,9 +1,11 @@
 //! State and rules of the screens, one module per area. A frontend draws them and passes on input.
 
+pub mod acquaintances;
 pub mod arrivals;
 pub mod backup_page;
 pub mod calls;
 pub mod cards;
+pub mod chat_tools;
 pub mod cloud_library;
 pub mod composer;
 pub mod contact_cards;
@@ -15,6 +17,7 @@ pub mod downloads;
 pub mod drive_files;
 pub mod drive_storage;
 pub mod feed;
+pub mod fetched;
 pub mod folders;
 pub mod friendship;
 pub mod google_copies;
@@ -38,6 +41,7 @@ pub mod note_saving;
 pub mod note_stickies;
 pub mod notes;
 pub mod other_accounts;
+pub mod own_details;
 pub mod own_names;
 pub mod phone_book;
 pub mod phone_lookup;
@@ -50,6 +54,7 @@ pub mod removal;
 pub mod saved;
 pub mod sending;
 pub mod settings_page;
+pub mod shared_due;
 pub mod stickers;
 pub mod stored_list;
 pub mod task_detail;

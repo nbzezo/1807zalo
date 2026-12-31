@@ -255,7 +255,7 @@ impl SettingsWindow {
             }
         }));
         subscriptions.push(cx.observe(&workspace, |view, _, cx| {
-            if matches!(view.tab, SettingsTab::Sync | SettingsTab::Backup | SettingsTab::DataStorage) {
+            if matches!(view.tab, SettingsTab::Sync | SettingsTab::Backup | SettingsTab::DataStorage | SettingsTab::Account) {
                 cx.notify();
             }
         }));
@@ -336,7 +336,10 @@ impl SettingsWindow {
         self.helpers = (tab == SettingsTab::Utilities).then(Helpers::read);
         self.progress = matches!(tab, SettingsTab::Sync | SettingsTab::DataStorage).then(|| Self::follow_progress(cx));
         match tab {
-            SettingsTab::Account => self.load_accounts(cx),
+            SettingsTab::Account => {
+                self.load_accounts(cx);
+                self.workspace.update(cx, |page, cx| page.read_devices(cx));
+            }
             SettingsTab::DataStorage if latest_snapshot().is_none() && !is_scanning() => trigger_scan(),
             _ => {}
         }
