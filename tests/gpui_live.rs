@@ -4201,3 +4201,154 @@ fn a_person_shows_the_groups_shared_with_them(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("Nhóm chung").is_some());
     assert!(sent(&mut commands, asks).is_empty(), "known already");
 }
+
+/// Someone else's contact card in the open conversation with An.
+fn contact(id: &str, name: &str, phone: Option<&str>, uid: Option<&str>) -> ChatMessage {
+    ChatMessage {
+        kind: zalo_rust::message_model::MessageKind::Contact,
+        text: format!("[Danh thiếp] {name}"),
+        link_title: Some(name.into()),
+        link_desc: phone.map(str::to_owned),
+        link_src: Some(zalo_rust::contact_card::CONTACT_LINK_SRC.into()),
+        contact_uid: uid.map(str::to_owned),
+        ..incoming(id)
+    }
+}
+
+fn arrive_in(events: &GuiTx, cx: &mut VisualTestContext, thread: Thread) {
+    let live = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads: vec![thread] };
+    assert!(events.send(live).is_ok());
+    take_events(cx);
+}
+
+fn shows(name: &'static str, cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds(name).is_some()
+}
+
+fn press_on(name: &'static str, cx: &mut VisualTestContext) {
+    let place = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn")).center();
+    cx.simulate_click(place, Modifiers::none());
+    take_events(cx);
+}
+
+fn told_friendship(user_id: &str, status: FriendshipStatus) -> GuiEvent {
+    GuiEvent::FriendStatusChecked { origin: stamp(), user_id: user_id.into(), status, online: None, is_oa: false }
+}
+
+#[gpui::test]
+fn a_contact_card_opens_the_profile_and_offers_what_fits(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    arrive_in(&events, cx, an(vec![contact("2001", "Hoà", Some("0900000000"), Some("777"))]));
+    let checked = |commands: &mut UnboundedReceiver<WorkerCmd>| {
+        sent(commands, |command| match command {
+            WorkerCmd::CheckFriendStatus { user_id, .. } => Some(user_id),
+            WorkerCmd::LookupPhone { .. } => panic!("the message tells the account"),
+            _ => None,
+        })
+    };
+    let asked = checked(&mut commands).into_iter().filter(|id| id == "777").count();
+    assert_eq!(asked, 1, "the server is asked once, however often the card is drawn");
+    assert!(shows("Nhắn tin", cx) && !shows("Kết bạn", cx) && !shows("Gọi", cx), "not known yet");
+
+    assert!(events.send(told_friendship("777", FriendshipStatus::Stranger)).is_ok());
+    take_events(cx);
+    assert!(!checked(&mut commands).contains(&"777".to_owned()));
+    press_on("Kết bạn", cx);
+    let invited = sent(&mut commands, |command| match command {
+        WorkerCmd::AddFriend { user_id, .. } => Some(user_id),
+        _ => None,
+    });
+    assert_eq!(invited, ["777"]);
+    assert!(events.send(told_friendship("777", FriendshipStatus::OutgoingPending)).is_ok());
+    take_events(cx);
+    assert!(shows("Đã mời", cx) && !shows("Kết bạn", cx));
+    assert!(events.send(told_friendship("777", FriendshipStatus::Friend)).is_ok());
+    take_events(cx);
+    assert!(shows("Gọi", cx));
+
+    press_on("Sao chép số điện thoại", cx);
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("0900000000"));
+
+    for target in ["Xem trang cá nhân của Hoà", "Ảnh trên danh thiếp của Hoà"] {
+        feed_permits(&mut commands);
+        press_on(target, cx);
+        assert!(view.read_with(cx, |view, _| view.page() == Page::Feed), "{target}");
+        assert_eq!(feed_permits(&mut commands).1, ["777"], "{target} asks for the profile");
+        view.update(cx, |view, cx| view.open_page(Page::Messages, cx));
+        take_events(cx);
+    }
+    press_on("Nhắn tin", cx);
+    let open = view.read_with(cx, |view, _| (view.page(), view.selected().map(str::to_owned)));
+    assert_eq!(open, (Page::Messages, Some("Hoà".to_owned())));
+}
+
+#[gpui::test]
+fn the_sheet_opens_from_a_contact_card_when_the_page_of_posts_is_off(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let off: AppSettings =
+        serde_json::from_value(serde_json::json!({ "feed_enabled_by_uin": { UIN: false } })).unwrap();
+    let (shell, events, cx) = open_shell(off, cx);
+    arrive_in(&events, cx, an(vec![contact("2001", "Hoà", None, Some("777"))]));
+    assert!(!shows("Sao chép số điện thoại", cx), "the number is hidden");
+    press_on("Xem trang cá nhân của Hoà", cx);
+    let open = sheet(&shell, cx).expect("the sheet opens");
+    assert_eq!(open.read_with(cx, |open, _| open.sheet().uid.clone()), "777");
+    assert!(feed_permits(&mut commands).1.is_empty());
+}
+
+#[gpui::test]
+fn an_old_contact_card_finds_the_account_by_its_number_first(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let other = Thread { id: "102".into(), name: "Bình".into(), messages: vec![incoming("3001")], ..Thread::default() };
+    arrive_in(&events, cx, other);
+    arrive_in(&events, cx, an(vec![contact("2001", "Hoà", Some("0900000000"), None)]));
+    assert!(lookup(&mut commands).is_empty(), "showing a card asks nobody about the number");
+    let answer = |result, cx: &mut VisualTestContext| {
+        let phone = "0900000000".to_owned();
+        assert!(events.send(GuiEvent::PhoneLookupFinished { origin: stamp(), phone, result }).is_ok());
+        take_events(cx);
+    };
+    let page = |cx: &VisualTestContext| view.read_with(cx, |view, _| (view.page(), view.selected().map(str::to_owned)));
+
+    press_on("Xem trang cá nhân của Hoà", cx);
+    assert_eq!(lookup(&mut commands), [(stamp(), "0900000000".to_owned())]);
+    assert!(shows("Đang tìm…", cx));
+    answer(Err("Không tìm thấy tài khoản".into()), cx);
+    assert!(shows("Tìm lại", cx) && !shows("Nhắn tin", cx));
+    assert!(shell.read_with(cx, |shell, _| shell.phone_dialog().is_none()), "the card tells it, no dialog");
+
+    press_on("Tìm lại", cx);
+    assert_eq!(lookup(&mut commands).len(), 1);
+    // The user went on to another conversation, where nothing may jump into view.
+    view.update(cx, |view, cx| view.open_by_id("102", cx));
+    take_events(cx);
+    answer(Ok(hoa()), cx);
+    assert_eq!(page(cx), (Page::Messages, Some("Bình".to_owned())));
+
+    view.update(cx, |view, cx| view.open_by_id("101", cx));
+    take_events(cx);
+    assert!(shows("Nhắn tin", cx) && shows("Kết bạn", cx), "the answer was kept");
+    press_on("Xem trang cá nhân của Hoà", cx);
+    assert!(lookup(&mut commands).is_empty());
+    assert!(page(cx).0 == Page::Feed);
+}
+
+#[gpui::test]
+fn a_number_found_for_a_contact_card_opens_what_was_pressed(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    arrive_in(&events, cx, an(vec![contact("2001", "Hoà", Some("0900000000"), None)]));
+    press_on("Xem trang cá nhân của Hoà", cx);
+    feed_permits(&mut commands);
+    let phone = "0900000000".to_owned();
+    assert!(events.send(GuiEvent::PhoneLookupFinished { origin: stamp(), phone, result: Ok(hoa()) }).is_ok());
+    take_events(cx);
+    assert!(view.read_with(cx, |view, _| view.page() == Page::Feed));
+    assert_eq!(feed_permits(&mut commands).1, ["777"]);
+    assert!(shell.read_with(cx, |shell, _| shell.phone_dialog().is_none()));
+}

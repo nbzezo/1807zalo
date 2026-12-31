@@ -230,6 +230,17 @@ impl Workspace {
         true
     }
 
+    /// The same for a person the page may not know, called `name` until their profile came.
+    pub(super) fn open_profile_of(&mut self, uid: &str, name: &str, avatar: &str, cx: &mut Context<Self>) -> bool {
+        if uid.is_empty() || !self.shows_feed(cx) {
+            return false;
+        }
+        self.feed.side_open = false;
+        self.ask_feed(|feed, reader| feed.show_person(uid, name, avatar, reader), cx);
+        self.open_page(Page::Feed, cx);
+        true
+    }
+
     /// Friends the page knows.
     pub(super) fn known_friends(&self) -> &[SocialUserProfile] {
         &self.feed.feed.friends

@@ -12,11 +12,9 @@ use super::selected_text::MessageTexts;
 use crate::app_core::textures::thumb_cache_key;
 use crate::call_card::{CallCardView, CallOutcome};
 use crate::chat::{sidebar_sender_id, ChatMessage};
-use crate::contact_card::CONTACT_LINK_SRC;
 use crate::app_core::model::message_actions::ReactorFaces;
 use crate::gpui_ui::components::avatar::face;
 use crate::gpui_ui::components::context_menu::{context_menu, Close, ContextMenu, MenuRow};
-use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
@@ -27,12 +25,11 @@ use crate::member_lookup::{preview_as_saved, MemberLookup};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::lucide;
 use crate::ui_core::message_text::{
-    extract_clean_domain, quoted_sender, reaction_counts, resolve_quote_view, ContactCard, LinkCard, ResolvedQuoteView,
+    extract_clean_domain, quoted_sender, reaction_counts, resolve_quote_view, LinkCard, ResolvedQuoteView,
 };
 use crate::ui_core::type_scale::{self, TextRole};
 
 const CALL_WIDTH: f32 = 256.0;
-const CONTACT_WIDTH: f32 = 280.0;
 pub(super) const STICKER: f32 = 116.0;
 
 fn size_of(role: TextRole) -> f32 {
@@ -261,59 +258,6 @@ pub(super) fn link_card(
         .child(words.address(card.address.clone(), &card.url, size + gap).min_w_0());
     let address = div().flex().mt(pt(apart)).child(with_link_menu("link-menu", &card.url, address));
     div().w_full().flex().flex_col().children(picture).children(title).children(detail).child(address)
-}
-
-pub(super) fn contact_width(widest: f32) -> f32 {
-    widest.min(CONTACT_WIDTH)
-}
-
-pub(super) fn contact_card(
-    card: &ContactCard,
-    msg: &ChatMessage,
-    pal: &Palette,
-    texts: &MessageTexts,
-    cx: &mut App,
-) -> Div {
-    const PICTURE: f32 = 44.0;
-    let frame = div().flex_none().size(pt(PICTURE)).rounded(pt(PICTURE * 0.5));
-    let picture = match link_picture(msg, cx) {
-        Shown::Ready(image) if has_content(&image) => {
-            frame.child(img(image).size_full().rounded(pt(PICTURE * 0.5)).object_fit(ObjectFit::Cover))
-        }
-        _ => {
-            let user = icon(lucide::USER, size_of(TextRole::Title));
-            frame.flex().items_center().justify_center().bg(pal.border).text_color(pal.text_muted).child(user)
-        }
-    };
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(pt(2.0))
-        .role_text(TextRole::Body)
-        .text_color(pal.text_primary)
-        .child(texts.written(card.name.clone()).truncate())
-        .children(card.line().map(|line| texts.written(line.to_owned())))
-        .child(div().role_text(TextRole::Caption).text_color(pal.text_muted).child(texts.written(CONTACT_LINK_SRC)));
-    let copy = card.phone().map(|phone| {
-        let phone = phone.to_owned();
-        let button = FormButton::plain("copy-phone", "Sao chép số").small().glyph(lucide::COPY);
-        let button = button.on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(phone.clone())));
-        div().flex().pt(pt(GAP + 4.0)).child(button)
-    });
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .px(pt(9.0))
-        .py(pt(7.0))
-        .rounded(pt(8.0))
-        .bg(pal.bg_elevated)
-        .border(pt(1.0))
-        .border_color(pal.border)
-        .child(div().flex().items_start().gap(pt(8.0)).child(picture).child(words))
-        .children(copy)
 }
 
 pub(super) fn call_width(widest: f32) -> f32 {

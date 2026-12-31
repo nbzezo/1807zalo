@@ -92,7 +92,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn friendship_with(&self, user_id: &str) -> FriendshipStatus {
+    pub(super) fn friendship_with(&self, user_id: &str) -> FriendshipStatus {
         if self.friend_ids.contains(user_id) {
             return FriendshipStatus::Friend;
         }

@@ -2192,7 +2192,10 @@ impl Shell {
     }
 
     fn phone_answered(&mut self, phone: &str, result: Result<PhoneLookupResult, String>, cx: &mut Context<Self>) {
-        let Some(dialog) = self.phone.clone() else { return };
+        self.on_loaded(cx, |view, cx| view.card_answered(phone, &result, cx));
+        // The answer may be for a contact card alone.
+        let dialog = self.phone.clone().filter(|dialog| dialog.read(cx).model().awaits(phone));
+        let Some(dialog) = dialog else { return };
         if let Some(told) = dialog.update(cx, |dialog, cx| dialog.answered(phone, result, cx)) {
             self.toast(told, ToastKind::Info, cx);
         }

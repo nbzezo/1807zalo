@@ -15,6 +15,7 @@ mod chat_strips;
 mod cloud_library;
 pub mod composer;
 mod composer_view;
+mod contact_card;
 mod contacts;
 pub mod corner_popup;
 mod corner_popup_card;

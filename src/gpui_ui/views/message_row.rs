@@ -11,9 +11,9 @@ use gpui::{
 };
 
 use super::call_player::call_player;
+use super::contact_card::contact_width;
 use super::message_cards::{
-    call_card, call_width, contact_card, contact_width, link_card, link_width, translation, unsent_actions, Quote,
-    Reactions, STICKER,
+    call_card, call_width, link_card, link_width, translation, unsent_actions, Quote, Reactions, STICKER,
 };
 use super::message_media::{album, album_width, Bleed, FileCard, Ink, MediaAsk, Photo};
 use super::message_oa::{oa_card, oa_width};
@@ -400,7 +400,10 @@ impl Workspace {
                 let audio = self.call_audio(call, msg, thread, cx);
                 card.children(audio.map(|audio| call_player(&audio, inner, &Self::hears(cx), words, window, cx)))
             }
-            Content::Contact(contact) => contact_card(contact, msg, &pal, words, cx),
+            Content::Contact(contact) => {
+                let time = note.take().map(|(note, color)| time_text(note, color, mark, msg, words).into_any_element());
+                self.contact_card(contact, time, &pal, words, window, cx)
+            }
             Content::Location(place) => {
                 let beside = text_beside_location(msg, place).map(|text| {
                     let text = text_emoticons_to_emoji(text);

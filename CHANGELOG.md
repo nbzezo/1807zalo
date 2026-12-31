@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Tin danh thiếp**: Thẻ gọn hơn, có nút "Nhắn tin" và một nút theo quan hệ với người đó: Gọi, Kết bạn hoặc Đồng ý. Bấm ảnh hoặc tên để xem trang cá nhân đầy đủ, bấm số điện thoại để sao chép. Danh thiếp cũ chưa rõ tài khoản thì ứng dụng tra theo số khi bạn bấm.
+
 ### Sửa lỗi
 
 - **"Mở thư mục" không còn tạo thêm bản sao**: Nút trên thẻ tập tin và mục trong menu tin nhắn nhớ nơi bạn đã lưu tập tin cả sau khi khởi động lại ứng dụng, kể cả khi đã đổi tên lúc lưu. Chưa lưu nhưng ứng dụng đang giữ một bản (dòng "Giữ trên máy"), hoặc video đã xem, thì mở thư mục chứa bản đó. Chỉ khi máy không có bản nào mới tải về. Tập tin bạn gửi đi thì mở nơi chứa tập tin gốc.

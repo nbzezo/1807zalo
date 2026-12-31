@@ -207,6 +207,9 @@ pub struct ChatMessage {
     pub photo_original_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_src: Option<String>,
+    /// Account a contact card is about, when the message tells it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_uid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<crate::location::LocationData>,
     /// Rich card payload for OA (`chat.list.action`), ZInstant/MiniApp (`chat.webcontent`), ECard, or banner notices.
@@ -849,6 +852,7 @@ pub fn apply_vanish_expiry(msg: &mut ChatMessage) -> bool {
     msg.photo_original_url = None;
     msg.backup_media_ref = None;
     msg.link_src = None;
+    msg.contact_uid = None;
     msg.sticker_id = None;
     msg.sticker_cate_id = None;
     msg.sticker_type = None;
@@ -1435,6 +1439,7 @@ pub(crate) fn apply_recall_merge(existing: &mut ChatMessage, incoming_text: &str
         existing.link_title = None;
         existing.link_desc = None;
         existing.link_src = None;
+        existing.contact_uid = None;
         existing.sticker_id = None;
         existing.sticker_cate_id = None;
         existing.sticker_type = None;
@@ -1695,6 +1700,7 @@ pub fn merge_thread_into(
             if !is_vanished_message(existing_msg) {
                 apply_recall_merge(existing_msg, &msg.text);
             }
+            crate::contact_card::keep_account(existing_msg, msg.contact_uid);
             if existing_msg.allows_media_restore() {
                 // Anti-recall: Retain sticker, link_url, link_thumb so user can still view recalled photos & media!
                 if existing_msg.sticker_id.is_none() && msg.sticker_id.is_some() {
@@ -11168,6 +11174,7 @@ pub fn merge_previews_for_account(
                         existing.time = parsed.time;
                     }
                     apply_recall_merge(existing, &parsed.text);
+                    crate::contact_card::keep_account(existing, parsed.contact_uid);
                     if existing.sticker_id.is_none() && parsed.sticker_id.is_some() {
                         existing.sticker_id = parsed.sticker_id;
                         existing.sticker_cate_id = parsed.sticker_cate_id;
@@ -11400,6 +11407,7 @@ pub fn merge_group_history_for_account(thread: &mut Thread, resp: &Value, self_u
                     existing.time = m.time;
                 }
                 apply_recall_merge(existing, &m.text);
+                crate::contact_card::keep_account(existing, m.contact_uid);
                 if existing.sticker_id.is_none() && m.sticker_id.is_some() {
                     existing.sticker_id = m.sticker_id;
                     existing.sticker_cate_id = m.sticker_cate_id;

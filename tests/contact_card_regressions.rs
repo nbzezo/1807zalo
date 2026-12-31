@@ -1,10 +1,11 @@
 //! A shared phone number must show as a contact card, not as a photo captioned with raw JSON.
 
 use serde_json::{json, Value};
-use zalo_rust::chat::{can_edit_message, merge_group_history, ChatMessage, Thread};
+use zalo_rust::chat::{can_edit_message, merge_group_history, merge_thread_into, ChatMessage, Thread};
 use zalo_rust::contact_card::{is_phone_number, normalize, CONTACT_LINK_SRC};
 use zalo_rust::message_model::MessageKind;
 use zalo_rust::store::{MessageStore, StoredMessage, StoredThread};
+use zalo_rust::ui_core::message_text::ContactCard;
 
 const AVATAR: &str = "https://s120-ava-talk.zadn.vn/a/b/c/1/120/0123456789abcdef.jpg";
 const PAYLOAD: &str = r#"{"phone":"0900000000","qrCodeUrl":"https:\/\/qr-talk.zdn.vn\/25\/1\/abc.jpg","gUid":"TESTGUID"}"#;
@@ -161,4 +162,100 @@ fn phone_number_shape() {
     assert!(is_phone_number("+84 900 000 000"));
     assert!(!is_phone_number("Xin chào"));
     assert!(!is_phone_number("123"));
+}
+
+fn shared(params: Value) -> Value {
+    json!({ "action": "recommened.user", "title": "Tâm", "description": PAYLOAD, "href": "", "thumb": AVATAR,
+            "params": params, "type": "" })
+}
+
+#[test]
+fn the_account_of_a_card_is_read_from_the_message() {
+    let account = |content: Value| receive("chat.recommended", content).contact_uid;
+    assert_eq!(account(shared(json!("1234567890"))).as_deref(), Some("1234567890"));
+    assert_eq!(account(shared(json!(1_234_567_890_u64))).as_deref(), Some("1234567890"));
+    assert_eq!(account(Value::String(shared(json!("1234567890")).to_string())).as_deref(), Some("1234567890"));
+    // Anything but a bare id names nobody.
+    for params in [json!(""), json!("0"), json!("{\"id\":1}"), json!("12345678901234567890123"), Value::Null] {
+        assert_eq!(account(shared(params.clone())), None, "{params}");
+    }
+    let link = json!({ "action": "recommened.link", "title": "Trang", "href": "https://example.invalid/trang",
+                       "params": "1234567890" });
+    assert_eq!(account(link), None, "only a contact is about somebody");
+}
+
+#[test]
+fn the_account_of_a_card_is_stored_and_a_later_copy_brings_it() {
+    let mut store = MessageStore::open(":memory:").expect("memory store");
+    let meta = StoredThread {
+        thread_id: "3226508141940973766".into(),
+        name: "Nhóm thử".into(),
+        is_group: true,
+        last_ts: 1_796_926_851_027,
+        ..Default::default()
+    };
+    let mut save = |message: &ChatMessage| {
+        let row = StoredMessage { thread_id: "3226508141940973766".into(), ..StoredMessage::from(message) };
+        store.upsert_sync_batch(std::slice::from_ref(&meta), &[row]).expect("save");
+        let mut read = thread("3226508141940973766");
+        store.hydrate_single_thread(&mut read, 50).expect("hydrate");
+        assert_card(&read.messages[0]);
+        read
+    };
+    let card = receive("chat.recommended", shared(json!("1234567890")));
+    let old = ChatMessage { contact_uid: None, wire_ref: Default::default(), ..card.clone() };
+    // A card saved before accounts were kept.
+    let mut read = save(&old);
+    assert_eq!(read.messages[0].contact_uid, None);
+    assert_eq!(ContactCard::of(&read.messages[0]).uid, None);
+    // The server sends the message once more.
+    let resp = json!({"data": {"groupMsgs": [{
+        "msgId": card.id, "cliMsgId": "1796926851027", "msgType": "chat.recommended", "uidFrom": "1234567890",
+        "dName": "Người gửi", "ts": "1796926851027", "idTo": "3226508141940973766",
+        "content": shared(json!("1234567890"))
+    }]}});
+    merge_group_history(&mut read, &resp);
+    assert_eq!(read.messages.len(), 1);
+    assert_eq!(read.messages[0].contact_uid.as_deref(), Some("1234567890"));
+    let read = save(&read.messages[0]);
+    assert_eq!(ContactCard::of(&read.messages[0]).uid.as_deref(), Some("1234567890"));
+    // A copy that does not tell it takes nothing away.
+    assert_eq!(save(&old).messages[0].contact_uid.as_deref(), Some("1234567890"));
+}
+
+#[test]
+fn what_the_phone_stored_as_the_account_is_checked() {
+    for (stored, account) in [("1234567890", Some("1234567890")), ("0", None), ("{}", None)] {
+        let mut card = ChatMessage {
+            link_title: Some("Tâm".into()),
+            contact_uid: Some(stored.into()),
+            ..Default::default()
+        };
+        assert!(normalize(&mut card, true));
+        assert_eq!(card.contact_uid.as_deref(), account, "{stored}");
+        assert!(normalize(&mut card, true));
+        assert_eq!(card.contact_uid.as_deref(), account, "the same after another pass");
+    }
+}
+
+#[test]
+fn an_own_card_taken_back_names_nobody() {
+    let sent = receive("chat.recommended", shared(json!("1234567890")));
+    let sent = ChatMessage { is_outgoing: true, ..sent };
+    let gone = ChatMessage {
+        id: sent.id.clone(),
+        client_message_id: sent.client_message_id.clone(),
+        text: "[Tin nhắn đã thu hồi]".into(),
+        is_outgoing: true,
+        ts: sent.ts,
+        ..Default::default()
+    };
+    let with = |message| Thread { messages: vec![message], ..thread("3226508141940973766") };
+    let mut shown = with(sent.clone());
+    merge_thread_into(&mut shown, with(gone), true);
+    assert_eq!(shown.messages.len(), 1);
+    assert_eq!(shown.messages[0].contact_uid, None);
+    // The card arriving late does not bring the account back.
+    merge_thread_into(&mut shown, with(sent), true);
+    assert_eq!((shown.messages.len(), shown.messages[0].contact_uid.as_deref()), (1, None));
 }

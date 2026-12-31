@@ -1225,6 +1225,7 @@ impl Workspace {
             return item.h(pt(EDGE + 1.0 + height)).child(typing).into_any_element();
         }
         self.ask_link_preview(place - 1, cx);
+        self.ask_about_card(place - 1);
         let (motion, time) = (self.motion(cx), self.chat.time(cx.background_executor().now()));
         let row = self.message_row(place - 1, self.chat.width, window, cx);
         let messages = self.data.selected().map_or(&[][..], |thread| &thread.messages);

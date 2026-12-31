@@ -115,6 +115,19 @@ fn a_dropped_page_cancels_its_requests() {
 }
 
 #[test]
+fn a_person_the_page_does_not_know_is_named_until_the_profile_came() {
+    let world = World::default();
+    let (mut feed, permit) = filled(&world);
+    let shown = |feed: &Feed| feed.profile.as_ref().map(|p| (p.display_name.clone(), p.avatar_url.clone())).unwrap();
+    assert_eq!(feed.show_person("900", "Hoà", "https://a", &world.reader()).len(), 2);
+    assert_eq!(shown(&feed), ("Hoà".to_owned(), "https://a".to_owned()));
+    feed.profile_came(&permit, "900", Ok(person("900", "Hoà Trần")), &world.reader());
+    assert_eq!(shown(&feed).0, "Hoà Trần");
+    feed.show_person("501", "Tên trên danh thiếp", "", &world.reader());
+    assert_eq!(shown(&feed).0, "Hạnh", "a friend keeps the known name");
+}
+
+#[test]
 fn a_profile_is_shown_only_for_the_person_on_screen() {
     let world = World::default();
     let (mut feed, permit) = filled(&world);

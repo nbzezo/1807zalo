@@ -23,6 +23,11 @@ impl PhoneLookup {
         self.asked.is_some()
     }
 
+    /// Whether the dialog waits for the answer about `phone`.
+    pub fn awaits(&self, phone: &str) -> bool {
+        self.asked.as_deref() == Some(phone)
+    }
+
     /// Open the dialog, with the number in the search box unless one was typed already.
     pub fn open_with(&mut self, search: &str) {
         self.open = true;

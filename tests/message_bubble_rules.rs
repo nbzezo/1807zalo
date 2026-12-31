@@ -105,6 +105,15 @@ fn a_contact_card_names_the_person_and_offers_the_number() {
     assert_eq!((unnamed.name.as_str(), unnamed.line()), ("0901234567", None));
     assert_eq!(card("An", "Bạn học").phone(), None);
     assert_eq!(card("", "").name, "Người dùng Zalo");
+    for (sent, shown) in [
+        ("0901234567", Some("0901 234 567")),
+        ("84901234567", Some("0901 234 567")),
+        ("+84 901 234 567", Some("0901 234 567")),
+        ("02838221234", Some("02838221234")),
+        ("Bạn học", None),
+    ] {
+        assert_eq!(card("An", sent).shown_phone().as_deref(), shown, "{sent}");
+    }
 }
 
 #[test]

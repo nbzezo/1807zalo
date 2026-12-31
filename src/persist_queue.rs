@@ -268,6 +268,7 @@ fn message_print(m: &ChatMessage) -> Option<u64> {
         link_thumb,
         photo_original_url,
         link_src,
+        contact_uid,
         location,
         oa_card,
         history_source,
@@ -285,7 +286,7 @@ fn message_print(m: &ChatMessage) -> Option<u64> {
     (reply_to_id, reply_to_sender, reply_to_text, reply_to_thumb).hash(&mut h);
     (reactions, reaction_snapshot, reaction_authoritative_snapshot).hash(&mut h);
     (client_message_id, is_pinned, board_topic_id, is_starred).hash(&mut h);
-    (link_url, link_title, link_desc, link_thumb, photo_original_url, link_src).hash(&mut h);
+    (link_url, link_title, link_desc, link_thumb, photo_original_url, link_src, contact_uid).hash(&mut h);
     (backup_media_ref, backup_local_id, resolved_mention_uids, media_size).hash(&mut h);
     let mut ok = hash_serialized(&mut h, kind) && hash_serialized(&mut h, delivery);
     let policy_set = *unread_policy != crate::message_model::UnreadPolicy::default();

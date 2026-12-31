@@ -16,7 +16,7 @@ use super::chat::send;
 use super::message_ops::MessageAsk;
 use super::message_windows::WindowClosed;
 use super::rich_text::{TagHandler, Tagged};
-use super::workspace::{Workspace, WorkspaceEvent};
+use super::workspace::{Workspace, WorkspaceEvent, LOGIN_ENDED};
 use crate::app_core::model::calls::Callee;
 use crate::app_core::model::friendship::asking;
 use crate::app_core::model::profile_sheet::{
@@ -74,7 +74,7 @@ impl Workspace {
     }
 
     /// Ask the server once whether the account `uid` is a friend.
-    fn ask_friendship(&mut self, uid: &str) {
+    pub(super) fn ask_friendship(&mut self, uid: &str) {
         let is_person = !uid.is_empty() && uid != self.account().uin;
         if is_person
             && !self.stored_only
@@ -82,6 +82,39 @@ impl Workspace {
             && self.data.checking_friend_status.insert(uid.to_owned())
         {
             send(WorkerCmd::CheckFriendStatus { origin: self.stamp(), user_id: uid.to_owned() });
+        }
+    }
+
+    /// Do `action` with the person on `sheet`. The sheet opens in the place of a page that is
+    /// switched off.
+    pub(super) fn act_on(&mut self, sheet: &ProfileSheet, action: SheetAction, cx: &mut Context<Self>) {
+        match action {
+            SheetAction::Profile => {
+                let avatar = sheet.avatar.as_deref().unwrap_or_default();
+                if !self.open_profile_of(&sheet.uid, sheet.shown_name(), avatar, cx) {
+                    cx.emit(WorkspaceEvent::AskMessage(MessageAsk::Person(Box::new(sheet.clone()))));
+                }
+            }
+            SheetAction::Chat => self.chat_with(&sheet.person(), cx),
+            SheetAction::Call | SheetAction::VideoCall => {
+                let is_video = action == SheetAction::VideoCall;
+                let name = sheet.shown_name().to_owned();
+                let callee = Callee { id: sheet.uid.clone(), name, is_video, is_group: false };
+                self.call(callee, if is_video { CALLING_VIDEO } else { CALLING }, cx);
+            }
+            SheetAction::Befriend | SheetAction::Accept => {
+                if self.stored_only {
+                    return cx.emit(WorkspaceEvent::Told(LOGIN_ENDED.to_owned()));
+                }
+                let (origin, user_id, user_name) = (self.stamp(), sheet.uid.clone(), sheet.shown_name().to_owned());
+                send(if action == SheetAction::Accept {
+                    WorkerCmd::AcceptFriend { origin, user_id, user_name }
+                } else {
+                    cx.emit(WorkspaceEvent::Told(asking(&user_name)));
+                    WorkerCmd::AddFriend { origin, user_id, user_name }
+                });
+            }
+            SheetAction::Tag => self.tag_person(&sheet.name, &sheet.uid, cx),
         }
     }
 
@@ -141,28 +174,7 @@ impl ProfileWindow {
     pub fn act(&mut self, action: SheetAction, cx: &mut Context<Self>) {
         cx.emit(WindowClosed);
         let sheet = self.sheet.clone();
-        self.workspace.update(cx, |page, cx| match action {
-            SheetAction::Profile => {
-                page.open_profile(&sheet.uid, cx);
-            }
-            SheetAction::Chat => page.chat_with(&sheet.person(), cx),
-            SheetAction::Call | SheetAction::VideoCall => {
-                let is_video = action == SheetAction::VideoCall;
-                let name = sheet.shown_name().to_owned();
-                let callee = Callee { id: sheet.uid.clone(), name, is_video, is_group: false };
-                page.call(callee, if is_video { CALLING_VIDEO } else { CALLING }, cx);
-            }
-            SheetAction::Befriend | SheetAction::Accept => {
-                let (origin, user_id, user_name) = (page.stamp(), sheet.uid.clone(), sheet.shown_name().to_owned());
-                send(if action == SheetAction::Accept {
-                    WorkerCmd::AcceptFriend { origin, user_id, user_name }
-                } else {
-                    cx.emit(WorkspaceEvent::Told(asking(&user_name)));
-                    WorkerCmd::AddFriend { origin, user_id, user_name }
-                });
-            }
-            SheetAction::Tag => page.tag_person(&sheet.name, &sheet.uid, cx),
-        });
+        self.workspace.update(cx, |page, cx| page.act_on(&sheet, action, cx));
     }
 
     fn face(&self, pal: &Palette, cx: &mut Context<Self>) -> Div {

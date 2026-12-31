@@ -791,7 +791,7 @@ fn merge_raw_json_preserving_oa_card(existing_raw: &str, incoming_raw: &str) -> 
     if let Some(backup_wire) = existing_obj.get("backup_wire").filter(|v| v.is_object()) {
         incoming_obj.insert("backup_wire".into(), backup_wire.clone());
     }
-    for key in ["media_group", "media_size", "photo_original_url", "cli_msg_id"] {
+    for key in ["media_group", "media_size", "photo_original_url", "cli_msg_id", "contact_uid"] {
         let missing_in_incoming = incoming_obj
             .get(key)
             .is_none_or(|v| v.is_null() || v.as_str().is_some_and(str::is_empty));
@@ -5659,6 +5659,7 @@ impl MessageStore {
                 let mut link_desc = None;
                 let mut link_thumb = None;
                 let mut photo_original_url = None;
+                let mut contact_uid = None;
                 let mut link_src = None;
                 let mut location: Option<crate::location::LocationData> = None;
                 let mut oa_card: Option<crate::chat::OaRichCard> = None;
@@ -5706,6 +5707,7 @@ impl MessageStore {
                             existing.photo_original_url = None;
                             existing.backup_media_ref = None;
                             existing.link_src = None;
+                            existing.contact_uid = None;
                             existing.oa_card = None;
                             existing.location = None;
                             existing.media_group = None;
@@ -5802,6 +5804,10 @@ impl MessageStore {
                             .map(str::to_string);
                         photo_original_url = val
                             .get("photo_original_url")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                        contact_uid = val
+                            .get("contact_uid")
                             .and_then(|v| v.as_str())
                             .map(str::to_string);
                         link_src = val
@@ -5948,6 +5954,7 @@ impl MessageStore {
                     link_thumb,
                     photo_original_url,
                     link_src,
+                    contact_uid,
                     location,
                     oa_card,
                     media_group,
@@ -6029,6 +6036,7 @@ impl MessageStore {
                     {
                         existing.backup_media_ref = cm.backup_media_ref.clone();
                     }
+                    crate::contact_card::keep_account(existing, cm.contact_uid);
                     if existing.sticker_id.is_none() && cm.sticker_id.is_some() {
                         existing.sticker_id = cm.sticker_id;
                         existing.sticker_cate_id = cm.sticker_cate_id;
@@ -6229,6 +6237,9 @@ impl From<&ChatMessage> for StoredMessage {
         }
         if let Some(lsrc) = &m.link_src {
             meta.insert("link_src".into(), serde_json::json!(lsrc));
+        }
+        if let Some(uid) = &m.contact_uid {
+            meta.insert("contact_uid".into(), serde_json::json!(uid));
         }
         if let Some(card) = &m.oa_card {
             meta.insert("oa_card".into(), serde_json::json!(card));

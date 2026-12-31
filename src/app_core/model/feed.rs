@@ -223,25 +223,39 @@ impl Feed {
         [self.request_posts(reader), self.request_profile(reader)].into_iter().flatten().collect()
     }
 
-    /// Show the posts of a person on the page, who is shown there as `name` with `avatar`.
-    pub fn pick(&mut self, uid: &str, name: &str, avatar: &str, reader: &Reader) -> Option<WorkerCmd> {
-        self.target = clean_feed_uid(uid);
-        self.profile_failed = false;
-        let known = self.known(&self.target).cloned();
-        let is_known = known.is_some();
-        let mut profile = known.unwrap_or_else(|| SocialUserProfile {
+    /// The same for a person who is called `name` until the profile came.
+    pub fn show_person(&mut self, uid: &str, name: &str, avatar: &str, reader: &Reader) -> Vec<WorkerCmd> {
+        let asked = self.show_profile(uid, reader);
+        if self.profile.is_none() {
+            self.profile = Some(self.unread_profile(name, avatar));
+        }
+        asked
+    }
+
+    /// The profile of the chosen person as far as other places tell it.
+    fn unread_profile(&self, name: &str, avatar: &str) -> SocialUserProfile {
+        SocialUserProfile {
             uid: self.target.clone(),
             username: String::new(),
-            display_name: String::new(),
+            display_name: name.to_owned(),
             zalo_name: String::new(),
-            avatar_url: String::new(),
+            avatar_url: avatar.to_owned(),
             cover_url: String::new(),
             gender: 0,
             sdob: String::new(),
             status: String::new(),
             is_friend: true,
             last_action_time: None,
-        });
+        }
+    }
+
+    /// Show the posts of a person on the page, who is shown there as `name` with `avatar`.
+    pub fn pick(&mut self, uid: &str, name: &str, avatar: &str, reader: &Reader) -> Option<WorkerCmd> {
+        self.target = clean_feed_uid(uid);
+        self.profile_failed = false;
+        let known = self.known(&self.target).cloned();
+        let is_known = known.is_some();
+        let mut profile = known.unwrap_or_else(|| self.unread_profile(name, avatar));
         if is_placeholder_author_name(&profile.display_name, &profile.uid) {
             profile.display_name = name.to_owned();
         }

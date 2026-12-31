@@ -324,9 +324,16 @@ pub struct ContactCard {
     pub name: String,
     /// Phone number, or another line about the person.
     pub detail: Option<String>,
+    /// Account of the person, when the message tells it.
+    pub uid: Option<String>,
+    /// Address of their picture.
+    pub picture: Option<String>,
 }
 
 impl ContactCard {
+    /// Stands for a name that is not known.
+    pub const NAMELESS: &str = "Người dùng Zalo";
+
     pub fn of(msg: &ChatMessage) -> Self {
         let given = |text: Option<&str>| text.map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
         let detail = given(msg.link_desc.as_deref());
@@ -334,8 +341,8 @@ impl ContactCard {
         let name = given(msg.link_title.as_deref())
             .or_else(|| detail.clone())
             .or_else(|| given(named()))
-            .unwrap_or_else(|| "Người dùng Zalo".to_owned());
-        Self { name, detail }
+            .unwrap_or_else(|| Self::NAMELESS.to_owned());
+        Self { name, detail, uid: given(msg.contact_uid.as_deref()), picture: given(msg.link_thumb.as_deref()) }
     }
 
     /// The line under the name.
@@ -346,6 +353,15 @@ impl ContactCard {
     /// The number that can be copied.
     pub fn phone(&self) -> Option<&str> {
         self.detail.as_deref().filter(|detail| crate::contact_card::is_phone_number(detail))
+    }
+
+    /// The number the way people write it: `0912 345 678`. Others stay as they were sent.
+    pub fn shown_phone(&self) -> Option<String> {
+        const PERSONAL: usize = 11;
+        let phone = self.phone()?;
+        let canonical = crate::chat::normalize_phone_for_lookup(phone);
+        let is_personal = canonical.starts_with("84") && canonical.len() == PERSONAL;
+        Some(if is_personal { crate::contact_import::display_phone(&canonical) } else { phone.to_owned() })
     }
 }
 

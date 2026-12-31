@@ -21,6 +21,7 @@ use crate::app_core::model::arrivals::{
     publish_known_threads, watch_new_conversation, watch_vanishing, DeleteMarks, Turn,
 };
 use crate::app_core::model::calls::Callee;
+use crate::app_core::model::contact_cards::ContactCards;
 use crate::app_core::model::document_previews::DocumentPreviews;
 use crate::app_core::model::feed::is_on;
 use crate::app_core::model::friendship;
@@ -108,6 +109,8 @@ pub struct InboxSplit(ArchivedMembershipState, SplitPriorityOptimisticState, boo
 const NAV_SLIDE_SECS: f32 = 0.16;
 /// Window size that leaves the narrow layout.
 const ROOMY_WINDOW: (f32, f32) = (1000.0, 640.0);
+/// What only works after signing in again.
+pub(super) const LOGIN_ENDED: &str = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
 /// Width of the edge that resizes the list.
 const GRIP: f32 = 8.0;
 
@@ -279,6 +282,8 @@ pub struct Workspace {
     pub(super) hopping: Cell<bool>,
     /// Links whose page was asked for what their card shows.
     pub(super) asked_links: HashSet<String>,
+    /// Who the contact cards are about.
+    pub(super) cards: ContactCards,
     /// Redraws when nobody is typing any more.
     pub(super) typing_ends: Option<Task<()>>,
     /// Hidden conversations opened with the PIN in this session.
@@ -435,6 +440,7 @@ impl Workspace {
             chat_wakes: None,
             hopping: Cell::new(false),
             asked_links: HashSet::new(),
+            cards: ContactCards::default(),
             typing_ends: None,
             unlocked: HashSet::new(),
             after_pin: None,
@@ -866,7 +872,7 @@ impl Workspace {
     /// Ask the account found by its phone number to be friends.
     pub fn befriend(&mut self, found: &PhoneLookupResult, cx: &mut Context<Self>) {
         if self.stored_only {
-            return cx.emit(WorkspaceEvent::Told("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.".to_owned()));
+            return cx.emit(WorkspaceEvent::Told(LOGIN_ENDED.to_owned()));
         }
         let (user_id, user_name) = (found.user_id.clone(), found.display_name.clone());
         cx.emit(WorkspaceEvent::Told(friendship::asking(&user_name)));
