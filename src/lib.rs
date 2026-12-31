@@ -9,6 +9,7 @@ pub mod audio;
 pub mod auto_backup;
 pub mod background_accounts;
 /// Compatibility helpers for Zalo Desktop backup files.
+pub mod bank_card;
 pub mod backup;
 pub mod backup_extras;
 /// Temporary local recovery of an authorized Desktop backup key.
@@ -42,6 +43,7 @@ pub mod google_contacts;
 pub mod google_copy;
 /// Changes of friendship told by `act_type: "fr"` control events.
 pub mod friend_events;
+pub mod friend_suggestions;
 /// Group membership notices built from `act_type: "group"` control events.
 pub mod group_events;
 #[cfg(feature = "ui-gpui")]
@@ -55,6 +57,7 @@ pub mod hydrate_match;
 pub mod in_chat_db_search;
 pub mod in_chat_filter;
 /// Password-encrypted backup and restore of one account.
+pub mod linked_devices;
 pub mod local_backup;
 /// Location parsing, Web Mercator tile math, stitching, and cookieless tile fetching.
 pub mod location;
@@ -91,6 +94,7 @@ pub mod member_lookup;
 pub mod message_navigation;
 /// Local echo of outgoing messages and its delivery states.
 pub mod outgoing;
+pub mod own_profile;
 pub mod outgoing_mentions;
 pub mod param_cipher;
 /// Batched thread persistence: only changed threads leave the UI thread.
@@ -105,6 +109,7 @@ pub mod reactions;
 pub mod ringback;
 pub mod row_layout;
 pub mod seen_receipt;
+pub mod shared_reminder;
 pub mod session;
 /// Machine- and OS-user-bound encrypted envelope storage for session credentials.
 pub mod session_vault;
@@ -164,6 +169,7 @@ pub mod ui_core;
 pub mod typing_state;
 pub mod unread;
 pub mod vn_search;
+pub mod zalo_tools;
 pub mod voip_log;
 
 /// Writable storage selection and private atomic session writes.

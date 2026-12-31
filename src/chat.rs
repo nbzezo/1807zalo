@@ -64,7 +64,16 @@ pub struct OaRichCard {
     pub buttons: Vec<OaCardButton>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zinstant_html_url: Option<String>,
+    /// The bank account the message shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank: Option<crate::bank_card::BankCard>,
+    /// The reminder of the whole conversation the message is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<crate::shared_reminder::SharedReminder>,
 }
+
+/// `card_type` of a bank account.
+const BANK_CARD_TYPE: &str = "bankcard";
 
 impl OaRichCard {
     /// Returns true when the card has no renderable banner, text, list items, or action buttons.
@@ -83,6 +92,8 @@ impl OaRichCard {
             && !has_desc
             && self.items.is_empty()
             && self.buttons.is_empty()
+            && self.bank.is_none()
+            && self.reminder.is_none()
             && self
                 .zinstant_html_url
                 .as_deref()
@@ -125,17 +136,21 @@ impl OaRichCard {
         {
             score += 1;
         }
+        // An account or a reminder that was read says all there is to show.
+        if self.bank.is_some() || self.reminder.is_some() {
+            score += 16;
+        }
         score
     }
 
-    /// True when the card carries an allowed ZInstant PC HTML URL and lacks banner/buttons/items.
+    /// True when the card carries an allowed ZInstant PC HTML URL and lacks banner/buttons/items,
+    /// or the account of a bank card.
     pub fn needs_zinstant_hydrate(&self) -> bool {
+        let is_bare = self.banner_thumb.is_none() && self.items.is_empty() && self.buttons.is_empty();
         self.zinstant_html_url
             .as_deref()
             .is_some_and(is_allowed_zinstant_url)
-            && self.banner_thumb.is_none()
-            && self.items.is_empty()
-            && self.buttons.is_empty()
+            && if self.card_type == BANK_CARD_TYPE { self.bank.is_none() } else { is_bare }
     }
 }
 
@@ -518,9 +533,7 @@ impl ChatMessage {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
-            items: Vec::new(),
-            buttons: Vec::new(),
-            zinstant_html_url: None,
+            ..Default::default()
         })
     }
 
@@ -9617,10 +9630,9 @@ pub fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Value>) -> 
             title,
             description,
             url: None,
-            source_label: None,
-            items: Vec::new(),
             buttons,
-            zinstant_html_url: None,
+            reminder: crate::shared_reminder::card_of(&parsed),
+            ..Default::default()
         };
         return (!card.is_empty()).then_some(card);
     }
@@ -9757,7 +9769,10 @@ pub fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Value>) -> 
             .and_then(Value::as_object)
             .is_some_and(|m| m.contains_key("appId") || m.contains_key("miniAppId"));
 
-    let card_type = if !items.is_empty() && msg_type == "chat.list.action" {
+    let is_bank = crate::bank_card::is_bank_card(&parsed);
+    let card_type = if is_bank {
+        BANK_CARD_TYPE
+    } else if !items.is_empty() && msg_type == "chat.list.action" {
         "oa_list"
     } else if is_miniapp {
         "miniapp"
@@ -9779,6 +9794,8 @@ pub fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Value>) -> 
         items,
         buttons,
         zinstant_html_url,
+        bank: if is_bank { crate::bank_card::card_of(&parsed) } else { None },
+        reminder: None,
     };
     if let (Some(t), Some(d)) = (card.title.as_deref(), card.description.as_deref()) {
         if t.trim() == d.trim() {
@@ -10063,6 +10080,10 @@ pub fn parse_zinstant_html(html: &str, base: &OaRichCard) -> Option<OaRichCard> 
     }
 
     let mut updated = base.clone();
+    if base.card_type == BANK_CARD_TYPE {
+        updated.bank = Some(crate::bank_card::card_in_template(html)?);
+        return Some(updated);
+    }
     if banner_thumb.is_some() {
         updated.banner_thumb = banner_thumb;
     }
@@ -11910,7 +11931,7 @@ pub async fn vote_poll(
 pub const MSG_TOPIC: i32 = 2;
 
 /// Group id as the board API expects it: no `g`/`group_` prefix.
-fn board_grid(thread_id: &str) -> String {
+pub(crate) fn board_grid(thread_id: &str) -> String {
     thread_id
         .trim_start_matches("group_")
         .trim_start_matches('g')

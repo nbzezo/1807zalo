@@ -377,6 +377,14 @@ impl Domains {
             self.service_map_candidates
                 .insert("group_poll".into(), poll_urls);
         }
+        // Services used only by windows of their own have no slot either.
+        for key in ["zimsg", "aext"] {
+            let mut urls = map.get(key).map(all_urls).unwrap_or_default();
+            urls.retain(|url| crate::endpoints::is_trusted_zalo_cookie_host(url));
+            if !urls.is_empty() {
+                self.service_map_candidates.insert(key.into(), urls);
+            }
+        }
     }
 
     /// Primary slot value for a named endpoint key.
@@ -443,6 +451,12 @@ impl Domains {
         // re-notes/44_group_poll.md). A session without that entry tries the group host.
         if canonical == "group_poll" {
             push_unique_host(&mut list, &self.group);
+        }
+        if canonical == "zimsg" {
+            push_unique_host(&mut list, crate::endpoints::ZIMSG);
+        }
+        if canonical == "aext" {
+            push_unique_host(&mut list, crate::endpoints::AEXT);
         }
         if canonical == "auth" {
             push_unique_host(&mut list, crate::endpoints::AUTH);

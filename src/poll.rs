@@ -202,6 +202,47 @@ pub fn vote_params(poll_id: &str, option_ids: &[i64], imei: &str) -> Value {
     json!({ "poll_id": poll_id_value(poll_id), "option_ids": option_ids, "imei": imei })
 }
 
+/// Most options a new poll can have.
+pub const MOST_OPTIONS: usize = 20;
+/// Fewest options that make a choice.
+pub const LEAST_OPTIONS: usize = 2;
+
+/// A poll to be made.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewPoll {
+    pub question: String,
+    pub options: Vec<String>,
+    /// Deadline in ms since the epoch; `0` means none.
+    pub expired_time: i64,
+    pub allow_multi_choices: bool,
+    pub allow_add_new_option: bool,
+    pub is_hide_vote_preview: bool,
+    pub is_anonymous: bool,
+}
+
+/// `/api/poll/create` params. `group_id` is the id without a prefix.
+pub fn create_params(group_id: &str, poll: &NewPoll, imei: &str) -> Value {
+    json!({
+        "group_id": group_id,
+        "question": poll.question.trim(),
+        "options": poll.options.iter().map(|option| option.trim()).collect::<Vec<_>>(),
+        "expired_time": poll.expired_time,
+        "pinAct": false,
+        "allow_multi_choices": poll.allow_multi_choices,
+        "allow_add_new_option": poll.allow_add_new_option,
+        "is_hide_vote_preview": poll.is_hide_vote_preview,
+        "is_anonymous": poll.is_anonymous,
+        "poll_type": 0,
+        "src": 1,
+        "imei": imei,
+    })
+}
+
+/// `/api/poll/end` params, which close a poll for good.
+pub fn end_params(poll_id: &str, imei: &str) -> Value {
+    json!({ "poll_id": poll_id_value(poll_id), "imei": imei })
+}
+
 /// The web client sends the numeric `pollId` from the event unchanged.
 fn poll_id_value(poll_id: &str) -> Value {
     poll_id

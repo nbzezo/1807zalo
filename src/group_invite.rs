@@ -13,7 +13,7 @@ use crate::vn_search::NameQuery;
 pub(crate) const DEFAULT_MEMBER_TYPE: i64 = -1;
 
 /// A friend the picker can offer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Candidate {
     pub id: String,
     pub name: String,

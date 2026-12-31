@@ -78,6 +78,11 @@ impl Settings {
         changed
     }
 
+    /// Whether only the owner and the deputies make polls.
+    pub fn leaders_make_polls(&self) -> bool {
+        self.number("lockCreatePoll") != 0
+    }
+
     fn number(&self, key: &str) -> i64 {
         self.0.get(key).and_then(|value| value.as_i64().or_else(|| value.as_bool().map(i64::from))).unwrap_or(0)
     }

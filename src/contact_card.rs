@@ -4,7 +4,7 @@
 //! `description` a JSON string `{"phone":…,"qrCodeUrl":…,"gUid":…}`. Without this step the avatar
 //! is taken for a photo and the JSON for its caption.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::chat::ChatMessage;
 use crate::message_model::MessageKind;
@@ -14,8 +14,73 @@ pub const CONTACT_LINK_SRC: &str = "Danh thiếp Zalo";
 /// Prefix of the display text of a contact card.
 pub const CONTACT_TEXT_PREFIX: &str = "[Danh thiếp]";
 const RECALLED_PREFIX: &str = "[Đã thu hồi] ";
+/// `msgType` of a contact card that is sent.
+const CONTACT_FORWARD: i64 = 6;
 /// Digits of an account id.
 const ACCOUNT_DIGITS: std::ops::RangeInclusive<usize> = 6..=20;
+
+/// Someone whose card is sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SharedPerson {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    /// Only when it is meant to be sent along.
+    pub phone: Option<String>,
+}
+
+impl SharedPerson {
+    /// The request that sends the card to the bare id `to`: its path and parameters. `code` is the
+    /// address of the person's QR code. Where the shape comes from is in
+    /// `docs/re-notes/55_chat_tools.md`.
+    pub fn request(&self, to: &str, is_group: bool, client_id: u64, code: &str, imei: &str) -> (&'static str, Value) {
+        let mut card = json!({ "contactUid": self.id, "qrCodeUrl": code });
+        if let Some(phone) = &self.phone {
+            card["phone"] = json!(phone);
+        }
+        let mut body = json!({
+            "ttl": 0,
+            "msgType": CONTACT_FORWARD,
+            "clientId": client_id.to_string(),
+            "msgInfo": card.to_string(),
+        });
+        if is_group {
+            body["visibility"] = json!(0);
+            body["grid"] = json!(to);
+            return ("/api/group/forward", body);
+        }
+        body["toId"] = json!(to);
+        body["imei"] = json!(imei);
+        ("/api/message/forward", body)
+    }
+
+    /// Make `message` show this card.
+    pub fn show_in(&self, message: &mut ChatMessage) {
+        message.kind = MessageKind::Contact;
+        message.link_src = Some(CONTACT_LINK_SRC.to_owned());
+        message.link_title = Some(self.name.clone());
+        message.link_desc = self.phone.clone();
+        message.link_thumb = self.avatar.clone();
+        message.contact_uid = Some(self.id.clone());
+        message.text = match &self.phone {
+            Some(phone) => format!("{CONTACT_TEXT_PREFIX} {} · {phone}", self.name),
+            None => format!("{CONTACT_TEXT_PREFIX} {}", self.name),
+        };
+    }
+
+    /// The person on the card `message` shows, to send it again.
+    pub fn on(message: &ChatMessage) -> Option<Self> {
+        if message.link_src.as_deref() != Some(CONTACT_LINK_SRC) {
+            return None;
+        }
+        Some(Self {
+            id: message.contact_uid.clone()?,
+            name: message.link_title.clone().unwrap_or_default(),
+            avatar: message.link_thumb.clone(),
+            phone: message.link_desc.clone().filter(|phone| !phone.is_empty()),
+        })
+    }
+}
 
 /// Return `true` for the attachment actions Zalo uses for a shared contact.
 pub fn is_contact_action(action: &str) -> bool {
