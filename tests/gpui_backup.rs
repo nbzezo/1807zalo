@@ -551,10 +551,18 @@ fn the_menu_of_a_message_sends_its_file_and_keeps_it_here(cx: &mut TestAppContex
     assert!(!app.shows("Tải lên Drive ngay") && app.shows("Tải về và luôn giữ trên máy"));
     app.key("escape");
     app.press(OPEN);
-    let opened = app.sent(|command| match command {
-        WorkerCmd::OpenStoredFile { msg_id, .. } => Some(msg_id),
-        _ => None,
-    });
+    // The file is looked for on this machine by a thread, which needs its own time.
+    let mut opened = Vec::new();
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while opened.is_empty() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+        app.cx.executor().advance_clock(Duration::from_millis(100));
+        app.settle();
+        opened = app.sent(|command| match command {
+            WorkerCmd::OpenStoredFile { msg_id, .. } => Some(msg_id),
+            _ => None,
+        });
+    }
     assert_eq!(opened, ["2001"], "the copy on Drive, as the link of Zalo ends");
 }
 
