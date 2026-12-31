@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.34.0] - 2027-01-01
+
+Nút "+" mới trên ô nhập tin nhắn để tạo bình chọn, gửi danh thiếp, nhắc hẹn chung và số tài khoản. Có thêm mã QR của bạn, sửa thông tin cá nhân và ảnh đại diện, danh sách thiết bị đang đăng nhập, lời mời và gợi ý kết bạn. Tập tin mở ngay bản có sẵn trên máy, hoặc mở bằng Google.
+
 **Lỗi và giới hạn đã biết**
 
 - "Mở bằng Google" mới được kiểm tra tự động với máy chủ giả lập, chưa thử với tài khoản Google thật.
