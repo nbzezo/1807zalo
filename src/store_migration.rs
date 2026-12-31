@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 
 /// Newest `user_version` this build writes. A database above it is refused.
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 24;
 
 /// Whether the database of `conn` has been through the whole ladder.
 ///
@@ -79,6 +79,7 @@ pub const STEPS: &[Step] = &[
     Step { version: 21, rewrites_data: false, name: "drive_sources" },
     Step { version: 22, rewrites_data: false, name: "drive_known_host" },
     Step { version: 23, rewrites_data: false, name: "contact_book" },
+    Step { version: 24, rewrites_data: false, name: "google_copies" },
 ];
 
 /// Whether step `step` runs for a database found at `user_version` `from`.

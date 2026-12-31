@@ -267,7 +267,7 @@
   <div class="wrap">
     <div class="meta-tag">Chính sách minh bạch &amp; Bảo vệ dữ liệu cá nhân</div>
     <h1>Chính sách quyền riêng tư</h1>
-    <div class="updated">Cập nhật lần cuối: 23/12/2026 · Tham chiếu Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 &amp; Nghị định 356/2025/NĐ-CP</div>
+    <div class="updated">Cập nhật lần cuối: 31/12/2026 · Tham chiếu Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 &amp; Nghị định 356/2025/NĐ-CP</div>
 
     <div class="card-box">
       <p style="margin-bottom: 0; color: var(--text); font-weight: 500;">
@@ -316,6 +316,7 @@
       <li><strong>Trợ lý AI (LLM):</strong> khi dùng chức năng tóm tắt/trả lời (ví dụ lệnh <code>/sum</code> trong TUI, agent trong GUI), nội dung hội thoại và ghi chú được gửi tới endpoint AI bạn cấu hình trong Cài đặt &rarr; Trợ lý AI. Nếu endpoint là một dịch vụ host (DeepSeek, OpenAI, Anthropic, OpenRouter...), nội dung đó rời máy và chịu điều khoản của nhà cung cấp đó — thường đặt máy chủ ở nước ngoài. Nếu endpoint là Ollama trên 127.0.0.1, dữ liệu không rời máy. Ứng dụng có thể tự nhận cấu hình từ <code>~/.config/opencode/opencode.json</code> nếu bạn có — hãy kiểm tra mục "Trợ lý AI" trong Cài đặt để biết provider đang dùng.</li>
       <li><strong>Cầu nối Telegram &harr; Zalo (<code>--tg-bridge</code>):</strong> nội dung tin nhắn, tệp đính kèm và thông tin điều khiển được chuyển qua Telegram Bot API tới/từ các chat Telegram bạn cấu hình qua <code>TELEGRAM_BOT_TOKEN</code> và <code>TELEGRAM_OWNER_ID</code>.</li>
       <li><strong>Sao lưu lên Google Drive:</strong> khi bạn kết nối Google Drive, ứng dụng tải bản sao lưu đã mã hoá lên Drive của chính bạn. Chi tiết ở <a href="#google-drive">mục 8</a>.</li>
+      <li><strong>Mở tài liệu bằng Google:</strong> khi bạn chọn <strong>Mở bằng Google Docs</strong> (hoặc Sheets, Slides, Drive) cho một tệp, ứng dụng tải một bản <strong>không mã hoá</strong> của đúng tệp đó lên Drive của chính bạn để Google hiển thị. Chi tiết ở <a href="#google-drive">mục 8</a>.</li>
       <li><strong>Kiểm tra cập nhật:</strong> Ứng dụng truy vấn GitHub Releases API (<code>api.github.com</code>) để kiểm tra phiên bản ổn định mới (hoặc bản thử nghiệm Pre-release như v0.1.8-beta nếu bạn tự bật tùy chọn kênh Beta trong <em>Cài đặt &rarr; Cập nhật</em>). GitHub nhìn thấy địa chỉ IP và User-Agent của kết nối HTTP; không có dữ liệu hội thoại nào được gửi kèm.</li>
       <li><strong>Trang web dự án:</strong> Phông chữ của <code>nbzezo.github.io/1807zalo</code> (Be Vietnam Pro, giấy phép SIL OFL) được lưu ngay trên trang, nên trình duyệt không cần kết nối tới máy chủ phông chữ bên thứ ba khi hiển thị. Ứng dụng desktop chỉ kết nối tới Google khi bạn bấm <strong>Kết nối Google Drive</strong>.</li>
     </ul>
@@ -363,15 +364,16 @@
       Toàn bộ mã nguồn của 1807zl được công khai tại <a href="https://github.com/nbzezo/1807zalo" target="_blank" rel="noreferrer">GitHub Repository</a>. Bất kỳ ai cũng có thể tự do kiểm tra, rà soát mã nguồn (code audit) để đảm bảo ứng dụng không chứa bất kỳ backdoor hay tiến trình thu thập dữ liệu ngầm nào.
     </p>
 
-    <h2 id="google-drive">8. Dữ liệu người dùng Google (sao lưu lên Google Drive)</h2>
+    <h2 id="google-drive">8. Dữ liệu người dùng Google (sao lưu và mở tài liệu bằng Google Drive)</h2>
     <p>
       Mục này áp dụng cho ứng dụng 1807zl khi bạn tự bấm <strong>Kết nối Google Drive</strong>. Xem thêm <a href="google-drive.html">trang giới thiệu tính năng</a>.
     </p>
     <ul>
       <li><strong>Dữ liệu được truy cập:</strong> địa chỉ email của tài khoản Google (để hiển thị tài khoản đang kết nối), dung lượng đã dùng và giới hạn của tài khoản (để hiển thị chỗ còn trống), và các tệp do chính ứng dụng tạo, theo quyền <code>drive.file</code>. Ứng dụng không xem được các tệp khác trên Drive của bạn.</li>
-      <li><strong>Mục đích:</strong> chỉ để tải lên, liệt kê, tải về và xoá các bản sao lưu và tệp trò chuyện do ứng dụng lưu.</li>
+      <li><strong>Mục đích:</strong> chỉ để tải lên, liệt kê, tải về và xoá các bản sao lưu và tệp trò chuyện do ứng dụng lưu, và để mở những tài liệu bạn chọn mở bằng Google.</li>
       <li><strong>Ảnh, video và tệp trong trò chuyện:</strong> chỉ khi bạn bật <strong>Lưu ảnh, video và tệp lên Drive</strong>. Từng tệp được mã hoá trên máy trước khi tải lên và mang tên ngẫu nhiên. Khoá mở tệp nằm trong bản sao lưu có mật khẩu của bạn. Bạn chọn được cuộc trò chuyện và loại tệp nào được lưu.</li>
-      <li><strong>Nội dung tải lên:</strong> tin nhắn, ghi chú, công việc, nhãn, danh bạ và cài đặt ứng dụng, cùng ảnh, video, tệp và ghi âm nếu bạn chọn. Phiên đăng nhập Zalo không bao giờ được tải lên. Tất cả được mã hoá trên máy bằng mật khẩu của bạn trước khi gửi đi; Google và nhóm phát triển không đọc được.</li>
+      <li><strong>Tài liệu mở bằng Google:</strong> chỉ khi bạn chọn <strong>Mở bằng Google Docs</strong>, Sheets, Slides hoặc Drive cho một tệp. Bản tải lên <strong>không được mã hoá</strong>, giữ tên của tệp, và Google đọc được để hiển thị. Nó nằm trong thư mục <strong>Mở từ 1807zalo</strong>, chỉ bạn xem được trừ khi bạn tự chia sẻ. Bấm <strong>Xóa khỏi Drive</strong> trên thẻ tệp để chuyển nó vào thùng rác của Drive, hoặc tự xoá trên Drive. Thu hồi hay xoá tin nhắn không xoá bản này.</li>
+      <li><strong>Nội dung sao lưu tải lên:</strong> tin nhắn, ghi chú, công việc, nhãn, danh bạ và cài đặt ứng dụng, cùng ảnh, video, tệp và ghi âm nếu bạn chọn. Phiên đăng nhập Zalo không bao giờ được tải lên. Tất cả được mã hoá trên máy bằng mật khẩu của bạn trước khi gửi đi; Google và nhóm phát triển không đọc được.</li>
       <li><strong>Lưu trữ:</strong> khoá truy cập Drive, email và mật khẩu sao lưu được mã hoá và chỉ lưu trên máy của bạn. Nhóm phát triển không có máy chủ nhận các dữ liệu này.</li>
       <li><strong>Chia sẻ:</strong> dữ liệu nhận từ Google không được bán, chuyển cho bên thứ ba, dùng cho quảng cáo hay dùng để huấn luyện mô hình AI.</li>
       <li><strong>Thời hạn và xoá:</strong> ứng dụng giữ 5 bản sao lưu tự động mới nhất của mỗi máy. Tệp trò chuyện được giữ cho đến khi bạn xoá (từng tháng, trong ứng dụng hoặc trên Drive), hoặc khi bạn thu hồi tin đã gửi hay tin nhắn tự xoá. Bạn có thể xoá các bản sao lưu và tệp bất cứ lúc nào trong thư mục <strong>1807zalo Backup</strong> trên Drive.</li>

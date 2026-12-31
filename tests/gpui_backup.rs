@@ -14,14 +14,18 @@ use gpui_app::{incoming, open, worker, App, IS_EXPIRED, UIN};
 use zalo_rust::account_manager::{accounts_dir, set_active_uin};
 use zalo_rust::app_core::drive_files::DriveFilesEvent;
 use zalo_rust::app_core::events::{BackupOperation, GuiEvent, LocalBackupDone};
+use zalo_rust::app_core::google_copies::GoogleEvent;
 use zalo_rust::app_core::model::backup_page::{Step, Welcome};
 use zalo_rust::app_core::model::drive_files::FileLineAction;
+use zalo_rust::app_core::model::google_copies::{Document, GoogleAsk};
+use zalo_rust::app_core::model::videos::Transfer;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::auto_backup::{self, AutoBackup, BackupCopy, BackupSource, Destination, Period};
 use zalo_rust::chat::ChatMessage;
 use zalo_rust::drive_backup::Grant;
 use zalo_rust::drive_store;
+use zalo_rust::google_copy::{self, GoogleCopy};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::files::Files;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
@@ -713,4 +717,210 @@ fn the_store_is_turned_on_after_another_import_ends(cx: &mut TestAppContext) {
     assert!(app.sent(task).is_empty(), "one task at a time");
     app.tell(GuiEvent::BackupFileSelected { operation: picks.remove(0), path: None });
     assert_eq!(only(&mut app).0, Asked::KeepFiles);
+}
+
+const CHOOSE: &str = "Chọn cách mở";
+const WITH_GOOGLE: &str = "Mở bằng Google Sheets";
+
+fn google_copy(id: &str) -> GoogleCopy {
+    GoogleCopy {
+        file_id: id.into(),
+        link: format!("https://docs.google.com/spreadsheets/d/{id}/edit"),
+        account: EMAIL.into(),
+    }
+}
+
+/// The document with a Google account connected.
+fn with_google<'a>(settings: AppSettings, cx: &'a mut TestAppContext) -> App<'a> {
+    let commands = worker();
+    keep_files(|files| files.priority = drive_store::Rule::Never);
+    let message = document();
+    let mut app = open(commands, settings, vec![message], cx);
+    answer_store(&mut app);
+    app
+}
+
+/// The documents that went to the worker since the last call.
+fn sent_to_google(app: &mut App) -> Vec<(String, Arc<Transfer>)> {
+    app.sent(|command| match command {
+        WorkerCmd::OpenWithGoogle { msg, transfer, .. } => Some((msg.id.clone(), transfer)),
+        _ => None,
+    })
+}
+
+fn tell_google(app: &mut App, event: GoogleEvent) {
+    app.tell(GuiEvent::DriveFiles { uin: UIN.into(), event: DriveFilesEvent::Google(event) });
+    answer_store(app);
+}
+
+fn asks(app: &App) -> bool {
+    let view = workspace(app);
+    app.cx.read(|cx| view.read(cx).asks_about_google())
+}
+
+fn unasked() -> bool {
+    std::fs::read_to_string("app_settings.json").is_ok_and(|saved| saved.contains(r#""google_docs_unasked": true"#))
+}
+
+#[gpui::test]
+fn a_document_opens_with_google_from_the_arrow(cx: &mut TestAppContext) {
+    let mut app = with_google(AppSettings::default(), cx);
+    app.press(CHOOSE);
+    app.press("Mở bằng ứng dụng trên máy");
+    assert!(!app.shows(WITH_GOOGLE), "the menu closes");
+    assert!(!asks(&app) && sent_to_google(&mut app).is_empty());
+
+    app.press(CHOOSE);
+    app.press(WITH_GOOGLE);
+    assert!(asks(&app) && sent_to_google(&mut app).is_empty(), "nothing goes up before the answer");
+    app.press("Hủy");
+    assert!(!asks(&app) && sent_to_google(&mut app).is_empty() && !unasked());
+
+    app.press(CHOOSE);
+    app.press(WITH_GOOGLE);
+    app.press("Tải lên và mở");
+    let (id, transfer) = sent_to_google(&mut app).remove(0);
+    assert_eq!(id, "2001");
+    assert!(app.shows("Dừng") && !unasked());
+    // A second click while it goes up does nothing.
+    app.press(CHOOSE);
+    app.press(WITH_GOOGLE);
+    assert!(!asks(&app) && sent_to_google(&mut app).is_empty());
+    app.key("escape");
+
+    tell_google(&mut app, GoogleEvent::Opened { msg_id: id, transfer, result: Ok(google_copy("a")) });
+    assert!(!app.shows("Dừng"));
+    app.press("Mở lại");
+    assert!(!asks(&app), "the copy is there already");
+    assert_eq!(sent_to_google(&mut app).len(), 1);
+}
+
+#[gpui::test]
+fn the_question_about_google_is_asked_until_told_otherwise(cx: &mut TestAppContext) {
+    let mut app = with_google(AppSettings::default(), cx);
+    app.press(CHOOSE);
+    app.press(WITH_GOOGLE);
+    app.press("Không hỏi lại");
+    app.press("Hủy");
+    assert!(!unasked(), "only a yes counts");
+    app.press(CHOOSE);
+    app.press(WITH_GOOGLE);
+    app.press("Không hỏi lại");
+    app.press("Tải lên và mở");
+    let (msg_id, transfer) = sent_to_google(&mut app).remove(0);
+    assert!(unasked());
+    app.press("Dừng");
+    assert!(transfer.stopped().load(std::sync::atomic::Ordering::SeqCst) && !app.shows("Dừng"));
+    let result = Err(zalo_rust::local_backup::CANCELLED.to_owned());
+    tell_google(&mut app, GoogleEvent::Opened { msg_id, transfer, result });
+    assert!(!app.shows("Thử lại"), "the user stopped it");
+    app.press(CHOOSE);
+    app.press(WITH_GOOGLE);
+    assert!(!asks(&app));
+    assert_eq!(sent_to_google(&mut app).len(), 1);
+}
+
+#[gpui::test]
+fn a_document_that_did_not_open_is_tried_again(cx: &mut TestAppContext) {
+    let mut app = with_google(serde_json::from_str(r#"{ "google_docs_unasked": true }"#).unwrap(), cx);
+    app.press(CHOOSE);
+    app.press(WITH_GOOGLE);
+    let (msg_id, transfer) = sent_to_google(&mut app).remove(0);
+    let result = Err("Không kết nối được Google Drive".to_owned());
+    tell_google(&mut app, GoogleEvent::Opened { msg_id: msg_id.clone(), transfer, result });
+    app.press("Thử lại");
+    let (_, transfer) = sent_to_google(&mut app).remove(0);
+    assert!(app.shows("Dừng"));
+
+    // The user is signed out of Google.
+    let result = Err(zalo_rust::drive_backup::RECONNECT.to_owned());
+    tell_google(&mut app, GoogleEvent::Opened { msg_id, transfer, result });
+    app.press("Kết nối lại");
+    let operation = connecting(&mut app);
+    finish(&mut app, &operation, Ok(LocalBackupDone::DriveConnected));
+    assert_eq!(sent_to_google(&mut app).len(), 1, "it goes on by itself");
+}
+
+/// The task of signing in to Google.
+fn connecting(app: &mut App) -> Operation {
+    let mut asked = app.sent(|command| match command {
+        WorkerCmd::ConnectDrive { operation, .. } => Some(operation),
+        _ => None,
+    });
+    assert_eq!(asked.len(), 1);
+    asked.remove(0)
+}
+
+#[gpui::test]
+fn a_document_waits_for_the_google_account(cx: &mut TestAppContext) {
+    let commands = worker();
+    let message = document();
+    let mut app = open(commands, AppSettings::default(), vec![message, incoming("2002")], cx);
+    answer_store(&mut app);
+    let ask = |app: &mut App| {
+        let document = Document { msg_id: "2001".into(), file_name: "Bang.xlsx".into() };
+        let view = workspace(app);
+        app.cx.update(|_, cx| view.update(cx, |view, cx| view.google_asked(GoogleAsk::Open(document), cx)));
+        app.settle();
+    };
+    ask(&mut app);
+    app.press("Để sau");
+    assert!(!asks(&app));
+
+    ask(&mut app);
+    app.press("Kết nối");
+    let operation = connecting(&mut app);
+    finish(&mut app, &operation, Err("Chưa cho phép"));
+    assert!(!asks(&app) && sent_to_google(&mut app).is_empty(), "nothing goes on without an account");
+
+    ask(&mut app);
+    app.press("Kết nối");
+    let operation = connecting(&mut app);
+    save(|config| config.drive = Some(Grant { refresh_token: "x".to_owned().into(), email: EMAIL.into() }));
+    finish(&mut app, &operation, Ok(LocalBackupDone::DriveConnected));
+    assert!(asks(&app) && sent_to_google(&mut app).is_empty(), "it still says what goes up");
+    app.press("Tải lên và mở");
+    assert_eq!(sent_to_google(&mut app)[0].0, "2001");
+}
+
+#[gpui::test]
+fn copies_are_known_after_a_restart_and_removed_from_the_card(cx: &mut TestAppContext) {
+    let commands = worker();
+    keep_files(|files| files.priority = drive_store::Rule::Never);
+    let message = document();
+    let db = MessageStore::open(&db_path_for_account(UIN)).unwrap();
+    google_copy::remember(&db.conn, "2001", &google_copy("a")).unwrap();
+    // Another Google account is connected by now, so nothing is asked of Google.
+    save(|config| {
+        config.drive = Some(Grant { refresh_token: "x".to_owned().into(), email: "binh@example.com".into() });
+    });
+    let mut app = open(commands, AppSettings::default(), vec![message], cx);
+    answer_store(&mut app);
+    assert!(app.shows("Mở lại"));
+    tell_google(&mut app, GoogleEvent::Removed { msg_id: "2001".into(), result: Err("mất mạng".into()) });
+    assert!(app.shows("Xóa khỏi Drive"), "it is still there");
+    tell_google(&mut app, GoogleEvent::Removed { msg_id: "2001".into(), result: Ok(()) });
+    assert!(!app.shows("Xóa khỏi Drive"));
+    assert_eq!(app.toasts().len(), 2);
+    google_copy::forget(&db.conn, "2001", "a").unwrap();
+}
+
+#[gpui::test]
+fn no_arrow_without_google_or_for_other_files(cx: &mut TestAppContext) {
+    let commands = worker();
+    let message = document();
+    let mut app = open(commands, AppSettings::default(), vec![message], cx);
+    answer_store(&mut app);
+    assert!(app.shows(OPEN) && !app.shows(CHOOSE), "this build has no keys of Google");
+    drop(app);
+}
+
+#[gpui::test]
+fn a_program_has_no_arrow(cx: &mut TestAppContext) {
+    let commands = worker();
+    keep_files(|files| files.priority = drive_store::Rule::Never);
+    let message = ChatMessage { link_title: Some("cai-dat.zip".into()), ..document() };
+    let mut app = open(commands, AppSettings::default(), vec![message], cx);
+    answer_store(&mut app);
+    assert!(app.shows(OPEN) && !app.shows(CHOOSE));
 }

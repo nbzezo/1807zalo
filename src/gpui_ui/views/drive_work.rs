@@ -56,7 +56,7 @@ pub struct DriveWork {
     focus: Option<FocusHandle>,
 }
 
-fn tone_color(tone: Tone, pal: &Palette) -> Hsla {
+pub(super) fn tone_color(tone: Tone, pal: &Palette) -> Hsla {
     match tone {
         Tone::Muted => pal.text_muted,
         Tone::Working => pal.link_text,
@@ -66,11 +66,48 @@ fn tone_color(tone: Tone, pal: &Palette) -> Hsla {
 
 /// Icon and words of `status`.
 pub(super) fn status_text(status: &Status, pal: &Palette) -> Div {
-    let mark = icon(status.glyph, type_scale::size(TextRole::Caption)).flex_none();
+    status_words(status.glyph, status.line.clone(), status.tone, pal)
+}
+
+pub(super) fn status_words(glyph: &'static str, words: String, tone: Tone, pal: &Palette) -> Div {
+    let mark = icon(glyph, type_scale::size(TextRole::Caption)).flex_none();
     let line = div().flex().items_center().min_w_0().gap(pt(4.0)).role_text(TextRole::Caption);
-    line.text_color(tone_color(status.tone, pal))
-        .child(mark)
-        .child(div().min_w_0().truncate().child(status.line.clone()))
+    line.text_color(tone_color(tone, pal)).child(mark).child(div().min_w_0().truncate().child(words))
+}
+
+/// How a button in the last rows of a document card stands out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ButtonLook {
+    Main,
+    Plain,
+    /// Only its words.
+    Quiet,
+}
+
+/// Button in the last rows of a document card, without its words. `pal`: the colors of the bubble.
+pub(super) fn line_button(
+    (id, name): (&'static str, &'static str),
+    look: ButtonLook,
+    (pal, outgoing): (&Palette, bool),
+    act: ClickHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let button = Press::new(id, name).radius(8.0).on_click(Some(act)).render(window, cx);
+    let button = button.flex_none().h(pt(28.0)).whitespace_nowrap().role_text(TextRole::Label);
+    let (ink, fill) = match look {
+        ButtonLook::Quiet => return button.text_color(pal.text_secondary),
+        ButtonLook::Plain => (pal.text_primary, pal.bg_elevated),
+        ButtonLook::Main => (pal.primary_hover, soft_tint(pal, pal.primary)),
+    };
+    let button = button.justify_center().px(pt(8.0)).gap(pt(type_scale::size(TextRole::Label) * 0.3));
+    button.text_color(ink).bg(fill).when(outgoing, |el| el.border(pt(1.0)).border_color(pal.border))
+}
+
+/// A row below the buttons of a document card, apart from them by a line.
+pub(super) fn line_frame(row: Div, pal: &Palette) -> Div {
+    let line = div().h(pt(1.0)).bg(pal.border);
+    div().w_full().flex().flex_col().pt(pt(11.0)).child(line).child(div().pt(pt(10.0)).child(row))
 }
 
 /// Last row of a document card: where the file is and what can be done about it.
@@ -86,36 +123,23 @@ pub(super) fn card_line(
     let words = status_text(status, pal).flex_1().id("file-line");
     let words = tooltip::attach(words, "file-line".into(), hint, window, cx);
     let button = status.offer.map(|offer| {
-        let (ink, fill) = if offer.stops() {
-            (pal.text_primary, pal.bg_elevated)
-        } else {
-            (pal.primary_hover, soft_tint(pal, pal.primary))
-        };
+        let look = if offer.stops() { ButtonLook::Plain } else { ButtonLook::Main };
         let size = type_scale::size(TextRole::Label);
         let glyph = matches!(offer, Offer::Upload | Offer::Large).then(|| icon(lucide::CLOUD_UPLOAD, size));
-        let button = Press::new("file-offer", offer.label()).radius(8.0);
-        let button = button.on_click(Some(act(offer.action(status.ids.clone())))).render(window, cx);
-        let button = button.justify_center().h(pt(28.0)).px(pt(8.0)).gap(pt(size * 0.3)).whitespace_nowrap();
-        button
-            .role_text(TextRole::Label)
-            .text_color(ink)
-            .bg(fill)
-            .when(outgoing, |el| el.border(pt(1.0)).border_color(pal.border))
-            .children(glyph)
-            .child(offer.label())
+        let act = act(offer.action(status.ids.clone()));
+        let button = line_button(("file-offer", offer.label()), look, (pal, outgoing), act, window, cx);
+        button.children(glyph).child(offer.label())
     });
     let skip = (status.offer == Some(Offer::Large)).then(|| {
-        let skip = Press::new("file-skip", SKIP).radius(8.0);
-        let skip = skip.on_click(Some(act(FileLineAction::Skip(status.ids.clone())))).render(window, cx);
-        skip.h(pt(28.0)).role_text(TextRole::Label).text_color(pal.text_secondary).child(SKIP)
+        let act = act(FileLineAction::Skip(status.ids.clone()));
+        line_button(("file-skip", SKIP), ButtonLook::Quiet, (pal, outgoing), act, window, cx).child(SKIP)
     });
     let row = div().flex().items_center().gap(pt(6.0)).h(pt(28.0)).child(words).children(skip).children(button);
-    let line = div().h(pt(1.0)).bg(pal.border);
-    div().w_full().flex().flex_col().pt(pt(11.0)).child(line).child(div().pt(pt(10.0)).child(row))
+    line_frame(row, pal)
 }
 
 impl Workspace {
-    fn reporter(&self) -> Reporter {
+    pub(super) fn reporter(&self) -> Reporter {
         Reporter::new(&self.account.uin, self.events.clone())
     }
 
@@ -151,6 +175,11 @@ impl Workspace {
             match news {
                 News::Told(told) => self.tell(told, cx),
                 News::Picture { key, .. } => pictures::ask_again(&key, cx),
+                News::Other(DriveFilesEvent::Google(event)) => {
+                    if let Some(told) = self.google.copies.came(event) {
+                        self.tell(told, cx);
+                    }
+                }
                 News::Other(_) => {}
             }
         }
@@ -173,6 +202,7 @@ impl Workspace {
     /// messages.
     pub(super) fn follow_files(&mut self, cx: &Context<Self>) {
         self.publish_tabs(cx);
+        self.follow_google();
         let store = self.active_store();
         let Some(thread) = self.data.threads.get(self.data.selected_thread_index) else { return };
         if self.chat.is_stale() {
@@ -201,20 +231,27 @@ impl Workspace {
             Some(status) if status.offer == Some(Offer::Large) => 2,
             Some(_) => 1,
         };
-        let rows = self.chat.rows.iter();
-        let heights: Vec<_> = if self.drive.lines.is_some() {
-            rows.map(|row| (row.key.clone(), height(self.files_below(&row.messages)))).collect()
-        } else {
-            Vec::new()
+        // The line about a copy at Google is in the card of its document, a row of its own.
+        let messages = self.data.selected().map_or(&[][..], |thread| &thread.messages);
+        let at_google = |row: &[usize]| match row {
+            [at] => messages.get(*at).map_or(0, |msg| self.google.copies.height(&msg.id)),
+            _ => 0,
         };
+        let rows = self.chat.rows.iter();
+        let heights: Vec<_> = rows
+            .map(|row| (row.key.clone(), height(self.files_below(&row.messages)) + 4 * at_google(&row.messages)))
+            .filter(|(_, height)| *height > 0)
+            .collect();
         if heights == self.drive.heights {
             return;
         }
         let before = std::mem::replace(&mut self.drive.heights, heights);
         let before: std::collections::HashMap<_, _> = before.into_iter().collect();
-        let now = self.drive.heights.iter().enumerate();
-        let changed = now.filter(|(_, (key, height))| before.get(key).copied().unwrap_or(0) != *height);
-        self.chat.measure_again(changed.map(|(place, _)| place));
+        let now: std::collections::HashMap<_, _> = self.drive.heights.iter().map(|(key, height)| (key, height)).collect();
+        let rows = self.chat.rows.iter().enumerate();
+        let changed = rows.filter(|(_, row)| before.get(&row.key) != now.get(&row.key).copied());
+        let changed: Vec<_> = changed.map(|(place, _)| place).collect();
+        self.chat.measure_again(changed.into_iter());
     }
 
     /// The line below a row, in a row drawn with [`Self::with_file_line`].
@@ -325,14 +362,14 @@ impl Workspace {
         }
     }
 
-    /// Whether the user is asked to turn the store on.
+    /// Whether the user is asked to turn the store on, or about a document that goes to Google.
     pub fn asks_about_files(&self) -> bool {
-        self.drive.files.asks_setup()
+        self.drive.files.asks_setup() || self.asks_about_google()
     }
 
     /// The question after "Lưu lên Drive" while the store is off.
     pub(super) fn store_question(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.asks_about_files() {
+        if !self.drive.files.asks_setup() {
             self.drive.focus = None;
             return None;
         }

@@ -523,6 +523,7 @@ impl DriveFiles {
                 self.rev += u64::from(result.is_ok());
                 return vec![News::Other(event)];
             }
+            DriveFilesEvent::Google(_) => return vec![News::Other(event)],
         }
         Vec::new()
     }

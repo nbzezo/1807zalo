@@ -261,6 +261,9 @@ pub struct AppSettings {
     #[serde(default)]
     pub(crate) print_options: crate::image_print::PrintOptions,
     pub(crate) info_drawer_open: bool,
+    /// A document goes to Google Docs without a question first.
+    #[serde(default)]
+    pub(crate) google_docs_unasked: bool,
     /// The Cloud conversation shows as folders ("Kho") instead of messages.
     pub(crate) cloud_library_view: bool,
     /// User collapsed the labeled source list into the icon rail (wide windows only).
@@ -369,6 +372,7 @@ impl Default for AppSettings {
             llm_api_key: String::new(),
             llm_model: String::new(),
             print_options: crate::image_print::PrintOptions::default(),
+            google_docs_unasked: false,
             info_drawer_open: false,
             cloud_library_view: false,
             nav_collapsed: false,

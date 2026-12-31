@@ -39,6 +39,7 @@ pub mod feed;
 pub mod file_forward;
 pub mod generation_cell;
 pub mod google_contacts;
+pub mod google_copy;
 /// Changes of friendship told by `act_type: "fr"` control events.
 pub mod friend_events;
 /// Group membership notices built from `act_type: "group"` control events.

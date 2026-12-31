@@ -1050,7 +1050,7 @@ pub(crate) fn merge_from(restored: &Connection, current: &Path) -> Result<()> {
                 )?;
             }
         }
-        Ok(())
+        crate::google_copy::merge_live(restored)
     })();
     let detached = restored.execute("DETACH DATABASE live", []);
     merged?;

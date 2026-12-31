@@ -204,7 +204,7 @@ impl Workspace {
             }
         }
         let file = match content {
-            Content::File(kind) => Some(FileCard::of(msg, kind, cx)),
+            Content::File(kind) => Some(FileCard::of(msg, kind, cx).with_google(&self.google.copies)),
             _ => None,
         };
         let is_photo = matches!(content, Content::Photo);

@@ -119,6 +119,7 @@ pub const LOCAL_KEYS: &[&str] = &[
     "llm_api_key",
     "llm_model",
     "print_options",
+    "google_docs_unasked",
 ];
 
 /// The archive entry. Fields added later must be optional; a field an older app may not drop

@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+**Lỗi và giới hạn đã biết**
+
+- "Mở bằng Google" mới được kiểm tra tự động với máy chủ giả lập, chưa thử với tài khoản Google thật.
+- Cơ sở dữ liệu được nâng lên phiên bản 24. Bản 0.33.1 trở về trước không mở được dữ liệu đã nâng cấp.
+
+### Thêm mới
+
+- **Mở tài liệu bằng Google**: Mũi tên nhỏ cạnh nút "Mở" trên thẻ tập tin cho mở Word bằng Google Docs, Excel và CSV bằng Google Sheets, PowerPoint bằng Google Slides, còn PDF thì xem trên Google Drive. Ứng dụng tải một bản lên Google Drive của bạn, thư mục "Mở từ 1807zalo", rồi mở trong trình duyệt. Bản này không mã hóa như các bản sao lưu nên ứng dụng hỏi trước khi tải, trừ khi bạn chọn "Không hỏi lại". Thẻ hiện tiến độ và nút "Dừng". Lần sau bấm "Mở lại" là mở đúng bản đó, không tải thêm; "Xóa khỏi Drive" chuyển nó vào thùng rác của Drive. Sửa trên Google không làm đổi tập tin trong tin nhắn. Google Docs nhận tệp tới 50 MB, Sheets và Slides tới 100 MB.
+
 ### Thay đổi
 
 - **Tin danh thiếp**: Thẻ gọn hơn, có nút "Nhắn tin" và một nút theo quan hệ với người đó: Gọi, Kết bạn hoặc Đồng ý. Bấm ảnh hoặc tên để xem trang cá nhân đầy đủ, bấm số điện thoại để sao chép. Danh thiếp cũ chưa rõ tài khoản thì ứng dụng tra theo số khi bạn bấm.

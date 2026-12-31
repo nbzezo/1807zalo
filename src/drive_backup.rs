@@ -33,9 +33,11 @@ pub const DRIVE_FULL: &str = "Google Drive đã hết dung lượng";
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const FOLDER_NAME: &str = "1807zalo Backup";
 const STORE_NAME: &str = "Kho file";
+/// Folder of the documents the user opened with Google.
+const SHOWN_NAME: &str = "Mở từ 1807zalo";
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 /// Upload chunk; Google requires a multiple of 256 KiB.
-const CHUNK: usize = 4 * 1024 * 1024;
+pub(crate) const CHUNK: usize = 4 * 1024 * 1024;
 const MAX_FAILURES: u32 = 5;
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 /// Access tokens last an hour; they are renewed before that.
@@ -158,6 +160,8 @@ fn random_token() -> Result<String> {
 fn network_error(error: reqwest::Error) -> anyhow::Error {
     anyhow!(error.without_url()).context(UNREACHABLE)
 }
+
+const NOT_TAKEN: &str = "Google Drive không nhận tệp tải lên";
 
 /// Google could not be reached at all.
 pub const UNREACHABLE: &str = "Không kết nối được Google Drive";
@@ -331,6 +335,15 @@ fn parse_answer(head: &str, state: &str) -> Option<Result<Zeroizing<String>>> {
         return Some(Ok(Zeroizing::new(code)));
     }
     value("error").map(|_| Err(anyhow!("Bạn chưa cho phép kết nối Google")))
+}
+
+/// How a file goes to Drive that the user opens in the browser.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Shown<'a> {
+    pub title: &'a str,
+    pub content_type: &'a str,
+    /// Type of the document of Google it is turned into.
+    pub becomes: Option<&'a str>,
 }
 
 /// Drive of one connected Google account.
@@ -526,6 +539,82 @@ impl Drive {
         Ok(found.pointer("/files/0/id").is_some())
     }
 
+    /// Upload `path` for the user `uin` to open in the browser, readable for Google. Returns its id
+    /// and the link of its page. It is never taken for a backup or a file of the store.
+    ///
+    /// # Errors
+    /// As [`Self::upload`].
+    pub(crate) async fn upload_shown(
+        &self,
+        path: &Path,
+        uin: &str,
+        shown: Shown<'_>,
+        progress: &dyn Fn(u64, u64),
+    ) -> Result<(String, String)> {
+        let mut file = std::fs::File::open(path).context("Không đọc được tệp cần tải lên")?;
+        let total = file.metadata()?.len();
+        let folder = self.named_folder("shown", SHOWN_NAME, None).await?;
+        let about = json!({
+            "name": shown.title,
+            "mimeType": shown.becomes.unwrap_or(shown.content_type),
+            "parents": [folder],
+            "appProperties": { "shown1807": account_mark(uin) },
+        });
+        let session = self.start_upload(&about, shown.content_type, total, "id,webViewLink").await?;
+        let made = self.send_chunks(&mut file, total, &session, progress).await?;
+        let id = made["id"].as_str().context(NOT_TAKEN)?.to_owned();
+        Ok((id, made["webViewLink"].as_str().unwrap_or_default().to_owned()))
+    }
+
+    /// Whether the file `id` is on Drive and not in the trash.
+    ///
+    /// # Errors
+    /// Returns an error when Google cannot be reached or refuses.
+    pub(crate) async fn has(&self, id: &str) -> Result<bool> {
+        let token = self.access_token().await?;
+        let request = self.client.get(self.file_url(id)?).query(&[("fields", "trashed")]);
+        let answer = request.bearer_auth(token.as_str()).send().await.map_err(network_error)?;
+        if answer.status() == StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        let file: Value = check(answer).await?.json().await.map_err(network_error)?;
+        Ok(file["trashed"] != true)
+    }
+
+    /// Move the file `id` to the trash, where the user can still get it back; one that is already
+    /// gone counts as moved.
+    ///
+    /// # Errors
+    /// Returns an error when Google cannot be reached or refuses.
+    pub(crate) async fn trash(&self, id: &str) -> Result<()> {
+        let token = self.access_token().await?;
+        let request = self.client.patch(self.file_url(id)?).query(&[("fields", "id")]);
+        let answer = request.bearer_auth(token.as_str()).json(&json!({ "trashed": true })).send().await;
+        let answer = answer.map_err(network_error)?;
+        if answer.status() != StatusCode::NOT_FOUND {
+            check(answer).await?;
+        }
+        Ok(())
+    }
+
+    /// Announce a file of `total` bytes and return the address its content goes to. `fields`: what
+    /// Google tells about the file once it is there.
+    async fn start_upload(&self, about: &Value, content_type: &str, total: u64, fields: &str) -> Result<String> {
+        let token = self.access_token().await?;
+        let started = send(
+            self.client
+                .post(format!("{}/files", self.endpoints.upload))
+                .query(&[("uploadType", "resumable"), ("fields", fields)])
+                .bearer_auth(token.as_str())
+                .header("X-Upload-Content-Type", content_type)
+                .header("X-Upload-Content-Length", total)
+                .json(about),
+        )
+        .await?;
+        let session = started.headers().get(header::LOCATION).and_then(|v| v.to_str().ok());
+        Ok(session.context(NOT_TAKEN)?.to_owned())
+    }
+
     async fn upload_checked(
         &self,
         path: &Path,
@@ -539,27 +628,8 @@ impl Drive {
         std::io::copy(&mut file, &mut hash)?;
         let digest = hex_prefix(&hash.finalize(), 64);
         let name = path.file_name().and_then(|n| n.to_str()).context("Tên tệp không hợp lệ")?;
-        let token = self.access_token().await?;
-        let started = send(
-            self.client
-                .post(format!("{}/files", self.endpoints.upload))
-                .query(&[("uploadType", "resumable"), ("fields", "id,size,sha256Checksum")])
-                .bearer_auth(token.as_str())
-                .header("X-Upload-Content-Type", "application/octet-stream")
-                .header("X-Upload-Content-Length", total)
-                .json(&json!({
-                    "name": name,
-                    "parents": [folder],
-                    "appProperties": tags,
-                })),
-        )
-        .await?;
-        let session = started
-            .headers()
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .context("Google Drive không nhận tệp tải lên")?
-            .to_owned();
+        let about = json!({ "name": name, "parents": [folder], "appProperties": tags });
+        let session = self.start_upload(&about, "application/octet-stream", total, "id,size,sha256Checksum").await?;
         let stored = self.send_chunks(&mut file, total, &session, progress).await?;
         let size_ok = stored["size"].as_str().and_then(|s| s.parse().ok()) == Some(total);
         let hash_ok = stored["sha256Checksum"].as_str().is_none_or(|h| h.eq_ignore_ascii_case(&digest));
@@ -569,7 +639,7 @@ impl Drive {
             }
             bail!("Tệp trên Google Drive không khớp với bản gốc, hãy thử lại");
         }
-        Ok(stored["id"].as_str().context("Google Drive không nhận tệp tải lên")?.to_owned())
+        Ok(stored["id"].as_str().context(NOT_TAKEN)?.to_owned())
     }
 
     async fn send_chunks(

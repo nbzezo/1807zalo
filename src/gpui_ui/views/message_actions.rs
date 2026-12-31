@@ -358,6 +358,7 @@ impl Workspace {
             }
             MediaAsk::PictureAgain { key, url } => self.ask_picture_again(key, url, cx),
             MediaAsk::Drive(action) => self.act_on_files(action, cx),
+            MediaAsk::Google(ask) => self.google_asked(ask, cx),
         }
     }
 

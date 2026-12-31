@@ -17,6 +17,7 @@ pub mod drive_storage;
 pub mod feed;
 pub mod folders;
 pub mod friendship;
+pub mod google_copies;
 pub mod group_admin;
 pub mod group_invite;
 pub mod group_workspace;

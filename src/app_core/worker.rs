@@ -1237,14 +1237,20 @@ pub enum WorkerCmd {
     QueryAppliedProxy {
         reply: std::sync::mpsc::SyncSender<Option<String>>,
     },
-    /// Download an attachment for the account `origin` (checked against the live session
-    /// before the transfer starts).
     /// Open a document that is on Google Drive in its own program.
     OpenStoredFile {
         url: String,
         msg_id: String,
         file_name: String,
     },
+    /// Open the document of `msg` with Google in the browser, uploaded first when it is not there.
+    OpenWithGoogle {
+        origin: crate::account_manager::AccountStamp,
+        msg: Box<ChatMessage>,
+        transfer: std::sync::Arc<super::model::videos::Transfer>,
+    },
+    /// Download an attachment for the account `origin` (checked against the live session
+    /// before the transfer starts).
     DownloadFile {
         origin: crate::account_manager::AccountStamp,
         url: String,
@@ -1373,9 +1379,14 @@ fn open_drive(grant: &crate::drive_backup::Grant) -> anyhow::Result<crate::drive
 
 /// The Drive connected for account `uin`.
 pub(crate) fn connected_drive(uin: &str) -> anyhow::Result<crate::drive_backup::Drive> {
+    drive_and_email(uin).map(|(drive, _)| drive)
+}
+
+/// The same with the email of its Google account.
+pub(crate) fn drive_and_email(uin: &str) -> anyhow::Result<(crate::drive_backup::Drive, String)> {
     let config = crate::auto_backup::load(&crate::account_manager::accounts_dir(), uin)?;
     let grant = config.drive.ok_or_else(|| anyhow::anyhow!("Chưa kết nối Google Drive"))?;
-    open_drive(&grant)
+    Ok((open_drive(&grant)?, grant.email))
 }
 
 /// Rings when the address book queue may have something to do before its next look.
@@ -9903,6 +9914,13 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
         }
         WorkerCmd::OpenStoredFile { url, msg_id, file_name } => {
             tokio::spawn(super::drive_files::open_stored(session.clone(), gui_tx.clone(), url, msg_id, file_name));
+        }
+        WorkerCmd::OpenWithGoogle { origin, msg, transfer } => {
+            let (session, gui_tx) = (session.clone(), gui_tx.clone());
+            let runtime = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || {
+                runtime.block_on(super::google_copies::open_with_google(session, gui_tx, origin, *msg, transfer));
+            });
         }
         WorkerCmd::CancelDownload { id } => {
             DOWNLOADS.cancel(id);

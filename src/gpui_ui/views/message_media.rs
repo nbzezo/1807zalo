@@ -13,11 +13,13 @@ use gpui::{
 };
 
 use super::drive_work::card_line;
+use super::google_open::{copy_line, open_with, ARROW};
 use super::message_actions::Actions;
 use super::rich_text::{is_web, opens, GAP};
 use super::selected_text::MessageTexts;
 use crate::app_core::model::document_previews::CardPreview;
 use crate::app_core::model::drive_files::{FileLineAction, FileMarks, Status};
+use crate::app_core::model::google_copies::{CardCopy, Document, GoogleAsk, GoogleCopies};
 use crate::app_core::model::print_work::PrintAsk;
 use crate::app_core::model::videos::{VideoState, TRY_AGAIN};
 use crate::app_core::textures::thumb_cache_key;
@@ -85,6 +87,8 @@ pub(super) enum MediaAsk {
     },
     /// What the line about a file asks for.
     Drive(FileLineAction),
+    /// Open a document with Google, or what follows from that.
+    Google(GoogleAsk),
 }
 
 pub(super) type AskHandler = Rc<dyn Fn(MediaAsk, &mut App)>;
@@ -647,19 +651,27 @@ pub(super) struct FileCard<'a> {
     picture_url: Option<String>,
     /// The picture that came with the file did not load.
     thumb_failed: bool,
+    /// Google can open the document.
+    google: Option<CardCopy>,
 }
 
 impl<'a> FileCard<'a> {
     pub fn of(msg: &'a ChatMessage, kind: AttachmentKind, cx: &mut App) -> Self {
         let url = msg.link_url.as_deref().unwrap_or_default();
         let name = resolve_attachment_file_name(msg.link_title.as_deref(), strip_recall_prefix(&msg.text), url);
-        let mut card = Self { msg, kind, name, preview: None, picture_url: None, thumb_failed: false };
+        let mut card = Self { msg, kind, name, preview: None, picture_url: None, thumb_failed: false, google: None };
         match kind {
             AttachmentKind::Image => card.load_image(cx),
             AttachmentKind::Video if msg.backup_media_ref.is_none() => card.load_video(cx),
             _ => {}
         }
         card
+    }
+
+    /// Offer to open a document with Google where that is possible.
+    pub fn with_google(mut self, copies: &GoogleCopies) -> Self {
+        self.google = if self.is_document() { copies.card(&self.msg.id, &self.name) } else { None };
+        self
     }
 
     fn load_image(&mut self, cx: &mut App) {
@@ -913,7 +925,8 @@ impl<'a> FileCard<'a> {
     fn buttons_width(&self, window: &Window) -> f32 {
         let buttons = self.buttons();
         let widths = buttons.iter().map(|button| button.width(window) + 1.0);
-        (widths.sum::<f32>() + (buttons.len() - 1) as f32 * GAP).ceil()
+        let arrow = if self.google.is_some() { ARROW } else { 0.0 };
+        (widths.sum::<f32>() + arrow + (buttons.len() - 1) as f32 * GAP).ceil()
     }
 
     fn document(self, width: f32, time: Option<AnyElement>, ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
@@ -992,13 +1005,25 @@ impl<'a> FileCard<'a> {
                     |ask| ink.asks(MediaAsk::File(ask)),
                 ),
             };
-            button.draw(first, act, pal, window, cx)
+            let google = self.google.as_ref().filter(|_| first);
+            let here = act.clone();
+            let button = button.draw(first, act, pal, window, cx);
+            let Some(google) = google else { return button.into_any_element() };
+            let document = Document { msg_id: self.msg.id.clone(), file_name: self.name.clone() };
+            let there = ink.asks(MediaAsk::Google(GoogleAsk::Open(document)));
+            let arrow = open_with(google, CardButton::colors(true, pal), here, there);
+            div().flex().flex_none().child(button.rounded_r(pt(0.0))).child(arrow).into_any_element()
         });
         let buttons: Vec<_> = buttons.collect();
         let preview = self.preview(width, ink, window, cx);
         let state = ink.state.as_ref();
         let state = state.map(|state| {
             card_line(state, (pal, self.msg.is_outgoing), |action| ink.asks(MediaAsk::Drive(action)), window, cx)
+        });
+        let document = || Document { msg_id: self.msg.id.clone(), file_name: self.name.clone() };
+        let at_google = self.google.as_ref().and_then(|copy| copy.line(&document()));
+        let at_google = at_google.map(|line| {
+            copy_line(line, (pal, self.msg.is_outgoing), |ask| ink.asks(MediaAsk::Google(ask)), window, cx)
         });
         div()
             .w_full()
@@ -1009,6 +1034,7 @@ impl<'a> FileCard<'a> {
             .child(div().flex().flex_wrap().gap(pt(GAP)).pt(pt(GAP + 8.0)).children(buttons))
             .children(preview)
             .children(state)
+            .children(at_google)
     }
 
     /// What is below the buttons of a document whose preview was asked for.
@@ -1100,12 +1126,17 @@ impl CardButton {
         text_width(self.label.to_owned(), size, window).ceil() + glyph + 2.0 * Self::PAD
     }
 
-    fn draw(self, primary: bool, act: ClickHandler, pal: &Palette, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        let (color, fill, edge) = if primary {
+    /// Of its words, its ground and its edge.
+    fn colors(primary: bool, pal: &Palette) -> (Hsla, Hsla, Hsla) {
+        if primary {
             (pal.primary_hover, soft_tint(pal, pal.primary), soft_stroke(pal, pal.primary))
         } else {
             (pal.text_primary, pal.bg_elevated, pal.border)
-        };
+        }
+    }
+
+    fn draw(self, primary: bool, act: ClickHandler, pal: &Palette, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        let (color, fill, edge) = Self::colors(primary, pal);
         let size = type_scale::size(TextRole::Label);
         Press::new(self.id, self.hint)
             .tooltip(Some(self.hint.into()))

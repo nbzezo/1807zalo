@@ -25,6 +25,7 @@ mod feed;
 pub mod file_chooser;
 pub mod folder_dialog;
 pub mod folder_manager;
+mod google_open;
 pub mod group_admin;
 pub mod group_workspace;
 pub mod hidden_pin;

@@ -142,7 +142,9 @@ impl Workspace {
             }
             GuiEvent::LocalBackupFinished { operation, result } if self.runs(&operation) => {
                 self.backup.operation = None;
-                for after in self.backup.page.finish(&self.account.uin, result) {
+                let news = self.backup.page.finish(&self.account.uin, result);
+                let connected = news.iter().any(|after| matches!(after, After::DriveConnected));
+                for after in news {
                     match after {
                         After::Told(text) => cx.emit(WorkspaceEvent::Told(text)),
                         After::Failed(text) => cx.emit(WorkspaceEvent::Failed(text)),
@@ -153,6 +155,7 @@ impl Workspace {
                     }
                 }
                 self.turn_store_on(cx);
+                self.google_connected(connected, cx);
             }
             _ => {}
         }

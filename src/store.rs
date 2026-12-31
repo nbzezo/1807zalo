@@ -1579,6 +1579,7 @@ impl MessageStore {
             21 => {}
             22 => conn.execute_batch(crate::drive_store::RETRY_KNOWN_HOST)?,
             23 => conn.execute_batch(crate::contact_book::SCHEMA)?,
+            24 => conn.execute_batch(crate::google_copy::SCHEMA)?,
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())

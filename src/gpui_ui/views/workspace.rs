@@ -82,6 +82,7 @@ use super::composer::ComposeBox;
 use super::contacts::ContactsPage;
 use super::corner_popup::CornerPopup;
 use super::drive_work::DriveWork;
+use super::google_open::GoogleWork;
 use super::feed::FeedPage;
 use super::group_admin::GroupAdminState;
 use super::group_workspace::GroupWork;
@@ -246,6 +247,7 @@ pub struct Workspace {
     pub(super) sync: SyncWork,
     pub(super) backup: BackupWork,
     pub(super) drive: DriveWork,
+    pub(super) google: GoogleWork,
     /// Newer releases, which every account shares.
     pub(super) updates: Entity<Updates>,
     /// Whether macOS lets the app show notifications, once asked.
@@ -420,6 +422,7 @@ impl Workspace {
             sync: SyncWork::default(),
             backup: BackupWork::default(),
             drive: DriveWork::default(),
+            google: GoogleWork::default(),
             updates,
             notification_access,
             events,
@@ -1230,5 +1233,6 @@ impl Render for Workspace {
             .children(self.note_layers(note, task, columns, window, cx))
             .children(self.due_notice(cx))
             .children(self.store_question(window, cx))
+            .children(self.google_question(window, cx))
     }
 }

@@ -60,7 +60,7 @@ const TRANSFER_DIR: &str = "drive_transfer";
 
 const DAMAGED: &str = "Tệp sao lưu bị hỏng hoặc bị cắt ngắn";
 pub(crate) const WRONG_PASSWORD: &str = "Sai mật khẩu hoặc tệp sao lưu bị hỏng";
-pub(crate) const CANCELLED: &str = "Đã dừng tác vụ";
+pub const CANCELLED: &str = "Đã dừng tác vụ";
 
 /// Steps of a restore as reported to its `progress`, in order. The download comes before.
 pub const PHASE_CHECK: &str = "Đang giải mã và kiểm tra bản sao lưu…";

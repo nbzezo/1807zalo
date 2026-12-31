@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    div, AnyElement, App, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::FocusTrapElement;
@@ -38,6 +38,7 @@ pub struct Dialog {
     confirm: SharedString,
     cancel: SharedString,
     alternate: Option<SharedString>,
+    choice: Option<AnyElement>,
     danger: bool,
     enabled: bool,
     on_choice: ChoiceHandler,
@@ -59,6 +60,7 @@ impl Dialog {
             confirm: confirm.into(),
             cancel: cancel.into(),
             alternate: None,
+            choice: None,
             danger: false,
             enabled: true,
             on_choice: Rc::new(on_choice),
@@ -68,6 +70,12 @@ impl Dialog {
     /// Third button, drawn as the primary action at the right ("Lưu" next to "Bỏ thay đổi").
     pub fn alternate(mut self, text: impl Into<SharedString>) -> Self {
         self.alternate = Some(text.into());
+        self
+    }
+
+    /// Something to choose below the text ("Không hỏi lại").
+    pub fn choice(mut self, choice: impl IntoElement) -> Self {
+        self.choice = Some(choice.into_any_element());
         self
     }
 
@@ -122,6 +130,7 @@ impl RenderOnce for Dialog {
             .shadow(popup_shadow(&pal, window))
             .child(div().role_text(TextRole::Title).strong().text_color(pal.text_primary).child(self.title.clone()))
             .child(div().role_text(TextRole::Body).text_color(pal.text_secondary).child(self.body))
+            .children(self.choice.map(|choice| div().flex().pt(pt(4.0)).role_text(TextRole::Body).child(choice)))
             .child(buttons);
         div()
             .id("dialog")

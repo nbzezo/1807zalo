@@ -80,7 +80,7 @@ impl Drop for Listed {
     }
 }
 
-fn repaint() {
+pub(crate) fn repaint() {
     if let Some(waker) = REPAINT.get() {
         waker.wake();
     }
@@ -352,6 +352,8 @@ pub enum DriveFilesEvent {
     Playback { url: String, stopped: Arc<AtomicBool>, result: Result<PathBuf, String> },
     /// A file was fetched to stay on this machine.
     Kept(Result<(), String>),
+    /// About the documents opened with Google.
+    Google(super::google_copies::GoogleEvent),
 }
 
 /// Settings of the store when files of `uin` may go up now.
@@ -672,7 +674,9 @@ async fn fetch(
     limit: u64,
 ) -> Result<PathBuf, FetchError> {
     if from.restored {
-        return restored_file(&origin.uin, &item.msg_id, &dir, limit);
+        let (uin, msg_id) = (origin.uin.clone(), item.msg_id);
+        let copied = tokio::task::spawn_blocking(move || restored_file(&uin, &msg_id, &dir, limit)).await;
+        return copied.unwrap_or_else(|_| Err(FetchError::Other("Không đọc được tệp đã khôi phục".into())));
     }
     let video = item.kind == drive_store::Kind::Video;
     let played = from.link.as_deref().filter(|_| video).map(|link| {
@@ -728,7 +732,7 @@ async fn fetch(
     Err(failure)
 }
 
-/// Bring the file of `msg` into `dir` under `name`, to send it again: from a copy on this machine
+/// Bring the file of `msg` into `dir` under `name`, to send it on: from a copy on this machine
 /// or Zalo, else from Drive.
 pub(crate) async fn fetch_to_share(
     session: &tokio::sync::Mutex<Session>,
@@ -737,7 +741,7 @@ pub(crate) async fn fetch_to_share(
     name: &str,
     dir: &Path,
 ) -> Result<PathBuf, String> {
-    const FAILED: &str = "Không tải được tệp để chuyển tiếp, hãy thử lại";
+    const FAILED: &str = "Không tải được tệp, hãy thử lại";
     let voice = crate::file_forward::is_voice(msg);
     let kind = match crate::file_forward::is_video(msg) {
         _ if voice => drive_store::Kind::Voice,

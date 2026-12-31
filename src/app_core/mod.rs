@@ -9,6 +9,7 @@ pub mod drive_files;
 pub mod events;
 pub mod exit;
 pub mod feed_lifecycle;
+pub mod google_copies;
 pub mod map_turns;
 pub mod model;
 pub mod settings;

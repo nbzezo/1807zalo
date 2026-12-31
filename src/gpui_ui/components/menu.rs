@@ -38,6 +38,7 @@ pub struct MenuItem {
     kind: Kind,
     glyph: Option<&'static str>,
     text: SharedString,
+    about: Option<SharedString>,
     shortcut: Option<SharedString>,
     danger: bool,
     enabled: bool,
@@ -51,6 +52,7 @@ impl MenuItem {
             kind,
             glyph: None,
             text: text.into(),
+            about: None,
             shortcut: None,
             danger: false,
             enabled: true,
@@ -90,6 +92,12 @@ impl MenuItem {
 
     pub fn icon(mut self, glyph: &'static str) -> Self {
         self.glyph = Some(glyph);
+        self
+    }
+
+    /// What a popover row does, on a second line.
+    pub fn about(mut self, text: impl Into<SharedString>) -> Self {
+        self.about = Some(text.into());
         self
     }
 
@@ -134,7 +142,7 @@ impl RenderOnce for MenuItem {
             .text_color(color);
         match self.kind {
             Kind::Popover => row
-                .h(pt(CONTROL_HEIGHT))
+                .map(|el| if self.about.is_some() { el.py(pt(6.0)) } else { el.h(pt(CONTROL_HEIGHT)) })
                 .min_w(pt(180.0))
                 .px(pt(8.0))
                 .role_text(TextRole::Body)
@@ -142,7 +150,9 @@ impl RenderOnce for MenuItem {
                 .children(self.glyph.map(|glyph| {
                     div().flex_none().w(pt(24.0)).text_color(icon_color).child(icon(glyph, 15.0).ml(pt(0.5)))
                 }))
-                .child(div().flex_1().child(self.text))
+                .child(div().flex_1().child(self.text).children(self.about.map(|about| {
+                    div().role_text(TextRole::Caption).text_color(pal.text_muted).child(about)
+                })))
                 .children(self.shortcut.map(|keys| {
                     div().flex_none().pl(pt(8.0)).role_text(TextRole::Caption).text_color(pal.text_muted).child(keys)
                 })),

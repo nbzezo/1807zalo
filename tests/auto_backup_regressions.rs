@@ -21,6 +21,8 @@ use zeroize::Zeroizing;
 
 #[path = "support/drive_files.rs"]
 mod drive_files;
+#[path = "support/google_copies.rs"]
+mod google_copies;
 
 const UIN: &str = "100200300";
 const PASSWORD: &str = "mật khẩu đủ dài";
@@ -46,6 +48,8 @@ struct Google {
     revoked: bool,
     quota_full: bool,
     corrupt: bool,
+    /// Where a document that the user opens is shown; `{id}` stands for the file.
+    link: String,
 }
 
 struct FakeGoogle {
@@ -184,6 +188,16 @@ fn answer(state: &Mutex<Google>, base: &str, request: &Request) -> Reply {
                 None => json_reply(404, &json!({"error": {"errors": [{"reason": "notFound"}]}})),
             }
         }
+        ("PATCH", path) => {
+            let id = path.rsplit('/').next().unwrap();
+            let Some(file) = google.files.iter_mut().find(|f| f.id == id) else {
+                return json_reply(404, &json!({"error": {"errors": [{"reason": "notFound"}]}}));
+            };
+            let change: Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(change, json!({"trashed": true}), "nothing else is ever changed");
+            file.meta["trashed"] = true.into();
+            json_reply(200, &json!({ "id": id }))
+        }
         ("DELETE", path) => {
             let id = path.rsplit('/').next().unwrap().to_owned();
             google.files.retain(|f| f.id != id);
@@ -206,8 +220,12 @@ fn put_chunk(google: &mut Google, id: &str, request: &Request) -> Reply {
     }
     if data.len() == total {
         let size = if google.corrupt { total + 1 } else { total };
+        let mut made = json!({"id": id, "size": size.to_string()});
+        if meta["appProperties"]["shown1807"].is_string() {
+            made["webViewLink"] = google.link.replace("{id}", id).into();
+        }
         google.files.push(StoredFile { id: id.into(), meta, data });
-        return json_reply(200, &json!({"id": id, "size": size.to_string()}));
+        return json_reply(200, &made);
     }
     let mut headers = Vec::new();
     if !data.is_empty() {
@@ -221,7 +239,7 @@ impl FakeGoogle {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let state = Arc::new(Mutex::new(Google { scope: SCOPE.into(), ..Default::default() }));
+        let state = Arc::new(Mutex::new(Google { scope: SCOPE.into(), link: google_copies::LINK.into(), ..Default::default() }));
         let (served, address) = (state.clone(), base.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
