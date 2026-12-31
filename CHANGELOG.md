@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **"Mở thư mục" không còn tạo thêm bản sao**: Nút trên thẻ tập tin và mục trong menu tin nhắn nhớ nơi bạn đã lưu tập tin cả sau khi khởi động lại ứng dụng, kể cả khi đã đổi tên lúc lưu. Chưa lưu nhưng ứng dụng đang giữ một bản (dòng "Giữ trên máy"), hoặc video đã xem, thì mở thư mục chứa bản đó. Chỉ khi máy không có bản nào mới tải về. Tập tin bạn gửi đi thì mở nơi chứa tập tin gốc.
+
 ## [0.33.1] - 2026-12-31
 
 Bản sửa lỗi: tin đã đọc trên ứng dụng không còn bị điện thoại báo là chưa đọc.

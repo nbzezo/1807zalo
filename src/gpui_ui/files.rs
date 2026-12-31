@@ -9,15 +9,17 @@ use gpui::{App, AsyncApp, Context, Entity, EventEmitter};
 use crate::account_manager::{active_stamp, AccountStamp};
 use crate::app_core::desktop::reveal_in_file_manager;
 use crate::app_core::drive_files::{
-    ask_video, fetch_to_play, in_background, is_fetched, play_file, play_file_of, remember_saved, video_file,
-    voice_file, Ask, DriveFilesEvent, VOICE_LIMIT,
+    ask_video, fetch_to_play, in_background, is_fetched, on_machine, play_file, play_file_of, remember_saved,
+    video_file, voice_file, Ask, DriveFilesEvent, VOICE_LIMIT,
 };
 use crate::app_core::events::{GuiEvent, GuiTx};
-use crate::app_core::model::downloads::{fetching_voice, not_fetched, Downloads, Reveal, Told};
+use crate::app_core::model::downloads::{fetching_voice, not_fetched, Downloads, Reveal, Told, KEPT_COPY};
 use crate::app_core::model::drive_files::Reporter;
 use crate::app_core::model::videos::{Click, VideoState, Videos, PLAYING};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::{send_command, WorkerCmd};
+use crate::drive_fetch::Wanted;
+use crate::drive_local::touch;
 use crate::local_backup::CANCELLED;
 
 /// How often a thread that works for the user is asked whether it is done.
@@ -43,8 +45,8 @@ pub enum FileAsk {
     SaveAs { url: String, file_name: String },
     /// Bring a file to the download folder.
     Download { url: String, file_name: String },
-    /// Show where it was saved.
-    Reveal { url: String, file_name: String, is_media: bool },
+    /// Show where it is on this machine.
+    Reveal { url: String, msg_id: String, file_name: String, is_media: bool },
     /// Hear a voice message.
     Play { url: String, file_name: String, msg_id: String },
     /// See a video, or stop its download.
@@ -118,16 +120,8 @@ impl Files {
                 cx.emit(told);
                 send_command(command);
             }
-            FileAsk::Reveal { url, file_name, is_media } => {
-                let settings = self.settings.read(cx);
-                match self.downloads.reveal(&url, &file_name, is_media, settings, send_command) {
-                    Reveal::At(path) => reveal_in_file_manager(&path.display().to_string()),
-                    Reveal::AskWhere => self.save_as(url, &file_name, origin, cx),
-                    Reveal::Saving { waits, told } => {
-                        cx.emit(Told::Info(waits));
-                        cx.emit(told);
-                    }
-                }
+            FileAsk::Reveal { url, msg_id, file_name, is_media } => {
+                self.reveal(Wanted { url, msg_id: Some(msg_id) }, file_name, is_media, origin, cx);
             }
             FileAsk::Play { url, file_name, msg_id } => self.play(&url, &file_name, &msg_id, origin.uin, cx),
             FileAsk::Video(url) => self.click_video(url, origin.uin, cx),
@@ -139,6 +133,41 @@ impl Files {
         let settings = self.settings.read(cx);
         let told = self.downloads.save_media(url, file_name, cached, settings, send_command);
         cx.emit(told);
+    }
+
+    /// Show where a file is on this machine. One that is not here is saved first.
+    fn reveal(&mut self, wanted: Wanted, name: String, is_media: bool, origin: AccountStamp, cx: &mut Context<Self>) {
+        if let Some(path) = self.downloads.path_for(&wanted.url).filter(|path| path.is_file()) {
+            return reveal_in_file_manager(&path.display().to_string());
+        }
+        let (url, uin) = (wanted.url.clone(), origin.uin.clone());
+        let (done, look) = channel();
+        std::thread::spawn(move || done.send(on_machine(&uin, &wanted)));
+        cx.spawn(async move |files, cx| {
+            let here = answer_of(look, cx).await.unwrap_or_default();
+            let _ = files.update(cx, |files, cx| {
+                if active_stamp() != origin {
+                    return;
+                }
+                let settings = files.settings.read(cx);
+                match files.downloads.reveal(&url, &name, is_media, here, settings, send_command) {
+                    Reveal::At(path) => reveal_in_file_manager(&path.display().to_string()),
+                    Reveal::Kept(path) => {
+                        touch(&path);
+                        reveal_in_file_manager(&path.display().to_string());
+                        files.copied(origin.uin)();
+                        cx.emit(Told::Info(KEPT_COPY.to_owned()));
+                    }
+                    Reveal::AskWhere => files.save_as(url, &name, origin, cx),
+                    Reveal::Saving { waits, told } => {
+                        cx.emit(Told::Info(waits));
+                        cx.emit(told);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Ask where a file goes, then download it there and show it.

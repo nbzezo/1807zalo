@@ -761,6 +761,22 @@ pub fn remember_source(conn: &Connection, keys: &[&str], path: &Path) -> Result<
     Ok(())
 }
 
+/// Where the user saved the file at `url`, else sent the message `msg_id` from, while there is still
+/// a file. The user may have changed it since.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn saved_path(conn: &Connection, url: &str, msg_id: Option<&str>) -> Result<Option<std::path::PathBuf>> {
+    let mut found = conn.prepare(
+        "SELECT path FROM drive_sources
+         WHERE key IN (?1, ?2, (SELECT cli_msg_id FROM messages WHERE msg_id = ?2)) AND key NOT IN ('', '0')
+         ORDER BY key = ?1 DESC",
+    )?;
+    let paths = found.query_map(params![url, msg_id], |r| r.get::<_, String>(0))?;
+    let paths = paths.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paths.into_iter().map(std::path::PathBuf::from).find(|path| path.is_file()))
+}
+
 /// The user's copy of the file of a message, when it is still what was sent or saved.
 fn local_source(conn: &Connection, msg_id: &str) -> Result<Option<LocalSource>> {
     let mut found = conn.prepare(

@@ -1,11 +1,42 @@
 //! Where received attachments were saved on this machine, so the message menu can offer
 //! "Mở thư mục" (reveal the file in the OS file manager).
 //!
-//! Paths are remembered per attachment URL for the session. After a restart the expected
-//! location (download folder + resolved file name) is checked instead.
+//! Paths are remembered per attachment URL for the session. After a restart the database of the
+//! account tells them ([`on_machine`]), else the expected location (download folder + resolved
+//! file name) is checked.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+use crate::drive_fetch::Wanted;
+
+/// Where the file of a message already is, as far as the database of the account tells.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnMachine {
+    /// Where the user saved it, or sent it from.
+    pub saved: Option<PathBuf>,
+    /// The copy the app made to open or play it. It goes away once it was kept long enough. Only
+    /// looked for when the user has none.
+    pub kept: Option<PathBuf>,
+}
+
+/// Look for the file of a message on this machine. `media` is the media folder of the account.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn on_machine(conn: &rusqlite::Connection, media: &Path, wanted: &Wanted) -> anyhow::Result<OnMachine> {
+    let saved = crate::drive_store::saved_path(conn, &wanted.url, wanted.msg_id.as_deref())?;
+    if saved.is_some() {
+        return Ok(OnMachine { saved, kept: None });
+    }
+    let played = media.join("videos").join(crate::drive_local::video_name(&wanted.url));
+    if played.metadata().is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+        return Ok(OnMachine { saved, kept: Some(played) });
+    }
+    let stored = crate::drive_fetch::find(conn, wanted)?;
+    let kept = stored.and_then(|found| crate::drive_local::copy_of(media, &found.stored));
+    Ok(OnMachine { saved, kept })
+}
 
 /// Saved-file paths keyed by attachment URL, plus URLs whose download should reveal the file
 /// once it finishes.

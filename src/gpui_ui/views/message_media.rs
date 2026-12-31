@@ -910,7 +910,7 @@ impl<'a> FileCard<'a> {
         if previewable_ext(&self.name) {
             buttons.push(button("preview", lucide::EYE, "Xem trước", "Xem trước trang tài liệu ngay trong app"));
         }
-        let folder = "Mở thư mục chứa tập tin (chưa lưu thì chọn nơi lưu trước)";
+        let folder = "Mở thư mục chứa tập tin (chưa có trên máy thì chọn nơi lưu trước)";
         buttons.push(button("folder", lucide::FOLDER_OPEN, "Mở thư mục", folder));
         buttons
     }
@@ -974,7 +974,7 @@ impl<'a> FileCard<'a> {
                 "open" if renewed => FileAsk::Download { url: address.to_owned(), file_name },
                 _ if target.is_empty() => return None,
                 "save" => FileAsk::SaveAs { url: target.clone(), file_name },
-                _ => FileAsk::Reveal { url: target.clone(), file_name, is_media: false },
+                _ => FileAsk::Reveal { url: target.clone(), msg_id: self.msg.id.clone(), file_name, is_media: false },
             })
         };
         let can_load = ink.preview.can_load();

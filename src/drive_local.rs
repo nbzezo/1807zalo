@@ -13,7 +13,7 @@ use anyhow::{ensure, Result};
 use rusqlite::{params, Connection};
 
 use crate::drive_backup::Drive;
-use crate::drive_store::{self, FileStore, Kind};
+use crate::drive_store::{self, FileStore, Kind, Stored};
 use crate::local_backup::CANCELLED;
 
 /// Schema step 19: messages whose file always stays on this machine.
@@ -49,6 +49,15 @@ pub struct LocalCopy {
 pub fn copy_dir(media: &Path, hash: &str) -> PathBuf {
     let short: String = hash.chars().take(16).collect();
     media.join("files").join(format!("drive_{short}"))
+}
+
+/// The copy made for the file `stored`, below the media folder `media` of the account.
+#[must_use]
+pub fn copy_of(media: &Path, stored: &Stored) -> Option<PathBuf> {
+    let dir = copy_dir(media, &stored.hash);
+    let copies = names(&dir).into_iter().filter(|name| !name.starts_with('.')).map(|name| dir.join(name));
+    let whole = |path: &PathBuf| path.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == stored.bytes);
+    copies.into_iter().find(whole)
 }
 
 /// File name of the local copy of a chat video.

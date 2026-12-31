@@ -11,7 +11,7 @@ use crate::app_core::textures::backup_media_scope;
 use crate::app_core::worker::WorkerCmd;
 use crate::chat::resolve_attachment_file_name;
 use crate::download::{progress_text, DownloadError};
-use crate::downloaded_files::{locate_saved_file, save_dialog_start_dir, DownloadedFiles, SaveTarget};
+use crate::downloaded_files::{locate_saved_file, save_dialog_start_dir, DownloadedFiles, OnMachine, SaveTarget};
 use crate::storage_manager::{ensure_user_download_dir, resolve_user_download_dir_path};
 
 /// Name and full path of a saved file, or why there is none.
@@ -35,10 +35,15 @@ pub enum Told {
     },
 }
 
+/// Told when the folder that opens is the one of the app.
+pub const KEPT_COPY: &str = "Đây là bản ứng dụng đang giữ và có thể tự dọn. Muốn giữ lâu dài, hãy lưu về máy";
+
 /// What becomes of the wish to see where a file was saved.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reveal {
     At(PathBuf),
+    /// Only the app has a copy.
+    Kept(PathBuf),
     /// It is saved first, where the user picks.
     AskWhere,
     /// It is saved first and shown after that.
@@ -190,18 +195,23 @@ impl Downloads {
         Some((Some(command), told))
     }
 
-    /// Show where a file was saved. One that is not on this machine is saved first.
+    /// Show where a file is. `here` tells what the database knows of it. One that is not on this
+    /// machine is saved first.
     pub fn reveal(
         &mut self,
         url: &str,
         file_name: &str,
         is_media: bool,
+        here: OnMachine,
         settings: &AppSettings,
         send: impl FnOnce(WorkerCmd) -> bool,
     ) -> Reveal {
         let dir = resolve_user_download_dir_path(&settings.download_dir);
         let name = resolve_attachment_file_name(Some(file_name), file_name, url);
         let is_file = |path: &Path| path.is_file();
+        if let Some(path) = here.saved.filter(|_| !self.saved.path_for(url).is_some_and(is_file)) {
+            self.saved.record(url, path);
+        }
         let found = locate_saved_file(self.saved.path_for(url), &dir, &name, is_file).or_else(|| {
             let last = settings.last_save_dir.trim();
             let picked = !is_media && !last.is_empty();
@@ -211,6 +221,9 @@ impl Downloads {
             return Reveal::At(path);
         }
         self.saved.forget(url);
+        if let Some(path) = here.kept.filter(|path| is_file(path)) {
+            return Reveal::Kept(path);
+        }
         if !is_media {
             return Reveal::AskWhere;
         }

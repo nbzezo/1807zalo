@@ -315,8 +315,8 @@ impl Workspace {
                 self.file_asked(FileAsk::SaveAs { url: url.clone(), file_name: file_name.clone() }, cx);
             }
             MenuChoice::RevealFile { url, file_name, is_media } => {
-                let (url, file_name) = (url.clone(), file_name.clone());
-                self.file_asked(FileAsk::Reveal { url, file_name, is_media: *is_media }, cx);
+                let (url, file_name, msg_id) = (url.clone(), file_name.clone(), msg.id.clone());
+                self.file_asked(FileAsk::Reveal { url, msg_id, file_name, is_media: *is_media }, cx);
             }
             MenuChoice::PlayVoice { url, file_name } => {
                 let (url, file_name, msg_id) = (url.clone(), file_name.clone(), msg.id.clone());

@@ -11,6 +11,7 @@ use super::model::videos::Transfer;
 use super::worker::{self, applied_proxy_blocking};
 use crate::account_manager::AccountStamp;
 use crate::chat::ChatMessage;
+use crate::downloaded_files::{self, OnMachine};
 use crate::drive_fetch::{self, Found, Wanted};
 use crate::drive_local::{self, Month, MonthFile, Swept, Usage};
 use crate::drive_store::{self, Choice, FileStore, Inbox, Item, Origin, ThreadFiles, Totals, When};
@@ -195,9 +196,21 @@ fn opened_dir(uin: &str, found: &Found) -> PathBuf {
 }
 
 fn opened_copy(uin: &str, found: &Found) -> Option<PathBuf> {
-    let files = std::fs::read_dir(opened_dir(uin, found)).ok()?;
-    files.flatten().map(|file| file.path()).find(|path| {
-        path.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == found.stored.bytes)
+    drive_local::copy_of(&crate::storage_manager::ensure_media_account_dir(uin), &found.stored)
+}
+
+/// Where the file of a message of the account `uin` already is. Reads the database: not for the
+/// UI thread.
+pub(crate) fn on_machine(uin: &str, wanted: &Wanted) -> OnMachine {
+    if !crate::account_manager::is_safe_uin(uin) {
+        return OnMachine::default();
+    }
+    let db = crate::store::db_path_for_account(uin);
+    let media = crate::storage_manager::media_account_dir(uin);
+    let found = drive_store::connect(Path::new(&db)).and_then(|conn| downloaded_files::on_machine(&conn, &media, wanted));
+    found.unwrap_or_else(|e| {
+        crate::logger::log_error("drive_files::on_machine", &e.to_string());
+        OnMachine::default()
     })
 }
 
@@ -502,10 +515,11 @@ pub(crate) fn in_background<F: std::future::Future<Output = ()>>(work: impl FnOn
     });
 }
 
-/// Note where the attachment at `url` was saved, so that it goes to Drive from there. `done` runs
-/// once that is stored.
+/// Note where the attachment at `url` was saved, so that it goes to Drive from there and is found
+/// there again after a restart. `done` runs once that is stored.
 pub(crate) fn remember_saved(uin: &str, url: &str, path: &str, done: impl FnOnce() + Send + 'static) {
-    if !url.starts_with("http") || !crate::account_manager::is_safe_uin(uin) {
+    let of_message = url.starts_with("http") || url.starts_with("backup-media:");
+    if !of_message || !crate::account_manager::is_safe_uin(uin) {
         return;
     }
     let (db, url, path) = (crate::store::db_path_for_account(uin), url.to_owned(), PathBuf::from(path));
