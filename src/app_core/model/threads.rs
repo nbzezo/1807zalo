@@ -64,9 +64,14 @@ pub struct ThreadDataState {
     pub unread_counts: HashMap<String, usize>,
     /// Conversations marked as unread by hand, until they are opened.
     pub marked_unread: HashSet<String>,
+    /// The conversation that was marked as unread by hand while it was open. It stays unread until
+    /// it is opened again or something new comes in it.
+    pub kept_unread: Option<String>,
     pub reaction_unread_counts: HashMap<String, usize>,
     /// Newest message id per thread already reported as seen in this session.
     pub seen_sent: HashMap<String, String>,
+    /// Conversations with a receipt that the server did not take, until they are opened again.
+    pub seen_failed: HashSet<String>,
     /// Message IDs that have already triggered an unread bump/notification in this session (#146).
     pub notified_msg_ids: HashSet<String>,
     /// Event ledger for reaction counts (see `reactions::ReactionInbox`).
@@ -216,6 +221,30 @@ impl ThreadDataState {
         let ids = thread.messages.iter().filter(|m| !m.id.is_empty()).map(|m| m.id.clone());
         self.notified_msg_ids.extend(ids);
         crate::unread::advance_thread_read_point(thread)
+    }
+
+    /// The user opens a conversation, or the open one once more: it counts as read again, and a
+    /// receipt that did not get through is due again.
+    pub fn opened(&mut self, thread_id: &str) {
+        self.kept_unread = None;
+        if self.seen_failed.remove(thread_id) {
+            self.seen_sent.remove(thread_id);
+        }
+    }
+
+    /// Mark a conversation as unread by hand.
+    pub fn mark_unread(&mut self, thread_id: &str) {
+        self.unread_counts.insert(thread_id.to_owned(), 1);
+        self.marked_unread.insert(thread_id.to_owned());
+        if self.selected().is_some_and(|open| open.id == thread_id) {
+            self.kept_unread = Some(thread_id.to_owned());
+        }
+    }
+
+    /// Whether the open conversation stays unread although it is on screen, because the user just
+    /// marked it so.
+    pub fn stays_unread(&self, thread_id: &str) -> bool {
+        self.kept_unread.as_deref() == Some(thread_id) && self.unread_counts.get(thread_id) == Some(&1)
     }
 
     /// The marks of the account came from the server: show the new ones, and drop those taken back on

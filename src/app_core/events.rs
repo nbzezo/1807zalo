@@ -549,6 +549,12 @@ pub enum GuiEvent {
         origin: crate::account_manager::AccountStamp,
         events: Vec<crate::chat::SeenEvent>,
     },
+    /// The server did not take a read receipt of this conversation, so other devices of the
+    /// `origin` account still count its messages.
+    SeenNotSent {
+        origin: crate::account_manager::AccountStamp,
+        thread_id: String,
+    },
     /// The `origin` account read these conversations on another device.
     ReadElsewhere {
         origin: crate::account_manager::AccountStamp,

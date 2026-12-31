@@ -717,9 +717,6 @@ impl Workspace {
         if is_hidden_locked(settings, &self.unlocked, &id, marked_hidden) {
             return cx.emit(WorkspaceEvent::AskPin(id));
         }
-        if self.data.marked_unread.remove(&id) {
-            self.send_unread_mark(&id, false);
-        }
         self.switch_chat(index, cx);
         self.refresh(cx);
     }

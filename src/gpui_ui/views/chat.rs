@@ -746,20 +746,26 @@ impl Workspace {
     /// The conversation is on screen in the active window, so nothing in it is unread.
     fn read_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.data.selected().map(|thread| thread.id.clone()) else { return };
-        let unread = self.data.unread_counts.contains_key(&id) || self.data.reaction_unread_counts.contains_key(&id);
-        if unread && window.is_window_active() {
-            self.data.mark_read(&id, &self.account.uin);
-            self.show_unread(window, cx);
-            self.refresh(cx);
+        if !window.is_window_active() {
+            return;
         }
-        if window.is_window_active() && self.page() == Page::Messages {
+        if !self.data.stays_unread(&id) {
+            self.data.kept_unread = None;
+            if self.data.unread_counts.contains_key(&id) || self.data.reaction_unread_counts.contains_key(&id) {
+                self.data.mark_read(&id, &self.account.uin);
+                self.show_unread(window, cx);
+                self.refresh(cx);
+            }
+            self.take_back_mark(&id);
+        }
+        if self.page() == Page::Messages {
             self.report_seen(&id, cx);
         }
     }
 
     /// Tell the server that the new messages of a conversation were read, once for each, so that
     /// the phone stops counting them.
-    fn report_seen(&mut self, id: &str, cx: &Context<Self>) {
+    pub(super) fn report_seen(&mut self, id: &str, cx: &Context<Self>) {
         if self.stored_only || self.settings.read(cx).block_seen {
             return;
         }
@@ -777,8 +783,7 @@ impl Workspace {
             return;
         }
         if unread {
-            self.data.unread_counts.insert(id.to_owned(), 1);
-            self.data.marked_unread.insert(id.to_owned());
+            self.data.mark_unread(id);
             cx.emit(WorkspaceEvent::Told("Đã đánh dấu chưa đọc".to_owned()));
         } else {
             self.data.mark_read(id, &self.account.uin);
@@ -791,8 +796,16 @@ impl Workspace {
         self.refresh(cx);
     }
 
+    /// A conversation was read: take back the mark that somebody set on it by hand, here or on
+    /// another device, because the receipt does not.
+    pub(super) fn take_back_mark(&mut self, id: &str) {
+        if self.data.marked_unread.remove(id) {
+            self.send_unread_mark(id, false);
+        }
+    }
+
     /// Set or take back the mark of a conversation on the server.
-    pub(super) fn send_unread_mark(&self, id: &str, unread: bool) {
+    fn send_unread_mark(&self, id: &str, unread: bool) {
         let Some(thread) = self.data.threads.iter().find(|thread| thread.id == id) else { return };
         if let Some(tx) = WORKER_TX.get().filter(|_| !self.stored_only) {
             let (origin, is_group) = (self.stamp(), thread.is_group);

@@ -898,3 +898,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: hình camera dùng chung giữa các luồng của cuộc gọi nhóm không được xoá khi cuộc gọi kết thúc.
   - Vị trí: `forget_shared_camera` trong `src/media.rs`.
   - Trạng thái: **đã sửa** 28/12/2026; chưa có test riêng và chưa thử cuộc gọi nhóm thật, vì máy tự kiểm không có camera và tài khoản.
+- [x] **Đã đọc trên ứng dụng nhưng điện thoại lại báo chưa đọc** (ghi 31/12/2026, người dùng báo)
+  - Hiện tượng: giống lỗi đã sửa ở v0.28.2 và v0.28.3. Mở hội thoại bình thường vẫn gửi đúng xác nhận "đã xem"; lỗi nằm ở ba chỗ khác.
+  - Nguyên nhân: (1) trả lời nhanh từ popup góc chỉ đánh dấu đã đọc trên máy, từ v0.29.0 còn lưu lại, mà không gửi xác nhận; (2) dấu chưa đọc đặt tay (có từ v0.30.0) chỉ được gỡ khi bấm vào hội thoại, không gỡ khi hội thoại đang mở sẵn; (3) xác nhận lỗi 3 lần trong 18 giây thì bỏ hẳn, trong khi ứng dụng đã ghi là báo rồi.
+  - Vị trí: `quick_reply` trong `src/gpui_ui/views/corner_popup.rs`; `read_open`, `take_back_mark` trong `src/gpui_ui/views/chat.rs`; `opened`, `mark_unread`, `stays_unread` trong `src/app_core/model/threads.rs`; `deliver` trong `src/seen_receipt.rs`.
+  - Trạng thái: **đã sửa** 31/12/2026, có test. Chưa thử với tài khoản thật. Nếu còn gặp, xem dòng `seen:` trong `sync_debug.log`.

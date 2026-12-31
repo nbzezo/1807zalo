@@ -15,6 +15,7 @@ use zalo_rust::account_manager::{account_epoch, active_uin, set_active_uin, Acco
 use zalo_rust::app_core::attachments::{PreparedAttachment, PreparedBatch};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::feed_lifecycle::FeedPermit;
+use zalo_rust::app_core::model::corner_popup::QuickReply;
 use zalo_rust::app_core::model::hidden_pin::PinTask;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::profile_sheet::{ProfileSheet, SheetAction};
@@ -2578,6 +2579,124 @@ fn a_mark_from_the_phone_shows_until_the_conversation_is_opened(cx: &mut TestApp
     assert_eq!(taken_back(cx), 1, "Zalo is told, or the mark comes back");
     assert_eq!(count(cx), 0);
     assert_eq!(taken_back(cx), 0, "once");
+}
+
+/// What Zalo is told about reading: receipts, and marks set or taken back.
+fn told_as_read(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<String> {
+    sent(commands, |command| match command {
+        WorkerCmd::SendSeen { thread_id, targets, .. } => {
+            let ids: Vec<_> = targets.into_iter().map(|target| target.msg_id).collect();
+            Some(format!("seen {thread_id}: {}", ids.join(" ")))
+        }
+        WorkerCmd::MarkThreadUnread { thread_id, unread, .. } => Some(format!("mark {thread_id} {unread}")),
+        _ => None,
+    })
+}
+
+fn marked(events: &GuiTx, cx: &mut VisualTestContext, id: &str) {
+    let marks = vec![zalo_rust::unread::ManualUnreadMark { thread_id: id.into(), is_group: false }];
+    assert!(events.send(GuiEvent::UnreadMarksSynced { account: UIN.into(), epoch: account_epoch(), marks }).is_ok());
+    take_events(cx);
+}
+
+fn binh(id: &str) -> GuiEvent {
+    live(vec![Thread { id: "102".into(), name: "Bình".into(), ..an(vec![incoming(id)]) }])
+}
+
+#[gpui::test]
+fn an_answer_from_the_popup_tells_the_phone_that_the_message_was_read(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    for id in ["2001", "2002"] {
+        assert!(events.send(binh(id)).is_ok());
+        take_events(cx);
+    }
+    marked(&events, cx, "102");
+    told_as_read(&mut commands);
+    assert_eq!(view.read_with(cx, |view, _| view.unread()), 1);
+    let answer = |text: &str| QuickReply { thread_id: "102".into(), is_group: false, text: text.into() };
+    cx.update(|window, cx| view.update(cx, |view, cx| view.quick_reply(answer("Ừ"), window, cx)));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.unread()), 0);
+    assert_eq!(told_as_read(&mut commands), ["seen 102: 2001 2002", "mark 102 false"]);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.quick_reply(answer("Nhé"), window, cx)));
+    view.update(cx, |view, cx| view.open_by_id("102", cx));
+    cx.run_until_parked();
+    assert!(told_as_read(&mut commands).is_empty(), "once");
+}
+
+#[gpui::test]
+fn a_mark_from_the_phone_on_the_open_conversation_is_taken_back(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    told_as_read(&mut commands);
+    cx.deactivate_window();
+    marked(&events, cx, "101");
+    assert_eq!(view.read_with(cx, |view, _| view.unread()), 1);
+    assert!(told_as_read(&mut commands).is_empty(), "nobody is looking");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.unread()), 0);
+    assert_eq!(told_as_read(&mut commands), ["mark 101 false"]);
+}
+
+#[gpui::test]
+fn the_open_conversation_marked_by_hand_stays_unread_here_and_on_the_phone(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    let unread = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.unread());
+    told_as_read(&mut commands);
+    let row = point(px(330.0), px(206.0));
+    let mark = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        walk(cx, "down down down enter");
+    };
+    mark(cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!((unread(cx), told_as_read(&mut commands)), (1, vec!["mark 101 true".to_owned()]));
+    view.update(cx, |view, cx| view.open_by_id("101", cx));
+    cx.run_until_parked();
+    assert_eq!((unread(cx), told_as_read(&mut commands)), (0, vec!["mark 101 false".to_owned()]), "opened again");
+    mark(cx);
+    told_as_read(&mut commands);
+    arrive(&events, cx, "1002");
+    let mut told = told_as_read(&mut commands);
+    told.sort();
+    assert_eq!((unread(cx), told), (0, vec!["mark 101 false".to_owned(), "seen 101: 1002".to_owned()]), "news is read");
+}
+
+#[gpui::test]
+fn a_receipt_that_was_not_taken_is_sent_again_when_the_conversation_is_opened(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+    let view = workspace(&shell, cx);
+    assert_eq!(told_as_read(&mut commands), ["seen 101: 1001"]);
+    let open = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.open_by_id("101", cx));
+        cx.run_until_parked();
+    };
+    open(cx);
+    assert!(told_as_read(&mut commands).is_empty());
+    let other = AccountStamp::new("2000000000002".to_owned(), account_epoch());
+    assert!(events.send(GuiEvent::SeenNotSent { origin: other, thread_id: "101".into() }).is_ok());
+    take_events(cx);
+    open(cx);
+    assert!(told_as_read(&mut commands).is_empty(), "of another account");
+    assert!(events.send(GuiEvent::SeenNotSent { origin: stamp(), thread_id: "101".into() }).is_ok());
+    take_events(cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(told_as_read(&mut commands).is_empty(), "a receipt that is refused is not sent over and over");
+    open(cx);
+    assert_eq!(told_as_read(&mut commands), ["seen 101: 1001"]);
+    open(cx);
+    assert!(told_as_read(&mut commands).is_empty());
 }
 
 fn asks_about_thread(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<[String; 2]> {
