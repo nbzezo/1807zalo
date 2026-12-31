@@ -417,6 +417,11 @@ impl Workspace {
                 self.data.take_seen(&events);
                 Changed::Nothing
             }
+            GuiEvent::SeenNotSent { origin, thread_id } if ours(&origin) => {
+                let id = self.data.id_now(&thread_id);
+                self.data.seen_failed.insert(id);
+                Changed::Nothing
+            }
             GuiEvent::ReadElsewhere { origin, points } if ours(&origin) => {
                 let moved = self.data.read_elsewhere(&points);
                 for (thread_id, message_id, is_read) in moved {

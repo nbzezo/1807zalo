@@ -6,12 +6,50 @@
 use crate::chat::ChatMessage;
 use crate::message_model::MessageKind;
 use serde_json::{json, Value};
+use std::future::Future;
+use std::time::Duration;
 
 /// How many of the newest rows are searched for an incoming message.
 const SCAN_LIMIT: usize = 200;
 
 /// Most messages one request reports.
 pub const MAX_PER_REQUEST: usize = 50;
+
+/// Seconds before each try to send a receipt. The later ones outlast a lost connection.
+const WAITS: [u64; 6] = [0, 3, 15, 60, 300, 900];
+
+/// Tries of a receipt that the server refuses.
+const REFUSED_TRIES: usize = 3;
+
+/// What came of one try to send a receipt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    Accepted,
+    /// The server answered with an error code, so the same request seldom helps later.
+    Refused,
+    /// There was no usable answer.
+    Unreachable,
+    /// The account changed, so nothing may be sent for it any more.
+    Stale,
+}
+
+/// Send a receipt until the server takes it or no try is left. Returns whether it took it.
+pub async fn deliver<F, Fut>(mut send: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Sent>,
+{
+    for (tries, secs) in (1..).zip(WAITS) {
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        match send().await {
+            Sent::Accepted => return true,
+            Sent::Stale => return false,
+            Sent::Refused if tries >= REFUSED_TRIES => return false,
+            Sent::Refused | Sent::Unreachable => {}
+        }
+    }
+    false
+}
 
 /// Wire identity of the message a receipt reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

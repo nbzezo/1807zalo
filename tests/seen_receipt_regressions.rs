@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 use zalo_rust::chat::ChatMessage;
 use zalo_rust::message_model::{MessageKind, WireMessageRef};
-use zalo_rust::seen_receipt::{body, is_newer, targets, SeenTarget, MAX_PER_REQUEST};
+use zalo_rust::seen_receipt::{body, deliver, is_newer, targets, SeenTarget, Sent, MAX_PER_REQUEST};
 use zalo_rust::store::{MessageStore, StoredMessage};
 
 fn incoming(id: &str, cli: &str) -> ChatMessage {
@@ -132,4 +132,28 @@ fn stored_target_skips_own_messages() {
     assert_eq!(db.seen_target("55", Some("100")).unwrap().unwrap().msg_id, "100");
     assert_eq!(db.seen_target("55", Some("300")).unwrap(), None);
     assert_eq!(db.seen_target("66", None).unwrap(), None);
+}
+
+/// Whether a receipt got through when its tries end like `answers`, the last one again and again;
+/// the number of tries, and the seconds they took.
+async fn tries(answers: &[Sent]) -> (bool, usize, u64) {
+    let (count, start) = (std::cell::Cell::new(0), tokio::time::Instant::now());
+    let sent = deliver(|| {
+        let answer = answers.get(count.get()).or(answers.last()).copied().unwrap();
+        count.set(count.get() + 1);
+        async move { answer }
+    })
+    .await;
+    (sent, count.get(), start.elapsed().as_secs())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_receipt_outlasts_a_lost_connection() {
+    use Sent::{Accepted, Refused, Stale, Unreachable};
+    assert_eq!(tries(&[Accepted]).await, (true, 1, 0));
+    assert_eq!(tries(&[Unreachable, Unreachable, Unreachable, Unreachable, Accepted]).await, (true, 5, 378));
+    assert_eq!(tries(&[Unreachable]).await, (false, 6, 1278), "it gives up at last");
+    assert_eq!(tries(&[Refused]).await, (false, 3, 18), "the server is not asked in vain for long");
+    assert_eq!(tries(&[Unreachable, Refused, Accepted]).await, (true, 3, 18));
+    assert_eq!(tries(&[Unreachable, Stale]).await, (false, 2, 3), "nothing is sent for another account");
 }

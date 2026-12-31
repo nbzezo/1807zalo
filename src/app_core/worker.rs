@@ -10388,29 +10388,31 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             mut targets,
         } => {
             let session_clone = session.clone();
+            let gui_tx_clone = gui_tx.clone();
             tokio::spawn(async move {
                 if is_group && targets.iter().any(|t| t.sender_id.is_empty()) {
                     targets = fill_seen_senders(&origin.uin, thread_id.clone(), targets).await;
                 }
-                for wait_secs in [0, 3, 15] {
-                    tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+                let sent = crate::seen_receipt::deliver(|| async {
+                    use crate::seen_receipt::Sent;
                     let s = session_clone.lock().await.clone();
                     if stale_origin(&s, &origin, "send seen") {
-                        return;
+                        return Sent::Stale;
                     }
-                    match crate::chat::send_seen_v2(&s, &thread_id, is_group, &targets)
+                    let answer = crate::chat::send_seen_v2(&s, &thread_id, is_group, &targets)
                         .await
-                        .and_then(crate::session::Session::check_api_error)
-                    {
-                        Ok(_) => {
-                            crate::logger::log_sync(&format!(
-                                "seen: accepted group={is_group} messages={}",
-                                targets.len()
-                            ));
-                            return;
-                        }
-                        Err(e) => crate::logger::log_sync(&format!("seen: failed group={is_group}: {e}")),
-                    }
+                        .and_then(crate::session::Session::check_api_error);
+                    let Err(e) = answer else {
+                        let count = targets.len();
+                        crate::logger::log_sync(&format!("seen: accepted group={is_group} messages={count}"));
+                        return Sent::Accepted;
+                    };
+                    crate::logger::log_sync(&format!("seen: failed group={is_group}: {e}"));
+                    if e.is::<crate::session::SessionError>() { Sent::Refused } else { Sent::Unreachable }
+                })
+                .await;
+                if !sent {
+                    let _ = gui_tx_clone.send(GuiEvent::SeenNotSent { origin, thread_id });
                 }
             });
         }

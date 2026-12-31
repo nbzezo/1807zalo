@@ -5,6 +5,20 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-31
+
+Bản sửa lỗi: tin đã đọc trên ứng dụng không còn bị điện thoại báo là chưa đọc.
+
+**Lỗi và giới hạn đã biết**
+
+- Bản sửa mới được kiểm tra tự động với dữ liệu mẫu, chưa thử với tài khoản Zalo thật.
+- Dấu chưa đọc đặt trên điện thoại chỉ được lấy về khi đăng nhập và khi làm mới danh sách hội thoại.
+
+### Sửa lỗi
+
+- **Đã đọc trên ứng dụng nhưng điện thoại vẫn báo chưa đọc**: Trả lời nhanh từ popup góc màn hình nay cũng báo "đã xem" lên Zalo. Dấu chưa đọc đặt trên điện thoại được gỡ cả khi hội thoại đó đang mở sẵn. Khi mất mạng, xác nhận "đã xem" được thử lại trong khoảng 20 phút, và gửi lại khi bạn mở lại hội thoại.
+- **Đánh dấu chưa đọc cho hội thoại đang mở**: Dấu không còn mất ngay trên ứng dụng trong khi điện thoại vẫn giữ. Dấu ở lại cả hai nơi cho tới khi bạn bấm vào hội thoại hoặc có tin mới.
+
 ## [0.33.0] - 2026-12-30
 
 Tin đang trả lời nằm gọn trong khung soạn tin, bấm vào để tới tin gốc, Esc để hủy. Hội thoại không còn nhảy lên đầu sau khi xóa hoặc thu hồi tin. Tin vị trí và cách soạn ghi chú cũng gọn hơn.

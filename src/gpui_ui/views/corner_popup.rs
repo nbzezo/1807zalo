@@ -421,12 +421,15 @@ impl Workspace {
         self.data.unread_counts.get(id).is_some_and(|count| *count > 0)
     }
 
-    /// Send an answer that was typed in the popup.
+    /// Send an answer that was typed in the popup. Its conversation was read there.
     pub fn quick_reply(&mut self, reply: QuickReply, window: &mut Window, cx: &mut Context<Self>) {
+        let id = reply.thread_id.clone();
         let message = reply.message();
         self.announce_sent(&message.thread_id, &message.echo(), cx);
         let origin = self.stamp();
         self.data.send_quick_reply(message, origin);
+        self.report_seen(&id, cx);
+        self.take_back_mark(&id);
         self.show_unread(window, cx);
         self.refresh(cx);
     }

@@ -407,6 +407,7 @@ impl Workspace {
             self.silence_recordings(cx);
         }
         self.data.selected_thread_index = index;
+        self.data.opened(&to);
     }
 
     /// Show the drafts stored for the account.
