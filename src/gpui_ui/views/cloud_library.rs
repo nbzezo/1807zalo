@@ -37,7 +37,7 @@ use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::paint::{spinner, SPINNER};
 use crate::gpui_ui::components::popup::{popover, Close};
 use crate::gpui_ui::components::press::Press;
-use crate::gpui_ui::files::FileAsk;
+use crate::gpui_ui::files::{Away, FileAsk};
 use crate::gpui_ui::pictures::{fitted, Shown};
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
@@ -359,7 +359,8 @@ impl Workspace {
     }
 
     fn open_item(&mut self, item: &ItemRef, cx: &mut Context<Self>) {
-        let Some(CloudItem { open, title, sender, time, .. }) = self.library.data.find(item).cloned() else { return };
+        let Some(item_here) = self.library.data.find(item).cloned() else { return };
+        let CloudItem { open, message_id, title, sender, time, .. } = item_here;
         match open {
             OpenTarget::Message => self.show_in_chat(item, cx),
             OpenTarget::Url(url) => {
@@ -378,7 +379,10 @@ impl Workspace {
                 };
                 self.look_at(photo, cx);
             }
-            OpenTarget::File { url, name } => self.file_asked(FileAsk::Download { url, file_name: name }, cx),
+            OpenTarget::File { url, name } => {
+                let away = Away::Download(url.clone());
+                self.file_asked(FileAsk::Open { url, msg_id: message_id, file_name: name, away }, cx);
+            }
             OpenTarget::Video { url } => self.file_asked(FileAsk::Video(url), cx),
         }
     }

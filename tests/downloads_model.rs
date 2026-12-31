@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use zalo_rust::account_manager::AccountStamp;
-use zalo_rust::app_core::model::downloads::{not_fetched, Downloads, Reveal, Told};
+use zalo_rust::app_core::model::downloads::{link_to_open, not_fetched, Downloads, Reveal, Told};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::WorkerCmd;
 use zalo_rust::download::DownloadError;
@@ -179,6 +179,37 @@ fn the_copy_of_the_app_is_shown_before_a_new_one_is_made() {
     assert_eq!(here(&db, &media), OnMachine::default(), "only a part of it");
     let (_, shown) = reveal_later(here(&db, &media), false, &dir);
     assert_eq!(shown, Reveal::AskWhere);
+}
+
+#[test]
+fn a_file_opens_from_this_machine_before_anywhere_else() {
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (db, media) = (with_file(), dir.path().join("media"));
+    let open = |downloads: &mut Downloads| downloads.to_open(FILE, here(&db, &media));
+    let mut downloads = Downloads::default();
+    std::fs::write(dir.path().join("Bảng.xlsx"), b"another file of that name").unwrap();
+    assert_eq!(open(&mut downloads), None, "a file of the same name is not taken for it");
+
+    let copy = keep_copy(&db, &media, b"12345");
+    assert_eq!(open(&mut downloads), Some(copy.clone()));
+    assert_eq!(downloads.path_for(FILE), None, "the user did not save it");
+
+    let sent = other.path().join("gốc.xlsx");
+    std::fs::write(&sent, b"1").unwrap();
+    drive_store::remember_source(&db.conn, &["7"], &sent).unwrap();
+    assert_eq!(open(&mut downloads), Some(sent.clone()), "the original comes before the copy of the app");
+    assert_eq!(downloads.path_for(FILE), Some(sent.as_path()));
+
+    std::fs::remove_file(&sent).unwrap();
+    assert_eq!(open(&mut downloads), Some(copy), "the original was deleted");
+}
+
+#[test]
+fn only_a_web_address_of_the_sender_is_opened() {
+    assert_eq!(link_to_open(" https://files.zdn.vn/1 "), Ok(FILE));
+    for url in ["", "C:\\Windows\\System32\\calc.exe", "\\\\host\\a.exe", "/usr/bin/true", "file:///etc/hosts", "a.vn/b"] {
+        assert!(matches!(link_to_open(url), Err(Told::Failed(_))), "{url}");
+    }
 }
 
 #[test]

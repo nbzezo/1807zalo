@@ -514,7 +514,7 @@ fn the_store_is_offered_before_a_file_goes_up(cx: &mut TestAppContext) {
     assert!(app.sent(task).iter().all(|(asked, ..)| *asked != Asked::KeepFiles), "not before a backup is on Drive");
 }
 
-const OPEN: &str = "Mở bằng ứng dụng mặc định / trình duyệt";
+const OPEN: &str = "Mở bản có trên máy, chưa có thì lấy từ mạng";
 
 /// Right-click the card of the document, above its first button.
 fn open_menu(app: &mut App) {

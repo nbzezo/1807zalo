@@ -1116,7 +1116,7 @@ fn a_photo_keeps_its_place_while_it_loads(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn photos_and_files_answer_a_click(cx: &mut TestAppContext) {
+fn photos_and_voices_answer_a_click(cx: &mut TestAppContext) {
     use zalo_rust::message_model::MessageKind;
     let album = |number, index| ChatMessage {
         media_group: Some(MediaGroupLayout::new("7", index, 2)),
@@ -1141,8 +1141,6 @@ fn photos_and_files_answer_a_click(cx: &mut TestAppContext) {
         (vec![photo_of(1)], 660.0, photo),
         (vec![album(1, 0), album(2, 1)], 660.0, Ok((2, 0))),
         (vec![album(1, 0), album(2, 1)], 880.0, Ok((2, 1))),
-        (vec![file(MessageKind::File, "Bảng.xlsx")], 670.0, Err("⏳ Đang tải tập tin \"Bảng.xlsx\"…")),
-        (vec![file(MessageKind::File, "ảnh.png")], 670.0, Err("⏳ Đang tải tập tin \"ảnh.png\"…")),
         (vec![voice], 675.0, Err("⏳ Đang tải thoại")),
     ];
     for (case, (messages, x, answer)) in cases.into_iter().enumerate() {
@@ -2954,7 +2952,7 @@ fn what_was_shared_leads_to_its_message(cx: &mut TestAppContext) {
     let workspace = app.workspace().unwrap();
     app.cx.update(|_, cx| workspace.update(cx, |view, cx| view.show_info(true, cx)));
     app.settle();
-    for name in ["Xem ảnh phóng to", "Tải tập tin: Bảng.xlsx", "https://example.com/a"] {
+    for name in ["Xem ảnh phóng to", "Mở tập tin: Bảng.xlsx (chưa có trên máy thì tải về)", "https://example.com/a"] {
         assert_eq!(app.reading().0, 0.0, "at the newest message");
         go_to_message_of(&mut app, name);
         assert!(app.reading().0 > 1000.0, "{name} is far above: {:?}", app.reading());

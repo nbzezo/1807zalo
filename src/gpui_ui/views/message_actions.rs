@@ -356,7 +356,6 @@ impl Workspace {
                     cx.emit(WorkspaceEvent::ShowDocument(document.into(), view));
                 }
             }
-            MediaAsk::Stored { msg_id, url, file_name } => self.open_stored(url, file_name, msg_id, cx),
             MediaAsk::PictureAgain { key, url } => self.ask_picture_again(key, url, cx),
             MediaAsk::Drive(action) => self.act_on_files(action, cx),
         }

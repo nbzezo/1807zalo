@@ -233,6 +233,21 @@ impl Downloads {
         Reveal::Saving { waits, told }
     }
 
+    /// The copy on this machine that opens as the file at `url`: the one of the user, else the one
+    /// of the app. A file that only has the same name may hold something else, so none is guessed.
+    pub fn to_open(&mut self, url: &str, here: OnMachine) -> Option<PathBuf> {
+        if let Some(path) = self.saved.path_for(url).filter(|path| path.is_file()) {
+            return Some(path.to_owned());
+        }
+        if let Some(path) = here.saved.filter(|path| path.is_file()) {
+            if !url.is_empty() {
+                self.saved.record(url, path.clone());
+            }
+            return Some(path);
+        }
+        here.kept.filter(|path| path.is_file())
+    }
+
     pub fn started(&mut self, id: u64, origin: AccountStamp, file_name: String, url: String) {
         self.running.insert(id, Download { origin, file_name, url, received: 0, total: None });
     }
@@ -295,6 +310,16 @@ pub fn not_fetched(error: String) -> Told {
     } else {
         Told::Failed(error)
     }
+}
+
+/// The address at which the browser opens a file. It comes from the sender, so one that is no web
+/// page is refused: it could name a program on this machine or on the network.
+pub fn link_to_open(url: &str) -> Result<&str, Told> {
+    let url = url.trim();
+    if url.starts_with("https://") || url.starts_with("http://") {
+        return Ok(url);
+    }
+    Err(Told::Failed("Tin nhắn chưa có liên kết tệp".to_owned()))
 }
 
 /// Open a file brought to this machine. One that could run is only shown in its folder.

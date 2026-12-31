@@ -26,7 +26,7 @@ use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::paint::{progress_ring, receipt, spinner, SPINNER};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
-use crate::gpui_ui::files::FileAsk;
+use crate::gpui_ui::files::{Away, FileAsk};
 use crate::gpui_ui::pictures::{self, has_content, pixels, Shown};
 use crate::gpui_ui::text::{icon, measure, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, white, Palette};
@@ -76,12 +76,6 @@ pub(super) enum MediaAsk {
     /// Look at a document whose preview came.
     Document {
         msg_id: String,
-        file_name: String,
-    },
-    /// Open a document whose copy is on Drive.
-    Stored {
-        msg_id: String,
-        url: String,
         file_name: String,
     },
     /// Look for a picture that did not load, on Drive too.
@@ -904,7 +898,7 @@ impl<'a> FileCard<'a> {
     fn buttons(&self) -> Vec<CardButton> {
         let button = |id, glyph, label, hint| CardButton { id, glyph: Some(glyph), label, hint };
         let mut buttons = vec![
-            button("open", lucide::EXTERNAL_LINK, "Mở", "Mở bằng ứng dụng mặc định / trình duyệt"),
+            button("open", lucide::EXTERNAL_LINK, "Mở", "Mở bản có trên máy, chưa có thì lấy từ mạng"),
             button("save", lucide::DOWNLOAD, "Lưu về máy", "Chọn nơi lưu, tải về rồi mở thư mục"),
         ];
         if previewable_ext(&self.name) {
@@ -970,8 +964,15 @@ impl<'a> FileCard<'a> {
         let file = |id: &str| {
             let file_name = self.name.clone();
             Some(match id {
-                "open" if address.is_empty() => return None,
-                "open" if renewed => FileAsk::Download { url: address.to_owned(), file_name },
+                "open" => {
+                    let away = match address {
+                        address if ink.marks.is_on_drive(&self.msg.id) => Away::Drive(address.to_owned()),
+                        "" if !target.is_empty() => Away::Download(target.clone()),
+                        address if renewed => Away::Download(address.to_owned()),
+                        address => Away::Link(address.to_owned()),
+                    };
+                    FileAsk::Open { url: target.clone(), msg_id: self.msg.id.clone(), file_name, away }
+                }
                 _ if target.is_empty() => return None,
                 "save" => FileAsk::SaveAs { url: target.clone(), file_name },
                 _ => FileAsk::Reveal { url: target.clone(), msg_id: self.msg.id.clone(), file_name, is_media: false },
@@ -981,12 +982,6 @@ impl<'a> FileCard<'a> {
         let buttons = self.buttons().into_iter().filter(|button| can_load || button.id != "preview").map(|button| {
             let first = button.id == "open";
             let act = match button.id {
-                "open" if ink.marks.is_on_drive(&self.msg.id) => ink.asks(MediaAsk::Stored {
-                    msg_id: self.msg.id.clone(),
-                    url: address.to_owned(),
-                    file_name: self.name.clone(),
-                }),
-                "open" if !address.is_empty() && !renewed => opens(address),
                 "preview" => ink.asks(MediaAsk::Preview {
                     msg_id: self.msg.id.clone(),
                     url: target.clone(),

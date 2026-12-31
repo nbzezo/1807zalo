@@ -42,7 +42,7 @@ use crate::gpui_ui::components::popup::{Close, MENU_PRIORITY};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::segmented::Segmented;
 use crate::gpui_ui::components::toggle::Toggle;
-use crate::gpui_ui::files::FileAsk;
+use crate::gpui_ui::files::{Away, FileAsk};
 use crate::gpui_ui::pictures::{self, Shown};
 use crate::gpui_ui::scrolling;
 use crate::gpui_ui::text::{icon, written, TextRoleExt};
@@ -958,14 +958,15 @@ impl Workspace {
                 }
                 Some(letters) => square.child(letters),
             };
-            let ask = FileAsk::Download { url: url.clone(), file_name: name.clone() };
+            let (msg, file_name, away) = (msg_id.clone(), name.clone(), Away::Download(url.clone()));
+            let ask = FileAsk::Open { url: url.clone(), msg_id: msg, file_name, away };
             let has_url = !url.is_empty();
             let act = Self::on_click(cx, move |view, _, cx| {
                 if has_url {
                     view.file_asked(ask.clone(), cx);
                 }
             });
-            let hint = SharedString::from(format!("Tải tập tin: {name}"));
+            let hint = SharedString::from(format!("Mở tập tin: {name} (chưa có trên máy thì tải về)"));
             let row = Press::new(("info-file", place), hint.clone()).tooltip(Some(hint));
             let row = self.info_press(row, act, window, cx);
             let clock = icon(lucide::CLOCK, 10.5).text_color(pal.text_muted);

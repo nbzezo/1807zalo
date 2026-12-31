@@ -4236,6 +4236,52 @@ fn told_friendship(user_id: &str, status: FriendshipStatus) -> GuiEvent {
 }
 
 #[gpui::test]
+fn a_file_that_is_not_on_this_machine_is_brought_here(cx: &mut TestAppContext) {
+    const OPEN: &str = "Mở bản có trên máy, chưa có thì lấy từ mạng";
+    let mut commands = worker();
+    set_active_uin(UIN);
+    let file = |id: &str, name: &str, url: &str| ChatMessage {
+        kind: MessageKind::File,
+        text: format!("[Tập tin] {name}"),
+        link_title: Some(name.into()),
+        link_url: Some(url.into()),
+        ..incoming(id)
+    };
+    let mut open = |id: &str, name: &str, url: &str, leave: bool, cx: &mut TestAppContext| {
+        set_active_uin(UIN);
+        let (shell, events, cx) = open_shell(AppSettings::default(), cx);
+        arrive_in(&events, cx, an(vec![file(id, name, url)]));
+        sent(&mut commands, |_| None::<()>);
+        if leave {
+            set_active_uin("");
+        }
+        press_on(OPEN, cx);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(if leave { 1 } else { 20 });
+        while toasts(&shell, cx).is_empty() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.executor().advance_clock(std::time::Duration::from_millis(100));
+            take_events(cx);
+        }
+        let fetched = sent(&mut commands, |command| match command {
+            WorkerCmd::DownloadFile { url, file_name, .. } => Some((url, file_name)),
+            _ => None,
+        });
+        (toasts(&shell, cx), fetched)
+    };
+    let url = "https://files.zdn.vn/renewmedia/1";
+    for name in ["Bảng.xlsx", "ảnh.png"] {
+        let (told, fetched) = open("61", name, url, false, cx);
+        assert_eq!(told, [format!("⏳ Đang tải tập tin \"{name}\"…")]);
+        assert_eq!(fetched, [(url.to_owned(), name.to_owned())]);
+    }
+    let (told, fetched) = open("62", "Bảng.xlsx", "/usr/bin/true", false, cx);
+    assert_eq!((told, fetched.len()), (vec!["Tin nhắn chưa có liên kết tệp".to_owned()], 0), "no web address");
+    let (told, fetched) = open("63", "Bảng.xlsx", url, true, cx);
+    assert_eq!((told.len(), fetched.len()), (0, 0), "another account is on screen");
+    set_active_uin("");
+}
+
+#[gpui::test]
 fn a_contact_card_opens_the_profile_and_offers_what_fits(cx: &mut TestAppContext) {
     let mut commands = worker();
     let (shell, events, cx) = open_shell(AppSettings::default(), cx);

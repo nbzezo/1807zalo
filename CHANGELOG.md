@@ -12,6 +12,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Sửa lỗi
 
 - **"Mở thư mục" không còn tạo thêm bản sao**: Nút trên thẻ tập tin và mục trong menu tin nhắn nhớ nơi bạn đã lưu tập tin cả sau khi khởi động lại ứng dụng, kể cả khi đã đổi tên lúc lưu. Chưa lưu nhưng ứng dụng đang giữ một bản (dòng "Giữ trên máy"), hoặc video đã xem, thì mở thư mục chứa bản đó. Chỉ khi máy không có bản nào mới tải về. Tập tin bạn gửi đi thì mở nơi chứa tập tin gốc.
+- **"Mở" dùng bản có sẵn trên máy**: Bấm "Mở" trên thẻ tập tin (PDF, Word, Excel, PowerPoint…) thì mở ngay tập tin gốc bạn đã gửi hoặc bản bạn đã lưu, rồi mới tới bản ứng dụng đang giữ. Máy chưa có bản nào mới mở bằng trình duyệt như trước. Kho và mục tập tin trong thông tin hội thoại cũng vậy, không còn tải thêm một bản mỗi lần bấm.
 
 ## [0.33.1] - 2026-12-31
 

@@ -7,17 +7,20 @@ use std::time::Duration;
 use gpui::{App, AsyncApp, Context, Entity, EventEmitter};
 
 use crate::account_manager::{active_stamp, AccountStamp};
-use crate::app_core::desktop::reveal_in_file_manager;
+use crate::app_core::desktop::{open_external_url, reveal_in_file_manager};
 use crate::app_core::drive_files::{
     ask_video, fetch_to_play, in_background, is_fetched, on_machine, play_file, play_file_of, remember_saved,
     video_file, voice_file, Ask, DriveFilesEvent, VOICE_LIMIT,
 };
 use crate::app_core::events::{GuiEvent, GuiTx};
-use crate::app_core::model::downloads::{fetching_voice, not_fetched, Downloads, Reveal, Told, KEPT_COPY};
-use crate::app_core::model::drive_files::Reporter;
+use crate::app_core::model::downloads::{
+    fetching_voice, link_to_open, not_fetched, open_fetched, Downloads, Reveal, Told, KEPT_COPY,
+};
+use crate::app_core::model::drive_files::{opening, Reporter};
 use crate::app_core::model::videos::{Click, VideoState, Videos, PLAYING};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::{send_command, WorkerCmd};
+use crate::downloaded_files::OnMachine;
 use crate::drive_fetch::Wanted;
 use crate::drive_local::touch;
 use crate::local_backup::CANCELLED;
@@ -36,9 +39,22 @@ async fn answer_of<T>(answer: Receiver<T>, cx: &AsyncApp) -> Option<T> {
     }
 }
 
+/// How a file is opened that is not on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Away {
+    /// From its copy on Drive, as the link at this address ends some day.
+    Drive(String),
+    /// At this address, in the browser.
+    Link(String),
+    /// It is brought to the download folder.
+    Download(String),
+}
+
 /// What the user wants with a file of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAsk {
+    /// Open it in its own program from this machine, else as `away` tells.
+    Open { url: String, msg_id: String, file_name: String, away: Away },
     /// Keep a photo or video in the download folder.
     Save { url: String, file_name: String },
     /// Keep a file where the user picks.
@@ -112,6 +128,9 @@ impl Files {
     /// Do what the user of the account `origin` asked for.
     pub fn ask(&mut self, ask: FileAsk, origin: AccountStamp, cx: &mut Context<Self>) {
         match ask {
+            FileAsk::Open { url, msg_id, file_name, away } => {
+                self.open(Wanted { url, msg_id: Some(msg_id) }, file_name, away, origin, cx);
+            }
             FileAsk::Save { url, file_name } => self.save(url, file_name, None, cx),
             FileAsk::SaveAs { url, file_name } => self.save_as(url, &file_name, origin, cx),
             FileAsk::Download { url, file_name } => {
@@ -135,39 +154,85 @@ impl Files {
         cx.emit(told);
     }
 
-    /// Show where a file is on this machine. One that is not here is saved first.
-    fn reveal(&mut self, wanted: Wanted, name: String, is_media: bool, origin: AccountStamp, cx: &mut Context<Self>) {
-        if let Some(path) = self.downloads.path_for(&wanted.url).filter(|path| path.is_file()) {
-            return reveal_in_file_manager(&path.display().to_string());
-        }
-        let (url, uin) = (wanted.url.clone(), origin.uin.clone());
+    /// Look for a file on this machine, then go on with what was found, unless another account is
+    /// on screen by then.
+    fn look_for(
+        &self,
+        wanted: Wanted,
+        origin: AccountStamp,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, OnMachine, &mut Context<Self>) + 'static,
+    ) {
+        let uin = origin.uin.clone();
         let (done, look) = channel();
         std::thread::spawn(move || done.send(on_machine(&uin, &wanted)));
         cx.spawn(async move |files, cx| {
             let here = answer_of(look, cx).await.unwrap_or_default();
             let _ = files.update(cx, |files, cx| {
-                if active_stamp() != origin {
-                    return;
+                if active_stamp() == origin {
+                    then(files, here, cx);
+                    cx.notify();
                 }
-                let settings = files.settings.read(cx);
-                match files.downloads.reveal(&url, &name, is_media, here, settings, send_command) {
-                    Reveal::At(path) => reveal_in_file_manager(&path.display().to_string()),
-                    Reveal::Kept(path) => {
-                        touch(&path);
-                        reveal_in_file_manager(&path.display().to_string());
-                        files.copied(origin.uin)();
-                        cx.emit(Told::Info(KEPT_COPY.to_owned()));
-                    }
-                    Reveal::AskWhere => files.save_as(url, &name, origin, cx),
-                    Reveal::Saving { waits, told } => {
-                        cx.emit(Told::Info(waits));
-                        cx.emit(told);
-                    }
-                }
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Open a file from this machine, else from where it is.
+    fn open(&mut self, wanted: Wanted, name: String, away: Away, origin: AccountStamp, cx: &mut Context<Self>) {
+        let (url, by) = (wanted.url.clone(), origin.clone());
+        self.look_for(wanted.clone(), origin, cx, move |files, here, cx| {
+            let kept = here.kept.clone();
+            if let Some(path) = files.downloads.to_open(&url, here) {
+                if kept.as_ref() == Some(&path) {
+                    touch(&path);
+                    files.copied(by.uin)();
+                }
+                if let Some(told) = open_fetched(&path) {
+                    cx.emit(told);
+                }
+                return;
+            }
+            match away {
+                Away::Drive(url) => {
+                    cx.emit(Told::Info(opening(&name)));
+                    let msg_id = wanted.msg_id.unwrap_or_default();
+                    send_command(WorkerCmd::OpenStoredFile { url, msg_id, file_name: name });
+                }
+                Away::Link(url) => {
+                    let opened = link_to_open(&url).and_then(|url| open_external_url(url).map_err(Told::Failed));
+                    if let Err(told) = opened {
+                        cx.emit(told);
+                    }
+                }
+                Away::Download(url) => files.ask(FileAsk::Download { url, file_name: name }, by, cx),
+            }
+        });
+    }
+
+    /// Show where a file is on this machine. One that is not here is saved first.
+    fn reveal(&mut self, wanted: Wanted, name: String, is_media: bool, origin: AccountStamp, cx: &mut Context<Self>) {
+        if let Some(path) = self.downloads.path_for(&wanted.url).filter(|path| path.is_file()) {
+            return reveal_in_file_manager(&path.display().to_string());
+        }
+        let (url, by) = (wanted.url.clone(), origin.clone());
+        self.look_for(wanted, origin, cx, move |files, here, cx| {
+            let settings = files.settings.read(cx);
+            match files.downloads.reveal(&url, &name, is_media, here, settings, send_command) {
+                Reveal::At(path) => reveal_in_file_manager(&path.display().to_string()),
+                Reveal::Kept(path) => {
+                    touch(&path);
+                    reveal_in_file_manager(&path.display().to_string());
+                    files.copied(by.uin)();
+                    cx.emit(Told::Info(KEPT_COPY.to_owned()));
+                }
+                Reveal::AskWhere => files.save_as(url, &name, by, cx),
+                Reveal::Saving { waits, told } => {
+                    cx.emit(Told::Info(waits));
+                    cx.emit(told);
+                }
+            }
+        });
     }
 
     /// Ask where a file goes, then download it there and show it.

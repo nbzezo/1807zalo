@@ -17,12 +17,11 @@ use crate::app_core::drive_files::DriveFilesEvent;
 use crate::app_core::model::backup_page::{with_drive, Job};
 use crate::app_core::model::downloads::Told;
 use crate::app_core::model::drive_files::{
-    is_ready, opening, setup_question, DriveFiles, FileLineAction, FileLines, FileMarks, News, Offer, OpenThread,
+    is_ready, setup_question, DriveFiles, FileLineAction, FileLines, FileMarks, News, Offer, OpenThread,
     Question, Reporter, Status, Tone, TotalsRow, FETCHING_HERE, LARGE_HINT, SETUP_TITLE, SKIP, UPLOADING_ALL,
 };
 use crate::app_core::model::drive_storage::{LargeThread, CHOICES};
 use crate::app_core::model::inbox::is_hidden;
-use crate::app_core::worker::{send_command, WorkerCmd};
 use crate::auto_backup::AutoBackupView;
 use crate::chat::ChatMessage;
 use crate::drive_local::Usage;
@@ -288,12 +287,6 @@ impl Workspace {
     pub(super) fn keep_file(&mut self, msg: &ChatMessage, keep: bool, cx: &mut Context<Self>) {
         let told = self.reporter().keep(&msg.id, keep);
         cx.emit(WorkspaceEvent::Told(told.to_owned()));
-    }
-
-    /// Open a document whose copy is on Drive.
-    pub(super) fn open_stored(&self, url: String, file_name: String, msg_id: String, cx: &mut Context<Self>) {
-        cx.emit(WorkspaceEvent::Told(opening(&file_name)));
-        send_command(WorkerCmd::OpenStoredFile { url, msg_id, file_name });
     }
 
     /// Look for a picture that did not load: on Drive, else at Zalo again.
