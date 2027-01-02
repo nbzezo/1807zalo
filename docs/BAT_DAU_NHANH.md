@@ -92,4 +92,4 @@ Khi mới đăng nhập lần đầu, để kéo lịch sử tin nhắn cũ từ
 - **Những gì hiện chưa hỗ trợ?**
   Hiện chưa ghi âm gửi **tin nhắn thoại** trực tiếp và chưa hỗ trợ sửa tin nhắn đã gửi. Gọi video dùng thẳng camera của máy, không cần cài thêm gì (chi tiết trạng thái từng tính năng xem tại [Tính năng & giới hạn](TINH_NANG.md)).
 - **Gặp lỗi hoặc không đăng nhập được thì xem ở đâu?**
-  Xem nhanh [Xử lý sự cố thường gặp](KHAC_PHUC_SU_CO.md), [Danh sách lỗi đã biết](DA_BIET.md), hoặc gửi báo lỗi tại [GitHub Issues](https://github.com/ctdoteam1110/ctdozlite/issues) *(nhớ xóa/che thông tin cá nhân khi chụp ảnh màn hình)*.
+  Xem nhanh [Xử lý sự cố thường gặp](KHAC_PHUC_SU_CO.md), [Danh sách lỗi đã biết](DA_BIET.md), hoặc gửi báo lỗi tại [GitHub Issues](https://github.com/nbzezo/1807zalo/issues) *(nhớ xóa/che thông tin cá nhân khi chụp ảnh màn hình)*.

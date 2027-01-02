@@ -2,11 +2,8 @@ name: Docs
 
 # Build trang tài liệu tĩnh (mdBook) từ docs/*.md.
 #
-# CHỈ build, CHƯA deploy. Lý do: Hostinger không cấp quyền truy cập cho contributor.
-# Khi maintainer tạo được secret FTP/SFTP, thêm bước upload vào `public_html/docs/`
-# (phương án C trong issue #20) — không cần sửa gì khác trong workflow này.
-#
-# TODO(#20): deploy sang https://ctdozlite.ctdo.net/docs/ qua FTP/SFTP.
+# CHỈ build để kiểm tra. Việc deploy lên https://nbzezo.github.io/1807zalo/docs/
+# do `pages.yml` đảm nhiệm.
 
 on:
   push:
