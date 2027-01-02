@@ -1779,12 +1779,12 @@ impl<'a> TuiApp<'a> {
                                 let _ = st2.push_script_log(&tid, "privacy", "info", "TUI /sum WITH attachments (consent on)");
                             }
                         }
-                        // Unified provider: env/CTDOZ_* > opencode.json > ollama local.
+                        // Unified provider: env/CTDOZ_* > saved settings > opencode.json > ollama local.
                         let p = if let Some((url, id)) = ov.clone() {
                             let (key, _) = crate::auth::resolve_key(&crate::auth::saved_settings_key());
                             crate::llm::UnifiedProvider::from_parts(&url, &key, &id, "manual")
                         } else {
-                            crate::llm::UnifiedProvider::from_settings("", "", "")
+                            crate::llm::UnifiedProvider::from_saved()
                         };
                         let (sys, user) = p.sys_and_user(&gctx, if arg_q.is_empty() { None } else { Some(arg_q.as_str()) });
                         crate::llm::chat_completions(&p.ep, &sys, &user).await
@@ -2733,7 +2733,7 @@ impl<'a> TuiApp<'a> {
             };
             return crate::llm::UnifiedProvider::from_parts(&url, &key, &id, "manual");
         }
-        crate::llm::UnifiedProvider::from_settings("", "", "")
+        crate::llm::UnifiedProvider::from_saved()
     }
 
     fn model_label(&mut self) -> &str {

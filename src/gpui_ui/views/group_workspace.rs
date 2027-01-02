@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, Focusable, Hsla, IntoElement,
-    ParentElement, SharedString, Styled, Subscription, Task, Window,
+    div, AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, Focusable, Hsla,
+    IntoElement, ParentElement, SharedString, Styled, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::Sizable;
@@ -318,14 +318,54 @@ impl Workspace {
     }
 
     fn ask_summary(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        cx.emit(WorkspaceEvent::Told(model::SUMMARIZING.to_owned()));
+        if self.wiping {
+            return cx.emit(WorkspaceEvent::Told(BEING_WIPED.to_owned()));
+        }
+        if !self.group_work.model.start_summary(thread_id) {
+            return;
+        }
         let (uin, threads, id) = (self.account.uin.clone(), self.data.threads.clone(), thread_id.to_owned());
-        let summary = cx.background_executor().spawn(async move { model::summarize_group(&uin, &threads, &id) });
+        let asked = id.clone();
+        let summary = cx.background_executor().spawn(async move { model::summarize_group(&uin, &threads, &asked) });
         cx.spawn(async move |view, cx| {
-            let told = summary.await;
-            let _ = view.update(cx, |_, cx| cx.emit(WorkspaceEvent::Told(told)));
+            let summary = summary.await;
+            let _ = view.update(cx, |view, cx| {
+                view.group_work.model.summarized(&id, summary);
+                cx.notify();
+            });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// The button that asks for a summary, and the last one.
+    fn group_summary(&self, thread_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let pal = palette(cx);
+        let busy = self.group_work.model.is_summarizing(thread_id);
+        let id = thread_id.to_owned();
+        let label = if busy { model::SUMMARIZING } else { model::SUMMARIZE };
+        let ask = FormButton::accent("group-summary", label).role(TextRole::Label).ink(pal.primary_hover);
+        let ask = ask.radius(6.0).height(28.0).full_width().enabled(!busy);
+        let ask = ask.on_click(cx.listener(move |view, _, _, cx| view.ask_summary(&id, cx)));
+        let about = div().role_text(TextRole::Caption).text_color(pal.text_muted).child(model::SUMMARY_ABOUT);
+        let shown = match self.group_work.model.summary(thread_id).filter(|_| !busy) {
+            None => None,
+            Some(Err(why)) => {
+                Some(div().role_text(TextRole::Caption).text_color(pal.danger_text).child(written(why.clone())))
+            }
+            Some(Ok(text)) => {
+                let copied = text.clone();
+                let copy = cx.listener(move |_, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                    cx.emit(WorkspaceEvent::Told(model::SUMMARY_COPIED.to_owned()));
+                });
+                let copy = text_press("group-summary-copy", model::COPY, pal.text_secondary, None, copy, window, cx);
+                let words = div().role_text(TextRole::Label).text_color(pal.text_primary).child(written(text.clone()));
+                let title = ends(self.group_heading(model::SUMMARY, cx), copy);
+                Some(div().flex().flex_col().gap(pt(GAP)).child(title).child(words))
+            }
+        };
+        div().flex().flex_col().gap(pt(GAP)).child(ask).child(about).children(shown)
     }
 
     /// Read whether an AI may read the photos and files of a group.
@@ -533,11 +573,7 @@ impl Workspace {
         let stats_title = ends(self.group_heading(model::STATS, cx), recount);
         let stats = self.group_work.model.stats(thread_id).map(|stats| self.group_numbers(stats, width, cx));
         let words = self.watched_words(thread_id, window, cx);
-        let id = thread_id.to_owned();
-        let summary =
-            FormButton::accent("group-summary", model::SUMMARIZE).role(TextRole::Label).ink(pal.primary_hover);
-        let summary = summary.radius(6.0).height(28.0).full_width();
-        let summary = summary.on_click(cx.listener(move |view, _, _, cx| view.ask_summary(&id, cx)));
+        let summary = self.group_summary(thread_id, window, cx);
         div()
             .flex()
             .flex_col()

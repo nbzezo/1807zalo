@@ -1,8 +1,6 @@
 //! Nền LLM cho Group Workspace: gom ngữ cảnh 1 nhóm để sau gắn provider thật.
 //!
-//! Không gọi mạng ở đây. `StubProvider` trả lỗi thân thiện "chưa cấu hình LLM"
-//! để UI báo "sắp có"; provider thật (OpenAI/Anthropic/local) sau này chỉ cần
-//! impl `LlmProvider` là dùng được ngay.
+//! No network calls here: [`crate::llm::UnifiedProvider`] is the provider that makes them.
 
 use crate::chat::Thread;
 use crate::store::MessageStore;
@@ -35,23 +33,10 @@ pub struct GroupContext {
     pub tracked_hits: Vec<TrackedHit>,
 }
 
-/// Provider LLM trừu tượng. Sau này gắn API thật chỉ cần impl trait này.
+/// Something that answers questions about a conversation.
 pub trait LlmProvider {
     fn summarize(&self, ctx: &GroupContext) -> anyhow::Result<String>;
     fn ask(&self, ctx: &GroupContext, question: &str) -> anyhow::Result<String>;
-}
-
-/// Provider giữ chỗ: chưa có cấu hình LLM nên mọi gọi đều báo "sắp có".
-pub struct StubProvider;
-
-impl LlmProvider for StubProvider {
-    fn summarize(&self, _ctx: &GroupContext) -> anyhow::Result<String> {
-        anyhow::bail!("chưa cấu hình LLM — tính năng tóm tắt nhóm sắp có")
-    }
-
-    fn ask(&self, _ctx: &GroupContext, _question: &str) -> anyhow::Result<String> {
-        anyhow::bail!("chưa cấu hình LLM — tính năng hỏi đáp nhóm sắp có")
-    }
 }
 
 /// Dựng `GroupContext` từ DB mẫu + RAM: tên nhóm, ghi chú, tóm tắt thống kê,

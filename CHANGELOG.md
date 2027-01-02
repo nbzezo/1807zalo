@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Tóm tắt nhóm bằng AI**: Nút "Tóm tắt nhóm" trong Workspace nhóm nay chạy thật. Ứng dụng gửi 30 tin gần nhất, ghi chú và thống kê của nhóm tới mô hình AI bạn đã cấu hình, rồi hiện bản tóm tắt ngay dưới nút, kèm tên mô hình đã trả lời và nút sao chép.
+
+### Sửa lỗi
+
+- **Cấu hình mô hình AI đã lưu nay có tác dụng**: Trợ lý AI chạy bằng `--agent` và lệnh `/sum` trước đây bỏ qua Base URL, API key và tên model nhập trong Cài đặt → Tiện ích. Nếu chỉ nhập Base URL mà thiếu tên model, ứng dụng báo thiếu thay vì gửi nội dung tới địa chỉ khác. Biến môi trường `CTDOZ_*` vẫn được ưu tiên.
+
 ## [0.34.0] - 2027-01-01
 
 Nút "+" mới trên ô nhập tin nhắn để tạo bình chọn, gửi danh thiếp, nhắc hẹn chung và số tài khoản. Có thêm mã QR của bạn, sửa thông tin cá nhân và ảnh đại diện, danh sách thiết bị đang đăng nhập, lời mời và gợi ý kết bạn. Tập tin mở ngay bản có sẵn trên máy, hoặc mở bằng Google.

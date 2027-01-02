@@ -86,6 +86,7 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Авто-Reply (Tự động trả lời theo từ khóa) | ✅ | Cấu hình trong **Cài đặt → Tiện ích (`autoreply_rules.json`)** | [#35](https://github.com/ctdoteam1110/ctdozlite/issues/35) |
 | Local HTTP REST API (`127.0.0.1`) | ✅ | Chạy với `--api-port <PORT>` hoặc `CTDOZLITE_API_PORT`. Từ v0.1.5, cần đặt `CTDOZLITE_API_TOKEN` và gửi token Bearer. | [#35](https://github.com/ctdoteam1110/ctdozlite/issues/35) |
 | Model Context Protocol (MCP Server) | ✅ | Chạy `--mcp` (stdio JSON-RPC 2.0) hoặc gọi `POST /api/v1/mcp` để tích hợp Claude Desktop / Cursor / AI Agent | [#35](https://github.com/ctdoteam1110/ctdozlite/issues/35) |
+| Tóm tắt nhóm bằng AI | ✅ | Nút **Tóm tắt nhóm** trong Workspace nhóm gửi 30 tin gần nhất, ghi chú và thống kê tới mô hình đặt ở **Cài đặt → Tiện ích → Cấu hình mô hình AI** | |
 | Quản lý tin hẹn giờ qua MCP | ✅ | Công cụ `zalo_list_scheduled` / `zalo_cancel_scheduled`; ở chế độ `--mcp --thread <id>` chỉ xem/hủy được tin của hội thoại đã khóa | |
 | MCP/REST: tin chưa đọc, đánh dấu đã đọc, gửi tệp | ✅ | `zalo_list_unread`, `zalo_mark_read`, `zalo_send_file`; gửi tệp chỉ bật khi đặt `CTDOZLITE_MCP_FILE_ROOTS` ([hướng dẫn](HUONG_DAN_SU_DUNG.md)) | |
 | Kịch bản tự động Rhai (`ThreadScript`) & LLM Agent | ✅ | Chạy script Rhai theo từng hội thoại (`src/thread_script.rs`) & TUI LLM Agent loop (`src/agent.rs`, `src/llm.rs`) | [#137](https://github.com/ctdoteam1110/ctdozlite/pull/137), [#144](https://github.com/ctdoteam1110/ctdozlite/pull/144) |

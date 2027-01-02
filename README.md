@@ -129,7 +129,7 @@ cargo clippy --all-targets -- -D warnings
 
 > [!CAUTION]
 > - `session.json` (đã mã hóa bằng `session_vault`) chứa phiên đăng nhập `zpw_sek`, `zpw_enk` và IMEI. **Không gửi, đính kèm vào Issue hay commit** `session.json`, `*.db`, `app_settings.json`, `*.log`. Nếu lỡ lộ, vào Zalo trên điện thoại → *Cài đặt → Tài khoản và bảo mật → Lịch sử đăng nhập* để đăng xuất thiết bị đó. Chi tiết: [SESSION_SECURITY.md](SESSION_SECURITY.md).
-> - Ứng dụng chỉ kết nối tới máy chủ Zalo và GitHub (để kiểm tra cập nhật). Nội dung chat chỉ đi tới bên thứ ba khi bạn tự bật **Trợ lý AI** hoặc **Cầu nối Telegram ↔ Zalo**.
+> - Ứng dụng chỉ kết nối tới máy chủ Zalo và GitHub (để kiểm tra cập nhật). Nội dung chat chỉ đi tới bên thứ ba khi bạn tự dùng **Trợ lý AI** (gồm nút **Tóm tắt nhóm**) hoặc **Cầu nối Telegram ↔ Zalo**.
 
 ## Tài liệu
 

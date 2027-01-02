@@ -4,9 +4,11 @@
 use std::time::{Duration, Instant};
 
 use zalo_rust::app_core::model::group_workspace::{
-    bar_heights, matches, peak_line, store_may_read_files, totals_line, GroupWorkspace, Watch, WATCH_REFUSED,
+    bar_heights, matches, peak_line, store_may_read_files, summarize_with, totals_line, GroupWorkspace, Watch,
+    NOTHING_TO_SUM_UP, WATCH_REFUSED,
 };
 use zalo_rust::chat::{ChatMessage, Thread};
+use zalo_rust::group_llm::{GroupContext, GroupRecentMessage, LlmProvider};
 use zalo_rust::group_stats::GroupStats;
 use zalo_rust::store::MessageStore;
 use zalo_rust::store_reads::{run, StoreRead, StoreReadKind};
@@ -215,4 +217,43 @@ fn letting_an_ai_read_files_is_logged() {
     assert!(zalo_rust::thread_script::privacy_allowed(&store, "g1"));
     assert!(!zalo_rust::thread_script::privacy_allowed(&store, "g2"));
     assert_eq!(store.list_script_logs("g1", 9)[0].msg, "GUI set llm_read_attachments=true");
+}
+
+/// Answers with a fixed text, or fails without one.
+struct Answer(Option<&'static str>);
+
+impl LlmProvider for Answer {
+    fn summarize(&self, _: &GroupContext) -> anyhow::Result<String> {
+        self.0.map(str::to_owned).ok_or_else(|| anyhow::anyhow!("LLM HTTP 401"))
+    }
+
+    fn ask(&self, _: &GroupContext, _: &str) -> anyhow::Result<String> {
+        unreachable!("only a summary is asked for")
+    }
+}
+
+#[test]
+fn a_summary_needs_messages_and_an_answer() {
+    let said = GroupRecentMessage { sender: "An".into(), text: "Chốt giá nhé".into(), time: "09:00".into() };
+    let group = GroupContext { recent_messages: vec![said], ..GroupContext::default() };
+    assert_eq!(summarize_with(&Answer(Some(" Đã chốt giá \n")), &group), Ok("Đã chốt giá".to_owned()));
+    assert!(summarize_with(&Answer(Some("  ")), &group).is_err());
+    assert!(summarize_with(&Answer(None), &group).unwrap_err().contains("401"));
+    let empty = GroupContext::default();
+    assert_eq!(summarize_with(&Answer(Some("bịa")), &empty), Err(NOTHING_TO_SUM_UP.to_owned()));
+}
+
+#[test]
+fn a_summary_is_asked_for_once_and_stays_with_its_group() {
+    let mut model = GroupWorkspace::default();
+    assert!(model.start_summary("g1"));
+    assert!(!model.start_summary("g1"), "one is on its way");
+    model.summarized("g1", Ok("Đã chốt giá".into()));
+    assert!(!model.is_summarizing("g1"));
+    assert_eq!(model.summary("g1"), Some(&Ok("Đã chốt giá".to_owned())));
+    assert_eq!(model.summary("g2"), None);
+    assert!(model.start_summary("g1"), "it can be asked for again");
+    model.forget_thread("g1");
+    model.summarized("g1", Ok("muộn".into()));
+    assert_eq!(model.summary("g1"), None, "the conversation was deleted");
 }

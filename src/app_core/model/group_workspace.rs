@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::chat::{ChatMessage, Thread};
+use crate::group_llm::{GroupContext, LlmProvider};
 use crate::group_stats::GroupStats;
+use crate::llm::UnifiedProvider;
 use crate::login::unix_now;
 use crate::store::MessageStore;
 use crate::store_reads::{watch_keyword_to_add, watch_list_lacks};
@@ -30,8 +32,17 @@ pub const WATCH_REFUSED: &str = "Từ khóa đã có hoặc lưu thất bại";
 pub const MATCHES: &str = "Tin khớp mới nhất";
 pub const NO_MATCHES: &str = "Chưa có tin nào khớp từ khóa.";
 pub const MATCH_HINT: &str = "Nhảy tới tin nhắn";
-pub const SUMMARIZE: &str = "✨ Tóm tắt nhóm (sắp có)";
-pub const SUMMARIZING: &str = "⏳ Đang tổng hợp tóm tắt nhóm…";
+pub const SUMMARIZE: &str = "✨ Tóm tắt nhóm";
+pub const SUMMARIZING: &str = "⏳ Đang tóm tắt nhóm…";
+pub const SUMMARY: &str = "Tóm tắt";
+/// Shown below the button, as the messages leave the app.
+pub const SUMMARY_ABOUT: &str =
+    "Gửi 30 tin gần nhất, ghi chú và thống kê của nhóm tới mô hình AI đặt ở Cài đặt → Tiện ích. Nếu để trống ở đó thì dùng cấu hình opencode, hoặc Ollama trên máy.";
+pub const COPY: &str = "Sao chép";
+pub const SUMMARY_COPIED: &str = "Đã sao chép tóm tắt";
+pub const NOTHING_TO_SUM_UP: &str = "Nhóm chưa có tin nhắn nào để tóm tắt.";
+const SUMMARY_UNREADABLE: &str = "Không đọc được tin nhắn của nhóm (lỗi DB).";
+const SET_UP_AI: &str = "Kiểm tra lại ở Cài đặt → Tiện ích → Cấu hình mô hình AI.";
 
 const TYPING: &str = "Đang nhập…";
 const SAVE_FAILED: &str = "Lưu thất bại, sẽ thử lại";
@@ -72,6 +83,9 @@ struct Group {
     word: String,
     stats: Option<(Instant, GroupStats)>,
     counting: bool,
+    /// The last summary, or why there is none.
+    summary: Option<Result<String, String>>,
+    summarizing: bool,
 }
 
 impl Group {
@@ -283,6 +297,27 @@ impl GroupWorkspace {
         self.group(id).stats = None;
     }
 
+    /// The user wants a summary. Whether to ask for one, which starts now.
+    pub fn start_summary(&mut self, id: &str) -> bool {
+        !std::mem::replace(&mut self.group(id).summarizing, true)
+    }
+
+    /// The summary came, or why there is none. One of a conversation deleted meanwhile is dropped.
+    pub fn summarized(&mut self, id: &str, summary: Result<String, String>) {
+        if let Some(group) = self.groups.get_mut(id) {
+            group.summarizing = false;
+            group.summary = Some(summary);
+        }
+    }
+
+    pub fn is_summarizing(&self, id: &str) -> bool {
+        self.groups.get(id).is_some_and(|group| group.summarizing)
+    }
+
+    pub fn summary(&self, id: &str) -> Option<&Result<String, String>> {
+        self.groups.get(id)?.summary.as_ref()
+    }
+
     /// Let go of numbers that were not looked at for long, but not of those of `open`.
     pub fn compact(&mut self, open: Option<&str>) {
         let mut counted: Vec<_> =
@@ -358,16 +393,45 @@ pub fn count_group(uin: &str, thread: Option<&Thread>) -> GroupStats {
     crate::group_stats::compute_group_stats(store.as_ref(), thread)
 }
 
-/// Sum up what was written in a group. Opens the store: not for the UI thread.
-pub fn summarize_group(uin: &str, threads: &[Thread], group_id: &str) -> String {
-    use crate::group_llm::{build_group_context, LlmProvider, StubProvider};
-    match MessageStore::open(&crate::store::db_path_for_account(uin)) {
-        Ok(store) => {
-            let context = build_group_context(&store, threads, group_id);
-            StubProvider.summarize(&context).unwrap_or_else(|error| error.to_string())
-        }
-        Err(_) => "chưa cấu hình LLM — tính năng tóm tắt nhóm sắp có".to_owned(),
+/// Have the AI model the user set up sum a group up, or say why not. Opens the store and waits for
+/// the network: not for the UI thread.
+///
+/// # Errors
+/// Returns what to tell the user.
+pub fn summarize_group(uin: &str, threads: &[Thread], group_id: &str) -> Result<String, String> {
+    let context = {
+        let store = MessageStore::open(&crate::store::db_path_for_account(uin)).map_err(|error| {
+            crate::logger::log_error("group_workspace::summary", &error.to_string());
+            SUMMARY_UNREADABLE.to_owned()
+        })?;
+        crate::group_llm::build_group_context(&store, threads, group_id)
+    };
+    let provider = UnifiedProvider::from_saved();
+    if provider.ep.is_stub() {
+        return Err(format!("Chưa nhập đủ Base URL và tên model. {SET_UP_AI}"));
     }
+    let text = summarize_with(&provider, &context)?;
+    Ok(format!("{text}\n\n— {} · {}", provider.ep.model, provider.ep.base_url))
+}
+
+/// Ask `provider` to sum up `context`. Nothing is asked about a group without messages.
+///
+/// # Errors
+/// Returns what to tell the user.
+pub fn summarize_with(provider: &impl LlmProvider, context: &GroupContext) -> Result<String, String> {
+    if context.recent_messages.iter().all(|message| message.text.trim().is_empty()) {
+        return Err(NOTHING_TO_SUM_UP.to_owned());
+    }
+    let text = provider.summarize(context).map_err(|error| match error.downcast_ref::<reqwest::Error>() {
+        Some(error) if error.is_timeout() => "Mô hình AI trả lời quá lâu, hãy thử lại.".to_owned(),
+        Some(error) if error.is_connect() => format!("Không kết nối được mô hình AI. {SET_UP_AI}"),
+        _ => format!("Mô hình AI báo lỗi: {error}"),
+    })?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Mô hình AI không trả lời gì, hãy thử lại.".to_owned());
+    }
+    Ok(text.to_owned())
 }
 
 /// Store whether an AI may read the photos and files of a group, and note that in its log.
